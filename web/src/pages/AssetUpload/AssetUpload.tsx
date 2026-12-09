@@ -74,6 +74,9 @@ import {
     bindSchemaToAsset,
 } from "../../services/ComplianceService";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
+import { useRuntimeConfig } from "../../context/RuntimeConfigContext";
+import { readAssetCapabilities, sameCapabilityIds } from "../../common/assetCapabilities";
+import AssetCapabilitiesControl from "../../components/asset/AssetCapabilitiesControl";
 import type { SelectProps } from "@cloudscape-design/components";
 import { TagType } from "../Tag/TagType.interface";
 import { AssetLinksTab } from "../../components/asset/tabs/AssetLinksTab";
@@ -104,6 +107,8 @@ export class AssetDetail {
     description?: string;
     frontendTags?: { label: string; value: string }[];
     tags?: string[];
+    /** `undefined` = the user made no choice, so the request omits it and the server applies the database's defaults. */
+    assetCapabilities?: string[];
     assetLinksFe?: {
         parents?: any[];
         child?: any[];
@@ -146,6 +151,11 @@ type UpdateAssetDatabaseAction = {
         restrictMetadataOutsideSchemas?: boolean;
         restrictFileUploadsToExtensions?: string;
     };
+};
+
+type UpdateAssetCapabilitiesAction = {
+    type: "UPDATE_ASSET_CAPABILITIES";
+    payload: string[] | undefined;
 };
 
 type UpdateAssetDistributableAction = {
@@ -246,6 +256,7 @@ type UpdateAssetComplianceSchema = {
 type AssetDetailAction =
     | UpdateAssetIdAction
     | UpdateAssetDatabaseAction
+    | UpdateAssetCapabilitiesAction
     | UpdateAssetDistributableAction
     | UpdateAssetDescription
     | UpdateAssetTags
@@ -284,10 +295,20 @@ export const assetDetailReducer = (
                     assetDetailAction.payload.databaseId === assetDetailState.databaseId
                         ? assetDetailState.complianceSchemaName
                         : undefined,
+                // The ids offered depend on the database, so a choice made for another one is dropped.
+                assetCapabilities:
+                    assetDetailAction.payload.databaseId === assetDetailState.databaseId
+                        ? assetDetailState.assetCapabilities
+                        : undefined,
                 restrictMetadataOutsideSchemas:
                     assetDetailAction.payload.restrictMetadataOutsideSchemas || false,
                 restrictFileUploadsToExtensions:
                     assetDetailAction.payload.restrictFileUploadsToExtensions || "",
+            };
+        case "UPDATE_ASSET_CAPABILITIES":
+            return {
+                ...assetDetailState,
+                assetCapabilities: assetDetailAction.payload,
             };
         case "UPDATE_ASSET_DISTRIBUTABLE":
             return {
@@ -485,6 +506,45 @@ export const AssetPrimaryInfo = ({ setValid, showErrors }: AssetPrimaryInfoProps
     const [tagsLoaded, setTagsLoaded] = useState(false);
     const { databaseId: routeDatabaseId } = useParams<{ databaseId: string }>();
     const databaseChosen = useRef(false);
+
+    // Capabilities: the registry the API returned, within what the chosen database allows (read from
+    // the API). The control is hidden while that read is pending or after it fails, and nothing is
+    // requested when the deployment registers no available capability.
+    const capabilityRegistry = readAssetCapabilities(useRuntimeConfig());
+    const capabilitiesOffered = capabilityRegistry.some((entry) => entry.available);
+    const [databaseCapabilities, setDatabaseCapabilities] = useState<{
+        databaseId: string;
+        allowed: string[];
+        defaults: string[];
+    } | null>(null);
+    useEffect(() => {
+        const databaseId = assetDetailState.databaseId;
+        setDatabaseCapabilities(null);
+        if (!capabilitiesOffered || !databaseId) return;
+        let cancelled = false;
+        fetchDatabase({ databaseId })
+            .then((database: any) => {
+                if (cancelled || !database || typeof database !== "object") return;
+                const list = (value: unknown): string[] =>
+                    Array.isArray(value)
+                        ? value.filter((item): item is string => typeof item === "string")
+                        : [];
+                setDatabaseCapabilities({
+                    databaseId,
+                    allowed: list(database.allowedAssetCapabilities),
+                    defaults: list(database.defaultAssetCapabilities),
+                });
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [assetDetailState.databaseId, capabilitiesOffered]);
+    const capabilityDefaults = (databaseCapabilities?.defaults || []).filter(
+        (id) =>
+            databaseCapabilities?.allowed.includes(id) &&
+            capabilityRegistry.some((entry) => entry.id === id && entry.available)
+    );
 
     // `/upload/:databaseId` preselects that database, with the upload restrictions the selector
     // would carry, once its record loads. A database the caller cannot read leaves the choice to
@@ -758,6 +818,25 @@ export const AssetPrimaryInfo = ({ setValid, showErrors }: AssetPrimaryInfoProps
                         data-testid="database-selector"
                     />
                 </FormField>
+
+                {databaseCapabilities &&
+                    databaseCapabilities.databaseId === assetDetailState.databaseId && (
+                        <AssetCapabilitiesControl
+                            registry={capabilityRegistry}
+                            selected={assetDetailState.assetCapabilities ?? capabilityDefaults}
+                            allowedIds={databaseCapabilities.allowed}
+                            mode="create"
+                            onChange={(ids) =>
+                                assetDetailDispatch({
+                                    type: "UPDATE_ASSET_CAPABILITIES",
+                                    // Kept equal to the defaults means no choice: the request omits it.
+                                    payload: sameCapabilityIds(ids, capabilityDefaults)
+                                        ? undefined
+                                        : ids,
+                                })
+                            }
+                        />
+                    )}
 
                 {canBindComplianceSchema && (
                     <FormField

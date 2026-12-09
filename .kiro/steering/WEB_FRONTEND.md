@@ -2089,3 +2089,36 @@ Core page at `#/auth/audit-log-search/` (Admin - Auth), behind the `AUDITLOGSEAR
 -   **Notices.** Warnings and errors are toasts through `useToast()` (`features/orchestration/components/ToastProvider.tsx`), raised once per search (a ref set cleared when a new search starts); incomplete-result warnings use a 10-minute backstop (`WARNING_TOAST_BACKSTOP_MS`) and the page dismisses them (by id) when a new search starts, the results are cleared (phase `idle`) and on unmount, since the toast stack is app-wide. Field validation (contains too short, group not allowed) stays an inline `FormField` error with Search disabled, deliberately not a toast: a toast would vanish while the problem stays. Control row: aligned to the filter input row (label row to label row), Stop is always present (disabled when idle) and Search has a fixed minimum width so the row never changes width when a search starts; the status sits on its own line (`width:0; min-width:100%`) under the controls inside a live region that exists before its text. A Log group token reads as the group label through the property's `format` operator. Information is an info icon (`AuditInfoPopover.tsx`: Cloudscape `Popover` with a `formAction="none"` icon button, because the icon sits inside the search form). Live progress and `Search stopped` are a `StatusIndicator` beside the Search button. The time range, order and Search sit right of the property filter (flex row, wraps below at narrow widths). Blocking states (no access, no groups) stay page content.
 -   **Export** joins the server's chunks (`csv`, `ndjson`) and downloads the file; the page rewrites no cell.
 -   **Tests.** Jest: `auditLogs/auditSearch.model.test.ts`, `pages/auth/AuditLogSearch.test.tsx`; e2e: `e2e/auth.auditlogsearch.spec.ts` with the scripted API in `e2e/support/auditSearchMocks.ts`.
+
+## Asset and Database Capabilities (Web)
+
+Capabilities are part of the core asset. The web app names none: the registry comes from `/secure-config`
+(`assetCapabilities[]`, each entry with `id`, `kind`, `label`, `description`, `filesConsidered`, `produces`,
+`removalEffect`, `available`), which `FedAuth/Auth.tsx` normalizes with `normalizeAssetCapabilities` into the
+runtime config; forms read it with `readAssetCapabilities(useRuntimeConfig())`, never from `appCache` (a form
+rendered inside a `RuntimeConfigContext.Provider` sees what the provider holds). `common/assetCapabilities.ts` also
+holds `sortedCapabilityIds` and `sameCapabilityIds`.
+
+-   `components/asset/AssetCapabilitiesControl.tsx` (`mode` `create`, `edit` or `readOnly`) lists what the API reports
+    as `available`, within `allowedIds` (the database's `allowedAssetCapabilities`, read with `fetchDatabase`). A
+    stored id that is not available renders as read-only text "Not available in this deployment" and is always kept in
+    what `onChange` reports; unticking a stored id asks first and shows the entry's `removalEffect`. With an empty
+    registry and nothing stored it renders nothing, and the form makes no extra request.
+-   Create Asset (`AssetPrimaryInfo`): the control appears after the chosen database's record is read, preselects the
+    database's defaults and stays hidden if the read fails. `assetDetail.assetCapabilities` is `undefined` until the user
+    changes the choice from the defaults, so the create body omits the key and the server applies the defaults;
+    choosing another database drops the choice. `useAssetOperations.createAsset` and `AssetIngestion` (a JSON file's
+    `assetCapabilities`) send the key only when set.
+-   Edit (`UpdateAsset.tsx`): `update(asset, setError, sendTags = true, sendCapabilities = false)` and
+    `capabilitiesChanged(a, b)`; a save sends `assetCapabilities` only when the list changed, and `tags` only when the tags
+    changed. The detail pane (`AssetDetailsPane`) shows stored ids read-only.
+-   Database form (`CreateDatabase.tsx`) and list: two multiselects ("Allowed capabilities", "On by default for new
+    assets", the second offering only allowed ids). A create sends a list only when the admin chose one (the server
+    applies its defaults otherwise); an edit sends only a list that changed. The list gains an "Allowed Capabilities"
+    column when the registry holds an entry (no `sortingField`).
+-   The API decides everything: the web only shows or hides a control from what the API returned, and the API
+    re-validates each write. A refused save shows the API's message inline (the `code` of the two capability 400s is not
+    needed by the web); a write that got no reply says `WRITE_OUTCOME_UNKNOWN_MESSAGE` (`updateAsset`).
+-   The two core files are listed in `CORE_FILES_WITHOUT_ADDON_LANE` (`infra/test/addon/addonCoreSeparation.test.ts`);
+    tests use synthetic capabilities. The Playwright spec is `e2e/asset.capabilities.spec.ts` (skips when no capability is
+    available).

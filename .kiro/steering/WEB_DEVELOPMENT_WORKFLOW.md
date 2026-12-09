@@ -1323,3 +1323,36 @@ verified without checking the deployed bundle hash.
 11. **Creating .js files** -- all new files must be TypeScript
 12. **Hardcoding colors/spacing** -- use Cloudscape design tokens or theme.css
 13. **Over-documenting or narrating changes in comments** -- match surrounding comment density; describe what code is, not why it was added; never reference "upgrades", "new in vX", or the prompting change request in source comments (changelog narration belongs in `CHANGELOG.md` and the docs revision history)
+
+## Asset and Database Capabilities (Web)
+
+Capabilities are part of the core asset. The web app names none: the registry comes from `/secure-config`
+(`assetCapabilities[]`, each entry with `id`, `kind`, `label`, `description`, `filesConsidered`, `produces`,
+`removalEffect`, `available`), which `FedAuth/Auth.tsx` normalizes with `normalizeAssetCapabilities` into the
+runtime config; forms read it with `readAssetCapabilities(useRuntimeConfig())`, never from `appCache` (a form
+rendered inside a `RuntimeConfigContext.Provider` sees what the provider holds). `common/assetCapabilities.ts` also
+holds `sortedCapabilityIds` and `sameCapabilityIds`.
+
+-   `components/asset/AssetCapabilitiesControl.tsx` (`mode` `create`, `edit` or `readOnly`) lists what the API reports
+    as `available`, within `allowedIds` (the database's `allowedAssetCapabilities`, read with `fetchDatabase`). A
+    stored id that is not available renders as read-only text "Not available in this deployment" and is always kept in
+    what `onChange` reports; unticking a stored id asks first and shows the entry's `removalEffect`. With an empty
+    registry and nothing stored it renders nothing, and the form makes no extra request.
+-   Create Asset (`AssetPrimaryInfo`): the control appears after the chosen database's record is read, preselects the
+    database's defaults and stays hidden if the read fails. `assetDetail.assetCapabilities` is `undefined` until the user
+    changes the choice from the defaults, so the create body omits the key and the server applies the defaults;
+    choosing another database drops the choice. `useAssetOperations.createAsset` and `AssetIngestion` (a JSON file's
+    `assetCapabilities`) send the key only when set.
+-   Edit (`UpdateAsset.tsx`): `update(asset, setError, sendTags = true, sendCapabilities = false)` and
+    `capabilitiesChanged(a, b)`; a save sends `assetCapabilities` only when the list changed, and `tags` only when the tags
+    changed. The detail pane (`AssetDetailsPane`) shows stored ids read-only.
+-   Database form (`CreateDatabase.tsx`) and list: two multiselects ("Allowed capabilities", "On by default for new
+    assets", the second offering only allowed ids). A create sends a list only when the admin chose one (the server
+    applies its defaults otherwise); an edit sends only a list that changed. The list gains an "Allowed Capabilities"
+    column when the registry holds an entry (no `sortingField`).
+-   The API decides everything: the web only shows or hides a control from what the API returned, and the API
+    re-validates each write. A refused save shows the API's message inline (the `code` of the two capability 400s is not
+    needed by the web); a write that got no reply says `WRITE_OUTCOME_UNKNOWN_MESSAGE` (`updateAsset`).
+-   The two core files are listed in `CORE_FILES_WITHOUT_ADDON_LANE` (`infra/test/addon/addonCoreSeparation.test.ts`);
+    tests use synthetic capabilities. The Playwright spec is `e2e/asset.capabilities.spec.ts` (skips when no capability is
+    available).

@@ -17,7 +17,14 @@ import {
     SelectProps,
     Checkbox,
 } from "@cloudscape-design/components";
+import Multiselect from "@cloudscape-design/components/multiselect";
 import { useState, useEffect, useRef } from "react";
+import { useRuntimeConfig } from "../../context/RuntimeConfigContext";
+import {
+    readAssetCapabilities,
+    sameCapabilityIds,
+    sortedCapabilityIds,
+} from "../../common/assetCapabilities";
 import { createDatabase, updateDatabase, fetchBuckets } from "../../services/APIService";
 import {
     fetchComplianceSchemas,
@@ -60,6 +67,9 @@ interface DatabaseFields {
     defaultBucketId?: string;
     restrictMetadataOutsideSchemas?: boolean;
     restrictFileUploadsToExtensions?: string;
+    // `undefined` = not chosen. A create then omits the list and the server applies its defaults.
+    allowedAssetCapabilities?: string[];
+    defaultAssetCapabilities?: string[];
 }
 
 // The database as GET /database returns it: the saved fields plus the name and prefix of its bucket,
@@ -170,7 +180,27 @@ function databaseFields(state: DatabaseFields) {
         defaultBucketId: state.defaultBucketId || "",
         restrictMetadataOutsideSchemas: state.restrictMetadataOutsideSchemas || false,
         restrictFileUploadsToExtensions: state.restrictFileUploadsToExtensions || "",
+        allowedAssetCapabilities: sortedCapabilityIds(state.allowedAssetCapabilities),
+        defaultAssetCapabilities: sortedCapabilityIds(state.defaultAssetCapabilities),
     };
+}
+
+// The body of a save. A capability list goes out only when the admin changed it: on create, when
+// they chose one (the server applies its defaults to an omitted list); on edit, when it differs
+// from the saved record.
+function saveFields(state: DatabaseFields, saved: DatabaseFields | null) {
+    const { allowedAssetCapabilities, defaultAssetCapabilities, ...fields } = databaseFields(state);
+    const lists: { allowedAssetCapabilities?: string[]; defaultAssetCapabilities?: string[] } = {};
+    const send = (
+        key: "allowedAssetCapabilities" | "defaultAssetCapabilities",
+        value: string[]
+    ) => {
+        const chosen = state[key] !== undefined;
+        if (saved === null ? chosen : !sameCapabilityIds(value, saved[key])) lists[key] = value;
+    };
+    send("allowedAssetCapabilities", allowedAssetCapabilities);
+    send("defaultAssetCapabilities", defaultAssetCapabilities);
+    return { ...fields, ...lists };
 }
 
 function sameDatabaseFields(a: DatabaseFields, b: DatabaseFields): boolean {
@@ -257,6 +287,34 @@ export default function CreateDatabase({
     const [complianceReadAttempt, setComplianceReadAttempt] = useState(0);
     // The confirmation shown before a bound schema is removed (None chosen).
     const [confirmUnbind, setConfirmUnbind] = useState(false);
+
+    // The capability lists: the registry the API returned in /secure-config. An entry the API marks
+    // unavailable is not offered; an id the database already holds stays listed and removable.
+    const capabilityRegistry = readAssetCapabilities(useRuntimeConfig());
+    const capabilityOptions = (ids: string[], offerAvailable: boolean) => {
+        const entries = new Map(capabilityRegistry.map((entry) => [entry.id, entry]));
+        const offered = capabilityRegistry
+            .filter((entry) => entry.available && (offerAvailable || ids.includes(entry.id)))
+            .map((entry) => ({
+                label: entry.label,
+                value: entry.id,
+                description: entry.description,
+            }));
+        const kept = ids
+            .filter((id) => !entries.get(id)?.available)
+            .map((id) => ({
+                label: entries.get(id)?.label || id,
+                value: id,
+                description: "Not available in this deployment",
+            }));
+        return [...offered, ...kept];
+    };
+    const allowedIds = formState.allowedAssetCapabilities || [];
+    const defaultIds = formState.defaultAssetCapabilities || [];
+    const showCapabilities =
+        capabilityRegistry.some((entry) => entry.available) ||
+        allowedIds.length > 0 ||
+        defaultIds.length > 0;
 
     // Everything the form reads is loaded when the modal opens, not on mount: the component is
     // mounted while closed.
@@ -480,7 +538,7 @@ export default function CreateDatabase({
         setFormError("");
         try {
             if (sendSave) {
-                const fields = databaseFields(formState);
+                const fields = saveFields(formState, savedState);
                 const res = savedState
                     ? await updateDatabase(fields)
                     : await createDatabase(fields);
@@ -729,6 +787,77 @@ export default function CreateDatabase({
                                     data-testid="database-file-extensions"
                                 />
                             </FormField>
+                            {showCapabilities && (
+                                <>
+                                    <FormField
+                                        label="Allowed capabilities"
+                                        description={`Capabilities the ${Synonyms.assets} in this ${
+                                            Synonyms.database
+                                        } may use.${
+                                            createOrUpdate === "Update"
+                                                ? " Removing an allowed capability does not remove it from existing assets."
+                                                : ""
+                                        }`}
+                                    >
+                                        <Multiselect
+                                            selectedOptions={capabilityOptions(
+                                                allowedIds,
+                                                false
+                                            ).filter((o) => allowedIds.includes(o.value))}
+                                            options={capabilityOptions(allowedIds, true)}
+                                            placeholder="None"
+                                            disabled={inProgress}
+                                            onChange={({ detail }) => {
+                                                const next = detail.selectedOptions
+                                                    .map((o) => o.value as string)
+                                                    .sort();
+                                                setIsFormTouched(true);
+                                                setFormState({
+                                                    ...formState,
+                                                    allowedAssetCapabilities: next,
+                                                    // A default must also be allowed.
+                                                    ...(formState.defaultAssetCapabilities
+                                                        ? {
+                                                              defaultAssetCapabilities:
+                                                                  formState.defaultAssetCapabilities.filter(
+                                                                      (id) => next.includes(id)
+                                                                  ),
+                                                          }
+                                                        : {}),
+                                                });
+                                            }}
+                                            data-testid="database-allowed-capabilities"
+                                        />
+                                    </FormField>
+                                    <FormField
+                                        label="On by default for new assets"
+                                        description={`Allowed capabilities that a new ${Synonyms.asset} here gets unless its creator changes them.`}
+                                    >
+                                        <Multiselect
+                                            selectedOptions={capabilityOptions(
+                                                defaultIds,
+                                                false
+                                            ).filter((o) => defaultIds.includes(o.value))}
+                                            options={capabilityOptions(allowedIds, false).filter(
+                                                (o) => allowedIds.includes(o.value)
+                                            )}
+                                            placeholder="None"
+                                            empty="Allow a capability first"
+                                            disabled={inProgress}
+                                            onChange={({ detail }) => {
+                                                setIsFormTouched(true);
+                                                setFormState({
+                                                    ...formState,
+                                                    defaultAssetCapabilities: detail.selectedOptions
+                                                        .map((o) => o.value as string)
+                                                        .sort(),
+                                                });
+                                            }}
+                                            data-testid="database-default-capabilities"
+                                        />
+                                    </FormField>
+                                </>
+                            )}
                             {canBindComplianceSchema && (
                                 <FormField
                                     label="Compliance Schema"

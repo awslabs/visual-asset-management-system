@@ -65,9 +65,10 @@ Fill in the required fields on the **Asset Details** step:
     If your administrator has configured required tag types, you must select at least one tag from each required type before proceeding. Required tag types are listed in the constraint text below the Tags field.
     :::
 
-6. **Compliance Schema** (optional) -- Select a compliance schema to bind to this asset instead of the database's schema, or leave it empty to inherit the database's. The field is available once a database is chosen. VAMS binds it once the upload completes. The field appears only when your role may list compliance schemas and bind one to an asset; see [Compliance](compliance.md#overriding-the-schema-of-one-asset).
+6. **Capabilities** (optional) -- Shown once a database is chosen, when your deployment offers capabilities that database allows. The database's default capabilities are ticked; change them to choose others. Leave them as they are to get the database's defaults.
+7. **Compliance Schema** (optional) -- Select a compliance schema to bind to this asset instead of the database's schema, or leave it empty to inherit the database's. The field is available once a database is chosen. VAMS binds it once the upload completes. The field appears only when your role may list compliance schemas and bind one to an asset; see [Compliance](compliance.md#overriding-the-schema-of-one-asset).
 
-7. Select **Next** to proceed to the metadata step.
+8. Select **Next** to proceed to the metadata step.
 
 <!-- The create asset screenshot above shows the Asset Details form -->
 

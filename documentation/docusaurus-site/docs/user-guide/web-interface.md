@@ -62,11 +62,12 @@ The **Default Bucket and Prefix** field lists the buckets the API returns for th
 
 Each database record displays the following information:
 
-| Column                | Description                                                                    |
-| --------------------- | ------------------------------------------------------------------------------ |
-| **Database Name**     | The unique identifier for the database.                                        |
-| **Description**       | A human-readable description of the database's purpose.                        |
-| **Total Asset Count** | The number of active assets in the database, including assets you cannot open. |
+| Column                   | Description                                                                                                                                                                                                                                                                                              |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Database Name**        | The unique identifier for the database.                                                                                                                                                                                                                                                                  |
+| **Description**          | A human-readable description of the database's purpose.                                                                                                                                                                                                                                                  |
+| **Total Asset Count**    | The number of active assets in the database, including assets you cannot open.                                                                                                                                                                                                                           |
+| **Allowed Capabilities** | The capabilities the database's assets may use, with the defaults marked. Shown only when your deployment offers capabilities. The create and edit forms set the allowed list and the list that is on by default for new assets; removing an allowed capability does not remove it from existing assets. |
 
 ---
 
@@ -131,6 +132,7 @@ The details pane displays the asset's core properties and provides action button
 | **Description**                   | The asset's description text.                                                                                                               |
 | **Type / Distributable**          | The asset type (file extension or "folder" for multi-file assets) and whether downloads are enabled. An info tooltip explains these fields. |
 | **Tags**                          | Any tags applied to the asset.                                                                                                              |
+| **Capabilities**                  | The capabilities the asset has, without controls. Shown only when the asset has one.                                                        |
 | **Version selector**              | A dropdown to switch between asset versions. The current (latest) version is selected by default.                                           |
 | **Delete button**                 | Opens the asset deletion dialog (archive or permanent delete).                                                                              |
 | **Edit button**                   | Opens the update asset modal to modify name, description, type, distributable status, and tags.                                             |

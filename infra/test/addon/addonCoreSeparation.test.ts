@@ -164,6 +164,9 @@ const CORE_FILES_WITHOUT_ADDON_LANE: string[] = [
     "infra/common/assetCapabilities.ts",
     "infra/lib/helper/assetCapabilityAvailability.ts",
     "backend/backend/common/assetCapabilities.py",
+    // The web side: the registry comes from /secure-config, so neither file names a capability.
+    "web/src/common/assetCapabilities.ts",
+    "web/src/components/asset/AssetCapabilitiesControl.tsx",
 ];
 
 /**
