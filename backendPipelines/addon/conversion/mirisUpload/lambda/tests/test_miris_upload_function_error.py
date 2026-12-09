@@ -15,6 +15,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from botocore.exceptions import ClientError
 
+from miris_upload_fakes import patch_inputs
+
 pytestmark = pytest.mark.unit
 
 os.environ.setdefault("AWS_REGION", "us-east-1")
@@ -28,7 +30,6 @@ FP = "f" * 64
 def handler(monkeypatch):
     monkeypatch.setenv("OPEN_PIPELINE_FUNCTION_NAME", "open-fn")
     monkeypatch.setenv("MIRIS_UPLOAD_GATE_FUNCTION_NAME", "gate-fn")
-    monkeypatch.setenv("ASSET_STORAGE_TABLE_NAME", "asset-table")
     import importlib
     import vamsExecuteMirisUpload
     return importlib.reload(vamsExecuteMirisUpload)
@@ -57,17 +58,11 @@ def _resolved():
         "inputMetadataS3Location": "",
         "inputConfigurationS3Location": "s3://b/cfg.json",
         "orchestrationEventPrefix": "",
-        "inputFiles": [{"assetId": "a1", "bucket": "b", "assetRootS3Key": "vams/data/a1"}],
+        "inputFiles": [{"assetId": "a1", "bucket": "b", "assetRootS3Key": "vams/data/a1",
+                        "assetRootBucket": "b"}],
         "manifestUsed": True,
         "inputVersionId": "",
     }
-
-
-def _asset_table():
-    table = MagicMock()
-    table.get_item.return_value = {"Item": {"assetName": "Pump", "isDistributable": True}}
-    table.query.return_value = {"Items": []}
-    return table
 
 
 def _raised(function_error="Unhandled"):
@@ -88,8 +83,7 @@ def _run(handler, invokes):
     Returns (response, sfn mock, invoke mock, release_claim mock)."""
     s3 = MagicMock()
     s3.get_object.side_effect = Exception("NoSuchKey")
-    with patch.object(handler.manifestHelper, "resolve_pipeline_inputs", return_value=_resolved()), \
-         patch.object(handler, "_asset_table", return_value=_asset_table()), \
+    with patch_inputs(handler, _resolved()), \
          patch.object(handler, "s3_client", s3), \
          patch.object(handler, "sfn_client") as sfn, \
          patch.object(handler.mirisClaim, "release_claim") as release, \

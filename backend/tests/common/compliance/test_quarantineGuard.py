@@ -142,6 +142,42 @@ class TestCheckQuarantineBlock:
 
 
 @pytest.mark.unit
+class TestQuarantineBlocksAsset:
+    """The answer a workflow manifest's `inputAssets` carries: True exactly when check_quarantine_block
+    with no object key refuses the asset."""
+
+    def test_off_answers_false_and_reads_nothing(self):
+        table = _state_table(_row())
+        with patch.multiple(guard, quarantine_blocks_download=False,
+                            compliance_asset_state_table=table):
+            assert guard.quarantine_blocks_asset(_DB, _ASSET) is False
+        table.get_item.assert_not_called()
+
+    @pytest.mark.parametrize("item, blocked", [
+        (_row(), True),
+        (_row(exceptionGranted=True), False),
+        (_row("compliant"), False),
+        (None, False),
+    ], ids=["quarantined", "exception-granted", "other-state", "no-row"])
+    def test_on_answers_whether_the_check_refuses(self, item, blocked):
+        table = _state_table(item)
+        with _enabled(table):
+            assert guard.quarantine_blocks_asset(_DB, _ASSET) is blocked
+            refused = False
+            try:
+                guard.check_quarantine_block(_DB, _ASSET)
+            except guard.QuarantineBlockedResponse:
+                refused = True
+            assert refused is blocked
+
+    def test_a_row_that_cannot_be_read_raises(self):
+        table = MagicMock()
+        table.get_item.side_effect = RuntimeError("throttled")
+        with _enabled(table), pytest.raises(RuntimeError):
+            guard.quarantine_blocks_asset(_DB, _ASSET)
+
+
+@pytest.mark.unit
 class TestTheRefusalAnswer:
     """D174: the guard writes no line of its own; the handler answers the refusal with
     ``quarantine_refusal``, one INFO line naming the database, the asset and the route."""

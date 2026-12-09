@@ -175,3 +175,15 @@ def check_quarantine_block(database_id, asset_id, object_key=None, asset_preview
     item = response.get("Item")
     if item and item.get("complianceState") == "quarantined" and not item.get("exceptionGranted"):
         raise QuarantineBlockedResponse(database_id, asset_id, message)
+
+
+def quarantine_blocks_asset(database_id, asset_id):
+    """Whether the quarantine block refuses the whole asset's content: ``check_quarantine_block`` with no
+    object key raises for it. False while the block is off. A state row that cannot be read raises.
+
+    The workflow manifest's ``inputAssets`` carries this answer to pipelines, which read no VAMS table."""
+    try:
+        check_quarantine_block(database_id, asset_id)
+    except QuarantineBlockedResponse:
+        return True
+    return False

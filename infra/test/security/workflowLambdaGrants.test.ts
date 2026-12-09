@@ -247,6 +247,42 @@ const resourceEntries = (template: Template, lambdaId: string, action: string): 
         .flatMap((s) => ([] as any[]).concat(s.Resource ?? []))
         .map((r) => (typeof r === "string" ? r : JSON.stringify(r)));
 
+/**
+ * Every allowed `action resource` pair on `lambdaId`'s role whose resource names the table `tableLogicalId`,
+ * sorted and without duplicates. The table's ARN reads `<table>` and an index of it `<table>/index/<name>`;
+ * any other resource shape that names the table is kept as its JSON, so it shows in a failing diff.
+ */
+const grantsOnTable = (template: Template, lambdaId: string, tableLogicalId: string): string[] => {
+    const arn = JSON.stringify({ "Fn::GetAtt": [tableLogicalId, "Arn"] });
+    const form = (resource: any): string | undefined => {
+        const json = JSON.stringify(resource);
+        if (!json.includes(`"${tableLogicalId}"`)) return undefined;
+        if (json === arn) return "<table>";
+        const parts = resource?.["Fn::Join"]?.[0] === "" ? resource["Fn::Join"][1] : undefined;
+        if (
+            Array.isArray(parts) &&
+            parts.length === 2 &&
+            JSON.stringify(parts[0]) === arn &&
+            typeof parts[1] === "string"
+        ) {
+            return `<table>${parts[1]}`;
+        }
+        return json;
+    };
+    const pairs = statementsOnRole(template, lambdaId)
+        .filter((s) => s.Effect === "Allow")
+        .flatMap((s) =>
+            ([] as string[]).concat(s.Action ?? []).flatMap((action) =>
+                ([] as any[])
+                    .concat(s.Resource ?? [])
+                    .map(form)
+                    .filter((r): r is string => r !== undefined)
+                    .map((r) => `${action} ${r}`)
+            )
+        );
+    return [...new Set(pairs)].sort();
+};
+
 /** The environment map of the lambda whose Handler names `handlerSuffix`. */
 const environmentOf = (template: Template, handlerSuffix: string): Record<string, unknown> => {
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function")) as any[]) {
@@ -356,17 +392,25 @@ describe("interimPipelineTracking least privilege", () => {
     });
 
     // #1207 D9: a later step's folder input leaves out the files of assets nested in it, read from the
-    // asset table's location index; the role queries that index and reads nothing else of the table.
-    test("queries the asset table's location index and holds no other asset table access", () => {
+    // asset table's location index. The next manifest's inputAssets reads each input asset's record by
+    // key. The role queries that index, gets items by key on the base table, and holds nothing else on
+    // the table: every (action, resource) pair that names it is listed, so an extra action (BatchGetItem),
+    // a GetItem moved to an index, or a Query on the base table fails here.
+    test("queries the asset table's location index, gets asset records by key, and nothing else", () => {
         const { template, logicalIdOf } = synthed();
-        const queries = resourcesForAction(template, "interimPipelineTracking", "dynamodb:Query");
-        expect(queries).toContain(logicalIdOf("assetStorageTable"));
-        expect(queries).toContain("/index/AssetLocationGSI");
-        for (const action of ["dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem"]) {
-            expect(resourcesForAction(template, "interimPipelineTracking", action)).not.toContain(
-                logicalIdOf("assetStorageTable")
-            );
-        }
+        expect(
+            grantsOnTable(template, "interimPipelineTracking", logicalIdOf("assetStorageTable"))
+        ).toEqual(["dynamodb:GetItem <table>", "dynamodb:Query <table>/index/AssetLocationGSI"]);
+        // No DynamoDB action reaches the table through a wildcard resource either.
+        expect(
+            statementsOnRole(template, "interimPipelineTracking").filter(
+                (s) =>
+                    ([] as string[])
+                        .concat(s.Action ?? [])
+                        .some((a) => a.startsWith("dynamodb:")) &&
+                    ([] as unknown[]).concat(s.Resource ?? []).includes("*")
+            )
+        ).toEqual([]);
     });
 
     // The handler reads no log group ARN from its environment.
