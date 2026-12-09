@@ -33,7 +33,8 @@ setup-remote ...` runs `setup_remote.py`; anything else imports `vams_mcp/server
 
 ```
 tools/VamsMCP/
-  pyproject.toml             # package + deps (mcp, vamscli, requests)
+  pyproject.toml             # package + deps (mcp, pydantic, requests, PyJWT); vamscli only in the
+                             # uv-only `cli` dependency group
   .env.example               # reference list of every supported env var (NOT a dotenv template -
                              # nothing loads a .env; set them in the MCP host's `env` block)
   vams_mcp/
@@ -50,6 +51,8 @@ tools/VamsMCP/
     http_app.py              # remote mode: RemoteGate (RFC 9728 metadata, the 401 challenge, token
                              # check, per-request identity) in front of the SDK's streamable HTTP app
     setup_remote.py          # `vams-mcp setup-remote`: writes the auth file from /api/amplify-config (incl. the published externalOAuthIdpAudienceClaims / UserIdClaim and the relative externalOAuthIdpDiscoveryEndpoint path joined to the provider URL, --issuer as fallback and required when the provider URL serves no discovery document, e.g. a Cognito hosted UI domain; --audience-claim overrides). Every read goes through `_get_json`, which refuses a URL that is not https unless its host is loopback (`vamscli.commands.setup.validate_base_url`)
+    vamscli_import.py        # the vamscli check the server and setup-remote run: the installed
+                             # package, else the sibling tools/VamsCLI, else the install steps
     annotations.py           # the MCP ToolAnnotations constant of each gate tier (Mandatory Rule 12)
     results.py               # typed results of the most-used reads -> outputSchema (Rule 13)
     client.py                # VamsClient: wraps vamscli APIClient + ProfileManager; remote mode's
@@ -97,6 +100,8 @@ tools/VamsMCP/
     test_remote_auth_parity.py  # shared token cases (tests/parity/) also run against the API authorizer
     test_remote_mode.py      # remote start-up rules, per-request client, CLI log silenced, budget
     test_setup_remote.py     # `vams-mcp setup-remote`
+    test_vamscli_import.py   # finding vamscli: installed, sibling checkout, or the install steps
+                             # (server and setup-remote); the package does not require it
     test_search_nlp_remote.py
                              # search_nlp in the consumer and operator sets only; in remote mode each
                              # user's token reaches /search/nlp, and an error never shows it; without
@@ -810,7 +815,8 @@ Always work in this server's own virtual environment. The `mcp` SDK requires
 Pydantic and breaks the whole backend suite at collection time, with the failure
 surfacing in `backend/` far from its cause. `vamscli` is not published to a package
 index and is not in `[project] dependencies`, so install it from the local path first;
-without it the server stops at import with the install steps.
+without it the server and `vams-mcp setup-remote` stop with the install steps
+(`vams_mcp/vamscli_import.py`, the one check both run).
 
 ```bash
 python -m venv .venv
@@ -826,9 +832,13 @@ dependency group (`[dependency-groups]`, which uv syncs by default through `[too
 and `[tool.uv.sources]`).
 
 Keep `vamscli` out of `[project] dependencies` and every extra: the built `vams-mcp` wheel must not
-require it by name, because users install vamscli from its own wheel built from `tools/VamsCLI`. No
-file in the repository installs `vamscli` or `vams-mcp` by name
-(`tools/VamsCLI/tests/test_install_sources.py`).
+require it by name, because users install vamscli from its own wheel built from `tools/VamsCLI`. The
+`cli` group is for uv only: never install it with pip's `--group` option (pip 25.1 and later),
+because pip does not read `[tool.uv.sources]` and would look `vamscli` up in a package index. No file
+in the repository may install `vamscli` or `vams-mcp` by name;
+`tools/VamsCLI/tests/test_install_sources.py` fails on the install forms its docstring lists (a pip
+`--group` install of this group included). It is not exhaustive: its "Not checked" list names known
+gaps only, so new or changed install text still needs a human read.
 The published ranges in `pyproject.toml` do not change with it, installing the package with pip never uses it, and
 the steps above remain a valid way to install. Re-lock with `uvx --from uv==0.13.8 uv lock` after a range
 change (see `tools/VamsCLI/CLAUDE.md`, "Updating Python Dependencies (uv)").

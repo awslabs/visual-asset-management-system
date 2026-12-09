@@ -1263,7 +1263,7 @@ role.add_command(user)
 
 
 @user.command('list')
-@click.option('--page-size', type=int, help='Number of items per page')
+@click.option('--page-size', type=int, help='Accepted, but has no effect on this command')
 @click.option('--max-items', type=int, help='Maximum total items to fetch (only with --auto-paginate, default: 10000)')
 @click.option('--starting-token', help='Token for pagination (manual pagination)')
 @click.option('--auto-paginate', is_flag=True, help='Automatically fetch all items')
@@ -1288,12 +1288,8 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
         # Auto-pagination with custom limit
         vamscli role user list --auto-paginate --max-items 5000
         
-        # Auto-pagination with custom page size
-        vamscli role user list --auto-paginate --page-size 500
-        
-        # Manual pagination with page size
-        vamscli role user list --page-size 200
-        vamscli role user list --starting-token "token123" --page-size 200
+        # Manual pagination with the NextToken of a previous response
+        vamscli role user list --starting-token "token123"
         
         # JSON output
         vamscli role user list --json-output

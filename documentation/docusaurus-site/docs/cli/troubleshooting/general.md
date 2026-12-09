@@ -238,12 +238,15 @@ If VamsCLI is in an unrecoverable state, reinstall and reconfigure:
 
     ```bash
     # macOS / Linux
-    cd tools/VamsCLI && rm -rf build dist && python -m build --wheel
+    cd tools/VamsCLI && rm -rf build dist
+    pip install build
+    python -m build --wheel
     pip install dist/vamscli-*-py3-none-any.whl
 
     # Windows PowerShell
     cd tools\VamsCLI
     Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
+    pip install build
     python -m build --wheel
     pip install (Get-ChildItem dist\vamscli-*-py3-none-any.whl).FullName
 
