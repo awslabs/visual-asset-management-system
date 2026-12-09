@@ -559,8 +559,8 @@ Six behaviors are worth knowing:
     quarantined without a granted exception, and always `false` while the block is off. A value VAMS
     could not read is `null`, and an asset that is no longer in VAMS has no record. A pipeline that
     sends an asset's files out of VAMS refuses the run unless `isDistributable` is `true` and
-    `quarantineBlocked` is `false`; the Miris upload pipeline works this way. Take the asset's name and
-    state from here rather than from VAMS tables: a pipeline reads no VAMS table or parameter.
+    `quarantineBlocked` is `false`, and refuses it when the field or the asset's record is missing. Take
+    the asset's name and state from here rather than from VAMS tables: a pipeline reads no VAMS table.
 
 ### The metadata envelope
 
