@@ -92,7 +92,8 @@ export interface AssetCapabilityDefinition {
     /** A retired entry is never offered or accepted; ids already stored on a row are kept and returned. */
     retired: boolean;
     /**
-     * True when a new database allows the capability by default: a create request that names no
+     * Required on every entry (no default; the merge refuses an entry without it). True when a new database
+     * allows the capability by default: a create request that names no
      * `allowedAssetCapabilities` stores it when it is available and the database's bucket is eligible.
      * Existing databases are never rewritten. A new asset still gets nothing unless the database also
      * lists it as a default.

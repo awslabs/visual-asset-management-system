@@ -33,8 +33,10 @@ What an asset may carry is the intersection of two things, both decided here, in
    capability.
 
 A database record also carries ``allowedAssetCapabilities`` and ``defaultAssetCapabilities`` (see "A
-database's allowed and default capabilities" below). An entry's ``allowedOnNewDatabases`` flag (default
-false, set by the entry) makes a new database allow it when the create request names no list.
+database's allowed and default capabilities" below). Every entry must set the boolean key ``allowedOnNewDatabases`` (the merge refuses an
+entry without it; there is no default). ``True`` makes a new database allow the capability when its create
+request names no list, if the capability is available and the bucket suits it; ``False`` leaves a new database
+allowing nothing unless the request names it.
 
 An id already stored on a row is never dropped or re-checked on an unrelated save: only the ids a request
 adds are validated, so an id whose capability was later retired, removed from the registry, or turned off
