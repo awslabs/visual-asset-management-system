@@ -231,11 +231,11 @@ describe("apiClient backstop", () => {
         const fetchMock = jest
             .fn()
             .mockResolvedValueOnce(
-                jsonResponse(429, { message: "Too many queries" }, { "Retry-After": "0" }),
+                jsonResponse(429, { message: "Too many queries" }, { "Retry-After": "0" })
             );
         (global.fetch as any) = fetchMock;
         await expect(
-            apiClient.post("thing", { body: {}, retryOnThrottle: false }),
+            apiClient.post("thing", { body: {}, retryOnThrottle: false })
         ).rejects.toMatchObject({ status: 429, body: { message: "Too many queries" } });
         expect(fetchMock).toHaveBeenCalledTimes(1);
         expect(mockEnsure).not.toHaveBeenCalled();
@@ -246,12 +246,12 @@ describe("apiClient backstop", () => {
         const fetchMock = jest
             .fn()
             .mockResolvedValueOnce(
-                jsonResponse(429, { message: "Rate limit exceeded" }, { "Retry-After": "0" }),
+                jsonResponse(429, { message: "Rate limit exceeded" }, { "Retry-After": "0" })
             )
             .mockResolvedValueOnce(jsonResponse(200, { ok: 5 }));
         (global.fetch as any) = fetchMock;
         await expect(apiClient.post("thing", { body: {}, retryOnThrottle: true })).resolves.toEqual(
-            { ok: 5 },
+            { ok: 5 }
         );
         expect(fetchMock).toHaveBeenCalledTimes(2);
     });
