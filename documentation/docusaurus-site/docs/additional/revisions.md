@@ -322,6 +322,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Subscription roles drop an undefined SNS action** — The subscription Lambda functions no longer list `sns:BatchUnsubscribe`, an action AWS does not define, in their IAM policies. ([#2595](https://github.com/awslabs/visual-asset-management-system/issues/2595))
 -   **User-role listing pages each user once** — `GET /user-roles` returns each user once when paged with `maxItems`, also when users share a `createdOn` (the two seeded users do), instead of repeating a page forever or skipping users. (issue #2554)
 -   **Version row buttons follow the role's permissions** — On an asset's Versions tab, each version's Edit, Download, Archive and Unarchive buttons are offered only to a role that may call the route its own action calls, and are greyed with the reason otherwise; an Unarchive the API refuses shows why above the table. (issue #2553)
 -   **Preview file extension after each marker** — A preview file whose name holds `.previewFile.` more than once is checked on the extension after each marker, so its own extension (the text after the last marker) must be an allowed preview image extension; the search file indexer records a file's preview only when its name passes the same check. (#2528)
