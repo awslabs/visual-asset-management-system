@@ -90,6 +90,14 @@ shared again; an asset nested in another asset's folder, or holding one, is unar
 has run after an upgrade, only archiving, unarchiving and permanently deleting an asset, and deleting,
 archiving or moving a file or folder, look for nested or shared assets; a write into a shared location is not refused.
 
+## Asset capabilities
+
+An asset can carry a list of capabilities: optional behaviours that a deployment makes available, such as processing of the asset's files by an add-on. The list is set when the asset is created (API, ingest) and changed by editing the asset, and it is shown on the asset, in its history and in an export. An asset created before capabilities existed has none.
+
+What an asset may carry is what the deployment offers, narrowed to what the asset's database allows and to what the asset is eligible for. A capability is offered only when its add-on or feature is deployed and enabled. A database allows only the capabilities in its allowed list, and a database without the list allows none. Some capabilities also require that the asset's bucket is in the deployment's Region, that the bucket has S3 versioning enabled, or that the asset sits in its default folder; an asset that fails such a rule is refused without saying more than that. Turning an add-on off hides its capability and leaves the stored ids untouched. Adding or removing a capability can also require permission on a route the capability names, on top of permission to edit the asset.
+
+The decision is always made by the API. The web application shows or hides a control from what the API returns and the API checks every write again.
+
 ## Updating an asset
 
 After creation, the following asset fields can be updated:

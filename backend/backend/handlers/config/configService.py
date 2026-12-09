@@ -9,6 +9,7 @@ from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import ValidationError
 from common.apiRoutes import API_SECURE_CONFIG
+from common.assetCapabilities import secure_config_entries
 from common.resourceNames import get_table_name, ResourceKeys
 from common.deployTimeValues import DeployTimeKeys, resolve
 from handlers.authz import CasbinEnforcer
@@ -218,7 +219,8 @@ def handle_get_request(event):
         response_model = SecureConfigResponseModel(
             featuresEnabled=get_enabled_features(),
             locationServiceApiUrl=get_location_service_api_url(),
-            webDeployedUrl=get_web_deployed_url()
+            webDeployedUrl=get_web_deployed_url(),
+            assetCapabilities=secure_config_entries(),
         )
         logger.info("Success")
         return success(body=response_model.dict())

@@ -192,7 +192,7 @@ None.
 }
 ```
 
-`featuresEnabled` is a comma-separated string of the enabled feature flags. `locationServiceApiUrl` is an empty string when Amazon Location Service is not deployed, and `webDeployedUrl` is an empty string when the deployment has no web distribution (neither Amazon CloudFront nor an Application Load Balancer).
+`assetCapabilities` lists the asset capabilities the deployment's registry offers (`id`, `kind`, `label`, `description`, `filesConsidered`, `produces`, `removalEffect`, `available`); it is `[]` when none is registered. `available` is the system-wide answer only: whether a database allows a capability and whether an asset is eligible is decided by the API on each write. A retired capability is omitted. `featuresEnabled` is a comma-separated string of the enabled feature flags. `locationServiceApiUrl` is an empty string when Amazon Location Service is not deployed, and `webDeployedUrl` is an empty string when the deployment has no web distribution (neither Amazon CloudFront nor an Application Load Balancer).
 
 **Error Responses:**
 

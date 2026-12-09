@@ -19,6 +19,9 @@ from common.s3PathPatterns import ALLOWED_PREVIEW_FILE_EXTENSIONS, PREVIEW_FILE_
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.assetCapabilities import (
+    CAPABILITY_ERROR_CODES, CapabilityNotAvailableError, capability_error_body,
+)
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2, internal_error, success, 
@@ -252,7 +255,10 @@ def initialize_ingest(request_model: IngestAssetInitializeRequestModel, claims_a
                 "assetName": request_model.assetName,
                 "description": request_model.description,
                 "isDistributable": request_model.isDistributable,
-                "tags": request_model.tags
+                "tags": request_model.tags,
+                # Forwarded only when the ingest request set it, so an omitted list stays omitted for createAsset
+                **({"assetCapabilities": request_model.assetCapabilities}
+                   if request_model.assetCapabilities is not None else {})
             },
             "requestContext": {
                 "http": {
@@ -272,6 +278,9 @@ def initialize_ingest(request_model: IngestAssetInitializeRequestModel, claims_a
             response_body = json.loads(create_asset_response.get("body", "{}"))
             error_message = response_body.get('message', "Unknown error creating asset")
             logger.error(f"Error creating asset: {error_message}")
+            if response_body.get('code') in CAPABILITY_ERROR_CODES:
+                # createAsset's refusal of a capability keeps its code and its generic message
+                raise CapabilityNotAvailableError(None, response_body['code'], error_message)
             raise VAMSGeneralErrorResponse(f"Error creating asset: {error_message}")
         
         logger.info("Asset created successfully")
@@ -353,7 +362,10 @@ def complete_ingest(request_model: IngestAssetCompleteRequestModel, claims_and_r
                 "assetName": request_model.assetName,
                 "description": request_model.description,
                 "isDistributable": request_model.isDistributable,
-                "tags": request_model.tags
+                "tags": request_model.tags,
+                # Forwarded only when the ingest request set it, so an omitted list stays omitted for createAsset
+                **({"assetCapabilities": request_model.assetCapabilities}
+                   if request_model.assetCapabilities is not None else {})
             },
             "requestContext": {
                 "http": {
@@ -373,6 +385,9 @@ def complete_ingest(request_model: IngestAssetCompleteRequestModel, claims_and_r
             response_body = json.loads(create_asset_response.get("body", "{}"))
             error_message = response_body.get('message', "Unknown error creating asset")
             logger.error(f"Error creating asset: {error_message}")
+            if response_body.get('code') in CAPABILITY_ERROR_CODES:
+                # createAsset's refusal of a capability keeps its code and its generic message
+                raise CapabilityNotAvailableError(None, response_body['code'], error_message)
             raise VAMSGeneralErrorResponse(f"Error creating asset: {error_message}")
         
         logger.info("Asset created successfully")
@@ -514,6 +529,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except UploadResponsePassThrough as p:
         logger.warning(f"Returning the upload response unchanged: {p}")
         return p.response
+    except CapabilityNotAvailableError as e:
+        return validation_error(body=capability_error_body(e), event=event)
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)

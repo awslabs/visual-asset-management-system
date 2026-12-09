@@ -39,8 +39,19 @@ from common.s3MetadataKeys import (
 from common.assetProvenance import asset_edit_provenance
 from common.auxBaseCollisions import assert_no_cross_bucket_aux_overlap
 from common.assetLocations import (
-    UNARCHIVE_LOCATION_IN_USE_REFUSAL, NestedLocations, contains, fill_location_attributes, held_objects,
-    is_folder_location, normalize_base_prefix, normalize_location, relative_path_in, unarchive_conflicts,
+    UNARCHIVE_LOCATION_IN_USE_REFUSAL, NestedLocations, contains, derive_location, fill_location_attributes, layout_fields,
+    has_location_attributes, held_objects, index_ready, is_folder_location, live_co_owners,
+    normalize_base_prefix, normalize_location, relative_path_in, unarchive_conflicts,
+)
+from common.assetCapabilities import (
+    CapabilityNotAvailableError,
+    capability_error_body,
+    denied_governing_route,
+    has_location_check,
+    location_facts as build_location_facts,
+    normalize_capabilities,
+    validate_added_capabilities,
+    database_allowed_ids,
 )
 from common.assetLocationConversion import (
     MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
@@ -208,7 +219,12 @@ def get_default_bucket_details(bucketId, allow_disconnected=False):
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
             'bucketStatus': bucket_status(bucket),
-            **bucket_region_fields(bucket)
+            # A row without the attribute reads as not versioned (fail closed), as bucket sync reads it.
+            'isVersioningEnabled': bucket.get('isVersioningEnabled') is True,
+            **bucket_region_fields(bucket),
+            # The registration's layout fields, so a location derived from this registration and an asset id
+            # follows the registration's layout (`{assetId}/` or `{databaseId}/{assetId}/`).
+            **layout_fields(bucket),
         }
     except BucketNotConnectedError:
         raise
@@ -1395,6 +1411,58 @@ def get_all_assets(query_params, showArchived=False):
         raise VAMSGeneralErrorResponse(f"Error retrieving all assets.")
 
 
+def _apply_capability_edit(asset, stored_asset, database_id, asset_id, requested, claims_and_roles, event,
+                           edited_attributes):
+    """Validate a capability list edit and add it to `edited_attributes` (and the read copy `asset`).
+
+    The new list replaces the stored one. Only the ids it ADDS are checked for availability, the database's
+    allowed list and eligibility, so an id whose capability was later retired, removed from the registry or
+    turned off survives a save that sends it back unchanged, and can always be removed. Each id added or
+    removed whose capability names a governing route also needs a Tier 1 allow on that route. Raises
+    AuthorizationDenied, CapabilityNotAvailableError or BucketNotConnectedError."""
+    stored = stored_asset.get('assetCapabilities') or []
+    new = normalize_capabilities(requested)
+    added = sorted(set(new) - set(stored))
+    removed = sorted(set(stored) - set(new))
+
+    # Tier 1 probe of the governing routes, after the asset PUT check above; an id with no route is skipped.
+    if added or removed:
+        probe_enforcer = CasbinEnforcer(claims_and_roles)
+        if denied_governing_route(probe_enforcer, added + removed, database_id, asset_id, event) is not None:
+            raise AuthorizationDenied()
+
+    if added:
+        # Raises BucketNotConnectedError (409) for a disconnected registration, before any capability answer.
+        bucket_details = get_asset_bucket_details(stored_asset)
+        expected_root = derive_location(bucket_details, database_id, asset_id)
+        stored_key = (stored_asset.get('assetLocation') or {}).get('Key')
+        location = normalize_location(stored_key)
+        asset_root_is_derived = bool(stored_key) and location == normalize_location(expected_root)
+        # The database record, read only because this request adds an id. A database that cannot be read
+        # allows nothing.
+        database_item = db_table.get_item(
+            Key={'databaseId': database_id.replace(ARCHIVED_ASSET_DATABASE_SUFFIX, '')}).get('Item')
+        facts = None
+        if has_location_check(added):
+            index_is_ready = index_ready(asset_database)
+            co_owners = []
+            if index_is_ready and location:
+                co_owners = [entry.asset_id for entry in live_co_owners(
+                    asset_table, bucket_details['bucketName'], location, (database_id, asset_id))]
+            facts = build_location_facts(
+                location=location, is_stored=bool(stored_key), is_derived=asset_root_is_derived,
+                index_ready=index_is_ready, co_owners=co_owners,
+                has_location_attributes=has_location_attributes(stored_asset),
+                pending_move=is_pending_move(stored_asset))
+        validate_added_capabilities(
+            added, stored, bucket_details, asset_root_is_derived,
+            database_allowed=database_allowed_ids(database_item), expected_root=expected_root,
+            location_facts=facts, database_id=database_id)
+
+    asset['assetCapabilities'] = new
+    edited_attributes['assetCapabilities'] = new
+
+
 def update_asset(databaseId, assetId, update_data, claims_and_roles, event=None):
     """Update an existing asset with new data
     
@@ -1507,6 +1575,10 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles, event=None)
             raise VAMSGeneralErrorResponse(str(tag_error))
         asset['tags'] = new_tags
         edited_attributes['tags'] = new_tags
+
+    if 'assetCapabilities' in update_data:
+        _apply_capability_edit(asset, stored_asset, databaseId, assetId, update_data['assetCapabilities'],
+                               claims_and_roles, event, edited_attributes)
 
     # Save the updated asset. Only the edited attributes are written, so a field another
     # writer changed between the read above and this write — an upload completion setting
@@ -2569,6 +2641,9 @@ def handle_put_request(event):
 
     except AuthorizationDenied:
         return authorization_error()
+    except CapabilityNotAvailableError as e:
+        # Before the ValueError branch, which would drop the `code`.
+        return validation_error(body=capability_error_body(e), event=event)
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)

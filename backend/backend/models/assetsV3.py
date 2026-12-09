@@ -23,6 +23,7 @@ from aws_lambda_powertools.utilities.parser.models import (
     APIGatewayProxyEventV2Model
 )
 from common.constants import SYSTEM_USER_ID
+from common.assetCapabilities import MAX_CAPABILITIES_PER_LIST, validate_capability_id_list
 
 logger = safeLogger()
 
@@ -330,8 +331,14 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     # Optional existing folder in the database default S3 bucket. Whether the key names a folder or a file is
     # decided against S3 by createAsset, which refuses a file.
     bucketExistingKey: Optional[str] = Field(None, min_length=1, max_length=1024, regex=bucket_existing_key_pattern)
+    # None (omitted or null) and [] stay distinct: omitted leaves the capabilities to the database's
+    # defaults, [] asks for none, a list names the capabilities to add.
+    assetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
 
     _trim_names = validator('databaseId', 'assetId', 'assetName', pre=True, allow_reuse=True)(trim_name)
+    # Each id matches the capability id pattern and none repeats. Whether a capability exists, is available
+    # and is allowed for the asset is decided by the handler.
+    _validate_capabilities = validator('assetCapabilities', allow_reuse=True)(validate_capability_id_list)
 
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
@@ -375,6 +382,7 @@ class CreateAssetResponseModel(BaseModel, extra='ignore'):
     """Response model for creating a new asset"""
     assetId: str
     message: str
+    assetCapabilities: List[str] = []
 
 ######################## Initialize Upload API Models ##########################
 class UploadFileModel(BaseModel, extra='ignore'):
@@ -1013,9 +1021,13 @@ class IngestAssetInitializeRequestModel(BaseModel, extra='ignore'):
     description: str = Field(min_length=4, max_length=256)
     isDistributable: bool = True
     tags: Optional[list[str]] = Field([], max_items=MAX_TAGS_PER_ASSET_REQUEST)
+    assetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
     files: List[UploadFileModel]
 
     _trim_names = validator('databaseId', 'assetId', 'assetName', pre=True, allow_reuse=True)(trim_name)
+    # Each id matches the capability id pattern and none repeats. Whether a capability exists, is available
+    # and is allowed for the asset is decided by the handler.
+    _validate_capabilities = validator('assetCapabilities', allow_reuse=True)(validate_capability_id_list)
 
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
@@ -1074,10 +1086,14 @@ class IngestAssetCompleteRequestModel(BaseModel, extra='ignore'):
     description: str = Field(min_length=4, max_length=256)
     isDistributable: bool = True
     tags: Optional[list[str]] = Field([], max_items=MAX_TAGS_PER_ASSET_REQUEST)
+    assetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
     uploadId: str
     files: List[UploadFileCompletionModel]
 
     _trim_names = validator('databaseId', 'assetId', 'assetName', pre=True, allow_reuse=True)(trim_name)
+    # Each id matches the capability id pattern and none repeats. Whether a capability exists, is available
+    # and is allowed for the asset is decided by the handler.
+    _validate_capabilities = validator('assetCapabilities', allow_reuse=True)(validate_capability_id_list)
 
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
@@ -1148,6 +1164,12 @@ class UpdateAssetRequestModel(BaseModel, extra='ignore'):
     description: Optional[str] = Field(None, min_length=4, max_length=256)
     isDistributable: Optional[bool] = None
     tags: Optional[List[str]] = Field(None, max_items=MAX_TAGS_PER_ASSET_REQUEST)
+    # Omitted or null leaves the stored list; [] clears it; a list replaces it.
+    assetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
+
+    # Each id matches the capability id pattern and none repeats. Whether a capability exists, is available
+    # and is allowed for the asset is decided by the handler.
+    _validate_capabilities = validator('assetCapabilities', allow_reuse=True)(validate_capability_id_list)
 
     # assetName trims on the same terms as the create and ingest models. Without it an asset created
     # as `Landing Gear` could be RENAMED to `  Landing Gear  ` and stored padded — a near-duplicate
@@ -1179,7 +1201,7 @@ class UpdateAssetRequestModel(BaseModel, extra='ignore'):
                 raise ValueError(message)
         
         # Ensure at least one field is provided for update
-        if not any(values.get(field) is not None for field in ['assetName', 'description', 'isDistributable', 'tags']):
+        if not any(values.get(field) is not None for field in ['assetName', 'description', 'isDistributable', 'tags', 'assetCapabilities']):
             raise ValueError("At least one field must be provided for update")
             
         return values
@@ -1235,6 +1257,8 @@ class AssetResponseModel(BaseModel, extra='ignore'):
     description: str
     isDistributable: bool
     tags: Optional[List[str]] = []
+    # Sorted ids; absent on an older row, which reads as []. An id the registry no longer offers is kept.
+    assetCapabilities: List[str] = []
     assetType: Optional[str] = None
     status: Optional[str] = "active" #Used for determining archived vs non-archived (active)
     bucketId: str = None

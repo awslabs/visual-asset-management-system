@@ -1,0 +1,198 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The asset capability registry lanes: merge order and every merge rule, with synthetic probe entries only.
+ * Core names no real capability, so these tests prove the mechanism rather than a capability.
+ */
+
+import {
+    ASSET_CAPABILITIES,
+    ASSET_CAPABILITY_ELIGIBILITY_RULES,
+    AssetCapabilityLaneEntry,
+    CORE_ASSET_CAPABILITIES,
+    mergeAssetCapabilityLanes,
+} from "../../common/assetCapabilities";
+import { ADDON_ASSET_CAPABILITIES } from "../../common/addonAssetCapabilities";
+import { CUSTOM_ASSET_CAPABILITIES } from "../../common/customAssetCapabilities";
+import { ADDON_APP_FEATURES } from "../../common/addonAppFeatures";
+import { VAMS_APP_FEATURES } from "../../common/vamsAppFeatures";
+import { CUSTOM_APP_FEATURES } from "../../common/customAppFeatures";
+
+const CORE_SRC = "infra/common/assetCapabilities.ts";
+const ADDON_SRC = "infra/common/addonAssetCapabilities.ts";
+const CUSTOM_SRC = "infra/common/customAssetCapabilities.ts";
+
+const probe = (
+    id: string,
+    overrides: Partial<AssetCapabilityLaneEntry> = {}
+): AssetCapabilityLaneEntry => ({
+    id,
+    kind: "optIn",
+    requiredFeature: null,
+    governingRoute: null,
+    eligibility: {
+        sameRegionBucketOnly: false,
+        versionedBucketOnly: false,
+        derivedRootOnly: false,
+    },
+    label: "x",
+    description: "x",
+    filesConsidered: ["x"],
+    produces: ["x"],
+    systemWorkflowIds: ["x"],
+    removalEffect: "x",
+    retired: false,
+    isAvailable: () => true,
+    ...overrides,
+});
+
+const lane = (
+    source: string,
+    entries: AssetCapabilityLaneEntry[],
+    features: string[] = []
+): { source: string; entries: AssetCapabilityLaneEntry[]; features: string[] } => ({
+    source,
+    entries,
+    features,
+});
+
+describe("asset capability registry lanes", () => {
+    test("every lane ships empty, so the registry is the empty core list", () => {
+        expect(ASSET_CAPABILITIES).toEqual([]);
+        expect(CORE_ASSET_CAPABILITIES).toEqual([]);
+        expect(ADDON_ASSET_CAPABILITIES).toEqual([]);
+        expect(CUSTOM_ASSET_CAPABILITIES).toEqual([]);
+    });
+
+    test("the eligibility rule table matches the backend's three rules", () => {
+        expect([...ASSET_CAPABILITY_ELIGIBILITY_RULES].sort()).toEqual([
+            "derivedRootOnly",
+            "sameRegionBucketOnly",
+            "versionedBucketOnly",
+        ]);
+    });
+
+    test("probe entries merge in core, add-on, custom order", () => {
+        const merged = mergeAssetCapabilityLanes([
+            lane(CORE_SRC, [probe("coreProbe")]),
+            lane(ADDON_SRC, [probe("addonProbe")]),
+            lane(CUSTOM_SRC, [probe("customProbe")]),
+        ]);
+        expect(merged.map((e) => e.id)).toEqual(["coreProbe", "addonProbe", "customProbe"]);
+    });
+
+    const broken: Array<[string, AssetCapabilityLaneEntry]> = [
+        ["id pattern", probe("Ab")],
+        ["id starts upper", probe("Probe1")],
+        ["kind", probe("probeTwo", { kind: "optional" as any })],
+        ["retired not a boolean", probe("probeTwo", { retired: "no" as any })],
+        [
+            "eligibility member not a boolean",
+            probe("probeTwo", {
+                eligibility: {
+                    sameRegionBucketOnly: 1,
+                    versionedBucketOnly: false,
+                    derivedRootOnly: false,
+                } as any,
+            }),
+        ],
+        [
+            "eligibility member missing",
+            probe("probeTwo", {
+                eligibility: { sameRegionBucketOnly: false, versionedBucketOnly: false } as any,
+            }),
+        ],
+        ["requiredFeature empty", probe("probeTwo", { requiredFeature: "" })],
+        [
+            "route method",
+            probe("probeTwo", {
+                governingRoute: { method: "PATCH" as any, pathTemplate: "/x" },
+            }),
+        ],
+        [
+            "route template without slash",
+            probe("probeTwo", {
+                governingRoute: { method: "POST", pathTemplate: "x/{assetId}" },
+            }),
+        ],
+        [
+            "route placeholder",
+            probe("probeTwo", {
+                governingRoute: { method: "POST", pathTemplate: "/q/{queryId}" },
+            }),
+        ],
+        ["label empty", probe("probeTwo", { label: "" })],
+        ["filesConsidered empty string", probe("probeTwo", { filesConsidered: [""] })],
+        ["removalEffect empty", probe("probeTwo", { removalEffect: "" })],
+        ["isAvailable missing", probe("probeTwo", { isAvailable: undefined as any })],
+    ];
+
+    test.each(broken)("rule violation names the lane file and the entry: %s", (_name, entry) => {
+        expect(() => mergeAssetCapabilityLanes([lane(ADDON_SRC, [entry])])).toThrow(
+            new RegExp(`^${ADDON_SRC.replace(/\./g, "\\.")}: entry '`)
+        );
+    });
+
+    test("a case-insensitive duplicate across lanes is refused", () => {
+        expect(() =>
+            mergeAssetCapabilityLanes([
+                lane(CORE_SRC, [probe("probeOne")]),
+                lane(ADDON_SRC, [probe("probeone")]),
+            ])
+        ).toThrow(/^infra\/common\/addonAssetCapabilities\.ts: entry 'probeone'/);
+    });
+
+    test("an unknown key is refused", () => {
+        expect(() =>
+            mergeAssetCapabilityLanes([
+                lane(ADDON_SRC, [{ ...probe("probeOne"), extra: 1 } as any]),
+            ])
+        ).toThrow(/entry 'probeOne'/);
+    });
+
+    test("requiredFeature must be a value of the lane's own enum", () => {
+        const addonFeature = ADDON_APP_FEATURES.PHYSNA_ADDON;
+        const coreFeature = VAMS_APP_FEATURES.GOVCLOUD;
+        const entry = (feature: string) => probe("probeFeature", { requiredFeature: feature });
+        // A core value in the add-on lane throws; the same value in the core lane merges.
+        expect(() =>
+            mergeAssetCapabilityLanes([
+                lane(ADDON_SRC, [entry(coreFeature)], Object.values(ADDON_APP_FEATURES)),
+            ])
+        ).toThrow(/requiredFeature/);
+        expect(
+            mergeAssetCapabilityLanes([
+                lane(CORE_SRC, [entry(coreFeature)], Object.values(VAMS_APP_FEATURES)),
+            ])
+        ).toHaveLength(1);
+        expect(
+            mergeAssetCapabilityLanes([
+                lane(ADDON_SRC, [entry(addonFeature)], Object.values(ADDON_APP_FEATURES)),
+            ])
+        ).toHaveLength(1);
+        // The custom enum ships empty, so any non-null value in the custom lane throws.
+        expect(Object.values(CUSTOM_APP_FEATURES)).toEqual([]);
+        expect(() =>
+            mergeAssetCapabilityLanes([
+                lane(CUSTOM_SRC, [entry("CUSTOM_X")], Object.values(CUSTOM_APP_FEATURES)),
+            ])
+        ).toThrow(/requiredFeature/);
+    });
+
+    test("a valid governing route with both placeholders merges", () => {
+        const merged = mergeAssetCapabilityLanes([
+            lane(ADDON_SRC, [
+                probe("probeRoute", {
+                    governingRoute: {
+                        method: "POST",
+                        pathTemplate: "/probe/database/{databaseId}/assets/{assetId}/run",
+                    },
+                }),
+            ]),
+        ]);
+        expect(merged[0].governingRoute?.method).toBe("POST");
+    });
+});
