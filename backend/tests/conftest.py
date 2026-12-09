@@ -363,6 +363,16 @@ _saf_module = _s3mk_importlib_util.module_from_spec(_saf_spec)
 _saf_spec.loader.exec_module(_saf_module)
 sys.modules['common.searchAuthzFilter'] = _saf_module
 sys.modules['common'].searchAuthzFilter = _saf_module
+# assetScopeClassification wraps the enforcer's classify and imports only customLogging, so load the REAL
+# module too; a handler imports it at module level.
+_asc_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.assetScopeClassification',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'assetScopeClassification.py')
+)
+_asc_module = _s3mk_importlib_util.module_from_spec(_asc_spec)
+_asc_spec.loader.exec_module(_asc_module)
+sys.modules['common.assetScopeClassification'] = _asc_module
+sys.modules['common'].assetScopeClassification = _asc_module
 # searchTerms parses a keyword search text and builds the case-insensitive keyword clauses (pure `re`
 # and dicts), so load the REAL module here too; the search handler and models.search import it.
 _st_spec = _s3mk_importlib_util.spec_from_file_location(

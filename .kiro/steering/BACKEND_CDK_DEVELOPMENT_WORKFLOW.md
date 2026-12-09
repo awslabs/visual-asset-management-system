@@ -1283,6 +1283,7 @@ Mirrors `backend/CLAUDE.md` "Key Concepts", "Policy lines as data".
 -   Search turns them into OpenSearch filters with `common/searchAuthzFilter.py`: an `upper` bound that fetches every readable document, and a `lower` bound for totals and aggregations that cannot be exact, so counts never include a record the caller cannot open. The per-hit `enforce()` stays authoritative.
 -   **A new operator, constraint field, or change to a rule's regex shape must be mirrored in `searchAuthzFilter.py`.** `tests/handlers/authz/test_search_authz_filter.py` compares both bounds with `enforce()` over every field, operator and value shape and fails otherwise.
 -   A future search mode (for example vector search) reuses `build_search_authz_filters` / `apply_search_authz_filter` in `handlers/osSemanticSearch/search.py`; never compute counts from unfiltered results.
+-   **Database classification.** `CasbinEnforcer.classify(object_type, act, database_ids)` returns FULL, NONE or PARTIAL per database (`classify_database_lines` in `common/searchAuthzFilter.py`); FULL means every asset including archived ones (the live id and `<id>#deleted` both fully allowed); only the `asset` type is classified and ids are evaluated verbatim (pass stored ids); uncertainty is PARTIAL, and a PARTIAL caller keeps the per-object `enforce`. `classify_database_asset_access` (`common/assetScopeClassification.py`) wraps it for assets and logs counts only. Mirrors `backend/CLAUDE.md` "Database classification".
 
 #### **Search Fills the Page**
 
