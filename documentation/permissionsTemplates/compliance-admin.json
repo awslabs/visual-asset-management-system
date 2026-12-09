@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Compliance Admin",
-        "description": "Compliance administration for one database. Can manage the database's compliance schemas, read GLOBAL schemas and bind them (not edit them), bind and unbind schemas on the database and its assets, trigger evaluations, release quarantined assets, grant and revoke exceptions, and approve/reject the database's cascades. Read-only on the database and its assets. Grants no asset pages: evaluation history and exception revocation are on the database compliance overview. Can run the workflows of the database and of GLOBAL (execute route and read of the workflow and its pipelines only), so it can save pipeline rules that name them.",
+        "description": "Compliance administration for one database. Can manage the database's compliance schemas, read GLOBAL schemas and bind them (not edit them), bind and unbind schemas on the database and its assets, trigger evaluations, release quarantined assets, grant and revoke exceptions, and approve/reject the database's cascades. Reads the database and its assets and cannot write assets directly; evaluating a schema with pipeline rules can write the workflow's outputs into the evaluated assets (the 3d-model-quality schema template writes a .glb into each). Grants no asset pages: evaluation history and exception revocation are on the database compliance overview. Can run the workflows of the database and of GLOBAL (execute route and read of the workflow and its pipelines only), so it can save pipeline rules that name them.",
         "version": "2.1"
     },
     "variables": [

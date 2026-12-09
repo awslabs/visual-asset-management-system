@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Compliance Global Admin",
-        "description": "Compliance administration for a central compliance team. Can create, update and delete GLOBAL compliance schemas, and read every database's compliance schemas, evaluation state, history, audit log and cascades. Cannot bind schemas, trigger evaluations, release quarantined assets, approve cascades, or write any asset or database. Can run the GLOBAL workflows (execute route and read of the workflow and its pipelines only), so it can save pipeline rules that name them; a GLOBAL schema naming a database's workflow needs that database's run rights from another role.",
+        "description": "Compliance administration for a central compliance team. Can create, update and delete GLOBAL compliance schemas, and read every database's compliance schemas, evaluation state, history, audit log and cascades. Cannot bind schemas, trigger evaluations, release quarantined assets, approve cascades, or write any asset or database directly; a pipeline rule in a GLOBAL schema runs its workflow on each evaluation in a database that binds the schema, and that workflow can write its outputs into the evaluated assets. Can run the GLOBAL workflows (execute route and read of the workflow and its pipelines only), so it can save pipeline rules that name them; a GLOBAL schema naming a database's workflow needs that database's run rights from another role.",
         "version": "1.1"
     },
     "variables": [
