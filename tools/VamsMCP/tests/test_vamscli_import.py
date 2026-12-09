@@ -107,6 +107,99 @@ def test_importing_the_server_without_vamscli_gives_the_install_steps(tmp_path):
         assert step in result.stdout
 
 
+def _sibling_without_its_dependencies(tmp_path):
+    """A fresh-interpreter preamble in which `import vamscli` finds only a sibling tools/VamsCLI whose
+    modules import a package that is not installed, as in a checkout where only VamsMCP is installed."""
+    package = tmp_path / "VamsCLI" / "vamscli"
+    (package / "commands").mkdir(parents=True)
+    (package / "utils").mkdir()
+    for init in (package, package / "commands", package / "utils"):
+        (init / "__init__.py").write_text("")
+    for module in ("constants.py", "version.py", "commands/setup.py", "utils/api_client.py"):
+        (package / module).write_text("import vamscli_dependency_not_installed\n")
+    sibling = str((tmp_path / "VamsCLI").resolve())
+    return (
+        "import importlib.machinery, sys\n"
+        f"SIBLING = {sibling!r}\n"
+        "class OnlyTheSibling:\n"
+        "    @staticmethod\n"
+        "    def find_spec(name, path=None, target=None):\n"
+        "        if name != 'vamscli':\n"
+        "            return None\n"
+        "        spec = importlib.machinery.PathFinder.find_spec(name, [p for p in sys.path if p == SIBLING])\n"
+        "        if spec is None:\n"
+        "            raise ModuleNotFoundError('No module named vamscli', name='vamscli')\n"
+        "        return spec\n"
+        "for name in [n for n in sys.modules if n == 'vamscli' or n.startswith('vamscli.')]:\n"
+        "    del sys.modules[name]\n"
+        "sys.meta_path.insert(0, OnlyTheSibling)\n"
+        "import vams_mcp.vamscli_import as vi\n"
+        f"vi.__file__ = {str(tmp_path / 'VamsMCP' / 'vams_mcp' / 'vamscli_import.py')!r}\n"
+    )
+
+
+def test_setup_remote_names_a_missing_vamscli_dependency(tmp_path):
+    output = tmp_path / "auth.json"
+    program = _sibling_without_its_dependencies(tmp_path) + (
+        "from vams_mcp import setup_remote\n"
+        "code = setup_remote.main(['--vams-url', 'https://vams.example.com', '--resource-url',\n"
+        f"    'https://mcp.example.com/mcp', '--client-id', 'remoteclient', '--output', {str(output)!r}])\n"
+        "print('exit', code)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program], cwd=tmp_path, capture_output=True, text=True, timeout=120
+    )
+    assert result.stdout.strip() == "exit 1", (result.stdout, result.stderr)
+    assert result.stderr.startswith("vams-mcp setup-remote: vams-mcp needs the vamscli package"), result.stderr
+    for step in INSTALL_STEPS:
+        assert step in result.stderr
+    assert "Missing module: vamscli_dependency_not_installed." in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not output.exists()
+
+
+def test_the_server_names_a_missing_vamscli_dependency(tmp_path):
+    program = _sibling_without_its_dependencies(tmp_path) + (
+        "try:\n"
+        "    import vams_mcp.client\n"
+        "except ImportError as exc:\n"
+        "    print(type(exc).__name__, exc)\n"
+        "else:\n"
+        "    print('imported')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program], cwd=tmp_path, capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("ImportError vams-mcp needs the vamscli package"), result.stdout
+    for step in INSTALL_STEPS:
+        assert step in result.stdout
+    assert "Missing module: vamscli_dependency_not_installed." in result.stdout
+
+
+def test_the_server_names_a_missing_dependency_of_the_modules_it_imports(tmp_path):
+    # vamscli is installed but one of its dependencies is not: the server's own vamscli imports
+    # (beyond the client's) stop at the check, which names the missing package.
+    program = (
+        "import sys\n"
+        "sys.modules['aiohttp'] = None\n"
+        "try:\n"
+        "    import vams_mcp.server\n"
+        "except ImportError as exc:\n"
+        "    print(type(exc).__name__, exc)\n"
+        "else:\n"
+        "    print('imported')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program], cwd=tmp_path, capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("ImportError vams-mcp needs the vamscli package"), result.stdout
+    for step in INSTALL_STEPS:
+        assert step in result.stdout
+    assert "Missing module: aiohttp." in result.stdout
+
+
 def test_the_built_package_does_not_require_vamscli():
     # The `cli` dependency group is uv's; the published [project] dependencies leave vamscli out.
     import tomllib

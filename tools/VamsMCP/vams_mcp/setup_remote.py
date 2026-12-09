@@ -377,7 +377,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        ensure_vamscli_importable()
+        ensure_vamscli_importable("vamscli.commands.setup", "vamscli.constants")
     except ImportError as exc:
         print(f"vams-mcp setup-remote: {exc}", file=sys.stderr)
         return 1

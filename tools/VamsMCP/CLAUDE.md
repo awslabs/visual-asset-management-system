@@ -833,10 +833,12 @@ and `[tool.uv.sources]`).
 
 Keep `vamscli` out of `[project] dependencies` and every extra: the built `vams-mcp` wheel must not
 require it by name, because users install vamscli from its own wheel built from `tools/VamsCLI`. The
-`cli` group is for uv only: never install it with pip (`pip install --group cli`, pip 25.1 and later),
+`cli` group is for uv only: never install it with pip's `--group` option (pip 25.1 and later),
 because pip does not read `[tool.uv.sources]` and would look `vamscli` up in a package index. No file
 in the repository may install `vamscli` or `vams-mcp` by name;
-`tools/VamsCLI/tests/test_install_sources.py` checks the install forms its docstring lists.
+`tools/VamsCLI/tests/test_install_sources.py` fails on the install forms its docstring lists (a pip
+`--group` install of this group included), and the same docstring lists, under "Not checked", the
+forms it does not read.
 The published ranges in `pyproject.toml` do not change with it, installing the package with pip never uses it, and
 the steps above remain a valid way to install. Re-lock with `uvx --from uv==0.13.8 uv lock` after a range
 change (see `tools/VamsCLI/CLAUDE.md`, "Updating Python Dependencies (uv)").

@@ -20,7 +20,15 @@ from typing import Any, Dict, List, Optional
 
 from .vamscli_import import ensure_vamscli_importable
 
-ensure_vamscli_importable()
+ensure_vamscli_importable(
+    "vamscli.constants",
+    "vamscli.utils.api_client",
+    "vamscli.utils.request_paths",
+    "vamscli.utils.exceptions",
+    "vamscli.version",
+    "vamscli.utils.features",
+    "vamscli.utils.profile",
+)
 
 from vamscli.constants import (  # noqa: E402,F401
     API_ASSETS,

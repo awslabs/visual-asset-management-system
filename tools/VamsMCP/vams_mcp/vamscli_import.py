@@ -2,11 +2,13 @@
 
 ``vamscli`` is installed into the same environment from the wheel built from ``tools/VamsCLI``. In a
 repository checkout without that install, the sibling ``tools/VamsCLI`` directory is used instead.
-Anywhere else, the caller gets an ``ImportError`` whose message gives the install steps.
+Anywhere else, or when vamscli is found but a package it needs is not installed, the caller gets an
+``ImportError`` whose message gives the install steps.
 """
 
 from __future__ import annotations
 
+import importlib
 import sys
 from pathlib import Path
 
@@ -18,20 +20,23 @@ VAMSCLI_MISSING = (
 )
 
 
-def ensure_vamscli_importable() -> None:
-    """Return when ``vamscli`` can be imported, adding the sibling ``tools/VamsCLI`` directory to
-    ``sys.path`` when needed; raise ``ImportError`` with the install steps otherwise."""
+def ensure_vamscli_importable(*modules: str) -> None:
+    """Return when ``vamscli`` and the vamscli ``modules`` the caller uses can be imported, adding the
+    sibling ``tools/VamsCLI`` directory to ``sys.path`` when needed; raise ``ImportError`` with the
+    install steps otherwise, naming the missing module when one of vamscli's own dependencies is
+    absent (the sibling directory found, but its requirements never installed)."""
     try:
         import vamscli  # noqa: F401
-
-        return
     except ImportError:
-        pass
-
-    # tools/VamsMCP/vams_mcp/vamscli_import.py -> tools/VamsCLI
-    candidate = Path(__file__).resolve().parents[2] / "VamsCLI"
-    if (candidate / "vamscli").is_dir():
+        # tools/VamsMCP/vams_mcp/vamscli_import.py -> tools/VamsCLI
+        candidate = Path(__file__).resolve().parents[2] / "VamsCLI"
+        if not (candidate / "vamscli").is_dir():
+            raise ImportError(VAMSCLI_MISSING) from None
         sys.path.insert(0, str(candidate))
-        return
 
-    raise ImportError(VAMSCLI_MISSING)
+    for module in modules:
+        try:
+            importlib.import_module(module)
+        except ImportError as exc:
+            missing = exc.name or module
+            raise ImportError(f"{VAMSCLI_MISSING} Missing module: {missing}.") from None
