@@ -6,7 +6,7 @@ import sys
 import time
 from builtins import list as builtin_list  # Avoid namespace collision with the 'list' command
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 
 import click
 
@@ -153,6 +153,13 @@ def format_asset_output(asset_data: Dict[str, Any], json_output: bool = False) -
         output_lines.append(f"  Tags: {', '.join(tags)}")
     else:
         output_lines.append("  Tags: None")
+
+    # Asset capabilities: the ids turned on for this asset (absent on a deployment older than the field)
+    capabilities = asset_data.get('assetCapabilities')
+    if capabilities and not isinstance(capabilities, str):  # 'list' is shadowed by the list command here
+        output_lines.append(f"  Capabilities: {', '.join(str(c) for c in capabilities)}")
+    else:
+        output_lines.append("  Capabilities: None")
     
     # Current version info
     current_version = asset_data.get('currentVersion')
@@ -284,6 +291,14 @@ def assets():
 @click.option('--description', help='[REQUIRED unless using --json-input] Asset description')
 @click.option('--distributable/--no-distributable', default=None, help='[REQUIRED unless using --json-input] Whether the asset is distributable')
 @click.option('--tags', multiple=True, help='[OPTIONAL] Asset tags (can be used multiple times)')
+@click.option('--capability', 'capabilities', multiple=True,
+              help='[OPTIONAL] Capability ID to turn on for the asset (can be used multiple times). '
+                   'Without this option or --no-default-capabilities the database\'s default capabilities apply. '
+                   'Refusals carry a code: CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or '
+                   'CAPABILITY_NOT_AVAILABLE_FOR_ASSET (HTTP 400); HTTP 403 means you lack access to the '
+                   'route a capability needs')
+@click.option('--no-default-capabilities', is_flag=True,
+              help='[OPTIONAL] Create the asset with no capabilities, skipping the database\'s defaults')
 @click.option('--bucket-key', help="[OPTIONAL] Existing S3 folder key (ending in '/') to create the asset on; "
                                    "a key that names a file is refused. On a {databaseId}/{assetId} bucket, "
                                    "the folder is inside the database's own folder")
@@ -293,6 +308,7 @@ def assets():
 @requires_setup_and_auth
 def create(ctx: click.Context, database_id: str, name: Optional[str], 
           description: Optional[str], distributable: Optional[bool], tags: List[str],
+          capabilities: Tuple[str, ...], no_default_capabilities: bool,
           bucket_key: Optional[str], json_input: Optional[str], json_output: bool):
     """
     Create a new asset in VAMS.
@@ -305,6 +321,8 @@ def create(ctx: click.Context, database_id: str, name: Optional[str],
         vamscli assets create -d my-database --name "My Asset" --description "Asset description" --distributable
         vamscli assets create -d my-database --json-input '{"assetName":"test","description":"desc","isDistributable":true}'
         vamscli assets create -d my-database --name "Tagged Asset" --description "With tags" --tags tag1 --tags tag2
+        vamscli assets create -d my-database --name "My Asset" --description "desc" --distributable --capability capA --capability capB
+        vamscli assets create -d my-database --name "Plain" --description "desc" --distributable --no-default-capabilities
     """
     # Get profile manager and API client (setup/auth already validated by decorator)
     profile_manager = get_profile_manager_from_context(ctx)
@@ -312,7 +330,9 @@ def create(ctx: click.Context, database_id: str, name: Optional[str],
     api_client = APIClient(config['api_gateway_url'], profile_manager)
     
     try:
-        
+        if capabilities and no_default_capabilities:
+            raise click.BadParameter("Cannot use both --capability and --no-default-capabilities")
+
         # Build asset data
         if json_input:
             # Use JSON input
@@ -346,6 +366,12 @@ def create(ctx: click.Context, database_id: str, name: Optional[str],
             
             if bucket_key:
                 asset_data['bucketExistingKey'] = bucket_key
+
+        # A capability option overrides a value in --json-input; no option leaves the payload as it is
+        if capabilities:
+            asset_data['assetCapabilities'] = __builtins__['list'](capabilities)
+        elif no_default_capabilities:
+            asset_data['assetCapabilities'] = []
         
         output_status("Creating asset...", json_output)
         
@@ -739,12 +765,19 @@ def delete(ctx: click.Context, asset_id: str, database: str, reason: Optional[st
 @click.option('--description', help='New asset description')
 @click.option('--distributable/--no-distributable', default=None, help='Update distributable flag')
 @click.option('--tags', multiple=True, help='New asset tags (replaces existing tags)')
+@click.option('--capability', 'capabilities', multiple=True,
+              help='Capability ID to turn on (can be used multiple times; replaces the asset\'s capabilities). '
+                   'Refusals carry a code: CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or '
+                   'CAPABILITY_NOT_AVAILABLE_FOR_ASSET (HTTP 400); HTTP 403 means you lack access to the '
+                   'route a capability needs')
+@click.option('--clear-capabilities', is_flag=True, help='Turn off every capability of the asset (sends an empty list)')
 @click.option('--json-input', help='JSON input file path or JSON string with update data')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
 def update(ctx: click.Context, asset_id: str, database_id: str, name: Optional[str], description: Optional[str],
-          distributable: Optional[bool], tags: List[str], json_input: Optional[str], json_output: bool):
+          distributable: Optional[bool], tags: List[str], capabilities: Tuple[str, ...],
+          clear_capabilities: bool, json_input: Optional[str], json_output: bool):
     """
     Update an existing asset in VAMS.
     
@@ -755,6 +788,8 @@ def update(ctx: click.Context, asset_id: str, database_id: str, name: Optional[s
         vamscli assets update my-asset -d my-database --name "Updated Name"
         vamscli assets update my-asset -d my-database --description "New description" --distributable
         vamscli assets update my-asset -d my-database --json-input '{"assetName":"updated","tags":["new","tags"]}'
+        vamscli assets update my-asset -d my-database --capability capA --capability capB
+        vamscli assets update my-asset -d my-database --clear-capabilities
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -762,10 +797,18 @@ def update(ctx: click.Context, asset_id: str, database_id: str, name: Optional[s
     api_client = APIClient(config['api_gateway_url'], profile_manager)
     
     try:
+        if capabilities and clear_capabilities:
+            raise click.BadParameter("Cannot use both --capability and --clear-capabilities")
+
         # Build update data
         if json_input:
             # Use JSON input
             update_data = parse_json_input(json_input)
+            # A capability option overrides a value in the JSON, as --database-id does on create
+            if capabilities:
+                update_data['assetCapabilities'] = __builtins__['list'](capabilities)
+            elif clear_capabilities:
+                update_data['assetCapabilities'] = []
         else:
             # Build from individual options
             update_data = {}
@@ -778,12 +821,17 @@ def update(ctx: click.Context, asset_id: str, database_id: str, name: Optional[s
                 update_data['isDistributable'] = distributable
             if tags:
                 update_data['tags'] = parse_tags_input(__builtins__['list'](tags))
+            if capabilities:
+                update_data['assetCapabilities'] = __builtins__['list'](capabilities)
+            elif clear_capabilities:
+                update_data['assetCapabilities'] = []
             
             # Ensure at least one field is being updated
             if not update_data:
                 raise click.BadParameter(
                     "At least one field must be provided for update. "
-                    "Use --name, --description, --distributable, --tags, or --json-input."
+                    "Use --name, --description, --distributable, --tags, --capability, "
+                    "--clear-capabilities, or --json-input."
                 )
         
         output_status(f"Updating asset '{asset_id}' in database '{database_id}'...", json_output)

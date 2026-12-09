@@ -57,7 +57,7 @@ vamscli database get [OPTIONS]
 
 The output (and the entries of `database list`) prints a `Bucket Status` line when the database's bucket registration is not `active`; `--json-output` carries `bucketStatus`.
 
-Output includes database ID, description, creation date, asset count, default bucket ID, bucket name and base assets prefix, metadata restriction status, and file upload extension restrictions.
+Output includes database ID, description, creation date, asset count, default bucket ID, bucket name and base assets prefix, metadata restriction status, file upload extension restrictions, and the `Allowed Capabilities` and `Default Capabilities` lines (`None` when empty or when the API returns no lists). `database list` prints the same two lines, and `--json-output` carries `allowedAssetCapabilities` and `defaultAssetCapabilities`.
 
 ```bash
 vamscli database get -d my-database
@@ -86,6 +86,10 @@ vamscli database create [OPTIONS]
 | `--default-bucket-id`                   | TEXT | Conditional | Default bucket ID (prompts interactively if omitted)                      |
 | `--restrict-metadata-outside-schemas`   | Flag | No          | Restrict metadata to fields defined in the database schema                |
 | `--restrict-file-uploads-to-extensions` | TEXT | No          | Comma-separated list of allowed file extensions (e.g., `.pdf,.docx,.jpg`) |
+| `--allowed-capability`                  | TEXT | No          | Capability ID assets in this database may turn on (repeatable)            |
+| `--default-capability`                  | TEXT | No          | Capability ID turned on for each new asset (repeatable; must be allowed)  |
+| `--clear-allowed-capabilities`          | Flag | No          | Allow no capabilities (sends an empty list)                               |
+| `--clear-default-capabilities`          | Flag | No          | Turn on no capability by default (sends an empty list)                    |
 | `--json-input`                          | TEXT | No          | JSON input file path or JSON string with all database data                |
 | `--json-output`                         | Flag | No          | Output raw JSON response                                                  |
 
@@ -97,6 +101,7 @@ When `--default-bucket-id` is omitted, the CLI lists available buckets and promp
 
 -   **Metadata restriction** — when `--restrict-metadata-outside-schemas` is set, only metadata fields defined in the database schema can be added to assets.
 -   **File extension restriction** — `--restrict-file-uploads-to-extensions` accepts a comma-separated list of extensions with leading dots (e.g., `.pdf,.docx,.jpg`). An extension can contain letters, digits, `_` and further dots (`.x_t`, `.tar.gz`), and a file matches when its name ends with it, case-insensitively. The special value `.all` bypasses the restriction; an empty or omitted value applies no restriction.
+-   **Capability lists** — `--allowed-capability` names the capabilities assets in the database may turn on, and `--default-capability` the ones each new asset gets when its creator names none. A default must also be allowed. When you give neither option the server applies the registry's defaults for a new database, and an option you give overrides the same key in `--json-input`. An option and the flag that clears the same list cannot be combined (`Cannot use both --allowed-capability and --clear-allowed-capabilities`, and the same for the default pair; exit status 2). A refusal carries a `code`, shown in brackets after the server's message and as `code` in the `--json-output` error document: `CAPABILITY_NOT_AVAILABLE`, `CAPABILITY_NOT_AVAILABLE_FOR_DATABASE` (the database's default bucket does not meet the capability's rules) or `CAPABILITY_DEFAULT_NOT_ALLOWED` (a default that is not in the allowed list), all HTTP 400.
 
 ### JSON input format
 
@@ -132,20 +137,24 @@ Update an existing database in VAMS.
 vamscli database update [OPTIONS]
 ```
 
-| Option                                   | Type | Required | Description                         |
-| ---------------------------------------- | ---- | -------- | ----------------------------------- |
-| `-d`, `--database-id`                    | TEXT | Yes      | Database ID to update               |
-| `--description`                          | TEXT | No       | New database description            |
-| `--default-bucket-id`                    | TEXT | No       | New default bucket ID               |
-| `--restrict-metadata-outside-schemas`    | Flag | No       | Enable metadata restriction         |
-| `--no-restrict-metadata-outside-schemas` | Flag | No       | Disable metadata restriction        |
-| `--restrict-file-uploads-to-extensions`  | TEXT | No       | Set allowed file extensions         |
-| `--clear-file-extensions`                | Flag | No       | Clear file extension restrictions   |
-| `--json-input`                           | TEXT | No       | JSON input file path or JSON string |
-| `--json-output`                          | Flag | No       | Output raw JSON response            |
+| Option                                   | Type | Required | Description                                                            |
+| ---------------------------------------- | ---- | -------- | ---------------------------------------------------------------------- |
+| `-d`, `--database-id`                    | TEXT | Yes      | Database ID to update                                                  |
+| `--description`                          | TEXT | No       | New database description                                               |
+| `--default-bucket-id`                    | TEXT | No       | New default bucket ID                                                  |
+| `--restrict-metadata-outside-schemas`    | Flag | No       | Enable metadata restriction                                            |
+| `--no-restrict-metadata-outside-schemas` | Flag | No       | Disable metadata restriction                                           |
+| `--restrict-file-uploads-to-extensions`  | TEXT | No       | Set allowed file extensions                                            |
+| `--clear-file-extensions`                | Flag | No       | Clear file extension restrictions                                      |
+| `--allowed-capability`                   | TEXT | No       | Capability ID assets may turn on (repeatable; replaces the list)       |
+| `--default-capability`                   | TEXT | No       | Capability ID turned on for new assets (repeatable; replaces the list) |
+| `--clear-allowed-capabilities`           | Flag | No       | Allow no capabilities                                                  |
+| `--clear-default-capabilities`           | Flag | No       | Turn on no capability by default                                       |
+| `--json-input`                           | TEXT | No       | JSON input file path or JSON string                                    |
+| `--json-output`                          | Flag | No       | Output raw JSON response                                               |
 
 :::note
-At least one updatable field must be provided (otherwise the command errors). The flags `--restrict-metadata-outside-schemas` and `--no-restrict-metadata-outside-schemas` are mutually exclusive, as are `--restrict-file-uploads-to-extensions` and `--clear-file-extensions`. The `-d`/`--database-id` option overrides any `databaseId` in a `--json-input` payload.
+At least one updatable field must be provided (otherwise the command errors). The flags `--restrict-metadata-outside-schemas` and `--no-restrict-metadata-outside-schemas` are mutually exclusive, as are `--restrict-file-uploads-to-extensions` and `--clear-file-extensions`, `--allowed-capability` and `--clear-allowed-capabilities`, and `--default-capability` and `--clear-default-capabilities`. A capability option overrides the same key in `--json-input`. The `-d`/`--database-id` option overrides any `databaseId` in a `--json-input` payload.
 :::
 
 ```bash
@@ -155,6 +164,8 @@ vamscli database update -d my-database --restrict-metadata-outside-schemas
 vamscli database update -d my-database --no-restrict-metadata-outside-schemas
 vamscli database update -d my-database --restrict-file-uploads-to-extensions ".pdf,.png"
 vamscli database update -d my-database --clear-file-extensions
+vamscli database update -d my-database --allowed-capability capA --allowed-capability capB --default-capability capA
+vamscli database update -d my-database --clear-default-capabilities
 vamscli database update -d my-database --json-input '{"description":"Updated","restrictMetadataOutsideSchemas":true}'
 ```
 
