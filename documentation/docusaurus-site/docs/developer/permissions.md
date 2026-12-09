@@ -479,6 +479,28 @@ This matches any database whose ID starts with `team-alpha-` (for example, `team
 Do not use `criteriaAnd` with multiple `databaseId equals` conditions. A single entity can only have one `databaseId` value, so multiple equals conditions in `criteriaAnd` will never match simultaneously. Use `criteriaOr` instead.
 :::
 
+Give the role a `database` constraint with `GET` on the same databases as well. Listing a database's assets, metadata schemas, pipelines or workflows needs `GET` on that database, and without it those listings answer `403` (see [Listings scoped to one database](../concepts/permissions-model.md#listings-scoped-to-one-database)):
+
+```json
+{
+    "name": "multi-db-editor-databases",
+    "description": "Read the finance and operations databases",
+    "objectType": "database",
+    "criteriaOr": [
+        { "field": "databaseId", "id": "db1", "operator": "equals", "value": "finance-db" },
+        { "field": "databaseId", "id": "db2", "operator": "equals", "value": "operations-db" }
+    ],
+    "groupPermissions": [
+        {
+            "groupId": "multi-db-editor",
+            "id": "database-get",
+            "permission": "GET",
+            "permissionType": "allow"
+        }
+    ]
+}
+```
+
 ### Deny by tag
 
 Block modification of assets with specific tags. This pattern uses a deny constraint to override any allow rules. The Casbin policy effect ensures deny always wins.

@@ -415,7 +415,7 @@ CASES = [
     # assetLinks/assetLinksService.py
     Case("assetLinks.assetLinksService", _A + "/asset-links", "GET"),
     # pipelines/pipelineService.py, pipelineTemplateService.py
-    Case("pipelines.pipelineService", "/database/{databaseId}/pipelines", "GET"),
+    Case("pipelines.pipelineService", "/database/{databaseId}/pipelines", "GET", passes=("global",)),
     Case("pipelines.pipelineService", "/database/{databaseId}/pipelines", "POST",
          {"databaseId": DATABASE_ID, "pipelineId": PIPELINE_ID, "pipelineName": PIPELINE_ID,
           "pipelineType": "standardFile",
@@ -435,7 +435,7 @@ CASES = [
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}/tagSchema", "PUT",
          {"tagSchema": []}),
     # workflows/workflowService.py, workflowTriggerService.py, executionService.py
-    Case("workflows.workflowService", "/database/{databaseId}/workflows", "GET"),
+    Case("workflows.workflowService", "/database/{databaseId}/workflows", "GET", passes=("global",)),
     Case("workflows.workflowService", "/database/{databaseId}/workflows", "POST",
          {"databaseId": DATABASE_ID, "workflowId": WORKFLOW_ID, "workflowName": WORKFLOW_ID,
           "specifiedPipelines": [{"pipelineId": PIPELINE_ID}]}),
@@ -647,12 +647,15 @@ def _status(response):
 def _passes(case, entry):
     """The passes a case is driven in: the scope's database with a live record, and those the case
     names: an archived stored record ("archived") and the GLOBAL database ("global"). The case, not
-    the entry, names them, so an entry that loses its archived form or its GLOBAL-only check still
-    gets the pass that shows it; an entry with either must have its case name the pass."""
+    the entry, names them, so an entry that loses its archived form, its GLOBAL-only check or its
+    check skipped on GLOBAL still gets the pass that shows it; an entry with any of them must have its
+    case name the pass."""
     if any(check.record == sc.RECORD_LIVE_AND_ARCHIVED for check in entry):
         assert "archived" in case.passes, f"{case.id}: the entry acts on either record, so name 'archived'"
     if any(check.when == sc.WHEN_GLOBAL_DATABASE for check in entry):
         assert "global" in case.passes, f"{case.id}: the entry has a GLOBAL-only check, so name 'global'"
+    if any(check.when == sc.WHEN_NOT_GLOBAL_DATABASE for check in entry):
+        assert "global" in case.passes, f"{case.id}: the entry has a check skipped on GLOBAL, so name 'global'"
     passes = [(DATABASE_ID, False)]
     if "archived" in case.passes:
         passes.append((DATABASE_ID, True))
@@ -686,7 +689,8 @@ def assert_case(monkeypatch, module, case):
     _assert_check(case, calls[0], reached[0], DATABASE_ID, False, calls)
     for database, archived in _passes(case, entry):
         expected = [check for check in entry
-                    if check.when != sc.WHEN_GLOBAL_DATABASE or database == "GLOBAL"]
+                    if (check.when != sc.WHEN_GLOBAL_DATABASE or database == "GLOBAL")
+                    and (check.when != sc.WHEN_NOT_GLOBAL_DATABASE or database != "GLOBAL")]
         calls, response = run(monkeypatch, module, case, allow=ALLOW_ALL, database=database,
                               archived=archived)
         answered = outcome(response)
