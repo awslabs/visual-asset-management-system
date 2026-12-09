@@ -462,6 +462,9 @@ ZIP_DOWNLOAD_STREAM_TIMEOUT = (30, 300)
 ZIP_DOWNLOAD_STREAM_CHUNK_BYTES = 1024 * 1024
 ZIP_DOWNLOAD_PROGRESS_STEP_BYTES = 64 * 1024 * 1024
 
+# `code` of the 400 body execute answers with when a concurrency restriction refuses the launch
+ERROR_CODE_EXECUTION_LOCK_CONFLICT = "EXECUTION_LOCK_CONFLICT"
+
 # What an administrator does with a request the deployment's AWS WAF web ACL blocked.
 WAF_ADMIN_HINT = (
     "Ask the VAMS administrator to find the request in the web ACL's sampled requests, or in its "

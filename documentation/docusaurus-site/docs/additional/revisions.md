@@ -46,6 +46,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   **Lock-conflict code** — A workflow launch or re-run refused because a conflicting execution holds a lock answers `400` with `code: "EXECUTION_LOCK_CONFLICT"` beside the unchanged message. (issue #2530)
 -   **Direct writes on the execution** — A pipeline that writes files into the output asset itself lists them in `execution.outputs.json`; each appears among the execution's output files as `directWrite` or `directWriteCopy`, shown in a new Type column. An output file row whose size is unknown has no `fileSize` (it read `0` before). (issue #2530)
+-   **CLI output file types** — `vamscli execution details` prints each output file's type after its path, for example `(directWrite)`, and `vamscli execution rerun` reports a re-run refused by a concurrency restriction as `Conflicting Execution Running` instead of `Re-run Unavailable`. (issue #2530)
 
 ### 2.7.0
 
