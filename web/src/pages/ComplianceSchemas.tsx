@@ -138,7 +138,7 @@ export const SCHEMA_TEMPLATES: Record<
                     enforcement: "warn",
                     scope: "files",
                     metadataSchemaRef: { schemaName: "modelFileMetadata" },
-                    includePaths: ["\\.(glb|gltf|obj|stl|fbx)$"],
+                    includePaths: ["(?i)\\.(glb|gltf|obj|stl|fbx)$"],
                     excludePaths: ["\\.previewFile\\."],
                     checks: [
                         {

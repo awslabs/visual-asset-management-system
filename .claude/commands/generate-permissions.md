@@ -310,8 +310,8 @@ When building a new template, use these as a guide for expected constraint count
 -   **Read-only (database-scoped)**: ~17 constraints (1 web + 9 api + 1 database + 1 asset + 1 pipeline + 1 workflow + 1 metadataSchema + 1 tag + 1 tagType)
 -   **Read-only (global)**: ~17 constraints (same structure but uses `contains .*` wildcards instead of `equals {{DATABASE_ID}}`)
 -   **Tag admin (database-scoped)**: ~6 constraints (1 web + 1 api + 2 tag + 2 tagType)
--   **Compliance admin (database-scoped)**: ~15 constraints (1 web + 3 api, one of them the exact `/database` list route and one the workflow execute route + 2 complianceSchema (own database CRUD, GLOBAL GET) + 1 complianceEvaluation + 1 complianceCascade + 1 complianceBinding + 1 asset + 1 database + 2 workflow GET + 2 pipeline GET)
--   **Compliance read-only (database-scoped)**: ~10 constraints (1 web + 2 api + 1 `/database` list route + 2 complianceSchema (own database, GLOBAL) + 1 complianceEvaluation + 1 complianceCascade + 1 asset + 1 database)
+-   **Compliance admin (database-scoped)**: ~16 constraints (2 web: the compliance pages plus the exact `/databases` page, and the database compliance overview + 3 api, one of them the exact `/database` list route and one the workflow execute route + 2 complianceSchema (own database CRUD, GLOBAL GET) + 1 complianceEvaluation + 1 complianceCascade + 1 complianceBinding + 1 asset + 1 database + 2 workflow GET + 2 pipeline GET)
+-   **Compliance read-only (database-scoped)**: ~11 constraints (2 web, as for the compliance admin + 2 api + 1 `/database` list route + 2 complianceSchema (own database, GLOBAL) + 1 complianceEvaluation + 1 complianceCascade + 1 asset + 1 database)
 -   **Deny overlay**: 1 constraint per deny rule
 -   **Every role template** (all but the deny overlay): + 1 `bucket` constraint (`GET`, `bucketId contains .*`), so a role keeps its bucket listing; the counts above do not include it
 
