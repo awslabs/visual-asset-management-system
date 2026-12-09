@@ -424,6 +424,43 @@ describe("loadFile glTF Draco decoding (#924)", () => {
         expect(dracoLoaders[0].dispose).toHaveBeenCalledTimes(1);
     });
 
+    it("names the decoder's reason when DRACOLoader rejects with its worker message", async () => {
+        // DRACOLoader rejects with the worker's message object, not an Error.
+        parse.mockImplementation((_b, _p, _onLoad, onError) =>
+            onError({
+                type: "error",
+                id: 1,
+                error: "THREE.DRACOLoader: Decoding failed: Failed to decode geometry data.",
+            })
+        );
+
+        const failure = loadFile(new ArrayBuffer(8), "glb", "corrupt.glb");
+
+        await expect(failure).rejects.toThrow(
+            "Failed to load GLTF: THREE.DRACOLoader: Decoding failed: Failed to decode geometry data."
+        );
+        await expect(failure).rejects.not.toThrow("[object Object]");
+        expect(dracoLoaders[0].dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("names the message of a non-Error object without an error field", async () => {
+        parse.mockImplementation((_b, _p, _onLoad, onError) =>
+            onError({ message: "Unsupported geometry type." })
+        );
+
+        await expect(loadFile(new ArrayBuffer(8), "glb", "corrupt.glb")).rejects.toThrow(
+            "Failed to load GLTF: Unsupported geometry type."
+        );
+    });
+
+    it("names any other rejection value as text", async () => {
+        parse.mockImplementation((_b, _p, _onLoad, onError) => onError("truncated buffer"));
+
+        await expect(loadFile(new ArrayBuffer(8), "glb", "corrupt.glb")).rejects.toThrow(
+            "Failed to load GLTF: truncated buffer"
+        );
+    });
+
     it("[control] still loads a glTF when the bundle has no DRACOLoader", async () => {
         delete (window as any).THREEBundle.DRACOLoader;
 

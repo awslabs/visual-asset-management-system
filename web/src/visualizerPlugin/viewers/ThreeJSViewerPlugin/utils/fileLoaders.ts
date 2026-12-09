@@ -107,6 +107,26 @@ export const DRACO_DECODER_FILES = {
 };
 
 /**
+ * The reason a loader's error callback was given. Three's loaders pass an Error; DRACOLoader passes
+ * its worker's message object, `{ type: "error", id, error: "<reason>" }`.
+ */
+export function loaderErrorReason(error: unknown): string {
+    if (error instanceof Error) {
+        return error.message || String(error);
+    }
+    if (error && typeof error === "object") {
+        const { error: reason, message } = error as { error?: unknown; message?: unknown };
+        if (typeof reason === "string" && reason) {
+            return reason;
+        }
+        if (typeof message === "string" && message) {
+            return message;
+        }
+    }
+    return String(error);
+}
+
+/**
  * Load GLTF/GLB file
  * Note: For .gltf files, dependencies should be pre-loaded using preloadGLTFDependencies
  * For .glb files, everything is embedded so no pre-loading needed
@@ -145,9 +165,9 @@ export async function loadGLTF(
                     animations: gltf.animations || [],
                 });
             },
-            (error: any) => {
+            (error: unknown) => {
                 dracoLoader?.dispose();
-                reject(new Error(`Failed to load GLTF: ${error.message || error}`));
+                reject(new Error(`Failed to load GLTF: ${loaderErrorReason(error)}`));
             }
         );
     });
