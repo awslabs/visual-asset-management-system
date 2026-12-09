@@ -602,7 +602,7 @@ class _Schemas(_ComplianceListing):
 # The checks, one class per listing
 # --------------------------------------------------------------------------------------------
 
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only  # pragma: allowlist secret - test fixture, a placeholder secret ARN in the all-zero account, not a credential
 
 
 @pytest.fixture

@@ -2412,6 +2412,8 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         metadata_envelope, step_metadata_gates.get(1), execution_id, run_bucket, 1,
         metadata_location, run_prefix=run_prefix)
 
+    first_resolved_config = resolved_configs.get(er.pipeline_composite_key(
+        pipeline_records[0].get("databaseId", ""), pipeline_records[0].get("pipelineId", ""))) or {}
     verdicts = quarantine_verdicts or {}
     # output_extension is the caller's output base path, normalized to a single leading + trailing
     # slash and defaulting to "/" (asset root). Its {{dynamicTag}} placeholders are substituted below,
@@ -2447,6 +2449,9 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
                                            if (database_id, asset_id) in verdicts
                                            else quarantine_blocks_asset(database_id, asset_id)),
             warn=logger.warning),
+        # Whether pipeline 1's configuration is a caller-supplied override body, from its resolution; left
+        # out when the resolution does not say, which a pipeline reads as not known.
+        custom_template_override_used=first_resolved_config.get("customTemplateOverrideUsed"),
     )
     # A system-pipeline run hands its pipeline the server-only context in a reserved manifest key of its
     # own, never inside systemConfig. Every other run's manifest is unchanged (no key at all).

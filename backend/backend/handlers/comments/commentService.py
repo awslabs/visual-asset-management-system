@@ -30,6 +30,7 @@ from common.dynamodb import (
     MAX_PAGINATION_MAX_ITEMS,
     MAX_PAGINATION_PAGE_SIZE,
 )
+from common.pagingToken import bind_request, read_optional_token
 from common.constants import SYSTEM_USER_ID
 
 claims_and_roles = {}
@@ -56,8 +57,12 @@ def _pagination_config(queryParams: dict) -> dict:
         'MaxItems': min(int(queryParams['maxItems']), MAX_PAGINATION_MAX_ITEMS),
         'PageSize': min(int(queryParams['pageSize']), MAX_PAGINATION_PAGE_SIZE),
     }
-    if queryParams['startingToken'] and queryParams['startingToken'] != "":
-        pagination_config['StartingToken'] = queryParams['startingToken']
+    # A startingToken is read as a listing continuation token (common.pagingToken), and only the
+    # cursor it carries reaches the paginator. This listing returns no NextToken, so no token is
+    # issued for it and any token sent with it is refused (400) before the read.
+    starting_token = read_optional_token(queryParams.get('startingToken'))
+    if starting_token is not None:
+        pagination_config['StartingToken'] = starting_token
     return pagination_config
 
 
@@ -76,12 +81,14 @@ def get_comments(databaseId: str, assetId: str, queryParams: dict, assetVersionI
     if assetVersionId is not None:
         key_condition = key_condition & Key("assetVersionId").eq(assetVersionId)
         query_kwargs["IndexName"] = COMMENT_VERSION_INDEX
+    # Outside the try: a refused token is the caller's error (400), not a failed read
+    pagination_config = _pagination_config(queryParams)
 
     try:
         response = paginator.paginate(
             TableName=comment_database,
             KeyConditionExpression=key_condition,
-            PaginationConfig=_pagination_config(queryParams),
+            PaginationConfig=pagination_config,
             **query_kwargs,
         ).build_full_result()
     except Exception as e:
@@ -348,6 +355,7 @@ def lambda_handler(event: dict, context: dict) -> dict:
 
         global claims_and_roles
         claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
 
         method_allowed_on_api = False
 

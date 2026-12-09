@@ -132,7 +132,7 @@ vamscli role user list [OPTIONS]
 
 | Option             | Type    | Required | Description                                                                |
 | ------------------ | ------- | -------- | -------------------------------------------------------------------------- |
-| `--page-size`      | INTEGER | No       | Number of items per page                                                   |
+| `--page-size`      | INTEGER | No       | Accepted, but has no effect on this command                                |
 | `--max-items`      | INTEGER | No       | Maximum total items to fetch (only with `--auto-paginate`, default: 10000) |
 | `--starting-token` | TEXT    | No       | Token for manual pagination                                                |
 | `--auto-paginate`  | Flag    | No       | Automatically fetch all items                                              |

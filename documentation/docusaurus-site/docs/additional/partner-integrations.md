@@ -41,7 +41,7 @@ The Isaac Lab Training pipeline uses NVIDIA Isaac Sim container images, which ar
 | [Garnet Framework](https://garnet-framework.tech/) | Push VAMS data changes to an external NGSI-LD knowledge graph                               | MIT-0                               | Addon (`useGarnetFramework`) |
 | [Physna](https://physna.com/)                      | One-way sync of supported 3D/CAD files and metadata to a Physna tenant for geometric search | Commercial (Physna tenant required) | Addon (`usePhysnaSync`)      |
 
-The Garnet Framework integration allows VAMS to synchronize database, asset, and file changes to a Garnet Framework deployment in the same AWS account. This enables building knowledge graph representations of your visual asset data. Configuration requires the Amazon SQS ingestion queue URL. The Garnet API endpoint and API token fields must also be set, although the add-on does not use them (see [Garnet Framework configuration](../developer/garnet-framework.md#configuration)).
+The Garnet Framework integration allows VAMS to synchronize database, asset, and file changes to a Garnet Framework deployment in the same AWS account. This enables building knowledge graph representations of your visual asset data. Configuration requires the Amazon SQS ingestion queue URL. The Garnet API endpoint and API token fields must also be set, although the add-on does not use them (see [Garnet Framework configuration](../developer/addon/garnet-framework.md#configuration)).
 
 #### What gets indexed
 
@@ -71,10 +71,10 @@ Data changes flow through the following architecture:
 2. **Amazon S3 event notifications** to Amazon SNS topics to Amazon SQS queues to the Garnet file indexer Lambda function.
 3. **Garnet indexer Lambda functions** convert data to NGSI-LD format and send to the external Garnet ingestion Amazon SQS queue.
 
-VAMS maintains bidirectional relationships between entities and includes all custom metadata fields as NGSI-LD properties. When data is created or updated in VAMS, the corresponding NGSI-LD entity is automatically synchronized; deletions are not propagated (see [Garnet Framework limitations](../developer/garnet-framework.md#limitations)).
+VAMS maintains bidirectional relationships between entities and includes all custom metadata fields as NGSI-LD properties. When data is created or updated in VAMS, the corresponding NGSI-LD entity is automatically synchronized; deletions are not propagated (see [Garnet Framework limitations](../developer/addon/garnet-framework.md#limitations)).
 
 :::tip[Reindexing existing data]
-If you enable Garnet Framework integration on an existing VAMS deployment, use the reindex utility in the migration scripts (without clearing Amazon OpenSearch indexes) to publish existing assets and files to the Garnet Framework through the global notification queues. Existing databases and asset links are not reindexed; each reaches the Garnet Framework on its next change. See [Reindexing Existing Data](../developer/garnet-framework.md#reindexing-existing-data).
+If you enable Garnet Framework integration on an existing VAMS deployment, use the reindex utility in the migration scripts (without clearing Amazon OpenSearch indexes) to publish existing assets and files to the Garnet Framework through the global notification queues. Existing databases and asset links are not reindexed; each reaches the Garnet Framework on its next change. See [Reindexing Existing Data](../developer/addon/garnet-framework.md#reindexing-existing-data).
 :::
 
 ### Physna Sync
@@ -83,7 +83,7 @@ The Physna Sync [add-on](../developer/addons-overview.md) performs a one-way syn
 
 The synchronization runs in one direction, from VAMS to Physna.
 
-The Physna add-on also includes a **Physna Viewer** plugin that embeds the Physna-hosted 3D/CAD viewer directly inside VAMS for files that have been synced. A VAMS-authorized endpoint applies both authorization tiers and returns a Physna viewer token to the browser, which loads the viewer directly from Physna; the Physna client credentials stay in AWS Secrets Manager and are never sent to the browser. That token carries no asset scope, so Physna-hosted viewer access is flat across every synced database — see [Physna Viewer](../developer/physna-integration.md#physna-viewer) in the developer guide for the limitation and its side effects.
+The Physna add-on also includes a **Physna Viewer** plugin that embeds the Physna-hosted 3D/CAD viewer directly inside VAMS for files that have been synced. A VAMS-authorized endpoint applies both authorization tiers and returns a Physna viewer token to the browser, which loads the viewer directly from Physna; the Physna client credentials stay in AWS Secrets Manager and are never sent to the browser. That token carries no asset scope, so Physna-hosted viewer access is flat across every synced database — see [Physna Viewer](../developer/addon/physna-integration.md#physna-viewer) in the developer guide for the limitation and its side effects.
 
 #### What gets synchronized
 
@@ -95,7 +95,7 @@ When the Physna Sync add-on is enabled:
 
 #### Supported file types
 
-VAMS uploads 3D/CAD geometry formats, documents (`txt`, `pdf`), and images (`gif`, `jpeg`, `jpg`, `png`) to Physna for indexing and search. Files outside the supported set are silently skipped. The embedded **Physna Viewer** renders only the 3D/CAD geometry formats — documents and images are synced for search but shown through VAMS's own viewers. See [Physna Integration](../developer/physna-integration.md#supported-file-types) for the full extension lists.
+VAMS uploads 3D/CAD geometry formats, documents (`txt`, `pdf`), and images (`gif`, `jpeg`, `jpg`, `png`) to Physna for indexing and search. Files outside the supported set are silently skipped. The embedded **Physna Viewer** renders only the 3D/CAD geometry formats — documents and images are synced for search but shown through VAMS's own viewers. See [Physna Integration](../developer/addon/physna-integration.md#supported-file-types) for the full extension lists.
 
 #### Event flow
 
@@ -104,7 +104,7 @@ VAMS uploads 3D/CAD geometry formats, documents (`txt`, `pdf`), and images (`gif
 3. Each Lambda authenticates against Physna using OAuth2 client credentials stored in AWS Secrets Manager and calls the Physna API to create, update, or delete assets and their metadata.
 
 :::tip[Learn more]
-See [Physna Integration](../developer/physna-integration.md) for configuration, architecture diagrams, metadata precedence rules, and troubleshooting guidance.
+See [Physna Integration](../developer/addon/physna-integration.md) for configuration, architecture diagrams, metadata precedence rules, and troubleshooting guidance.
 :::
 
 ### Cloud Workstations
@@ -116,7 +116,7 @@ See [Physna Integration](../developer/physna-integration.md) for configuration, 
 The EDH Workstations [add-on](../developer/addons-overview.md) turns an EDH cluster in the same AWS account into a workstation provider for VAMS users, who launch Amazon DCV desktops from VAMS and open them in the browser. Administrators register desktop images and, with the add-on's optional features, build them from AMI recipes and run container jobs on the cluster.
 
 :::tip[Learn more]
-See [EDH Workstations Add-on](../developer/edh-workstations/overview.md) for how the add-on works, its architecture, permissions and limits.
+See [EDH Workstations Add-on](../developer/addon/edh-workstations/overview.md) for how the add-on works, its architecture, permissions and limits.
 :::
 
 ---

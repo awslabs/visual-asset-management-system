@@ -7,7 +7,7 @@ title: EDH Workstations MCP Tools
 
 The EDH Workstations add-on adds MCP tools for people who use workstations and container jobs, and for administrators.
 
-The VAMS MCP server registers the EDH Workstations tools only when the deployment enables the add-on (the `EDH_WORKSTATIONS` feature switch). The server reads the feature switches once, when it starts: after an administrator enables the add-on, sign in again with `vamscli auth login` and restart the server in the client. See [MCP Server](../../mcp/mcp-server.md) for installation, the write and destructive gates, and the tool sets.
+The VAMS MCP server registers the EDH Workstations tools only when the deployment enables the add-on (the `EDH_WORKSTATIONS` feature switch). The server reads the feature switches once, when it starts: after an administrator enables the add-on, sign in again with `vamscli auth login` and restart the server in the client. See [MCP Server](../../../mcp/mcp-server.md) for installation, the write and destructive gates, and the tool sets.
 
 :::note[Tool sets and gates]
 The `edh` set holds the tools for people who use workstations and container jobs. The `edh-admin` set holds the administration tools. `get_edh_health` and `get_edh_capacity` are in both sets. Write tools need `VAMS_ENABLE_WRITES=true`, and destructive tools also need `VAMS_ENABLE_DESTRUCTIVE=true`. The API's authorizer and the caller's role decide what each call may do; a tool a role may not use answers `403`.

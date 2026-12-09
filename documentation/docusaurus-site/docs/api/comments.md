@@ -42,15 +42,15 @@ Retrieves the comments on an asset, newest first: every version's, or one versio
 
 **Request Parameters:**
 
-| Parameter        | Location | Type    | Required | Description                                                                  |
-| ---------------- | -------- | ------- | -------- | ---------------------------------------------------------------------------- |
-| `databaseId`     | path     | string  | Yes      | Database identifier of the asset.                                            |
-| `assetId`        | path     | string  | Yes      | Asset identifier.                                                            |
-| `assetVersionId` | query    | string  | No       | Only the comments on this asset version.                                     |
-| `maxItems`       | query    | integer | No       | Maximum number of comments to return.                                        |
-| `pageSize`       | query    | integer | No       | Number of comments per page.                                                 |
-| `startingToken`  | query    | string  | No       | Pagination token.                                                            |
-| `showArchived`   | query    | boolean | No       | When `true`, also lists the comments of an archived asset. Default: `false`. |
+| Parameter        | Location | Type    | Required | Description                                                                                                  |
+| ---------------- | -------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `databaseId`     | path     | string  | Yes      | Database identifier of the asset.                                                                            |
+| `assetId`        | path     | string  | Yes      | Asset identifier.                                                                                            |
+| `assetVersionId` | query    | string  | No       | Only the comments on this asset version.                                                                     |
+| `maxItems`       | query    | integer | No       | Maximum number of comments to return.                                                                        |
+| `pageSize`       | query    | integer | No       | Number of comments per page.                                                                                 |
+| `startingToken`  | query    | string  | No       | Not used: the listing returns no `NextToken`, so any value is refused with `400` `Invalid pagination token`. |
+| `showArchived`   | query    | boolean | No       | When `true`, also lists the comments of an archived asset. Default: `false`.                                 |
 
 **Response:**
 
@@ -75,13 +75,13 @@ Retrieves the comments on an asset, newest first: every version's, or one versio
 
 **Error Responses:**
 
-| Status | Description                                              |
-| ------ | -------------------------------------------------------- |
-| `400`  | Invalid `databaseId`, `assetId` or `assetVersionId`.     |
-| `403`  | Not authorized to call this route or to read this asset. |
-| `404`  | Asset not found.                                         |
-| `405`  | Method not allowed.                                      |
-| `500`  | Internal server error.                                   |
+| Status | Description                                                                                               |
+| ------ | --------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId`, `assetId` or `assetVersionId`, or any `startingToken` (`Invalid pagination token`). |
+| `403`  | Not authorized to call this route or to read this asset.                                                  |
+| `404`  | Asset not found.                                                                                          |
+| `405`  | Method not allowed.                                                                                       |
+| `500`  | Internal server error.                                                                                    |
 
 ---
 

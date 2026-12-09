@@ -1357,7 +1357,7 @@ paths:
                 "200":
                     description: OK
                 "400":
-                    description: Invalid database, asset, comment or asset version ID, or an invalid body.
+                    description: "Invalid database, asset, comment or asset version ID, an invalid body, or any `startingToken` (`Invalid pagination token`)."
                     content:
                         application/json:
                             schema:
@@ -1415,7 +1415,12 @@ paths:
                     minimum: 1
                     maximum: 10000
                     default: 10000
-              - $ref: "#/components/parameters/startingTokenParam"
+              - name: startingToken
+                in: query
+                description: "Not used: this listing returns no NextToken, so any value is refused with 400 Invalid pagination token"
+                schema:
+                    type: string
+                allowEmptyValue: true
               - $ref: "#/components/parameters/showArchivedAssetParam"
             security:
               - DefaultCognitoAuthorizer: []
@@ -5644,6 +5649,12 @@ paths:
                                                 type: string
                                                 nullable: true
                                                 description: "Continuation token, present only when more triggers remain."
+                "400":
+                    description: "Invalid path parameters, or `Invalid pagination token` (a token from before the upgrade, from another user or another workflow's listing, edited, or older than 24 hours)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "403":
                     description: Not authorized.
                     content:
@@ -8021,7 +8032,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /user-roles:
         get:
             summary: "List all user roles."
-            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies."
+            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies. Users are ordered by `createdOn`, then `userId`. A page holds up to `maxItems` users (default 30000); `pageSize` does not apply to this listing. While more users follow, the response carries `NextToken`; a call with it as `startingToken` returns the users after the last one returned, so each user appears once in a walk. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued."
             responses:
                 "200":
                     description: User roles retrieved successfully.
@@ -8030,7 +8041,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/getUserRolesResponse'
                 "400":
-                    description: Invalid pagination parameters.
+                    description: "Invalid pagination parameters, or `Invalid pagination token` (a token from before the upgrade, from another user or listing, edited, or older than 24 hours)."
                     content:
                         application/json:
                             schema:
@@ -9973,7 +9984,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisAssetStatusResponse'
                 "400":
-                    description: "Invalid query parameters, or the asset does not exist."
+                    description: "Invalid query parameters, or, for a caller allowed to read the asset, the asset does not exist ('Asset not found'); a caller refused the asset gets 403 whether or not it exists."
                     content:
                         application/json:
                             schema:
@@ -9995,7 +10006,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /addon/miris/viewer-key:
         post:
             summary: "Get a Miris viewer key that can stream an asset file's Miris asset."
-            description: "Returns a viewer key for the Miris asset recorded in the file's `miris_asset_uuid` metadata, after the asset distribution rule of the core download routes (distributable, and not quarantined while `app.compliance.quarantineBlocksDownload` is on) and the binding tag check the status route makes. VAMS creates a key for the one Miris asset that expires after `viewerKeyTtlMinutes` and records its key ID in the add-on's viewer key table. The file's current object must pass the extension and content-type blocklist of the core stream route. The key material is never stored, logged, or audited; each mint writes an `AUTHOTHER` audit record (`mirisViewerKeyMint`) and a `FILEDOWNLOAD-STREAMED` record (`fileStream`, `streamType` `mirisViewerKey`) for the file, as the core stream route records a file it serves. Responses carry `Cache-Control: no-cache, no-store`. Enforces Tier 1 `POST` on the route and Tier 2 `GET` on the asset. Deployed only when `app.addons.useMirisStreaming.enabled` is true."
+            description: "Returns a viewer key for the Miris asset recorded in the file's `miris_asset_uuid` metadata, after the asset distribution rule of the core download routes (distributable, and not quarantined while `app.compliance.quarantineBlocksDownload` is on) and the binding tag check the status route makes. VAMS creates a key for the one Miris asset that expires after `viewerKeyTtlMinutes` and records its key ID in the add-on's viewer key table. The version the key streams must pass the extension and content-type blocklist of the core stream route: the version the Miris asset was built from (`miris_source_version_id`), else the file's current object. The key material is never stored, logged, or audited; each mint writes an `AUTHOTHER` audit record (`mirisViewerKeyMint`) and a `FILEDOWNLOAD-STREAMED` record (`fileStream`, `streamType` `mirisViewerKey`) for the file, as the core stream route records a file it serves. Responses carry `Cache-Control: no-cache, no-store`. Enforces Tier 1 `POST` on the route and Tier 2 `GET` on the asset. Deployed only when `app.addons.useMirisStreaming.enabled` is true."
             requestBody:
                 required: true
                 content:
@@ -10010,7 +10021,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisViewerKeyResponse'
                 "400":
-                    description: "Invalid request body, the asset does not exist, the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), the file's extension or content type is on the blocklist (`Unallowed file extension or content type in asset file`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
+                    description: "Invalid request body, the asset does not exist (for a caller allowed to read it; a caller refused the asset gets 403 whether or not it exists), the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), the file's extension or content type is on the blocklist (`Unallowed file extension or content type in asset file`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
                     content:
                         application/json:
                             schema:
@@ -10022,7 +10033,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisStreamError'
                 "404":
-                    description: "The file is archived or no longer exists (`state: fileNotFound`), or it records no Miris stream (`state: notStreamed`)."
+                    description: "The file is archived or no longer exists (`state: fileNotFound`); it records no Miris stream (`state: notStreamed`); or the version in `miris_source_version_id` is not at the file's key, as after a move or rename (`state: sourceVersionNotFound`)."
                     content:
                         application/json:
                             schema:
@@ -16276,6 +16287,7 @@ components:
                         - invalidUuid
                         - notBound
                         - fileNotFound
+                        - sourceVersionNotFound
             required:
                 - message
         mirisViewerKeyRequest:

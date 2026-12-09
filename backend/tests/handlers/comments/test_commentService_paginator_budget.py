@@ -25,6 +25,7 @@ from backend.backend.common.dynamodb import (
     MAX_PAGINATION_MAX_ITEMS,
     MAX_PAGINATION_PAGE_SIZE,
 )
+from backend.tests.pagingTokenAssertions import token_for
 
 ABSURD = 10 ** 9
 
@@ -91,8 +92,10 @@ class TestCommentBudgetsAreBounded:
             assert config["PageSize"] == 200
 
     def test_a_starting_token_is_still_threaded(self, captured_configs):
-        """The clamp must not have displaced the cursor, which is a separate config key."""
-        params = {"maxItems": 500, "pageSize": 200, "startingToken": "cursor-abc"}
+        """The clamp must not have displaced the cursor, which is a separate config key. The
+        startingToken is a sealed continuation token (common.pagingToken); the paginator gets the
+        cursor inside it."""
+        params = {"maxItems": 500, "pageSize": 200, "startingToken": token_for("cursor-abc")}
         get_comments("db-1", "asset-1", dict(params))
 
         config = captured_configs[0]["PaginationConfig"]
