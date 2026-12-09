@@ -176,6 +176,11 @@ regexes = [
     '''(t|e)\._sortKey(Forward|Shadow),i=e\._sortKey(Forward|Shadow);''',
     '''this\._keys0,r=this\._indices0;''',
     '''this\.keyGenerator,s=this\.gpuSorter;''',
+    # Test manifest field in backendPipelines/genAi/nvidia/cosmos/transfer/container/tests/
+    # test_transfer_container_control_nested.py, added by 9175f14a37 (#2514): generic-api-key reads the
+    # `assetRootS3Key` field as a key because its name ends in "Key". The value is a made-up S3 key prefix
+    # of an asset root. Anchored on the whole match, so it cannot cover another value.
+    '''^assetRootS3Key": "vams/xidOTHER/"$''',
 
     # ---- 2.7.0 release-candidate scan (gitleaks 8.30.1, git mode origin/main..e4c3c278f) ----
     #
