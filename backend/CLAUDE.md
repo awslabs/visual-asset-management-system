@@ -1530,6 +1530,7 @@ A request `body` is masked whether it arrives as a dict or as a JSON string — 
 -   `authorization_error()` → 403
 -   `internal_error(event=event)` → 500
 -   `service_unavailable(body={'message': ...}, event=event)` → 503 — a dependency cannot answer right now (throttling, a timeout, an OpenSearch domain that cannot be reached). The body is a generic try-again message; the cause stays in the log.
+-   `too_many_requests(body={'message': ...}, retry_after_seconds=N)` → 429 with a `Retry-After` header. It takes no `event` and writes no audit record, because `@audited_handler` records the 4xx; a dependency that cannot answer stays `service_unavailable` → 503. `common/responseBudget.py` (`wire_bytes`, `text_wire_bytes`, `fits`, `LAMBDA_SYNC_RESPONSE_LIMIT_BYTES`) is the measure for a handler that bounds its response.
 -   `ERROR_CODE_*` constants (`models/common.py`) are machine-readable codes: UPPER_SNAKE values carried as `code` beside `message` in an error body. A client branches on `code`; the message text stays as it was.
 -   `VAMSGeneralErrorResponse(...)` — exception class raised by business logic; caught in the handler `try/except` and re-emitted via `general_error(body={'message': str(v)}, event=event)`.
 
@@ -1742,7 +1743,7 @@ add-on route or object type gets its tag (`tests/common/test_addon_features.py`;
 
 Runtime: `aws-lambda-powertools` 2.36.0 (Logger, Parser, BaseModel, typing), `boto3` 1.43.126 / `botocore` 1.43.126 (botocore **≥1.36** is required for the `aws-eusc` EU Sovereign Cloud partition — older releases resolve `eusc-de-east-1` endpoints to the wrong `.amazonaws.com` suffix; botocore **≥1.43.89** is the floor for the DynamoDB `SearchVectors` operation, pinned by `tests/common/test_vector_api_floor.py`), `casbin` 1.36.0 (ABAC/RBAC), `pydantic` 1.10.13 (v1 ONLY), `opensearch-py` 2.7.1, `simpleeval` 1.0.7 (safe expression evaluation in Casbin matchers), `locked-dict` 2023.10.22 (thread-safe Casbin cache).
 
-Dev only: `moto` 5.2.5 (AWS mocks), `pytest` 9.2.0, `mypy` 1.0.0, `flake8` 6.0.0.
+Dev only: `moto` 5.2.5 (AWS mocks), `hypothesis` 6.170.27 (property tests), `pytest` 9.2.0, `mypy` 1.0.0, `flake8` 6.0.0.
 
 ---
 

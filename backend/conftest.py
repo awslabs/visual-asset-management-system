@@ -152,6 +152,13 @@ common_log_redaction_early = import_module_from_path_early(
 )
 sys.modules['common.logRedaction'] = common_log_redaction_early
 
+# responseBudget is pure standard library; load early since executionService imports it at module level.
+common_response_budget_early = import_module_from_path_early(
+    'common.responseBudget',
+    os.path.join(os.path.dirname(__file__), 'backend', 'common', 'responseBudget.py')
+)
+sys.modules['common.responseBudget'] = common_response_budget_early
+
 # tagScope is imported at module level by the tag/tagType handlers.
 common_tag_scope_early = import_module_from_path_early(
     'common.tagScope',

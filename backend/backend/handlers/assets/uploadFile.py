@@ -77,7 +77,7 @@ from common.s3 import (
 )
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
-from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
+from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, too_many_requests, validation_error_message
 from models.assetsV3 import (
     InitializeUploadRequestModel, InitializeUploadResponseModel, UploadPartModel, UploadFileResponseModel,
     CompleteUploadRequestModel, CompleteUploadResponseModel, FileCompletionResult,
@@ -3441,14 +3441,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         
         # Check if this is a rate limit error
         if "Rate limit exceeded" in str(v):
-            return {
-                'statusCode': 429,
-                'headers': {
-                    **commonHeaders(),
-                    'Retry-After': '60'  # Suggest retry after 60 seconds
-                },
-                'body': json.dumps({'message': str(v)})
-            }
+            return too_many_requests(body={'message': str(v)}, retry_after_seconds=60)
         else:
             return general_error(body={'message': str(v)}, event=event)
     except Exception as e:

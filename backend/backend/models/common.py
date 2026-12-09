@@ -152,6 +152,19 @@ def validation_error(status_code: int = 400, body: dict = {'message': 'Validatio
         body=json.dumps(body, default=_json_default)
     )
 
+def too_many_requests(body: dict, retry_after_seconds: int) -> APIGatewayProxyResponseV2:
+    """429 with a Retry-After header. Takes no event and writes no audit record: the 4xx outcome is
+    recorded by @audited_handler on the handler that returns it. A dependency that cannot answer is
+    service_unavailable (503), not this."""
+    logger.warning("Too many requests", extra={'statusCode': 429, 'retryAfterSeconds': retry_after_seconds})
+    return APIGatewayProxyResponseV2(
+        isBase64Encoded=False,
+        statusCode=429,
+        headers={**commonHeaders(), 'Retry-After': str(retry_after_seconds)},
+        body=json.dumps(body, default=_json_default)
+    )
+
+
 def general_error(status_code: int = 400, body: dict = {'message': 'VAMS General Error'}, event: Optional[Dict[str, Any]] = None) -> APIGatewayProxyResponseV2:
     # A 4xx is an expected client outcome (not found, conflict, invalid state), so it logs at WARNING
     # and ERROR stays reserved for 5xx; metric filters and alarms that count ERROR lines then track

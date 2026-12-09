@@ -1880,6 +1880,8 @@ class Test[Domain]Handler:
                 assert response['statusCode'] == 403
 ```
 
+`hypothesis` is a dev dependency for property tests, which are durable. A property that builds a Casbin enforcer per example sets `deadline=None`.
+
 **Vector-search test doubles** (mirrors `backend/tests/CLAUDE.md`, "Use the shared Stubber helper in `tests/vectorStub.py`"):
 
 -   Vector-search code talks to two APIs that `moto` cannot serve: DynamoDB `SearchVectors` and Amazon Bedrock Runtime. `tests/vectorStub.py` wraps `botocore.stub.Stubber` for both — `stubbed_dynamodb(expected_calls)` and `stubbed_bedrock_runtime(expected_calls)` are context managers that yield a real botocore client with the scripted responses queued, so a test exercises request serialization against the live service model rather than a `MagicMock` that accepts anything. Write one Stubber contract test per vector operation the code performs; the helper's own checks are mutation-verified in `tests/test_vectorStub.py`.
@@ -2831,7 +2833,7 @@ def handle_get_request(event):
 3. **Handle both string and dict body types** safely
 4. **Always use try/catch blocks** around JSON parsing
 5. **Log exceptions** with appropriate detail level
-6. **Return proper HTTP status codes** (`ERROR_CODE_*` constants in `models/common.py` are machine-readable codes, UPPER_SNAKE values carried as `code` beside `message`; the message text stays as it was) (400 for validation errors; `service_unavailable()` → 503 when a dependency cannot answer right now, such as throttling, a timeout or an OpenSearch domain that cannot be reached, with a generic try-again message and the cause in the log)
+6. **Return proper HTTP status codes** (`ERROR_CODE_*` constants in `models/common.py` are machine-readable codes, UPPER_SNAKE values carried as `code` beside `message`; the message text stays as it was; `too_many_requests()` → 429 with `Retry-After`, recorded by the audit decorator) (400 for validation errors; `service_unavailable()` → 503 when a dependency cannot answer right now, such as throttling, a timeout or an OpenSearch domain that cannot be reached, with a generic try-again message and the cause in the log)
 7. **Use Pydantic parse()** for model validation after body parsing
 8. **Validate required fields** explicitly when needed before Pydantic parsing
 9. **Ensure body is always a dict** before passing to Pydantic models
