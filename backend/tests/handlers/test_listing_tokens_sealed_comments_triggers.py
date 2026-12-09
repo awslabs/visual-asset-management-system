@@ -120,6 +120,11 @@ class TestCommentListingToken:
         resp = commentService.lambda_handler(_comment_event(ASSET_OWN, token), None)
         _assert_refused(resp, *OWN_COMMENTS, *OTHER_COMMENTS)
 
+    @pytest.mark.parametrize("token", ["garbage", "v1." + "A" * 120], ids=["garbage", "hand-made v1"])
+    def test_any_other_token_is_refused(self, comments, token):
+        resp = commentService.lambda_handler(_comment_event(ASSET_OWN, token), None)
+        _assert_refused(resp, *OWN_COMMENTS, *OTHER_COMMENTS)
+
     def test_a_token_issued_on_another_listing_is_refused(self, comments):
         token = token_for({"ExclusiveStartKey": {"databaseId": DB, "workflowId": WF_OWN}},
                           user=CALLER, path=f"/database/{DB}/workflows")
