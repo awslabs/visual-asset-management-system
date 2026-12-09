@@ -8021,7 +8021,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /user-roles:
         get:
             summary: "List all user roles."
-            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies."
+            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies. Users are ordered by `createdOn`, then `userId`. A page holds up to `maxItems` users (default 30000); `pageSize` does not apply to this listing. While more users follow, the response carries `NextToken`; a call with it as `startingToken` returns the users after the last one returned, so each user appears once in a walk. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued."
             responses:
                 "200":
                     description: User roles retrieved successfully.
@@ -8030,7 +8030,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/getUserRolesResponse'
                 "400":
-                    description: Invalid pagination parameters.
+                    description: "Invalid pagination parameters, or `Invalid pagination token` (a token from before the upgrade, from another user or listing, edited, or older than 24 hours)."
                     content:
                         application/json:
                             schema:
