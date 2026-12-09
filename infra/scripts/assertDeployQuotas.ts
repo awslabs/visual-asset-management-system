@@ -282,9 +282,9 @@ export function checkCloudTrailTrails(
 
 /**
  * Free addresses an imported isolated subnet needs when `app.useGlobalVpc.useForAllLambdas` places every
- * Lambda in the VPC. Each in-VPC function gets its own security group, so Lambda creates one network
- * interface per function in each subnet (about 95 in a default deployment); the rest is headroom. The
- * exact count follows the enabled features, which only a synth knows, so this is a floor, not a sum.
+ * Lambda in the VPC. Lambda creates one network interface per distinct subnet and security group pair
+ * (87 with `useForAllLambdas` and a private Serverless collection, which puts 101 functions in the VPC); the rest is headroom. The exact count
+ * follows the enabled features, which only a synth knows, so this is a floor, not a sum.
  */
 export const IMPORTED_SUBNET_MIN_FREE_ADDRESSES = 100;
 
