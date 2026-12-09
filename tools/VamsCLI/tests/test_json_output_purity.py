@@ -174,3 +174,22 @@ class TestCancellationIsAlsoJson:
             "KeyboardInterrupt is now an Exception subclass, so the reasoning above no longer holds")
         source = inspect.getsource(global_exceptions)
         assert "isinstance(e, KeyboardInterrupt)" not in source
+
+
+CAPABILITY_CONFLICTS = [
+    ["assets", "create", "-d", "db1", "--name", "n", "--description", "a description", "--distributable",
+     "--capability", "capA", "--no-default-capabilities"],
+    ["assets", "update", "a1", "-d", "db1", "--capability", "capA", "--clear-capabilities"],
+    ["database", "create", "-d", "db1", "--description", "d", "--default-bucket-id", "b1",
+     "--allowed-capability", "capA", "--clear-allowed-capabilities"],
+    ["database", "update", "-d", "db1", "--default-capability", "capA", "--clear-default-capabilities"],
+]
+
+
+@pytest.mark.parametrize("args", CAPABILITY_CONFLICTS, ids=lambda a: " ".join(a[:2]))
+def test_a_conflicting_capability_pair_is_a_usage_error_json_with_exit_2(args, cli_env):
+    rc, combined = _run([*args, "--json-output"], cli_env)
+    assert rc == 2, combined[:300]
+    payload = json.loads(combined.strip())
+    assert payload["error_type"] == "UsageError"
+    assert "Cannot use both" in payload["error"]
