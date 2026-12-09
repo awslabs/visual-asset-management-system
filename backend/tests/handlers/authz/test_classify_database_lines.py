@@ -25,11 +25,27 @@ class TestClassifyDatabaseLines:
         assert classify([ALLOW_ALL], ["db1", "db2"]) == {"db1": "FULL", "db2": "FULL"}
 
     def test_one_database_equals(self):
-        c = constraint("c", [crit("databaseId", "equals", "db1")])
+        c = constraint("c", [crit("databaseId", "equals", "db1(#deleted)?")])
         assert classify([c], ["db1", "db2"]) == {"db1": "FULL", "db2": "NONE"}
 
+    def test_a_rule_that_does_not_allow_the_archived_form_is_partial(self):
+        c = constraint("c", [crit("databaseId", "equals", "db1")])
+        assert classify([c], ["db1", "db2"]) == {"db1": "PARTIAL", "db2": "NONE"}
+
+    def test_an_id_holding_a_hash_is_partial(self):
+        assert classify([ALLOW_ALL], ["db1#deleted", "a#b"]) == {"db1#deleted": "PARTIAL", "a#b": "PARTIAL"}
+
+    def test_an_object_type_without_a_database_field_is_never_full(self):
+        c = constraint("c", [crit("databaseId", "equals", "db1")], object_type="tag")
+        assert classify([c], ["db1", "db2"], object_type="tag") == {"db1": "PARTIAL", "db2": "PARTIAL"}
+
+    def test_ids_are_evaluated_verbatim(self):
+        c = constraint("c", [crit("databaseId", "equals", "db1(#deleted)?")])
+        assert classify([c], ["DB1", "db1\n"]) == {"DB1": "NONE", "db1\n": "NONE"}
+
     def test_criteria_or_over_databases(self):
-        c = constraint("c", criteria_or=[crit("databaseId", "equals", "db1"), crit("databaseId", "equals", "db2")])
+        c = constraint("c", criteria_or=[crit("databaseId", "equals", "db1(#deleted)?"),
+                                         crit("databaseId", "equals", "db2(#deleted)?")])
         assert classify([c], ["db1", "db2", "db3"]) == {"db1": "FULL", "db2": "FULL", "db3": "NONE"}
 
     def test_tag_rule_role_is_partial_in_its_database(self):
@@ -88,12 +104,13 @@ class TestClassifyDatabaseLines:
         assert authz_module.classify_database_lines(lines, ["db1"]) == {"db1": "PARTIAL"}
 
     @pytest.mark.parametrize("name", shipped_constraints.template_names())
-    def test_shipped_templates_classify_as_full_or_none(self, name):
+    def test_shipped_templates_are_never_wrongly_full(self, name):
         values = {"DATABASE_ID": "db-a", "TAG_VALUE": "secret"}
         constraints = shipped_constraints.template_constraints(name, "tpl", values)
         with policies(constraints, ("tpl",)):
             classes = authz_module.CasbinEnforcer(CLAIMS).classify("asset", "GET", ["db-a", "db-b"])
-        assert set(classes.values()) <= {"FULL", "NONE"}, (name, classes)
+        assert classes["db-b"] == "NONE" or name == "global-readonly.json", (name, classes)
+        assert set(classes.values()) <= {"FULL", "NONE", "PARTIAL"}
 
     def test_at_least_one_shipped_template_gives_full(self):
         values = {"DATABASE_ID": "db-a", "TAG_VALUE": "secret"}

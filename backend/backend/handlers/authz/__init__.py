@@ -490,8 +490,13 @@ class CasbinEnforcer:
         """FULL, NONE or PARTIAL per database id for ``act`` on ``object_type``
         (``classify_database_lines`` over ``effective_object_policies``). PARTIAL means the caller
         falls back to per-object ``enforce``, which is authoritative; it is also the answer for every
-        id when the policy cannot be read or built."""
+        id when the policy cannot be read or built, and for any object type other than ``asset``. FULL
+        includes archived assets (the stored ``<id>#deleted`` form). Ids are evaluated verbatim, so pass
+        ids as stored."""
         ids = list(database_ids)
+        if object_type != "asset":
+            # Only the asset object type carries the databaseId field the classification reads.
+            return {database_id: CLASS_PARTIAL for database_id in ids}
         if self.service_object is None:
             return {database_id: CLASS_PARTIAL for database_id in ids}
         lines = self.effective_object_policies(object_type, act)

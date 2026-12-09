@@ -547,22 +547,32 @@ def classify_database_lines(lines: List[Dict[str, Any]], database_ids: List[str]
     """FULL, NONE or PARTIAL per database for a caller's asset policy lines
     (``CasbinEnforcer.effective_object_policies("asset", act)``).
 
-    FULL: the lines allow every asset of the database whatever its other fields. NONE: they allow
-    none. PARTIAL: anything else, and every case this cannot decide (a line that raises, an unknown
-    operator, an unreadable value). PARTIAL callers keep the per-object ``enforce`` check, which is
-    authoritative."""
+    FULL: the lines allow every asset of the database whatever its other fields, archived assets
+    included: ``enforce`` decides an archived asset on the live id and on the stored ``<id>#deleted``
+    form, so FULL needs both forms fully allowed. NONE: they allow none. PARTIAL: anything else, and
+    every case this cannot decide (a line that raises, an unknown operator, an unreadable value, an id
+    that already holds ``#``). PARTIAL callers keep the per-object ``enforce`` check, which is
+    authoritative.
+
+    Ids are evaluated verbatim, as ``enforce`` would see them, so a caller passes the ids as stored
+    (read from the database table), never request input."""
     classes: Dict[str, str] = {}
     for database_id in database_ids:
+        if "#" in database_id:
+            classes[database_id] = CLASS_PARTIAL
+            continue
         try:
-            bound = _database_policy_bound(lines, database_id)
+            live = _database_policy_bound(lines, database_id)
+            archived = _database_policy_bound(lines, database_id + ARCHIVED_SUFFIX)
         except Exception:
             classes[database_id] = CLASS_PARTIAL
             continue
         # A line that raises denies the request, so it never makes a database FULL; the upper bound
-        # still says NONE when nothing could be allowed even without it.
-        if bound.upper == MATCH_NONE:
+        # still says NONE when nothing could be allowed even without it (an archived asset needs the
+        # live form too).
+        if live.upper == MATCH_NONE:
             classes[database_id] = CLASS_NONE
-        elif bound.lower == MATCH_ALL and not bound.poisoned:
+        elif all(b.lower == MATCH_ALL and not b.poisoned for b in (live, archived)):
             classes[database_id] = CLASS_FULL
         else:
             classes[database_id] = CLASS_PARTIAL
