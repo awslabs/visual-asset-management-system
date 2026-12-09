@@ -808,8 +808,9 @@ Always work in this server's own virtual environment. The `mcp` SDK requires
 **Pydantic v2**, while the VAMS backend pins **Pydantic 1.10.13** (root
 `CLAUDE.md` Rule 1) — installing this server into a shared interpreter upgrades
 Pydantic and breaks the whole backend suite at collection time, with the failure
-surfacing in `backend/` far from its cause. `vamscli` is not published to PyPI, so
-install it from the local path first or the install fails resolving it.
+surfacing in `backend/` far from its cause. `vamscli` is not published to a package
+index and is not in `[project] dependencies`, so install it from the local path first;
+without it the server stops at import with the install steps.
 
 ```bash
 python -m venv .venv
@@ -820,7 +821,14 @@ pytest
 ```
 
 `tools/VamsMCP/uv.lock` is for development, CI and the dependency audit only: the `vamsmcp-test` job runs
-`uv sync --frozen --extra dev` against it, with `vamscli` resolved from `../VamsCLI` (`[tool.uv.sources]`).
+`uv sync --frozen --extra dev` against it, with `vamscli` installed from `../VamsCLI` through the `cli`
+dependency group (`[dependency-groups]`, which uv syncs by default through `[tool.uv] default-groups`,
+and `[tool.uv.sources]`).
+
+Keep `vamscli` out of `[project] dependencies` and every extra: the built `vams-mcp` wheel must not
+require it by name, because users install vamscli from its own wheel built from `tools/VamsCLI`. No
+file in the repository installs `vamscli` or `vams-mcp` by name
+(`tools/VamsCLI/tests/test_install_sources.py`).
 The published ranges in `pyproject.toml` do not change with it, installing the package with pip never uses it, and
 the steps above remain a valid way to install. Re-lock with `uvx --from uv==0.13.8 uv lock` after a range
 change (see `tools/VamsCLI/CLAUDE.md`, "Updating Python Dependencies (uv)").

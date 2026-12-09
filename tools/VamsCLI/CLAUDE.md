@@ -106,7 +106,7 @@ tools/VamsCLI/
   requirements.txt           # Runtime dependencies (ranged, hand-written); matches pyproject.toml and setup.py (tests/test_packaging_manifests.py)
   requirements-dev.txt       # Dev extra (ranged, hand-written)
   requirements-build.txt     # The [build-system] requires of pyproject.toml (ranged, hand-written)
-  uv.lock                    # uv's resolution of the ranges, for development, CI and the audit; never used by `pip install vamscli`
+  uv.lock                    # uv's resolution of the ranges, for development, CI and the audit; never used when pip installs the package
   requirements.lock          # Hashed `uv export` of uv.lock (runtime + `build` group), which the EDH Linux AMI recipes install;
                              #   regenerate with the command in its header (infra/test/addon/edh/edhAmiRecipeLocks.test.ts)
 ```
@@ -985,7 +985,7 @@ An add-on's commands use an add-on lane that mirrors the fork lane above. Upstre
 -   Move a locked package: `uv lock --upgrade-package <package>` (one flag per package), then re-export `requirements.lock`. VamsMCP's lock resolves VamsCLI's dependencies too, so a package both locks hold (the shared packages are at the same versions today) is moved in both in the same change; no test compares the two locks. A range edit goes into `pyproject.toml`, `setup.py` and `requirements.txt` together (`tests/test_packaging_manifests.py`), then `uv lock`.
 -   `requirements.lock` is a hashed export of `uv.lock` (runtime dependencies plus the `build` group, which must equal `[build-system] requires`): `uv export --frozen --no-emit-project --no-dev --no-annotate --group build -o requirements.lock`. The EDH AMI recipes install it with `--require-hashes --only-binary :all:`; the audit regenerates it and fails when it is stale. Never edit it by hand.
 -   The hand-written ranged files are listed under `rangedInputs` in `.github/python-lock-exemptions.json`, each with a reason; a new hand-written `requirements*.txt` beside a lock fails the CI test unless it is a uv export. The audit fails an entry that is stale, has no `uv.lock` beside it, names a package the lock does not hold, or is installed or copied by a Dockerfile, AMI recipe, workflow, script or CDK bundling command. Keep the list to the VamsCLI files. The audit also covers every group and extra of the lock, so the `dev` extras of both packages are checked.
--   VamsMCP's lock resolves `vamscli` from `../VamsCLI` (`[tool.uv.sources]`, editable), because vamscli is not on PyPI; that setting is not part of the published metadata, and the audit leaves the local package out of the export it audits.
+-   VamsMCP's lock resolves `vamscli` from `../VamsCLI` (`[tool.uv.sources]`, editable), because vamscli is not on PyPI. VamsMCP lists it in its `cli` dependency group, which uv installs by default (`[tool.uv] default-groups`), not in `[project] dependencies`, so the built `vams-mcp` wheel does not require it; the audit leaves the local package out of the export it audits. Users install both packages from the wheels built from `tools/VamsCLI` and `tools/VamsMCP`, never by name: `tests/test_install_sources.py` fails on any tracked file whose install command, requirements file, `pyproject.toml` or `setup.py` names `vamscli` or `vams-mcp` as a bare requirement.
 
 ## Templates
 

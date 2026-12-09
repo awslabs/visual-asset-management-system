@@ -2326,8 +2326,8 @@ global_settings:
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-BASIC-AUTH-CREDENTIALS
           path: documentation/docusaurus-site/docs/cli/troubleshooting/network-config.md
-          line_start: 150
-          line_end: 150
+          line_start: 153
+          line_end: 153
           value_sha1_prefix: "5baa61e4"
           reason: username:password placeholder in a proxy URL example, not a credential
         - rule_id: SECRET-BASE64-HIGH-ENTROPY-STRING
