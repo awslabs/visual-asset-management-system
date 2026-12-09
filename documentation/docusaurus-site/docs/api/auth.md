@@ -637,11 +637,11 @@ GET /user-roles
 
 #### Error responses
 
-| Status | Description                                                                                                               |
-| ------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours |
-| `403`  | Not authorized                                                                                                            |
-| `500`  | Internal server error                                                                                                     |
+| Status | Description                                                                                                                                                                              |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours |
+| `403`  | Not authorized                                                                                                                                                                           |
+| `500`  | Internal server error                                                                                                                                                                    |
 
 ---
 

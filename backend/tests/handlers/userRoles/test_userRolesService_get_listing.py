@@ -532,6 +532,24 @@ class TestPagingOnTheSealedToken:
         assert pages < _PAGE_LIMIT, f"the walk did not end: {walked}"
         assert walked == _one_page(rows) == ["u-open-1", "u-open-2", "u-open-3"], walked
 
+    def test_the_walk_passes_a_userId_of_256_letters_outside_the_bmp(self):
+        """The longest userId the USERID validator accepts gives the longest token.
+
+        Each letter outside the Basic Multilingual Plane is sealed as a 12-character escape, so
+        the token issued after this user is longer than the 4096 characters the other listings
+        accept; the next page must still take it.
+        """
+        long_user = "\U00020000" * 256
+        rows = [_row("u-before", "viewer", _T1), _row(long_user, "viewer", _T2),
+                _row("u-after", "viewer", _T3)]
+
+        walked, pages, tokens = _walk(rows, max_items=1)
+
+        assert max(len(token) for token in tokens) > 4096, "the fixture no longer exercises the bound"
+        assert pages == 3 and walked == ["u-before", long_user, "u-after"], (
+            f"the walk did not get past the 256-letter userId: {[u[:8] for u in walked]}"
+        )
+
     def test_every_token_is_opaque(self):
         _walked, _pages, tokens = _walk(self._ROWS, max_items=1)
 
