@@ -55,6 +55,34 @@ describe("useMetadataSchemas", () => {
         expect(result.current.schemas!.schemaNames).toEqual(["active"]);
     });
 
+    it("keeps the GLOBAL schemas when the database's schema read is refused", async () => {
+        jest.spyOn(console, "error").mockImplementation(() => undefined);
+        fetchMetadataSchemas.mockImplementation(async (dbId: string) => {
+            if (dbId === "db1") throw new Error("Not Authorized");
+            return { Items: [schema("shared", true, "projectCode")] };
+        });
+
+        const { result } = renderHook(() => useMetadataSchemas("db1", "asset"));
+
+        await waitFor(() => expect(result.current.schemas).not.toBeNull());
+        expect(result.current.schemas!.fields.map((f) => f.metadataFieldKeyName)).toEqual([
+            "projectCode",
+        ]);
+        expect(result.current.schemas!.schemaNames).toEqual(["shared"]);
+        // The refusal is still reported, so the editor can say some schemas did not load.
+        expect(result.current.error).toBe("Not Authorized");
+    });
+
+    it("reports the error with no schemas when every read is refused", async () => {
+        jest.spyOn(console, "error").mockImplementation(() => undefined);
+        fetchMetadataSchemas.mockRejectedValue(new Error("Not Authorized"));
+
+        const { result } = renderHook(() => useMetadataSchemas("db1", "asset"));
+
+        await waitFor(() => expect(result.current.error).toBe("Not Authorized"));
+        expect(result.current.schemas).toBeNull();
+    });
+
     it("reads enabled the way the backend validation does", () => {
         expect(isSchemaEnabled(undefined)).toBe(true);
         expect(isSchemaEnabled(true)).toBe(true);

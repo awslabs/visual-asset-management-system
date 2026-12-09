@@ -1370,7 +1370,12 @@ Three details that decide whether this loop is correct:
     returning that set to the caller is not. Enrich the full set, then slice to the page.
 
 **B. External paging — the caller needs every row.** Return one page plus a `NextToken`
-built by `common.pagingToken`, the one encoder every API listing uses:
+built by `common.pagingToken`. Every new listing uses it, as the asset, database, bucket, metadata
+schema, pipeline, workflow, workflow execution, role, user role, subscription, tag, tag type and
+compliance listings, the compliance sweep and Evaluate All, and the asset export do. Other listings, for example asset
+files, asset versions, asset history, pipeline templates, execution details, Download as Zip jobs,
+API keys, constraints, metadata, compliance schema bindings, audit log search and Cognito users,
+keep their own token formats. The pattern:
 
 ```python
 from common.dynamodb import validate_pagination_info
