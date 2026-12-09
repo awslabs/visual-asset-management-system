@@ -136,6 +136,7 @@ ADMIN: FrozenSet[str] = frozenset(
         "get_database",
         "list_buckets",
         "create_database",
+        "update_database",
         "delete_database",
         "list_tags",
         "list_tag_types",

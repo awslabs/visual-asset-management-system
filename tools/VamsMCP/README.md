@@ -661,8 +661,19 @@ above.
 
 ### Write (require `VAMS_ENABLE_WRITES=true`)
 
-`create_database`, `create_asset`, `update_asset`, `set_asset_metadata`,
+`create_database`, `update_database`, `create_asset`, `update_asset`, `set_asset_metadata`,
 `create_folder`, `create_asset_version`.
+
+Asset capabilities: `create_asset` takes `asset_capabilities` (omit it for the database's defaults,
+`[]` for none) and `update_asset` takes `assetCapabilities` in `updates` (replaces the list, `[]`
+clears it). `create_database` and `update_database` take `allowed_asset_capabilities` and
+`default_asset_capabilities` (a default must also be allowed). A capability must be available in the
+deployment and allowed by the database; a refusal is a 400 whose `code` names the reason
+(`CAPABILITY_NOT_AVAILABLE`, `CAPABILITY_NOT_ALLOWED_IN_DATABASE`, `CAPABILITY_NOT_AVAILABLE_FOR_ASSET`,
+`CAPABILITY_NOT_AVAILABLE_FOR_DATABASE`, `CAPABILITY_DEFAULT_NOT_ALLOWED`). There is no tool that lists
+every available id: the ids in use are the `assetCapabilities` of `get_asset` and the
+`allowedAssetCapabilities` / `defaultAssetCapabilities` of `get_database`, and the full list is in the
+web application's asset form.
 
 File metadata and roles: `set_file_metadata`, `set_primary_file`, `revert_file_version`.
 
