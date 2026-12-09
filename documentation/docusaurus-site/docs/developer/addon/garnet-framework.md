@@ -46,7 +46,7 @@ To enable Garnet Framework integration, set `app.addons.useGarnetFramework.enabl
 When Garnet Framework is enabled, all three fields (`garnetApiEndpoint`, `garnetApiToken`, `garnetIngestionQueueSqsUrl`) are required. Deployment will fail with a configuration validation error if any field is missing or empty. Only `garnetIngestionQueueSqsUrl` is used: each indexer Lambda function sends its NGSI-LD entities to that queue and makes no call to the Garnet Framework API.
 :::
 
-For the complete configuration reference, see the [Configuration Reference](../deployment/configuration-reference.md#garnet-framework-appaddonsusegarnetframework).
+For the complete configuration reference, see the [Configuration Reference](../../deployment/configuration-reference.md#garnet-framework-appaddonsusegarnetframework).
 
 ---
 
@@ -308,7 +308,7 @@ For example, a VAMS metadata field named `location` with type `geopoint` becomes
 
 When you enable Garnet Framework integration on an existing VAMS deployment, only new and updated data is automatically synchronized. Existing data that was created before Garnet was enabled is not retroactively indexed.
 
-To index existing assets and files, use the [Reindex utility](utilities/reindex.md) in the deployment migration scripts. It re-publishes asset and file records through the same Amazon SNS topics that feed the Garnet indexers, without clearing any existing indexes, so `garnetDataIndexAsset` sends a `VAMSAsset` entity for each asset and `garnetDataIndexFile` a `VAMSFile` entity for each file.
+To index existing assets and files, use the [Reindex utility](../utilities/reindex.md) in the deployment migration scripts. It re-publishes asset and file records through the same Amazon SNS topics that feed the Garnet indexers, without clearing any existing indexes, so `garnetDataIndexAsset` sends a `VAMSAsset` entity for each asset and `garnetDataIndexFile` a `VAMSFile` entity for each file.
 
 The reindex utility does not publish databases or asset links. An existing database reaches Garnet as a `VAMSDatabase` entity the next time its database record or database metadata changes. An existing asset link reaches Garnet as a `VAMSAssetLink` entity the next time the link or its metadata changes, or the next time the asset record of either linked asset changes. An asset metadata or file change, including the one a reindex writes, does not re-send an asset's links.
 
@@ -344,12 +344,12 @@ matches the failure handling of the core VAMS indexers.
 
 ## Costs
 
-The add-on has no standing charge of its own; it bills per change it forwards. Each database, asset, asset link and file change invokes its indexer AWS Lambda functions (billed per request and GB-second) and makes a few Amazon SQS requests at $0.40 per million, and a [reindex](#reindexing-existing-data) bills the same per item. The messages it sends to the Garnet ingestion queue, and the Garnet Framework deployment itself, are billed to the account that runs Garnet. Prices are US East (N. Virginia) on-demand prices; see [Cost](../overview/costs.md) for the rest of the deployment.
+The add-on has no standing charge of its own; it bills per change it forwards. Each database, asset, asset link and file change invokes its indexer AWS Lambda functions (billed per request and GB-second) and makes a few Amazon SQS requests at $0.40 per million, and a [reindex](#reindexing-existing-data) bills the same per item. The messages it sends to the Garnet ingestion queue, and the Garnet Framework deployment itself, are billed to the account that runs Garnet. Prices are US East (N. Virginia) on-demand prices; see [Cost](../../overview/costs.md) for the rest of the deployment.
 
 ## Limitations
 
 -   **One-way synchronization only.** Data flows from VAMS to the Garnet Framework. Changes made directly in the Garnet Framework knowledge graph are not reflected back into VAMS.
--   **External Garnet deployment required.** VAMS does not deploy the Garnet Framework itself. You must have an existing Garnet Framework deployment and provide its ingestion queue URL. The `garnetApiEndpoint` and `garnetApiToken` fields must also be set, although the [add-on](addons-overview.md) does not use them (see [Configuration](#configuration)).
+-   **External Garnet deployment required.** VAMS does not deploy the Garnet Framework itself. You must have an existing Garnet Framework deployment and provide its ingestion queue URL. The `garnetApiEndpoint` and `garnetApiToken` fields must also be set, although the [add-on](../addons-overview.md) does not use them (see [Configuration](#configuration)).
 -   **Metadata key prefixing.** Custom metadata fields are prefixed with `metadata_` in the NGSI-LD entities. Custom file attributes are prefixed with `attribute_`. This prevents conflicts with core NGSI-LD properties but means queries in Garnet must use the prefixed names.
 -   **Deletions are not propagated.** The Garnet ingestion queue upserts entities with `options=update`, which neither removes an entity nor drops an attribute. A permanently deleted database, asset, asset link, or file, and a removed metadata key, remain in the knowledge graph. Remove them through the Garnet Framework API (`DELETE /ngsi-ld/v1/entities/{entityId}`, or `POST /ngsi-ld/v1/entityOperations/delete` for a batch).
 
@@ -359,5 +359,5 @@ The add-on has no standing charge of its own; it bills per change it forwards. E
 
 -   [Garnet Framework documentation](https://garnet-framework.tech/)
 -   [NGSI-LD specification](https://www.etsi.org/deliver/etsi_gs/CIM/001_099/009/01.06.01_60/gs_CIM009v010601p.pdf)
--   [Configuration Reference -- Garnet Framework](../deployment/configuration-reference.md#garnet-framework-appaddonsusegarnetframework)
--   [Partner Integrations](../additional/partner-integrations.md)
+-   [Configuration Reference -- Garnet Framework](../../deployment/configuration-reference.md#garnet-framework-appaddonsusegarnetframework)
+-   [Partner Integrations](../../additional/partner-integrations.md)

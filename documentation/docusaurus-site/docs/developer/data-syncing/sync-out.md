@@ -6,8 +6,8 @@ two supported approaches:
 -   **Event-driven integration** — a backend add-on that subscribes to the VAMS change
     feed and pushes every relevant change to an external system in near real-time. This
     is the most reliable approach because every create, update, and delete flows through
-    the same event backbone. The [Garnet Framework](../garnet-framework.md) and
-    [Physna](../physna-integration.md) add-ons are built this way.
+    the same event backbone. The [Garnet Framework](../addon/garnet-framework.md) and
+    [Physna](../addon/physna-integration.md) add-ons are built this way.
 -   **Pipeline-based export** — a [processing pipeline](../../pipelines/custom-pipelines.md)
     that reads asset files and pushes them outward, triggered on file upload or run
     manually/on demand.
@@ -134,7 +134,7 @@ The Garnet indexer queues follow the same convention. Each of the three has its 
 dead-letter queue, which receives a message after three delivery attempts and retains it for
 14 days, and each event source reports partial batch failures. The Garnet stack's
 `AwsSolutions-SQS3` suppression rests on the same ground: the dead-letter queues terminate the
-redrive chain. See [Failure Handling](../garnet-framework.md#failure-handling).
+redrive chain. See [Failure Handling](../addon/garnet-framework.md#failure-handling).
 
 Give each source queue your add-on consumes a dead-letter queue of its own, so a message the
 target system rejected stays inspectable and can be redriven. A replay is a narrower recovery
@@ -287,8 +287,8 @@ conventions.
 ## Related Pages
 
 -   [Data Syncing Overview](overview.md) — directions and approach selection
--   [Garnet Framework Integration](../garnet-framework.md) — idempotent re-push reference
--   [Physna Integration](../physna-integration.md) — version-marker change-detection reference
+-   [Garnet Framework Integration](../addon/garnet-framework.md) — idempotent re-push reference
+-   [Physna Integration](../addon/physna-integration.md) — version-marker change-detection reference
 -   [Custom Pipelines](../../pipelines/custom-pipelines.md) — building a pipeline for export
 -   [Reindex Utility](../utilities/reindex.md) — back-fill downstream indexers for existing data
 -   [Configuration Reference](../../deployment/configuration-reference.md) — `app.addons` options
