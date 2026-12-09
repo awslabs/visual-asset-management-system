@@ -141,6 +141,17 @@ vamscli compliance schema create -n cad-quality --schema-file cad-quality.json -
 
 Registering an existing name under a database with `-d` is refused while that schema is bound (a database binding or an asset override) in any other database, as [`schema update`](#compliance-schema-update) refuses moving it there.
 
+:::note[Registering a shipped template]
+A file under `documentation/complianceSchemaTemplates/` is an envelope around the schema body, and `--schema-file` takes the body only, so the file as shipped is refused with `schemaBody must be a vams-rules-v1 document`. Extract the body first. Schema names are one name space across all databases, so give each copy a name unique to the deployment, for example prefixed with the database ID; a name another scope already uses writes the next version of that schema, or is refused when you may not change it. The shipped `schemaName` suits a single `GLOBAL` copy.
+
+```bash
+jq .schemaBody documentation/complianceSchemaTemplates/retention-policy.json > retention-policy-body.json
+vamscli compliance schema create -n my-database-retention-policy --schema-file retention-policy-body.json -d my-database
+```
+
+See [Schema templates](../../concepts/compliance.md#schema-templates).
+:::
+
 :::note[Pipeline rules that share a workflow]
 When two or more pipeline rules of the body name the same workflow, the schema still saves and the command prints a `Warning:` line naming those rules (`--json-output` keeps the answer's `warnings` list). When that workflow restricts concurrency (`perAsset`, `perInputFile` or `perInputFileVersion`), the rules run one after another on an asset, so its evaluation takes as long as their runs together. `schema update` prints the same warning. See [Rules that wait for a running execution](../../concepts/compliance.md#rules-that-wait-for-a-running-execution).
 

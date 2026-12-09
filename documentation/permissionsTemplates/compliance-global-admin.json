@@ -10,13 +10,24 @@
     "constraints": [
         {
             "name": "{{ROLE_NAME}}-compliance-web-routes",
-            "description": "Allow navigation to compliance pages",
+            "description": "Allow navigation to compliance pages and the Databases list page (the exact /databases path, not the asset, upload, pipeline or workflow pages below it)",
             "objectType": "web",
             "criteriaAnd": [],
             "criteriaOr": [
                 { "field": "route__path", "operator": "starts_with", "value": "/compliance" },
-                { "field": "route__path", "operator": "starts_with", "value": "/databases" }
+                { "field": "route__path", "operator": "equals", "value": "/databases" }
             ],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        },
+        {
+            "name": "{{ROLE_NAME}}-compliance-overview-web-route",
+            "description": "Allow navigation to the database compliance overview (/databases/{databaseId}/compliance) only",
+            "objectType": "web",
+            "criteriaAnd": [
+                { "field": "route__path", "operator": "starts_with", "value": "/databases/" },
+                { "field": "route__path", "operator": "ends_with", "value": "/compliance" }
+            ],
+            "criteriaOr": [],
             "groupPermissions": [{ "action": "GET", "type": "allow" }]
         },
         {

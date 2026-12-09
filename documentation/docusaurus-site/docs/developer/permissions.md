@@ -374,9 +374,9 @@ The split between the two constraint pairs is what makes the pattern work. Read 
 
 Compliance management for one database: the database's schemas, read access to `GLOBAL` schemas (bindable, not editable), schema binding on the database and its assets, evaluation and sweeps, quarantine release and exceptions, and approval of the database's cascades.
 
-**Key constraints (16 constraints):**
+**Key constraints (17 constraints):**
 
--   `web` -- Allow GET on paths starting with `/compliance` or `/databases` (the compliance pages and the database compliance overview)
+-   `web` -- Allow GET on paths starting with `/compliance`, on the path that `equals` `/databases` (the Databases page), and, in a second constraint, on paths that start with `/databases/` and end with `/compliance` (the database compliance overview). No other page under `/databases/` (asset, upload, pipeline and workflow pages) is granted
 -   `api` -- Allow GET, PUT, POST, and DELETE on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile` (one `criteriaOr` constraint)
 -   `api` -- Allow GET on the path that `equals` `/database`: the database list, from which the Databases page links to the database's compliance overview. The exact match leaves every route below it (`/database/{databaseId}/...`) and `/buckets` ungranted
 -   `complianceSchema` -- Allow GET, PUT, POST, DELETE where `databaseId equals {DATABASE_ID}`
@@ -395,9 +395,9 @@ Binding a schema is authorized on the database's `complianceBinding` object (`PU
 
 Read-only compliance access: the database's and `GLOBAL` schemas, and the evaluation history, compliance state, quarantine list, cascades and audit trail of one database. The Database User template carries the same compliance constraints for its database.
 
-**Key constraints (11 constraints):**
+**Key constraints (12 constraints):**
 
--   `web` -- Allow GET on paths starting with `/compliance` or `/databases`
+-   `web` -- As for the Compliance Admin: `/compliance`, the `/databases` page and the database compliance overview
 -   `api` -- Allow GET on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile`
 -   `api` -- Allow POST on paths starting with `/auth/routes` or `/auth/loginProfile` (non-mutating)
 -   `api` -- Allow GET on the path that `equals` `/database`: the database list, from which the Databases page links to the database's compliance overview. As for the Compliance Admin, the exact match leaves every route below it and `/buckets` ungranted
@@ -414,9 +414,9 @@ The role reads each asset's evaluation history from **History** on the database 
 
 Management of `GLOBAL` compliance schemas and read access to every database's compliance, for a central compliance team (`compliance-global-admin.json`, `ROLE_NAME` only).
 
-**Key constraints (14 constraints):**
+**Key constraints (15 constraints):**
 
--   `web` -- Allow GET on paths starting with `/compliance` or `/databases`
+-   `web` -- As for the Compliance Admin: `/compliance`, the `/databases` page and the database compliance overview
 -   `api` -- Allow GET on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile`, and POST on `/auth/routes` and `/auth/loginProfile`
 -   `api` -- Allow POST, PUT, DELETE on paths starting with `/compliance/schemas`
 -   `api` -- Allow GET on the path that `equals` `/database`

@@ -1,9 +1,9 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The compliance user guide gives the exact constraints Compliance Admin 2.1 and Compliance
-Global Admin 1.1 add, as `vamscli role constraint create` commands, and warns that importing a
-template again duplicates the role's constraints (D130).
+"""The update guide gives the exact constraints Compliance Admin 2.1 and Compliance Global Admin
+1.1 add over their pre-release copies, as `vamscli role constraint create` commands, and warns
+that importing a template again duplicates the role's constraints (D130).
 
 A template import always creates new constraints, so the guide's earlier advice to apply the
 templates again left a role built from 2.0 with a second copy of its 10 constraints. Each command
@@ -24,7 +24,8 @@ from backend.backend.models.roleConstraints import CreateConstraintRequestModel
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 TEMPLATES_DIR = REPO_ROOT / "documentation" / "permissionsTemplates"
-GUIDE = REPO_ROOT / "documentation" / "docusaurus-site" / "docs" / "user-guide" / "compliance.md"
+GUIDE = REPO_ROOT / "documentation" / "docusaurus-site" / "docs" / "deployment" / "update-the-solution.md"
+USER_GUIDE = REPO_ROOT / "documentation" / "docusaurus-site" / "docs" / "user-guide" / "compliance.md"
 ROLE, DATABASE = "fin-cadmin", "fin-db1"
 # The constraints 2.1 / 1.1 added: the execute route and GET on the scope's workflows and pipelines.
 RUN_RIGHTS = re.compile(r"-(workflow-execute-route|workflows-run-[a-z]+|pipelines-run-[a-z]+)$")
@@ -84,8 +85,9 @@ def test_the_guide_adds_exactly_the_templates_new_constraints(heading, template_
 
 def test_the_guide_warns_that_importing_again_duplicates():
     text = GUIDE.read_text(encoding="utf-8")
-    start = text.index("### Adding the pipeline-rule run rights to an existing role")
+    start = text.index("### v2.7.0 and later: compliance roles built from pre-release templates")
     warning = text[start:text.index("#### Compliance Admin 2.0 to 2.1", start)]
     assert "Do not import the template again" in warning
     assert "second copy of its 10 existing constraints" in warning
     assert "applied to it again" not in text
+    assert "applied to it again" not in USER_GUIDE.read_text(encoding="utf-8")
