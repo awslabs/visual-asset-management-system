@@ -299,8 +299,10 @@ def test_an_event_that_is_not_a_cross_call_is_refused():
 
 
 @pytest.mark.parametrize("raw", ["not json", json.dumps({"databaseId": DATABASE_ID}),
+                                 # Every other field is valid, so only the empty file list refuses it.
                                  json.dumps({"databaseId": DATABASE_ID, "assetId": ASSET_ID,
-                                             "bucket": BUCKET, "files": []})],
+                                             "bucket": BUCKET, "workflowExecutionId": EXECUTION_ID,
+                                             "files": []})],
                          ids=["not-json", "missing-fields", "no-files"])
 def test_a_request_that_does_not_parse_raises(raw):
     """A request the model refuses (for example a tree over the file limit) is a release that cannot
