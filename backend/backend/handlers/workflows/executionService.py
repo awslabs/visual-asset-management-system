@@ -2655,8 +2655,6 @@ def _query_capped(table_name, key_condition, max_items):
         resp = table.query(**kwargs)
 
 
-
-
 def _cut_text_to_wire_budget(text, budget):
     """The longest prefix of `text` whose _text_wire_bytes fits `budget` ("" when nothing fits).
 
