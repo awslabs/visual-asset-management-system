@@ -40,6 +40,15 @@ The `npm install` command triggers a `postinstall` script that runs custom viewe
 If `npm install` fails during the postinstall phase, check the individual viewer install scripts in `web/customInstalls/`. Each viewer has its own installation directory with a `README.md` explaining specific requirements.
 :::
 
+#### Expected install and build warnings
+
+A successful `npm install` and `npm run build` in `web/` print warnings that do not mean anything failed. The install exits `0` and the build ends with `✓ built in`. Expect these:
+
+-   **Viewer installs:** `npm warn deprecated` lines for packages in the viewer installs' own dependency trees. Most come from the Potree viewer, which builds Potree from a pinned upstream commit with that commit's own lockfile (for example `ini` 1.3, `chokidar` 2 and `debug` 3). VAMS does not refresh that lockfile, because doing so would change the viewer's build dependencies. Depending on the npm version, viewer installs also print `ERESOLVE overriding peer dependency` and `install-scripts ... not yet covered by allowScripts` notices.
+-   **Viewer bundle builds:** webpack `asset size limit` and `entrypoint size limit` warnings, and Node.js or Dart Sass deprecation warnings from the viewers' build tools.
+-   **Three.js viewer:** `OCCT not installed (optional dependency) - CAD format support will be unavailable`. The STEP, IGES and BREP formats need the optional `occt-import-js` package, which is not installed by default because of its LGPL license; `web/customInstalls/threejs/README.md` describes the optional CAD support.
+-   **Production build:** `Some chunks are larger than 1500 kB after minification` for the Monaco code editor chunks (`editor.api2-*.js` and `ts.worker-*.js`), which are larger than `build.chunkSizeWarningLimit`. Vite also notes that `vite.config.ts` uses features its future `configLoader: 'native'` default does not support. Neither affects the built application.
+
 ### Start the Development Server
 
 ```bash

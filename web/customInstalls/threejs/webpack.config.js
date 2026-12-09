@@ -1,4 +1,5 @@
 const path = require("path");
+const webpack = require("webpack");
 const CopyPlugin = require("copy-webpack-plugin");
 const fs = require("fs");
 
@@ -22,7 +23,13 @@ if (occtInstalled) {
         })
     );
 } else {
-    console.log("OCCT not installed - CAD format support will be unavailable");
+    console.log(
+        "OCCT not installed (optional dependency) - CAD format support will be unavailable"
+    );
+    // The optional require of occt-import-js in threejsInstall.js resolves to webpack's throwing
+    // missing-module stub, which threejsInstall.js catches at runtime; ignoring the module keeps
+    // webpack from reporting it as unresolved.
+    plugins.push(new webpack.IgnorePlugin({ resourceRegExp: /^occt-import-js$/ }));
 }
 
 module.exports = {
