@@ -1,6 +1,6 @@
 # Security Architecture
 
-![Security Architecture](/img/security.jpeg)
+![Authentication and authorization: the identity provider, the custom Lambda authorizer and the two Casbin tiers](/img/security_authFlow.png)
 
 VAMS implements a defense-in-depth security architecture with multiple layers of protection for authentication, authorization, encryption, network isolation, and audit logging. This page describes each security control and how they work together.
 

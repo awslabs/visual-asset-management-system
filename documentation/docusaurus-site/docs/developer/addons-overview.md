@@ -53,4 +53,6 @@ The core download controls (the `isDistributable` flag, the blocked file type li
 
 ## Adding an add-on to upstream VAMS
 
+![How an add-on is built and gated: the add-on nested stacks, the route registry, the feature switches and the web, CLI and MCP lanes](/img/addon_lane_buildAndGate.png)
+
 An add-on contributed to upstream VAMS uses the add-on files: its routes in `backend/backend/common/addonApiRoutes.py`, its handlers and models in `backend/backend/handlers/addon/` and `backend/backend/models/addon/`, its CDK resources in a nested stack under `infra/lib/nestedStacks/addon/`, its feature switch in `infra/common/addonAppFeatures.ts`, and its web, viewer and CLI entries in the add-on files listed in [Extending VAMS in a Fork](customizing-vams.md#how-the-extension-points-work). Its configuration goes under `app.addons` and it is off by default. A processing pipeline that is part of an add-on is built by the add-on's nested stack under the add-on's configuration, with its source under `backendPipelines/addon/`, the home for add-on pipelines, and its execute Lambda name goes in `AddonBuilderNestedStack.pipelineVamsLambdaFunctionNames` for the stack outputs. A feature that an organization adds only in its own fork uses the custom files instead.

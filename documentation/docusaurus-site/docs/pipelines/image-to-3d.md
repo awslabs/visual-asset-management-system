@@ -50,6 +50,8 @@ The TRELLIS.2 and TripoSR generation figures are the models' published inference
 
 The pipeline runs each model in a dedicated container on a GPU-enabled AWS Batch compute environment; the Blender agent, which needs no GPU, runs on a CPU compute environment of its own. Every container runs as a non-root user (uid 10000). Every enabled model has its own container image and its own AWS Batch job definition; the configuration template applied to an execution names the model, and the pipeline state machine routes the run to that model's job definition. Model weights are cached on a shared Amazon EFS file system and backed up to Amazon S3, so that only the first run of a model downloads from HuggingFace. The HuggingFace token is held in AWS Secrets Manager and reaches the container as a job secret. The Blender agent reasons with a foundation model on Amazon Bedrock, which the job invokes with its task role.
 
+![Image to 3D pipeline: workflow, model selection, GPU and CPU AWS Batch jobs, model cache and outputs](/img/pipeline_usecase_imageTo3d.png)
+
 ```mermaid
 flowchart LR
     subgraph Build["Container build, one per enabled model"]
