@@ -38,7 +38,18 @@ export const identifiers: RegExp[] = [
     // first such link.
 ];
 
-// No core page names the add-on yet: the registry row in developer/addons-overview.md (section
+// Two core pages carry rule-mandated allowances for the core-placed tables (below). The registry row in developer/addons-overview.md (section
 // "## Current add-ons") is added with the PR that ships the add-on, together with its allowance:
 // { page: "developer/addons-overview.md", sections: ["## Current add-ons"], reason: "Registry: the add-on's row in the table of add-ons." }.
-export const allowed: AddonDocsAllowance[] = [];
+export const allowed: AddonDocsAllowance[] = [
+    {
+        page: "architecture/aws-resources.md",
+        sections: ["### Dataset Catalog Tables"],
+        reason: "Rule-mandated: the two tables the core storage stack creates in every deployment, listed with every DynamoDB table.",
+    },
+    {
+        page: "deployment/uninstall.md",
+        sections: ["## Step 3: Delete DynamoDB tables"],
+        reason: "Rule-mandated: the retained core tables a teardown deletes, named where the page deletes DynamoDB tables.",
+    },
+];

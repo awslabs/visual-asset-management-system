@@ -44,7 +44,9 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 
 This section records the stack's resources, their removal policy and naming.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+Two tables are core-placed under that exception: `DatasetCatalogStateStorageTable` and `DatasetQueryStorageTable` are created by the core storage stack in every deployment so their records survive a disable, and only this add-on's Lambda builders grant them.
+
+Nothing else is recorded here yet. The task that builds the first entry adds it.
 
 ## Deploy checks
 

@@ -131,6 +131,15 @@ const CORE_FILES_WITHOUT_EDH: string[] = [
 ];
 
 /**
+ * Core files that hold tables an add-on keeps across a disable, under generic names. They name the
+ * Garnet and Physna consumers of a core table, so they are scanned for the asset data catalog name
+ * alone.
+ */
+const CORE_FILES_WITHOUT_ASSET_DATA_CATALOG: string[] = [
+    "infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts",
+];
+
+/**
  * Core files with no add-on lane that hold an add-on line by necessity, and those lines. Tailwind
  * scans only the files its content globs list, so an add-on module built with Tailwind is listed
  * there by path.
@@ -156,12 +165,19 @@ const ADDON_NAME = /physna|garnet|miris|vntana|veerum|workstation|data.?catalog/
  */
 const EDH_NAME = /(?<![A-Za-z])edh|Edh|EDH/;
 
+/**
+ * The asset data catalog add-on, for core files that name other add-ons by necessity and are
+ * therefore not scanned with `ADDON_NAME`.
+ */
+const DATA_CATALOG_NAME = /data.?catalog/i;
+
 const ADDON_DETECTORS = [ADDON_NAME, EDH_NAME];
 
 /** A line each detector reports, for the controls that place one in a scanned file. */
 const SAMPLE_LINES = new Map<RegExp, string>([
     [ADDON_NAME, "ADDON_APP_FEATURES.PHYSNA_ADDON,"],
     [EDH_NAME, "ADDON_APP_FEATURES.EDH_WORKSTATIONS,"],
+    [DATA_CATALOG_NAME, "ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON,"],
 ]);
 
 /** One check: the core file, the detectors it runs and the lines it allows. */
@@ -183,11 +199,22 @@ const SEAM_SCANS: Scan[] = CORE_FILES_WITHOUT_EDH.map((relative) => ({
     allowed: [],
 }));
 
+const DATA_CATALOG_SEAM_SCANS: Scan[] = CORE_FILES_WITHOUT_ASSET_DATA_CATALOG.map((relative) => ({
+    relative,
+    detectors: [DATA_CATALOG_NAME],
+    allowed: [],
+}));
+
 const ALLOWED_LINE_SCANS: Scan[] = Object.entries(CORE_FILES_WITH_ADDON_LINES).map(
     ([relative, allowed]) => ({ relative, detectors: ADDON_DETECTORS, allowed })
 );
 
-const SCANS: Scan[] = [...AGGREGATOR_SCANS, ...SEAM_SCANS, ...ALLOWED_LINE_SCANS];
+const SCANS: Scan[] = [
+    ...AGGREGATOR_SCANS,
+    ...SEAM_SCANS,
+    ...DATA_CATALOG_SEAM_SCANS,
+    ...ALLOWED_LINE_SCANS,
+];
 
 const read = (relative: string): string => fs.readFileSync(path.join(REPO_ROOT, relative), "utf8");
 
@@ -262,6 +289,19 @@ describe("core files behind a generic add-on seam name no EDH identifier", () =>
     });
 });
 
+describe("core files that hold an add-on's tables name no asset data catalog identifier", () => {
+    test.each(rows(DATA_CATALOG_SEAM_SCANS))("%s", (_relative, entry) => {
+        // Keep the table under its generic name; the add-on's own files name the add-on.
+        expect(scan(entry)).toEqual([]);
+    });
+
+    test("[control] every file exists and is non-trivial", () => {
+        for (const relative of CORE_FILES_WITHOUT_ASSET_DATA_CATALOG) {
+            expect(read(relative).length).toBeGreaterThan(500);
+        }
+    });
+});
+
 describe("core files without an add-on lane hold only their allowed add-on lines", () => {
     test.each(rows(ALLOWED_LINE_SCANS))("%s", (_relative, entry) => {
         expect(scan(entry)).toEqual([]);
@@ -324,6 +364,18 @@ describe("[control] the detectors", () => {
             expect(EDH_NAME.test(text)).toBe(false);
         }
     );
+
+    test.each([
+        "DatasetCatalogStateStorageTable",
+        "DatasetQueryStorageTable",
+        "CatalogedAssetsByDatabaseGSI",
+    ])("the asset data catalog detector passes over %s", (text) => {
+        expect(DATA_CATALOG_NAME.test(text)).toBe(false);
+    });
+
+    test("the asset data catalog detector finds useAssetDataCatalog", () => {
+        expect(DATA_CATALOG_NAME.test("useAssetDataCatalog")).toBe(true);
+    });
 
     test.each(rows(SCANS))("an add-on line placed in %s is reported", (relative, entry) => {
         // Proves each check reads its file through a scan that can report a line, for every
