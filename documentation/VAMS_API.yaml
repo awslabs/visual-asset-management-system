@@ -5911,7 +5911,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to write this asset.
+                    description: Not authorized to write this asset, or the caller may not use the governing route of a named capability (checked before the asset is created).
                     content:
                         application/json:
                             schema:

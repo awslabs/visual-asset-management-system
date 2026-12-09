@@ -20,7 +20,7 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.assetCapabilities import (
-    CAPABILITY_ERROR_CODES, CapabilityNotAvailableError, capability_error_body,
+    CAPABILITY_ERROR_CODES, CapabilityNotAvailableError, capability_error_body, denied_governing_route,
 )
 from models.common import (
     validation_error_message,
@@ -498,6 +498,17 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         casbin_enforcer = CasbinEnforcer(claims_and_roles)
         if not (casbin_enforcer.enforce(asset, "PUT") and casbin_enforcer.enforceAPI(event)):
             return authorization_error()
+
+        # An ingest that names capabilities creates the asset through createAsset, which probes each
+        # capability's governing route. A denial there would come back wrapped as a 400 and, since the
+        # forwarded call is internal, be left out of the authorization audit. So the probe also runs here,
+        # with the ingest event, before anything is created: the caller gets the same 403 as every other
+        # route and the denial is audited with this request. An asset that already exists ignores the field.
+        if request_model.assetCapabilities and not verify_asset_exists(
+                request_model.databaseId, request_model.assetId):
+            if denied_governing_route(casbin_enforcer, request_model.assetCapabilities,
+                                      request_model.databaseId, request_model.assetId, event) is not None:
+                return authorization_error()
 
         # Process request based on stage
         if is_complete_stage:
