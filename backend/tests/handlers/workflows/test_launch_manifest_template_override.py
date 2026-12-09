@@ -64,5 +64,6 @@ def test_the_first_manifest_carries_the_resolution_answer(override_used):
 def test_the_envelope_writes_the_key_only_when_given():
     base = dict(input_files=[], input_metadata_s3_location="", outputs={}, aux_bucket="", aux_temp_prefix="")
     assert "customTemplateOverrideUsed" not in er.build_manifest_envelope(**base)
-    assert er.build_manifest_envelope(**base, custom_template_override_used=False)["customTemplateOverrideUsed"] is False
+    envelope = er.build_manifest_envelope(**base, custom_template_override_used=False)
+    assert envelope["customTemplateOverrideUsed"] is False
     assert er.build_manifest_envelope(**base, custom_template_override_used=1)["customTemplateOverrideUsed"] is True

@@ -287,8 +287,8 @@ class TestOperatorSuppliedUrisAreScopedToTheAssetBucket:
         ("custom_environment_uri_in_another_asset", "customEnvironmentS3Uri", "customEnvironmentPath",
          "s3://asset-bucket/xother999/env.tar.gz"),
     ])
-    def test_the_rejection_names_the_field_the_address_and_what_to_use_instead(self, case, field, relative,
-                                                                                address):
+    def test_the_rejection_names_the_field_the_address_and_what_to_use_instead(
+            self, case, field, relative, address):
         _, sfn, error = _invoke(REJECTIONS[case])
         cause = sfn.send_task_failure.call_args.kwargs["cause"]
         assert cause.startswith(f"{field} must name a file of the run's own asset; copy the file into the asset")

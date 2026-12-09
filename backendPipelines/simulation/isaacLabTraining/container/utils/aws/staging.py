@@ -280,10 +280,10 @@ def read_manifest(s3, manifest_s3_uri):
 def require_run_asset_files(s3, job_config: dict) -> None:
     """Fail before anything is downloaded when a checkpoint or environment package openPipeline accepted
     (a relative ``customEnvironmentPath`` or ``checkpointPath``, a discovered checkpoint, or an explicit
-    ``policyS3Uri`` or ``customEnvironmentS3Uri``) is not a file of the asset itself: it lies outside the asset root, its path in the asset is not a plain file path
-    (``run_asset_file_path_problem``), one of the assets stored inside the asset holds it, or the step's
-    manifest does not list those assets. ``runAssetFiles`` names the fields to check; a job
-    configuration without it has none."""
+    ``policyS3Uri`` or ``customEnvironmentS3Uri``) is not a file of the asset itself: it lies outside the
+    asset root, its path in the asset is not a plain file path (``run_asset_file_path_problem``), one of
+    the assets stored inside the asset holds it, or the step's manifest does not list those assets.
+    ``runAssetFiles`` names the fields to check; a job configuration without it has none."""
     block = job_config.get("runAssetFiles")
     if not block:
         return
