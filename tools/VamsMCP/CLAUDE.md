@@ -837,8 +837,8 @@ require it by name, because users install vamscli from its own wheel built from 
 because pip does not read `[tool.uv.sources]` and would look `vamscli` up in a package index. No file
 in the repository may install `vamscli` or `vams-mcp` by name;
 `tools/VamsCLI/tests/test_install_sources.py` fails on the install forms its docstring lists (a pip
-`--group` install of this group included), and the same docstring lists, under "Not checked", the
-forms it does not read.
+`--group` install of this group included). It is not exhaustive: its "Not checked" list names known
+gaps only, so new or changed install text still needs a human read.
 The published ranges in `pyproject.toml` do not change with it, installing the package with pip never uses it, and
 the steps above remain a valid way to install. Re-lock with `uvx --from uv==0.13.8 uv lock` after a range
 change (see `tools/VamsCLI/CLAUDE.md`, "Updating Python Dependencies (uv)").

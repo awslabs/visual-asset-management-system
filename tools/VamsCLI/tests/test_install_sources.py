@@ -5,7 +5,11 @@
 Neither package is published to a package index. The CLI and the MCP server are installed from the
 wheels built from `tools/VamsCLI` and `tools/VamsMCP` (or from those directories in editable mode for
 development), so no file in the repository may ask an installer to resolve either name from an index.
-The guard reads every tracked text file (UTF-8, with or without a byte-order mark) and fails on:
+The guard reads every tracked text file (UTF-8, with or without a byte-order mark) and fails on the
+forms listed below. It is a text scan of those shapes, not a parser for every installer or file
+format, so it is not exhaustive: a listed command or file written another way can still pass, and so
+can a form nobody has listed. New or changed install text (documentation, scripts, CI, host
+configurations, dependency files) still needs a human read for an install by name. It fails on:
 
   * an install command that names `vamscli` or `vams-mcp` (any spelling PEP 503 folds to it, such as
     `vams_mcp` or `vams--mcp`) as a bare requirement, with or without extras or a version
@@ -52,8 +56,9 @@ The guard reads every tracked text file (UTF-8, with or without a byte-order mar
     `tests_require` or `[options.extras_require]` lists it.
 
 A wheel file, a directory, an editable path and a direct reference (`name @ <url>`, a `file:` or
-`git+` reference) are not names, and pass. Not checked (durable, root CLAUDE.md Rule 13: any of these
-can be written again):
+`git+` reference) are not names, and pass. Not checked: the list below names known gaps only, as
+examples, and is not a full list of what the guard misses (durable, root CLAUDE.md Rule 13: any of
+these can be written again):
 
   * a command or requirement assembled at run time: a variable (`setup(install_requires=REQUIRES)`,
     `$(PIP) install vamscli`, `"${PIP}" install vamscli`), string concatenation, a heredoc or pipe into
