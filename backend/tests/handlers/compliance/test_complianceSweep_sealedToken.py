@@ -24,7 +24,8 @@ from backend.tests.pagingTokenAssertions import (
 )
 from common import pagingToken
 from handlers.compliance import complianceEvaluateService as evaluate_svc
-from models.compliance import MAX_SWEEP_TOKEN_LENGTH
+from common.validators import validate_asset_id
+from models.compliance import EvaluateDatabaseRequestModel, SweepSchemaRequestModel
 
 SWEEP_PATH = f"/compliance/sweep/{SCHEMA}"
 EVALUATE_PATH = f"/compliance/evaluate/{OWN}"
@@ -139,6 +140,15 @@ class TestAHandMadeOrOtherTokenIsRefused:
         _refused(_sweep(world, earlier))
         _refused(_evaluate_all(world, earlier))
 
+    def test_a_plain_token_with_a_well_formed_position_is_refused_on_evaluate_all(self, world):
+        # Every field the walk checks is valid: only the token's form is wrong.
+        plain = _plain({"sweepStartedAt": datetime.now(timezone.utc).isoformat(), "phase": "evaluate",
+                        "cursor": {"databaseId": OWN, "assetId": PARENT}})
+        _refused(_evaluate_all(world, plain))
+        # Control: the same position sealed for this route goes on.
+        sealed = _sealed_for(EVALUATE_PATH, json.loads(base64.b64decode(plain)))
+        assert _evaluate_all(world, sealed)["statusCode"] == 200
+
     def test_the_token_resumes_only_its_own_walk(self, world):
         token = _first_sweep_token(world)
         # Control: the token goes on with its own walk.
@@ -201,11 +211,23 @@ class TestASealedTokenStillHasToNameThisWalk:
 
 
 @pytest.mark.unit
-def test_a_token_for_the_longest_ids_fits_the_request_model():
-    """A record key of the longest ids the validators allow still fits `startingToken`'s limit."""
-    cursor = {"schemaName": "s" * 63, "complianceState": "pending_evaluation",
-              "databaseId": "d" * 63, "assetId": "a" * 255}
-    with bound_as(USER_ID, "POST", SWEEP_PATH):
-        token = evaluate_svc._sweep_token(datetime.now(timezone.utc), evaluate_svc.SWEEP_PHASE_EVALUATE,
-                                          None, cursor)
-    assert len(token) <= MAX_SWEEP_TOKEN_LENGTH
+@pytest.mark.parametrize("asset_id", ["a" * 256, "資" * 256], ids=["ascii", "non-ascii"])
+def test_a_token_for_the_longest_ids_is_accepted_back_by_the_request_model(asset_id):
+    """A record key of the longest ids a record can hold, as a sweep or Evaluate All page can end on
+    (a deleted database's id, a 256-character asset id, 256 the asset id limit, of non-ASCII
+    characters, each written as `\\uXXXX` in the sealed JSON), gives a token the next call's request
+    model accepts."""
+    # Control: one character fewer passes the asset id validation (whose pattern stops at 255).
+    assert validate_asset_id("assetId", asset_id[:255])[0]
+    database_id = "d" * 63 + "#deleted"
+    cursors = [
+        {"schemaName": "s" * 63, "complianceState": "pending_evaluation",
+         "databaseId": database_id, "assetId": asset_id},
+        {"databaseId": database_id, "assetId": asset_id},
+    ]
+    for phase, registering, cursor in ((evaluate_svc.SWEEP_PHASE_EVALUATE, None, cursors[0]),
+                                       (evaluate_svc.SWEEP_PHASE_REGISTER, database_id, cursors[1])):
+        with bound_as(USER_ID, "POST", SWEEP_PATH):
+            token = evaluate_svc._sweep_token(datetime.now(timezone.utc), phase, registering, cursor)
+        for model in (SweepSchemaRequestModel, EvaluateDatabaseRequestModel):
+            assert model(startingToken=token).startingToken == token

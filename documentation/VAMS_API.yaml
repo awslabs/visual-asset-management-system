@@ -23149,8 +23149,8 @@ components:
             properties:
                 startingToken:
                     type: string
-                    maxLength: 1024
-                    description: "The previous call's `NextToken`, to continue that sweep or evaluation; omit it to start one."
+                    maxLength: 4096
+                    description: "The previous call's `NextToken`, unmodified, to continue that sweep or evaluation; omit it to start one. It is opaque, works only for the user it was issued to on the same schema or database, and expires 24 hours after it was issued."
         sweepSchemaResponse:
             type: object
             properties:

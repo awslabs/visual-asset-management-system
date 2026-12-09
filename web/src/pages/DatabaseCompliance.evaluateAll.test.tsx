@@ -123,6 +123,46 @@ describe("DatabaseCompliance Evaluate All", () => {
         ).toEqual([undefined, "tok-2", undefined]);
     });
 
+    it("starts a new evaluation after a call with the token is refused", async () => {
+        overview("std");
+        service()
+            .evaluateDatabaseCompliance.mockResolvedValueOnce([
+                true,
+                {
+                    message: "Evaluation triggered for 200 assets",
+                    databaseId: "db1",
+                    assetsTriggered: [],
+                    assetsRemaining: 113,
+                    NextToken: "tok-2",
+                },
+            ])
+            .mockResolvedValueOnce([false, "Invalid pagination token"])
+            .mockResolvedValueOnce([
+                true,
+                {
+                    message: "Evaluation triggered for 1 assets",
+                    databaseId: "db1",
+                    assetsTriggered: [],
+                    assetsRemaining: 0,
+                },
+            ]);
+        render(<DatabaseCompliancePage />);
+        await screen.findByText("override-asset");
+        const evaluateAll = () => screen.getByRole("button", { name: /Evaluate All/ });
+        await userEvent.click(evaluateAll());
+        expect(await screen.findByText(/at least 113 not reached yet/)).toBeInTheDocument();
+        await waitFor(() => expect(evaluateAll()).toBeEnabled());
+        await userEvent.click(evaluateAll());
+        expect(await screen.findByText(/Invalid pagination token/)).toBeInTheDocument();
+        await waitFor(() => expect(evaluateAll()).toBeEnabled());
+        await userEvent.click(evaluateAll());
+        await waitFor(() => expect(service().evaluateDatabaseCompliance).toHaveBeenCalledTimes(3));
+        // The refused token is not sent again: the third call starts a new evaluation.
+        expect(
+            service().evaluateDatabaseCompliance.mock.calls.map((call: any[]) => call[1])
+        ).toEqual([undefined, "tok-2", undefined]);
+    });
+
     it("is offered for a database whose only tracked assets carry their own schema", async () => {
         overview(null);
         render(<DatabaseCompliancePage />);

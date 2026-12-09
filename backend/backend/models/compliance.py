@@ -33,8 +33,10 @@ MAX_RULE_NAME_LENGTH = 256
 RESERVED_RULE_NAME_PREFIX = "$"
 MAX_DESCRIPTION_LENGTH = 1024
 MAX_REASON_LENGTH = 1024
-# Upper bound of a sweep's continuation token (a Base64 JSON timestamp; far shorter in practice).
-MAX_SWEEP_TOKEN_LENGTH = 1024
+# Upper bound of a sweep's or Evaluate All's continuation token, the listings' limit. The token
+# seals the walk's position, a record key: a 256-character asset id of non-ASCII characters seals
+# to about 2,600 characters.
+MAX_SWEEP_TOKEN_LENGTH = 4096
 
 
 # --- vams-rules-v1 schema format ---

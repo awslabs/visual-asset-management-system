@@ -743,12 +743,12 @@ export default function ComplianceSchemas() {
             sweepRunning.current = false;
             setSweepingSchema(null);
         });
-        if (success) {
-            if (result?.NextToken) {
-                sweepTokens.current[schemaName] = result.NextToken;
-            } else {
-                delete sweepTokens.current[schemaName];
-            }
+        // A failed call drops the token too (the API refuses one that expired, or one issued before
+        // an upgrade), so the next Sweep starts a new sweep instead of failing the same way.
+        if (success && result?.NextToken) {
+            sweepTokens.current[schemaName] = result.NextToken;
+        } else {
+            delete sweepTokens.current[schemaName];
         }
         if (success) {
             addFlashMessage("info", sweepMessage(schemaName, result));

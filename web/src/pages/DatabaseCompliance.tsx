@@ -677,6 +677,9 @@ const DatabaseCompliancePage: React.FC = () => {
             setEvaluateAllToken(result.NextToken || undefined);
             await finishAction({ message: evaluateAllMessage(result) });
         } else {
+            // A failed call drops the token too (the API refuses one that expired, or one issued
+            // before an upgrade), so the next Evaluate All starts a new evaluation.
+            setEvaluateAllToken(undefined);
             await finishAction({
                 refusal: typeof result === "string" ? result : "Evaluation failed",
             });
