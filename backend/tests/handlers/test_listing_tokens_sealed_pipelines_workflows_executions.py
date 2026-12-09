@@ -335,8 +335,10 @@ class _PipelineListing(_SealedTokenContract):
         path, path_params, extra = self.route(scope)
         enforcer = MagicMock()
         enforcer.enforceAPI.return_value = True
+        # The database read check before a per-database listing passes; rows are decided by id.
         enforcer.enforce.side_effect = (
-            lambda obj, action: str(obj.get("pipelineId", "")).startswith("pipe-open"))
+            lambda obj, action: obj.get("object__type") == "database"
+            or str(obj.get("pipelineId", "")).startswith("pipe-open"))
         templates = MagicMock()
         templates.query.return_value = {"Count": 0}
         with patch(f"{PS}.dynamodb", store), \
@@ -427,8 +429,10 @@ class _WorkflowListing(_SealedTokenContract):
         path, path_params, extra = self.route(scope)
         enforcer = MagicMock()
         enforcer.enforceAPI.return_value = True
+        # The database read check before a per-database listing passes; rows are decided by id.
         enforcer.enforce.side_effect = (
-            lambda obj, action: str(obj.get("workflowId", "")).startswith("wf-open"))
+            lambda obj, action: obj.get("object__type") == "database"
+            or str(obj.get("workflowId", "")).startswith("wf-open"))
         with patch(f"{WS}.dynamodb", store), \
                 patch(f"{WS}.request_to_claims", return_value=_claims(user)), \
                 patch(f"{WS}.CasbinEnforcer", return_value=enforcer), \
