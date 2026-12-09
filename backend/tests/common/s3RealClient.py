@@ -24,6 +24,26 @@ def encoded_word(text: str) -> str:
     return "=?UTF-8?B?" + base64.b64encode(text.encode("utf-8")).decode("ascii") + "?="
 
 
+def s3_returned(text: str) -> str:
+    """``text`` as Amazon S3 returns a non-ASCII metadata value it stored: one Q word for a short value, and
+    for a long one several space-separated B words of at most 24 bytes each, split between characters
+    (the forms a HeadObject of a VAMS-written object returned on a deployed stack)."""
+    data = text.encode("utf-8")
+    if len(data) <= 24:
+        return "=?UTF-8?Q?" + "".join(
+            chr(b) if 0x21 <= b <= 0x7E and chr(b) not in "=?_" else ("_" if b == 0x20 else "=%02X" % b)
+            for b in data) + "?="
+    words, chunk = [], b""
+    for char in text:
+        encoded = char.encode("utf-8")
+        if len(chunk) + len(encoded) > 24:
+            words.append(chunk)
+            chunk = b""
+        chunk += encoded
+    words.append(chunk)
+    return " ".join("=?UTF-8?B?" + base64.b64encode(word).decode("ascii") + "?=" for word in words)
+
+
 class _Raw:
     def __init__(self, body=b""):
         self._body = body

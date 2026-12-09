@@ -10,7 +10,7 @@ tree without the decoding it holds the encoded word.
 
 import pytest
 
-from tests.common.s3RealClient import encoded_word
+from tests.common.s3RealClient import s3_returned
 from tests.handlers.osSemanticSearch.test_osFileIndexer_folder_detection import fileIndexer  # noqa: F401
 
 PRIMARY_TYPE = "\u8bbe\u8ba1"  # 设计
@@ -23,7 +23,7 @@ def test_an_encoded_primary_type_is_indexed_as_text(fileIndexer):
         "ContentType": "text/plain",
         "ETag": '"e"',
         "VersionId": "v1",
-        "Metadata": {"vams-primarytype": encoded_word(PRIMARY_TYPE), "assetid": encoded_word("\u8d44\u4ea7-1")},
+        "Metadata": {"vams-primarytype": s3_returned(PRIMARY_TYPE), "assetid": s3_returned("\u8d44\u4ea7-1")},
     })
 
     assert info["s3_vams-primarytype"] == PRIMARY_TYPE
