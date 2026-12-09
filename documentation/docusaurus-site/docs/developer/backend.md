@@ -391,7 +391,7 @@ your_table.update_item(
 
 ### Pagination Pattern
 
-VAMS listings return an opaque `NextToken` built by `common.pagingToken`, which every listing uses. The token is sealed (AES-256-GCM, per-deployment key), tied to the caller and the request, and expires after 24 hours:
+VAMS listings return an opaque `NextToken` built by `common.pagingToken`, which the asset, database, bucket, metadata schema, pipeline, workflow, workflow execution, role, subscription, tag, tag type and compliance listings, the compliance sweep and Evaluate All, and the asset export use; the other listings (asset files, asset versions, asset history, pipeline templates, execution details, Download as Zip jobs, API keys, constraints, metadata, compliance schema bindings, audit log search, Cognito users and user roles) keep their own token formats. A new listing uses `common.pagingToken`. The token is sealed (AES-256-GCM, per-deployment key), tied to the caller and the request, and expires after 24 hours:
 
 ```python
 from common.pagingToken import bind_request, issue_token, read_token

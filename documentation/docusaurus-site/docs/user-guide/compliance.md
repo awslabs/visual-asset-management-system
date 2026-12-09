@@ -659,7 +659,7 @@ POST /compliance/evaluate/{databaseId}/{assetId}
 
 ### Database evaluation
 
-**Evaluate All Assets** on the [database compliance overview](#database-compliance-overview) evaluates every tracked asset of that database, each against its own bound schema (the database binding, or the asset's override), and no asset of any other database. In a bound database, assets without a compliance record are registered under the binding first. Like a sweep, one request evaluates up to 200 assets and reports at least how many remain, or that more remain when it ended before it reached them; choose **Evaluate All Assets** again to continue with the assets not evaluated yet, until the message no longer says any remain.
+**Evaluate All Assets** on the [database compliance overview](#database-compliance-overview) evaluates every tracked asset of that database, each against its own bound schema (the database binding, or the asset's override), and no asset of any other database. In a bound database, assets without a compliance record are registered under the binding first. Like a sweep, one request evaluates up to 200 assets and reports at least how many remain, or that more remain when it ended before it reached them; choose **Evaluate All Assets** again to continue with the assets not evaluated yet, until the message no longer says any remain. An evaluation continued after a binding change of the database (for example after an **Evaluate All Assets** refused with `409` while the change was applied) skips the assets it evaluated before the change; with automatic evaluation off for the binding, those assets stay **Pending Evaluation** until a new evaluation, so reload the page and choose **Evaluate All Assets** again.
 
 ```bash
 POST /compliance/evaluate/{databaseId}
