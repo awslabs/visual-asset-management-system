@@ -19,8 +19,9 @@ The files pass the checks the core download routes apply before they hand out fi
 The run is checked against the workflow execution VAMS recorded when it started
 (``workflowExecutionId``): the execution must exist and not have ended, the request's asset must be
 one of its inputs, and a user the cross-call names (``userName``, ``onBehalfOf``) must be the
-execution's ``triggeredByUserId`` (``SYSTEM_USER`` when it names none); a request that carries a
-forwarded request's audit marker (``vamsAuditInternalCall``) is refused. The recorded user is written
+execution's ``triggeredByUserId`` (``SYSTEM_USER`` when it names none); a request with a top-level key
+other than ``lambdaCrossCall`` and ``body`` (such as a forwarded request's audit marker,
+``vamsAuditInternalCall``, a ``requestContext`` or ``headers``) is refused. The recorded user is written
 into the request's own event before its audit context opens, so the audit records name that user and
 carry the request's record keys.
 
@@ -55,7 +56,7 @@ from common.fileAttribution import nested_locations_of_asset
 from common.workflows.executionRecords import TERMINAL_EXECUTION_STATUSES
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import region_routing_s3_client, validateUnallowedFileExtensionAndContentType
-from customLogging.auditLogging import AUDIT_INTERNAL_CALL_KEY, audit_request, log_file_download_bulk
+from customLogging.auditLogging import audit_request, log_file_download_bulk
 from customLogging.logger import safeLogger
 from models.addon.miris import MirisUploadReleaseRequestModel
 from models.common import BucketNotConnectedError, VAMSGeneralErrorResponse
@@ -79,6 +80,8 @@ MSG_BUCKET_MISMATCH = "The files are not in the asset's bucket."
 MSG_RUN_NOT_RECORDED = "The run is not a workflow execution in progress."
 MSG_ASSET_NOT_RUN_INPUT = "The asset is not an input of the run."
 MSG_USER_MISMATCH = "The run's user is not the user its execution records."
+# The top-level keys of the request the upload job sends.
+RELEASE_REQUEST_KEYS = frozenset({"lambdaCrossCall", "body"})
 
 
 class ReleaseCheckFailed(Exception):
@@ -208,11 +211,12 @@ def lambda_handler(event, context):
         # fails the run as a release that cannot be checked, never as a refused file.
         raise
 
-    # The upload job sends only `lambdaCrossCall` and `body`. A forwarded request's marker sets the
-    # user and request the audit records name, which this function takes from the execution alone.
-    if AUDIT_INTERNAL_CALL_KEY in event:
-        logger.info(f"Refused the upload of asset {request.assetId}: the request carries a forwarded "
-                    f"request marker")
+    # The upload job sends only `lambdaCrossCall` and `body`. Any other top-level key (a forwarded
+    # request's marker, a request context, headers, a method or path) sets the user, request or source
+    # the audit records name, which this function takes from the execution and the invocation alone.
+    if set(event) - RELEASE_REQUEST_KEYS:
+        logger.info(f"Refused the upload of asset {request.assetId}: the request carries keys other "
+                    f"than the release request's")
         return refused(MSG_USER_MISMATCH, count=len(request.files))
 
     if not isinstance(event["lambdaCrossCall"], dict):

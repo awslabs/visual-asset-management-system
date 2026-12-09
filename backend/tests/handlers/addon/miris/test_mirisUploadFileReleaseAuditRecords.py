@@ -20,6 +20,7 @@ from backend.backend.customLogging import auditLogging as real_audit
 from backend.backend.customLogging.logger import mask_sensitive_data
 from backend.backend.handlers.addon.miris import uploadFileRelease
 from backend.backend.common.auth.apiEvent import normalize_event
+from backend.backend.common.auth.viewerAddress import origin_verify_digest
 from tests.common.test_audit_action_records import RecordingClient, parse
 
 from .test_mirisUploadFileRelease import ASSET_ID, DATABASE_ID, TREE, USER, _event, _execution, _run
@@ -137,8 +138,45 @@ def test_a_run_carrying_a_forwarded_request_marker_is_refused_and_writes_no_reco
     event[real_audit.AUDIT_INTERNAL_CALL_KEY] = marker
     answer, s3, _ = _run(event, module=module, audit=None)
 
+    _assert_refused_before_any_read(module, answer, s3, clients)
+
+
+def _origin_verified_headers():
+    """Forwarding headers with an origin verification value, and the digest of it an authorizer
+    context would carry, so the audit module would read the forwarded address."""
+    value = "origin-verify-from-caller"
+    digest = origin_verify_digest(value)
+    return {
+        "headers": {"x-vams-origin-verify": value, "X-Forwarded-For": "203.0.113.9",
+                    "CloudFront-Viewer-Address": "203.0.113.9:443"},
+        "requestContext": {"authorizer": {"vams:originVerifyDigest": digest},
+                           "identity": {"sourceIp": "198.51.100.7"}},
+    }
+
+
+@pytest.mark.parametrize("extra", [
+    {"requestContext": {"requestId": "req-from-caller"}},
+    _origin_verified_headers(),
+    {"httpMethod": "GET", "path": "/database/db-1/assets/asset-1/download", "resource": "/{proxy+}"},
+], ids=["request-context-request-id", "origin-verified-headers", "method-and-path"])
+def test_a_run_carrying_another_top_level_key_is_refused_and_writes_no_record(release, extra):
+    """The audit record reads the request id, method, route and source address from the event; the
+    upload job sends only `lambdaCrossCall` and `body`, so a request with any other top-level key is
+    refused before anything is read, checked or recorded."""
+    module, clients = release
+    event = _event(TREE)
+    event.update(extra)
+    answer, s3, _ = _run(event, module=module, audit=None)
+
+    _assert_refused_before_any_read(module, answer, s3, clients)
+
+
+def _assert_refused_before_any_read(module, answer, s3, clients):
     assert (answer["released"], answer.get("message")) == (False, module.MSG_USER_MISMATCH)
     assert answer["refusedCount"] == len(TREE)
+    # No execution, input or S3 read, and nothing written to any audit log group.
+    _run.last_executions.query.assert_not_called()
+    _run.last_inputs.query.assert_not_called()
     assert s3.heads == []
     assert _download_records(clients) == []
     assert not any(client.messages() for client in clients)
