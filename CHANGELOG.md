@@ -400,6 +400,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Web** On an asset's Versions tab, each version's Edit, Download, Archive and Unarchive buttons are offered only to a role that may call the route its own action calls, and are greyed with the reason otherwise; an Unarchive the API refuses shows why above the table. ([#2553](https://github.com/awslabs/visual-asset-management-system/issues/2553))
 -   **Backend/Web/CLI** A preview file whose name holds `.previewFile.` more than once is checked on the extension after each marker, so its own extension (the text after the last marker) must be an allowed preview image extension; the search file indexer records a file's preview only when its name passes the same check. ([PR #2528](https://github.com/awslabs/visual-asset-management-system/pull/2528))
 -   **CDK** With the ModelOps or RapidPipeline (Amazon ECS) pipeline enabled and an external asset bucket registered, `cdk synth` no longer stops on CDK Nag `AwsSolutions-IAM5` findings for that bucket's object ARN on the pipeline's Lambda functions. ([#2537](https://github.com/awslabs/visual-asset-management-system/issues/2537))
 -   **Backend** The auxiliary data prefix of an asset or folder key is the key as stored, and Feature / FeatureCollection location values are unwrapped to a fixed depth limit. (#2494)
