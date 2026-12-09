@@ -37,12 +37,26 @@ Keep each report next to the configuration it came from. The construct paths sta
 
 1. In `infra/config/config.json`, set `app.iamRoleConfig.useCustomVamsStackRoles` to `true`. Set the rest of the configuration (account, Region, `baseStackName`, features) as it will be deployed.
 2. In `infra/config/policy/iamRoleConfig.json`, set `vamsStacks.generateReportOnly` to `true` and leave `vamsStacks.precreatedRoles` as `{}`.
-3. From the `infra/` directory, run `npx cdk synth`.
-4. Read `infra/cdk.out/iam-policy-report.txt` (for people) and `infra/cdk.out/iam-policy-report.json` (for tooling). Each entry has the role's construct path (`roleConstructPath`), its trust policy (`assumeRolePolicy`), its managed policies and its inline policy statements. The text report shows an unmapped role as `<missing role> (<construct path>)`.
+3. From the `infra/` directory, run `npx cdk synth`. The synthesis needs the web build in `web/dist`, so build the web app first.
+4. Read `infra/cdk.out/iam-policy-report.txt` (for people) and `infra/cdk.out/iam-policy-report.json` (for tooling).
 
 :::danger[Never deploy the discovery synth]
 With `generateReportOnly` set to `true`, a role that other resources reference by name resolves to `arn:<partition>:iam::<account>:role` with no role name, so the templates point at roles that do not exist. Deploy only after the roles are mapped and `generateReportOnly` is `false`.
 :::
+
+### Reading the report
+
+Each entry has the role's construct path (`roleConstructPath`), its trust policy (`assumeRolePolicy`), its managed policies and its inline policy statements. The text report shows an unmapped role as `<missing role> (<construct path>)`. Four things stop the IAM team from using the statements as they are:
+
+-   **Some entries are not roles to create.** An entry whose name is not `missing role` is an existing service-linked role, such as the Amazon DynamoDB auto scaling role (65 of 223 entries in the proof). It needs nothing.
+-   **Resources are construct references, not ARNs.** A statement's `Resource` reads like `(<construct path>.Arn)`. Almost every table, bucket and function it points to has no name until the first deploy, so the IAM team cannot paste the value.
+-   **The report holds unresolved CDK tokens.** Values such as `${Token[TOKEN.1804]}` (526 in 85 roles in the proof) stand for something CloudFormation resolves at deploy time. IAM rejects a policy that contains one, and the token numbers change on every synthesis, so a token cannot be looked up by number. In the proof, three kinds appeared:
+    -   An index ARN on a table without an index (514 of 526). CloudFormation drops these, so drop the entry.
+    -   The Amazon SNS asset topic wildcard (11). Resolve it to `arn:<partition>:sns:<region>:<account>:AssetTopic*`.
+    -   A child state machine name inside an AWS Step Functions execution ARN (1). Resolve it to the machine's name from the template.
+-   **Passed roles have no name in the discovery report.** In discovery mode every role shows as `missing role`, even a mapped one, and an `iam:PassRole` statement for a role VAMS creates names no role.
+
+Translate the report into policies in a step of your own that resolves the tokens (drop, substitute or use a pattern) and writes the resource scopes described under [Scope each role](#scope-each-role). Build the final policies from the report of a **mapped synthesis** (all roles created and mapped, `generateReportOnly` set to `false`), not from the discovery report. The mapped synthesis writes the same report again, names every mapped role and resolves the passed roles to their mapped names. It still holds the CDK tokens.
 
 ## Bootstrap roles
 
@@ -56,24 +70,49 @@ When a newer CDK or VAMS version asks for a newer bootstrap version, export the 
 
 ## Create, map and deploy the application roles
 
-1. **The IAM team creates each role in the report.** For every entry, use the trust policy and permissions from the report, a name from your naming scheme, the root path `/` (IAM role paths are not supported), your tags and your permissions boundary. A pre-created role is not an `AWS::IAM::Role` in the VAMS templates, so the boundary in `environments.aws.PermissionBoundaryArn` is not applied to it. Set the boundary when you create the role.
-2. **Also create what the report does not list**, described next in [What the report does not list](#what-the-report-does-not-list).
-3. **Map every role.** In `vamsStacks.precreatedRoles`, add one `"<construct path>": "<role name>"` entry per role. Copy the paths from your own report. The value is a role name, not an ARN. Set `generateReportOnly` to `false`.
-4. Run `npx cdk synth`. Synthesis fails and names each role that has no entry, so a missing mapping cannot reach a deployment. A successful synthesis has no `AWS::IAM::Role` resource; check with `grep -l '"AWS::IAM::Role"' cdk.out/*.template.json` from `infra/`, which should list no file.
+### Rules for the IAM team
+
+1. **Never accept or create a widened trust policy, even for a short time.** No `*` principal, no `*` or `:*` audience, no account other than your own. The Cognito identity pool role is the case that matters. Its trust policy names the identity pool by reference, and the pool does not exist before the first deploy. Create the role with a placeholder pool id that no pool can have, under the report's own `StringEquals` condition. Deploy. Then set the real pool id with `iam:UpdateAssumeRolePolicy`. This is an IAM-only change: CloudFormation does not read the trust policy of a mapped role, so the deploy does not need the real value. A wildcard audience, even for a few minutes, lets any identity pool in the Region assume the role, and it triggered a security ticket in the proof.
+2. **Create no inline policy for a role without statements.** IAM rejects an empty `Statement` list. A few roles have only a trust policy and managed policies (5 of 158 in the proof, including the Cognito unauthenticated role and the API Gateway logging role).
+3. **Use the root path `/`** (IAM role paths are not supported), your naming scheme, your tags and your permissions boundary. A pre-created role is not an `AWS::IAM::Role` in the VAMS templates, so the boundary in `environments.aws.PermissionBoundaryArn` is not applied to it. Set the boundary when you create the role.
+4. **Validate every policy and trust document before creating the roles** with IAM Access Analyzer (`aws accessanalyzer validate-policy`, policy types `IDENTITY_POLICY` and `RESOURCE_POLICY` for trust documents). In the proof it found every malformed policy except a pattern under an exact-match condition operator, so also read the condition operators. A condition value that is a pattern needs `StringLike` or `ArnLike`, not `StringEquals` or `ArnEquals`.
+5. **Respect the inline policy size limit of 10,240 characters per role.** The largest policy in the proof was 5,100 characters with name patterns. Exact ARNs for every resource would have pushed six roles to between 12,880 and 17,652 characters. Keep name patterns where the name carries the stack name, and use exact names where it does not.
+
+### Scope each role
+
+Whether the IAM team can scope a statement before the first deploy depends on how the resource gets its name:
+
+| Resource type                                                                                   | Name before the first deploy                                                                  | Scope                                                                                                                             |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Tables, buckets, functions, queues, topics, the event bus                                       | Generated, and contains the stack name.                                                       | A pattern such as `*<baseStackName>*` works.                                                                                      |
+| State machines                                                                                  | `<LogicalId>-<random>`, without the stack name.                                               | Use `<LogicalId>-*` or the deployed name.                                                                                         |
+| The CodeBuild project, Batch queues, secrets, explicitly named log groups, subnets, Cognito ids | Not derived from the stack name (4 of 6 state machines and 21 of 23 log groups in the proof). | Use the literal name where the template sets one. Otherwise use a pattern and narrow to the physical name after the first deploy. |
+
+A name that sits inside an ARN, such as the CodeBuild log group `/aws/codebuild/<project name>` and its report group, needs the project name, not a whole ARN. The report puts the name there.
+
+A scope that is too narrow shows only at run time. In the proof the failures were `states:StartExecution` on a pipeline state machine (the pipeline execution failed at start) and `logs:CreateLogStream` on the CodeBuild log group (the image build failed while queued). Run every pipeline you use end to end and read the logs for `AccessDenied`.
+
+### Steps
+
+1. **The IAM team creates each role in the report** following the rules above, and the roles the report does not list ([next section](#what-the-report-does-not-list)).
+2. **Map every role.** In `vamsStacks.precreatedRoles`, add one `"<construct path>": "<role name>"` entry per role. Copy the paths from your own report. The value is a role name, not an ARN. Set `generateReportOnly` to `false`.
+3. Run `npx cdk synth`. Synthesis fails and names each role that has no entry, so a missing mapping cannot reach a deployment. A successful synthesis has no `AWS::IAM::Role` resource; check with `grep -l '"AWS::IAM::Role"' cdk.out/*.template.json` from `infra/`, which should list no file. One `AWS::IAM::InstanceProfile` remains for each GPU Batch pipeline (see the next section).
+4. Run the mapped synthesis report through the translation step and update the roles with the final scopes and validated policies.
 5. Run `npx cdk deploy --all -c configFile=<your configuration file>` as in [Deploy the solution](deploy-the-solution.md#step-8-deploy).
+6. **After the first deploy, narrow what could not be exact before it.** Set the real Cognito identity pool id in the trust policy of the identity role (with `StringEquals`). Replace subnet patterns, state machine, CodeBuild and log group patterns with the deployed physical names, read from the stack's resources.
+7. **Prove the scopes.** Sign in, create a database and an asset, upload a file, and let every enabled pipeline run to completion. Call a list endpoint with a page size of 1 and follow the second page (for example `vamscli pipeline list --page-size 1`). Search the log groups for `AccessDenied`.
 
 ## What the report does not list
 
 The report lists the statements CDK attaches to roles. These items are outside it, so the IAM team adds them separately:
 
-| Item                                    | What to do                                                                                                                                                                                                                                                                         |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Resource name parameters                | Every VAMS Lambda role has `ssm:GetParameters` on the `.../resourceNamesChunks/*` parameters beside its statement on `.../resourceNames/*`, so a pre-created Lambda role needs both. Without the chunk statement, a function reads every resource name with one call per 10 names. |
-| GPU Batch pipelines (instance profile)  | The pipelines create an EC2 instance profile for the mapped instance role. The deploy principal needs `iam:CreateInstanceProfile`, `iam:AddRoleToInstanceProfile` and `iam:PassRole` on that role, and the delete actions on teardown.                                             |
-| Amazon OpenSearch Service (Provisioned) | The domain's access policy custom resource attaches a policy to the stack's `VamsAwsCustomResourceRole` at deploy time. The deploy principal needs `iam:PutRolePolicy` and `iam:DeleteRolePolicy` on that one role, or use serverless search.                                      |
-| Resource-based permissions              | A statement such as `lambda:InvokeFunction` on the large object copy function is a resource policy and is not in any role policy. A permissions boundary on the roles must not block it.                                                                                           |
+| Item                                    | What to do                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GPU Batch pipelines (instance profile)  | The pipelines create an EC2 instance profile for the mapped instance role. The deploy principal needs `iam:CreateInstanceProfile`, `iam:AddRoleToInstanceProfile` and `iam:PassRole` on that role, and the delete actions on teardown. The proof ran with the default CloudFormation execution role (administrator access), so a restricted deploy principal is untested. |
+| Amazon OpenSearch Service (Provisioned) | The domain's access policy custom resource attaches a policy to the stack's `VamsAwsCustomResourceRole` at deploy time. The deploy principal needs `iam:PutRolePolicy` and `iam:DeleteRolePolicy` on that one role, or use serverless search. Not part of the proof.                                                                                                      |
+| Resource-based permissions              | A statement such as `lambda:InvokeFunction` on the large object copy function is a resource policy and is not in any role policy. A permissions boundary on the roles must not block it.                                                                                                                                                                                  |
 
-The [configuration reference](configuration-reference.md#vams-stack-role-customization-vamsstacks) describes the custom resource role and the instance profiles in more detail.
+The report does include the `ssm:GetParameters` statement on `.../resourceNamesChunks/*` that every VAMS Lambda role needs, beside the statement on `.../resourceNames/*`. The [configuration reference](configuration-reference.md#vams-stack-role-customization-vamsstacks) describes the custom resource role and the instance profiles in more detail.
 
 ## Updating with pre-created roles
 
@@ -87,13 +126,31 @@ An update can change IAM in three ways. Synthesis detects only the first.
 
 The CloudFormation change set does not show any of these, because the roles are outside the stacks.
 
-1. **Before the update**, run discovery on the version that is deployed now, with the deployed configuration, and keep the report as the baseline.
+In the proof, an upgrade to a newer VAMS version changed 22 roles and added none. The deployment reached `UPDATE_COMPLETE` with the old role statements. Every list call that takes a paging token (the pipeline, workflow, database and execution lists) then failed with HTTP 500 for a page size of 1, because the functions could not read the new paging token key. A list that fits on one page kept working, so a quick smoke test misses it, and the logs said only `ClientError`, not the error code, so a scan for `AccessDenied` finds nothing. The calls worked after the new statements were added.
+
+1. **Before the update**, build the mapped synthesis report of the version that is deployed now, with the deployed configuration and mapping, and keep it as the baseline.
 2. **Check out the new version** and read its entries in [Update the solution](update-the-solution.md), which name new roles and role changes where a version has them.
-3. **Run discovery again** on the new code with the same configuration.
-4. **Compare the two reports.** The result is three lists: new roles, new or changed statements and managed policies on existing roles, and removed roles.
-5. **The IAM team applies the additions first**: create the new roles, then add the new statements to the existing roles. Do not remove anything yet.
-6. **Add the new mappings**, set `generateReportOnly` to `false`, run `npx cdk synth` (it must succeed) and deploy.
-7. **After the deployment succeeds**, remove the statements and roles that the new report no longer lists. Keeping them until then lets a rollback to the previous version keep working.
+3. **Run the mapped synthesis again** on the new code with the same configuration and mapping. If it fails, a new role needs a mapping: create it and add it first. Do not compare discovery reports, because they list every role as unmapped.
+4. **Compare the two mapped reports.** Normalise the CDK token numbers first (replace each `${Token[TOKEN.<n>]}` with a fixed marker), or every token line differs. The result is three lists: new roles, new or changed statements and managed policies on existing roles, and removed roles. Roles that read a CDK asset object (the CodeBuild source of an image build, bucket deployments) name the object key in a statement, and that key changes whenever the source changes, so expect those roles to change on every update.
+5. **The IAM team applies the additions first**: create the new roles, then add the new statements to the existing roles. Keep the old statements for now.
+6. **Add the new mappings**, run `npx cdk synth` (it must succeed) and deploy.
+7. **After the deployment succeeds**, run the end-to-end checks from step 7 of the deployment procedure, then remove the statements and roles that the new report no longer lists. Keeping them until then lets a rollback to the previous version keep working.
+
+## Time and IAM headroom
+
+In one full proof the whole cycle took about 3.5 hours: discovery, role creation, a fresh deployment, smoke tests, an update to a newer version with 22 changed roles, and the removals. About 1.5 hours of that was the procedure itself, and the rest was account blockers and plan corrections. For a first round without blockers, plan about 30 minutes for discovery and the translation step, minutes for role creation, about 25 minutes for the deployment and about 30 minutes for the smoke tests. An update round takes about one hour plus the role changes.
+
+The configuration of the proof (CloudFront, Cognito, Amazon OpenSearch Serverless, Global VPC, two pipelines) needed:
+
+| Item                               | Count                                 |
+| ---------------------------------- | ------------------------------------- |
+| Roles                              | 158                                   |
+| Inline policies                    | 153 (one per role, 5 roles have none) |
+| Managed policy attachments         | 282 (AWS managed policies only)       |
+| Instance profiles (CloudFormation) | 1                                     |
+| Characters in all trust documents  | 21,878                                |
+
+Check your account's role quota (1,500 roles by default) before you start, and the DynamoDB table quota (2,500 by default), because a failed deployment can leave tables behind that count against it.
 
 ## What is checked and what is not
 
@@ -104,11 +161,28 @@ VAMS tests the pre-created roles workflow by synthesis (`infra/test/security/pre
 -   No policy VAMS owns is attached to a pre-created role at deploy time; the one exception is the Amazon OpenSearch Service domain access policy of a provisioned domain, which the table above covers.
 -   The tests use made-up role names. They do not create roles, deploy a stack, check that a role's permissions are enough for what runs, or run an update. They also do not exercise the failure on an unmapped role; that failure comes from the AWS CDK.
 
+The full cycle was also run once on a test deployment: roles built from the report, a fresh deployment with no `AWS::IAM::Role` in any template, sign-in with the command line tool and the web application, two pipelines run to the end, a GPU image build, and an update to a newer version with the role changes applied before the deployment and the removals after it. The run found each gap this page describes (unresolved tokens, a widened trust, resource scopes that did not match, and the run-time failure after an update).
+
+### What this procedure has not been proven for
+
+Treat these as untested and run your own proof before relying on the procedure for them:
+
+-   AWS GovCloud (US) and AWS European Sovereign Cloud (partition names in the statements, and the roles of those templates beyond the synthesis tests).
+-   A customer managed KMS key (`useKmsCmkEncryption`): the key policy and the KMS statements on every role.
+-   An Application Load Balancer instead of Amazon CloudFront, a custom domain, and an external identity provider instead of Amazon Cognito.
+-   Amazon OpenSearch Service (Provisioned) and vector search.
+-   Pre-created or scoped CDK bootstrap roles, a scoped CloudFormation execution role, and a restricted deploy principal for the instance profile actions.
+-   A permissions boundary on the pre-created roles.
+-   An external VPC, `useForAllLambdas` set to `true`, the add-ons, and every pipeline except the 3D preview thumbnail and the splat toolbox pipelines (including a GPU job of the splat toolbox pipeline).
+-   Teardown (`cdk destroy`) and deleting the roles afterwards.
+-   A VAMS version that adds a new role. The proof update changed existing roles only; detection of a new role was checked with a removed mapping.
+
 ## Risks
 
 -   A configuration change after the roles exist can add roles. Repeat discovery, role creation and mapping for the change.
 -   A pre-created role holds the statements of the report at the time it was created. Treat the report as the source of truth and keep it under version control beside the IAM team's role definitions.
 -   Role names, and the construct paths in the report, depend on the stack name. Generate a report for each deployment (each account, Region and `baseStackName`).
+-   A missing statement shows at run time, and some VAMS errors log only `ClientError`. Always finish a deployment or an update with the end-to-end checks.
 -   Test the procedure once in a non-production account, including an update to the next version, before the production deployment.
 
 ## Related resources
