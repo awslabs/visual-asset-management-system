@@ -2152,37 +2152,37 @@ global_settings:
           value_sha1_prefix: "9087f46c"
           reason: field name, audit record field names in a table
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/cli-commands.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/cli-commands.md
           line_start: 280
           line_end: 280
           value_sha1_prefix: "4f39ecc9"
           reason: field name, sign-in field names in documentation text
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/enable.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/enable.md
           line_start: 506
           line_end: 506
           value_sha1_prefix: "8df157cc"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/enable.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/enable.md
           line_start: 507
           line_end: 507
           value_sha1_prefix: "26fdfb1e"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/overview.md
           line_start: 92
           line_end: 92
           value_sha1_prefix: "8df157cc"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/overview.md
           line_start: 112
           line_end: 112
           value_sha1_prefix: "b079b589"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/overview.md
           line_start: 723
           line_end: 723
           value_sha1_prefix: "a3c98af4"
@@ -2331,7 +2331,7 @@ global_settings:
           value_sha1_prefix: "9e1748db c3d346ce"
           reason: CDK construct paths and example role names in a configuration example
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/physna-integration.md
+          path: documentation/docusaurus-site/docs/developer/addon/physna-integration.md
           line_start: 45
           line_end: 45
           value_sha1_prefix: "2232ef42"

@@ -26,11 +26,11 @@ The add-on and its optional parts are turned on in the deployment configuration.
 | AMI builds                            | `app.addons.useEdhWorkstations.amiBuilds.enabled`                                                                 | The **AMI Recipes** tab of the Workstation Admin page and the **VAMS desktops** images of **Launch Workstation** |
 | Leases                                | The lease policy on the Workstation Admin **Settings** tab, seeded from `app.addons.useEdhWorkstations.vdi.lease` | The **Remaining** column, **Expires in (hours)** and **Renew lease**                                             |
 
-See [EDH Workstations](../../deployment/configuration-reference.md#edh-workstations-appaddonsuseedhworkstations) in the configuration reference for every setting. To deploy an EDH cluster and enable the add-on, an administrator follows [Enable the EDH Workstations Add-on](enable.md).
+See [EDH Workstations](../../../deployment/configuration-reference.md#edh-workstations-appaddonsuseedhworkstations) in the configuration reference for every setting. To deploy an EDH cluster and enable the add-on, an administrator follows [Enable the EDH Workstations Add-on](enable.md).
 
 ### Permissions you need
 
-Workstation access follows the VAMS [two-tier permission model](../../user-guide/permissions.md): a web route shows a page, an API route allows an action, and a constraint on an EDH object type decides which images, instance types and job definitions that action may use.
+Workstation access follows the VAMS [two-tier permission model](../../../user-guide/permissions.md): a web route shows a page, an API route allows an action, and a constraint on an EDH object type decides which images, instance types and job definitions that action may use.
 
 | To                                                                                                                                            | Your role needs                                                                                                                                                                                                                                                  |
 | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -43,14 +43,14 @@ Workstation access follows the VAMS [two-tier permission model](../../user-guide
 
 The side navigation checks each link's web route. **My Workstations** checks `/edh/workstations`, and **Simulations** checks the `/edh/workstations/simulations` route beneath it, so a `starts_with` constraint on `/edh/workstations` shows both; **Workstation Admin** checks `/edh/admin`.
 
-In a deployment with the add-on, the default `basicReadOnly` role can also open the **Workstations** page, list and connect to its own workstations, and browse the image catalog, but cannot launch, stop, start, renew or delete a workstation. The default `admin` role has full access to workstations, images and container jobs. See [Default roles](../../user-guide/permissions.md#default-roles).
+In a deployment with the add-on, the default `basicReadOnly` role can also open the **Workstations** page, list and connect to its own workstations, and browse the image catalog, but cannot launch, stop, start, renew or delete a workstation. The default `admin` role has full access to workstations, images and container jobs. See [Default roles](../../../user-guide/permissions.md#default-roles).
 
 The **EDH User** and **EDH Admin** permission templates (`edh-user.json` and `edh-admin.json`) grant the workstation and administration rows and `GET` on the `/auth/routes` prefix, which covers the `GET /auth/routes/api/allowed` call the **Workstations** and **Workstation Admin** pages make to decide which actions to offer; neither grants the container job routes that the **Simulations** tab uses. For the templates, the constraint fields and the roles to create, see [Permissions](overview.md#permissions).
 
 On the **Sessions** tab of **Workstation Admin**, **Stop** is offered only for sessions the API would stop. A new launch that EDH lists as `pending` or `placing` and has not placed on an instance cannot be stopped (the API answers 409 "This workstation has not been placed yet. Deactivate it instead."), so its menu offers **Deactivate** alone.
 
 :::info[Administrator roles that require MFA]
-The administrator role for the **Workstation Admin** page is created with **Require Multi-Factor Authentication** selected before the `edh-admin.json` template is imported into it (see [Roles](overview.md#roles)). Such a role applies only in a session signed in with multi-factor authentication through Amazon Cognito, so **Admin - Workstations** appears only after an MFA sign-in. See [MFA-required roles](../../user-guide/permissions.md#mfa-required-roles).
+The administrator role for the **Workstation Admin** page is created with **Require Multi-Factor Authentication** selected before the `edh-admin.json` template is imported into it (see [Roles](overview.md#roles)). Such a role applies only in a session signed in with multi-factor authentication through Amazon Cognito, so **Admin - Workstations** appears only after an MFA sign-in. See [MFA-required roles](../../../user-guide/permissions.md#mfa-required-roles).
 :::
 
 :::tip[When a workstation request is refused]
@@ -255,7 +255,7 @@ From the command line, `vamscli edh workstation connect SESSION_ID --show-sign-i
 
 On an Isaac Sim workstation, run Isaac Sim's standalone Python scripts in a terminal with `vams-isaacsim-python` in place of NVIDIA's `./python.sh` or `/opt/isaacsim/python.sh`, for example `vams-isaacsim-python my_script.py --episodes 3`. It runs Isaac Sim's own Python with the script's arguments and keeps the files Isaac Sim writes while it runs (its data, cache and logs) in a folder of yours, `~/.local/share/ov/isaacsim-portable`. A script started with `python.sh` alone tries to write them inside the Isaac Sim install, which you cannot write to, and logs `Permission denied` for `.../kit/cache`; its shader database and Isaac Sim's graph nodes then fail to load, so scripts that render or use graph nodes can fail. A script that rejects arguments it does not know stops with `unrecognized arguments: --portable-root …`; see [Headless scripts](overview.md#headless-scripts) for the one-line change it needs and for the other details. The Isaac Sim window the desktop opens at sign-in is not affected.
 
-Python can also run inside that Isaac Sim window from **Window** > **Script Editor**, as the image shows, where scripts can import the VAMS Isaac Sim connector's [scripting API](../external-integrations/isaacsim-connector.md#scripting-api).
+Python can also run inside that Isaac Sim window from **Window** > **Script Editor**, as the image shows, where scripts can import the VAMS Isaac Sim connector's [scripting API](../../external-integrations/isaacsim-connector.md#scripting-api).
 
 ---
 
@@ -319,7 +319,7 @@ Starting it before the renewal fails with "The lease on this workstation has exp
 
 ### The workstation's VAMS sign-in
 
-Where the deployment gives each Linux workstation its own VAMS sign-in for `vamscli`, that sign-in lasts a fixed time from the workstation's launch or its last start: 8 hours, unless the deployment sets another length. A Windows workstation receives none; where `vamscli` is installed on it, sign it in by hand with `vamscli auth login` (see [Setup and Authentication](../../cli/commands/setup-and-auth.md)). Renewing the lease of an **Active** Linux workstation also gives it a new sign-in, which lasts as long from the renewal, and the sign-in it replaces keeps working until it expires. A Linux workstation whose image was built from a shipped recipe, such as an Amazon Linux 2023 or Isaac Sim desktop, picks the new sign-in up within about a minute. If its image was built from an earlier Isaac Sim recipe, which signs in only when the desktop session starts, run `/usr/local/bin/vams-session-bootstrap.sh` in a terminal on the workstation after the renewal; an image built from an earlier Amazon Linux 2023 recipe carries no VAMS CLI, so build the recipe again, or ask an administrator to, and launch a new workstation from the new image. A renewal that could not place a new sign-in raises the **Workstation sign-in not provisioned** warning: a sign-in the workstation still holds keeps working until it expires, and renewing the lease again tries once more. A renewal sent from the workstation's own `vamscli`, which is signed in with the workstation's sign-in, renews the lease only.
+Where the deployment gives each Linux workstation its own VAMS sign-in for `vamscli`, that sign-in lasts a fixed time from the workstation's launch or its last start: 8 hours, unless the deployment sets another length. A Windows workstation receives none; where `vamscli` is installed on it, sign it in by hand with `vamscli auth login` (see [Setup and Authentication](../../../cli/commands/setup-and-auth.md)). Renewing the lease of an **Active** Linux workstation also gives it a new sign-in, which lasts as long from the renewal, and the sign-in it replaces keeps working until it expires. A Linux workstation whose image was built from a shipped recipe, such as an Amazon Linux 2023 or Isaac Sim desktop, picks the new sign-in up within about a minute. If its image was built from an earlier Isaac Sim recipe, which signs in only when the desktop session starts, run `/usr/local/bin/vams-session-bootstrap.sh` in a terminal on the workstation after the renewal; an image built from an earlier Amazon Linux 2023 recipe carries no VAMS CLI, so build the recipe again, or ask an administrator to, and launch a new workstation from the new image. A renewal that could not place a new sign-in raises the **Workstation sign-in not provisioned** warning: a sign-in the workstation still holds keeps working until it expires, and renewing the lease again tries once more. A renewal sent from the workstation's own `vamscli`, which is signed in with the workstation's sign-in, renews the lease only.
 
 Once the sign-in has expired, `vamscli` on the workstation reports `Override token has expired`, and the Isaac Sim connector's status line shows the CLI's refusal followed by `if this desktop was just started, its VAMS sign-in may not have completed; …`. To sign the workstation in again, renew its lease where it carries one. Where it does not — the deployment does not use leases, or the workstation was launched with no expiry — do either of the following:
 
@@ -331,7 +331,7 @@ Once the sign-in has expired, `vamscli` on the workstation reports `Override tok
     vamscli --profile edh auth login -u <user-id>
     ```
 
-    The first command signs in the workstation's own profile, which the Isaac Sim connector uses, and the second the `edh` profile terminals use. Both prompt for your password; for the other ways to sign in, see [Setup and Authentication](../../cli/commands/setup-and-auth.md). In Isaac Sim, **Authentication** in the connector window signs in the workstation's own profile as well. The workstation's next start or lease renewal replaces a sign-in made by hand.
+    The first command signs in the workstation's own profile, which the Isaac Sim connector uses, and the second the `edh` profile terminals use. Both prompt for your password; for the other ways to sign in, see [Setup and Authentication](../../../cli/commands/setup-and-auth.md). In Isaac Sim, **Authentication** in the connector window signs in the workstation's own profile as well. The workstation's next start or lease renewal replaces a sign-in made by hand.
 
 ---
 
@@ -521,7 +521,7 @@ Choose **Save** to write all four. A value out of range is reported beneath its 
 
 ## Direct URLs
 
-The add-on's pages use the same hash-based URLs as the rest of the web interface (see [Hash-Based URLs and Deep Linking](../../user-guide/web-interface.md#hash-based-urls-and-deep-linking)):
+The add-on's pages use the same hash-based URLs as the rest of the web interface (see [Hash-Based URLs and Deep Linking](../../../user-guide/web-interface.md#hash-based-urls-and-deep-linking)):
 
 | Target            | URL Pattern                                             |
 | ----------------- | ------------------------------------------------------- |
@@ -597,5 +597,5 @@ Workstation, container job and administration operations can also be performed f
 
 -   [EDH Workstations Add-on](overview.md) -- Configuration, architecture, permissions, leases and AMI recipes
 -   [Enable the EDH Workstations Add-on](enable.md) -- Deploying an EDH cluster for VAMS and enabling the add-on
--   [Permissions](../../user-guide/permissions.md) -- How roles and constraints determine what you can reach
--   [EDH Workstations add-on API](../../api/addon.md#edh-workstations-add-on) -- The routes behind these pages
+-   [Permissions](../../../user-guide/permissions.md) -- How roles and constraints determine what you can reach
+-   [EDH Workstations add-on API](../../../api/addon.md#edh-workstations-add-on) -- The routes behind these pages
