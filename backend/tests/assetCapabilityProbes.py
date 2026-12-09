@@ -30,6 +30,7 @@ def probe(capability_id, **overrides):
         "id": capability_id,
         "kind": "optIn",
         "requiredFeature": None,
+        "coreAvailability": True,
         "governingRoute": None,
         "eligibility": {rule: False for rule in caps.ASSET_CAPABILITY_ELIGIBILITY_RULES},
         "label": f"{capability_id} label",

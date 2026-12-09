@@ -1438,8 +1438,9 @@ def _apply_capability_edit(asset, stored_asset, database_id, asset_id, requested
         stored_key = (stored_asset.get('assetLocation') or {}).get('Key')
         location = normalize_location(stored_key)
         asset_root_is_derived = bool(stored_key) and location == normalize_location(expected_root)
-        # The database record, read only because this request adds an id. A database that cannot be read
-        # allows nothing.
+        # The database record, read only because this request adds an id. A record that does not exist
+        # allows nothing. A DynamoDB error on the read is not caught here: it ends the request as a 500
+        # and nothing is written.
         database_item = db_table.get_item(
             Key={'databaseId': database_id.replace(ARCHIVED_ASSET_DATABASE_SUFFIX, '')}).get('Item')
         facts = None

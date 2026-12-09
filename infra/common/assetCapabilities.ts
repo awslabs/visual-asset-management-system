@@ -18,14 +18,25 @@
  * synth rather than loosening a check at runtime. The backend twin is
  * `backend/backend/common/assetCapabilities.py`; `infra/test/common/assetCapabilitiesMirror.test.ts`
  * holds the two equal.
+ *
+ * Availability is decided at synth from the configuration: an entry is offered only while the feature
+ * switch it names is enabled (its lane's feature resolver) and its optional `isAvailable` hook allows it;
+ * an entry with no switch declares `coreAvailability` instead. A switch with no resolver is never
+ * enabled.
  */
 
 import type { Config } from "../config/config";
 import { VAMS_APP_FEATURES } from "./vamsAppFeatures";
 import { ADDON_APP_FEATURES } from "./addonAppFeatures";
 import { CUSTOM_APP_FEATURES } from "./customAppFeatures";
-import { ADDON_ASSET_CAPABILITIES } from "./addonAssetCapabilities";
-import { CUSTOM_ASSET_CAPABILITIES } from "./customAssetCapabilities";
+import {
+    ADDON_ASSET_CAPABILITIES,
+    ADDON_ASSET_CAPABILITY_FEATURE_RESOLVERS,
+} from "./addonAssetCapabilities";
+import {
+    CUSTOM_ASSET_CAPABILITIES,
+    CUSTOM_ASSET_CAPABILITY_FEATURE_RESOLVERS,
+} from "./customAssetCapabilities";
 
 /** A capability id: lower-case first letter, letters and digits, 3 to 64 characters. */
 export const ASSET_CAPABILITY_ID_PATTERN = /^[a-z][a-zA-Z0-9]{2,63}$/;
@@ -49,8 +60,19 @@ export interface AssetCapabilityDefinition {
     /** `^[a-z][a-zA-Z0-9]{2,63}$`, unique across the lanes ignoring letter case. */
     id: string;
     kind: "optIn" | "optOut";
-    /** A value of the entry's lane enum (VAMS_APP_FEATURES, ADDON_APP_FEATURES or CUSTOM_APP_FEATURES), or null. */
+    /**
+     * The feature switch that makes the capability available: a value of the entry's lane enum
+     * (VAMS_APP_FEATURES, ADDON_APP_FEATURES or CUSTOM_APP_FEATURES). The capability is offered only
+     * while the deployment has that switch enabled, which the lane's feature resolver answers from
+     * the configuration. Null only for an entry that declares `coreAvailability`.
+     */
     requiredFeature: string | null;
+    /**
+     * True for an entry that has no feature switch: it is then offered on its optional `isAvailable`
+     * hook alone. Exactly one of `requiredFeature` and `coreAvailability` is set, so an entry cannot be
+     * left without a switch by accident.
+     */
+    coreAvailability: boolean;
     /** The route a caller must also be allowed (a Tier 1 probe) to add or remove the capability, or null. */
     governingRoute: {
         method: "GET" | "POST" | "PUT" | "DELETE";
@@ -71,23 +93,39 @@ export interface AssetCapabilityDefinition {
     retired: boolean;
 }
 
-/** TypeScript only: the synth-time availability predicate, never mirrored in the backend. */
+/** TypeScript only: the synth-time availability hook, never mirrored in the backend. */
 export interface AssetCapabilityLaneEntry extends AssetCapabilityDefinition {
-    isAvailable: (config: Config) => boolean;
+    /**
+     * An extra condition that must also hold (for example a sub-option of the feature). Optional: when
+     * absent, the feature switch (or `coreAvailability`) alone decides.
+     */
+    isAvailable?: (config: Config) => boolean;
 }
+
+/** Answers, from the configuration, whether one feature switch of a lane is enabled in the deployment. */
+export type AssetCapabilityFeatureResolver = (config: Config) => boolean;
 
 export interface AssetCapabilityLane {
     /** The lane file, as named in an error message. */
     source: string;
     entries: readonly AssetCapabilityLaneEntry[];
+    /**
+     * The lane's feature resolvers by switch name (a value of the lane's own feature enum). An entry's
+     * `requiredFeature` must have one here; a switch with no resolver is never enabled (fail closed).
+     */
+    featureResolvers: Readonly<Record<string, AssetCapabilityFeatureResolver>>;
     /** The values of the lane's own feature enum. */
     features: readonly string[];
 }
+
+/** The most entries the merged registry may hold. It bounds the /secure-config list. */
+export const MAX_ASSET_CAPABILITIES = 256;
 
 const DEFINITION_KEYS = [
     "id",
     "kind",
     "requiredFeature",
+    "coreAvailability",
     "governingRoute",
     "eligibility",
     "label",
@@ -98,8 +136,9 @@ const DEFINITION_KEYS = [
     "removalEffect",
     "retired",
 ];
-// The entry's own keys: the definition plus the TypeScript-only predicate.
-const ENTRY_KEYS = [...DEFINITION_KEYS, "isAvailable"];
+// The entry's keys: the definition, plus the optional TypeScript-only hook.
+const REQUIRED_KEYS = DEFINITION_KEYS;
+const ALLOWED_KEYS = [...DEFINITION_KEYS, "isAvailable"];
 
 const fail = (source: string, entry: unknown, rule: string): never => {
     const id =
@@ -130,11 +169,17 @@ export function mergeAssetCapabilityLanes(
                 !(
                     typeof entry === "object" &&
                     entry !== null &&
-                    keys.length === ENTRY_KEYS.length &&
-                    ENTRY_KEYS.every((key) => keys.includes(key))
+                    REQUIRED_KEYS.every((key) => keys.includes(key)) &&
+                    keys.every((key) => ALLOWED_KEYS.includes(key))
                 )
             ) {
-                fail(source, entry, `must hold exactly the keys ${ENTRY_KEYS.join(", ")}`);
+                fail(
+                    source,
+                    entry,
+                    `must hold exactly the keys ${REQUIRED_KEYS.join(
+                        ", "
+                    )} (and optionally isAvailable)`
+                );
             }
             if (typeof entry.id !== "string" || !ASSET_CAPABILITY_ID_PATTERN.test(entry.id)) {
                 fail(source, entry, `id must match ${ASSET_CAPABILITY_ID_PATTERN.source}`);
@@ -167,6 +212,16 @@ export function mergeAssetCapabilityLanes(
                     )}`
                 );
             }
+            if (typeof entry.coreAvailability !== "boolean") {
+                fail(source, entry, "coreAvailability must be a boolean");
+            }
+            if ((entry.requiredFeature === null) !== entry.coreAvailability) {
+                fail(
+                    source,
+                    entry,
+                    "an entry names the feature switch that makes it available (requiredFeature) or declares coreAvailability true with requiredFeature null, never both and never neither"
+                );
+            }
             if (entry.requiredFeature !== null) {
                 if (
                     !isNonEmptyString(entry.requiredFeature) ||
@@ -175,8 +230,11 @@ export function mergeAssetCapabilityLanes(
                     fail(
                         source,
                         entry,
-                        "requiredFeature must be null or a value of the lane's own feature enum"
+                        "requiredFeature must be a value of the lane's own feature enum"
                     );
+                }
+                if (typeof lane.featureResolvers[entry.requiredFeature] !== "function") {
+                    fail(source, entry, "requiredFeature has no feature resolver in the lane file");
                 }
             }
             if (entry.governingRoute !== null) {
@@ -210,11 +268,18 @@ export function mergeAssetCapabilityLanes(
                     fail(source, entry, `${field} must be a list of non-empty strings`);
                 }
             }
-            if (typeof entry.isAvailable !== "function") {
-                fail(source, entry, "isAvailable must be a function");
+            if (entry.isAvailable !== undefined && typeof entry.isAvailable !== "function") {
+                fail(source, entry, "isAvailable must be a function when present");
             }
             merged.push(entry);
         }
+    }
+    if (merged.length > MAX_ASSET_CAPABILITIES) {
+        fail(
+            lanes[lanes.length - 1].source,
+            merged[merged.length - 1],
+            `the registry holds more than ${MAX_ASSET_CAPABILITIES} entries`
+        );
     }
     return merged;
 }
@@ -222,21 +287,40 @@ export function mergeAssetCapabilityLanes(
 /** Core capabilities (a capability that belongs to a core feature). Shipped empty. */
 export const CORE_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [];
 
+/** Feature resolvers for the core lane's entries, by VAMS_APP_FEATURES value. Shipped empty. */
+export const CORE_ASSET_CAPABILITY_FEATURE_RESOLVERS: Record<
+    string,
+    AssetCapabilityFeatureResolver
+> = {};
+
+/**
+ * The merged feature resolvers, by switch name. Switch names are unique across the three lane enums
+ * (`test/addon/appFeatureLanes.test.ts`), so the lanes' maps do not collide.
+ */
+export const ASSET_CAPABILITY_FEATURE_RESOLVERS: Record<string, AssetCapabilityFeatureResolver> = {
+    ...CORE_ASSET_CAPABILITY_FEATURE_RESOLVERS,
+    ...ADDON_ASSET_CAPABILITY_FEATURE_RESOLVERS,
+    ...CUSTOM_ASSET_CAPABILITY_FEATURE_RESOLVERS,
+};
+
 /** The merged registry: core, then add-on, then custom. Merged once at module load. */
 export const ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = mergeAssetCapabilityLanes([
     {
         source: "infra/common/assetCapabilities.ts",
         entries: CORE_ASSET_CAPABILITIES,
+        featureResolvers: CORE_ASSET_CAPABILITY_FEATURE_RESOLVERS,
         features: Object.values(VAMS_APP_FEATURES),
     },
     {
         source: "infra/common/addonAssetCapabilities.ts",
         entries: ADDON_ASSET_CAPABILITIES,
+        featureResolvers: ADDON_ASSET_CAPABILITY_FEATURE_RESOLVERS,
         features: Object.values(ADDON_APP_FEATURES),
     },
     {
         source: "infra/common/customAssetCapabilities.ts",
         entries: CUSTOM_ASSET_CAPABILITIES,
+        featureResolvers: CUSTOM_ASSET_CAPABILITY_FEATURE_RESOLVERS,
         features: Object.values(CUSTOM_APP_FEATURES),
     },
 ]);

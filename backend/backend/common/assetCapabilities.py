@@ -12,6 +12,11 @@ one of three lanes, merged once at import, core first:
 * ``ADDON_ASSET_CAPABILITIES`` in ``common/addonAssetCapabilities.py`` (the optional add-ons)
 * ``CUSTOM_ASSET_CAPABILITIES`` in ``custom/customAssetCapabilities.py`` (a fork, shipped empty)
 
+Availability is decided at synth in CDK, not here: an entry is offered only when the feature switch it
+names (``requiredFeature``) is enabled in the deployment and its optional ``isAvailable`` hook allows it.
+An entry with no feature declares ``coreAvailability`` true instead and is then offered on its hook alone.
+CDK hands the result to the Lambdas as ``VAMS_AVAILABLE_ASSET_CAPABILITIES``.
+
 A broken rule raises ``AssetCapabilityExtensionError`` at import, naming the lane file and the entry, so
 a bad entry fails every Lambda and the backend tests rather than loosening a check at runtime. The
 TypeScript twin is ``infra/common/assetCapabilities.ts``; ``infra/test/common/assetCapabilitiesMirror
@@ -60,11 +65,15 @@ CAPABILITY_NOT_AVAILABLE = "CAPABILITY_NOT_AVAILABLE"
 CAPABILITY_NOT_ALLOWED_IN_DATABASE = "CAPABILITY_NOT_ALLOWED_IN_DATABASE"
 CAPABILITY_NOT_AVAILABLE_FOR_ASSET = "CAPABILITY_NOT_AVAILABLE_FOR_ASSET"
 
-# The 12 keys of an entry, shared with the TypeScript AssetCapabilityDefinition.
+# The most entries the merged registry may hold. It bounds the /secure-config list.
+MAX_ASSET_CAPABILITIES = 256
+
+# The 13 keys of an entry, shared with the TypeScript AssetCapabilityDefinition.
 ASSET_CAPABILITY_KEYS = (
     "id",
     "kind",
     "requiredFeature",
+    "coreAvailability",
     "governingRoute",
     "eligibility",
     "label",
@@ -155,7 +164,7 @@ def merge_asset_capability_lanes(lanes: Sequence[Tuple[str, Sequence[dict]]]) ->
     """Return the entries of every lane in order (core, add-on, custom), after checking each rule.
 
     ``lanes`` is a sequence of ``(source, entries)``. Raises ``AssetCapabilityExtensionError`` naming
-    the lane file and the entry id when a rule is broken: the keys are not exactly the 12 of
+    the lane file and the entry id when a rule is broken: the keys are not exactly the 13 of
     ``ASSET_CAPABILITY_KEYS``; an id does not match the pattern or repeats an earlier one ignoring case;
     ``kind`` is not ``optIn`` or ``optOut``; ``retired`` is not a bool; ``eligibility`` is not exactly the
     rule table's names with a bool each; ``requiredFeature`` is not ``None`` or a non-empty string;
@@ -185,6 +194,12 @@ def merge_asset_capability_lanes(lanes: Sequence[Tuple[str, Sequence[dict]]]) ->
                      + ", ".join(ASSET_CAPABILITY_ELIGIBILITY_RULES))
             _require(entry["requiredFeature"] is None or _is_non_empty_str(entry["requiredFeature"]),
                      source, entry, "requiredFeature must be null or a non-empty string")
+            # Availability is tied to a feature switch, or the entry says plainly that it has none.
+            _require(isinstance(entry["coreAvailability"], bool), source, entry,
+                     "coreAvailability must be a boolean")
+            _require((entry["requiredFeature"] is None) == entry["coreAvailability"], source, entry,
+                     "an entry names the feature switch that makes it available (requiredFeature) or "
+                     "declares coreAvailability true with requiredFeature null, never both and never neither")
             route = entry["governingRoute"]
             if route is not None:
                 _require(isinstance(route, dict) and set(route.keys()) == {"method", "pathTemplate"}
@@ -200,6 +215,9 @@ def merge_asset_capability_lanes(lanes: Sequence[Tuple[str, Sequence[dict]]]) ->
             for field in ("filesConsidered", "produces", "systemWorkflowIds"):
                 _require(_is_str_list(entry[field]), source, entry, f"{field} must be a list of non-empty strings")
             merged.append(entry)
+    if merged:
+        _require(len(merged) <= MAX_ASSET_CAPABILITIES, lanes[-1][0], merged[-1],
+                 f"the registry holds more than {MAX_ASSET_CAPABILITIES} entries")
     return merged
 
 
@@ -269,18 +287,21 @@ def _refuse(capability_id: str, error_code: str, message: str, log_text: str, **
     raise CapabilityNotAvailableError(capability_id, error_code, message)
 
 
+# The one message for an id the deployment does not offer. It is the same for an id the registry does not
+# know, a retired one and one that is switched off, and it names no id, so a caller cannot tell the three
+# apart. The specifics go to the log.
+CAPABILITY_NOT_AVAILABLE_MESSAGE = "A requested capability is not available in this deployment."
+
+
 def _check_available(capability_id: str, available: FrozenSet[str]) -> dict:
-    """The registry entry for an id the system offers, or raise CAPABILITY_NOT_AVAILABLE. An unknown id's
-    text goes to the log only; the message for a registry id names that id and nothing else."""
+    """The registry entry for an id the system offers, or raise CAPABILITY_NOT_AVAILABLE with the one
+    generic message. The requested text is caller data, so it is logged and never echoed."""
     entry = capability_by_id(capability_id)
     if entry is None:
-        # The requested text is caller data, so it is logged and never echoed.
-        _refuse(capability_id, CAPABILITY_NOT_AVAILABLE,
-                "A requested capability is not available in this deployment.",
+        _refuse(capability_id, CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_AVAILABLE_MESSAGE,
                 f"Capability refused: unknown id {capability_id}")
     if entry["retired"] or capability_id not in available:
-        _refuse(capability_id, CAPABILITY_NOT_AVAILABLE,
-                f"Capability {capability_id} is not available in this deployment.",
+        _refuse(capability_id, CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_AVAILABLE_MESSAGE,
                 f"Capability refused: retired or unavailable {capability_id}")
     return entry
 
@@ -300,8 +321,7 @@ def validate_allowed_in_database(capability_ids: Iterable[str], database_item: O
     database_id = (database_item or {}).get("databaseId")
     for capability_id in sorted(set(capability_ids)):
         if capability_by_id(capability_id) is None:
-            _refuse(capability_id, CAPABILITY_NOT_AVAILABLE,
-                    "A requested capability is not available in this deployment.",
+            _refuse(capability_id, CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_AVAILABLE_MESSAGE,
                     f"Capability refused: unknown id {capability_id}")
         _check_allowed_in_database(capability_id, allowed, database_id)
 

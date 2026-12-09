@@ -131,8 +131,9 @@ paths:
                                         type: string
                                         description: "Deployed web application URL; empty when the deployment has no web distribution (neither CloudFront nor an Application Load Balancer)"
                                     assetCapabilities:
-                                        type: array # ash-ignore: CKV_OPENAPI_21 the list is the deployment's capability registry, which a fork and each add-on extend, so this response array has no bound to state
-                                        description: "The asset capabilities this deployment's registry offers, with the text a client shows. `available` is the system-wide answer (the capability's feature is deployed and enabled); whether a database allows it and whether an asset is eligible is decided by the API on each write. Retired capabilities are omitted; an unavailable one is listed with available false so a client can label an id stored on an asset."
+                                        type: array
+                                        maxItems: 256
+                                        description: "The asset capabilities this deployment's registry offers, with the text a client shows. `available` is the system-wide answer (the capability's feature is deployed and enabled); whether a database allows it and whether an asset is eligible is decided by the API on each write. The registry holds at most 256 entries. Retired capabilities are omitted; an unavailable one is listed with available false so a client can label an id stored on an asset."
                                         items:
                                             type: object
                                             properties:
@@ -13620,7 +13621,7 @@ components:
                     items:
                         type: string
                         pattern: "^[a-z][a-zA-Z0-9]{2,63}$"
-                    description: "Capability ids to add to the new asset. Omitted or null adds none (a database default may apply where the database defines one); an empty list adds none. Each id must be available in this deployment (GET /secure-config lists them), allowed by the asset's database, and eligible for the asset; a refusal is 400 with code CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or CAPABILITY_NOT_AVAILABLE_FOR_ASSET. A capability that names a governing route also needs that route allowed to the caller (403 otherwise)."
+                    description: "Capability ids to add to the new asset. Omitted, null and an empty list add none. Each id must be available in this deployment (GET /secure-config lists them), allowed by the asset's database, and eligible for the asset; a refusal is 400 with code CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or CAPABILITY_NOT_AVAILABLE_FOR_ASSET. A capability that names a governing route also needs that route allowed to the caller (403 otherwise)."
                 bucketExistingKey:
                     type: string
                     maxLength: 1024

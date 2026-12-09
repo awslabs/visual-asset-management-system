@@ -13,6 +13,7 @@ import {
     ASSET_CAPABILITY_ELIGIBILITY_RULES,
     AssetCapabilityLaneEntry,
     CORE_ASSET_CAPABILITIES,
+    MAX_ASSET_CAPABILITIES,
     mergeAssetCapabilityLanes,
 } from "../../common/assetCapabilities";
 import { ADDON_ASSET_CAPABILITIES } from "../../common/addonAssetCapabilities";
@@ -32,6 +33,7 @@ const probe = (
     id,
     kind: "optIn",
     requiredFeature: null,
+    coreAvailability: true,
     governingRoute: null,
     eligibility: {
         sameRegionBucketOnly: false,
@@ -45,18 +47,22 @@ const probe = (
     systemWorkflowIds: ["x"],
     removalEffect: "x",
     retired: false,
-    isAvailable: () => true,
     ...overrides,
 });
+
+const resolvers = (...names: string[]): Record<string, () => boolean> =>
+    Object.fromEntries(names.map((name) => [name, () => true]));
 
 const lane = (
     source: string,
     entries: AssetCapabilityLaneEntry[],
-    features: string[] = []
-): { source: string; entries: AssetCapabilityLaneEntry[]; features: string[] } => ({
+    features: string[] = [],
+    featureResolvers: Record<string, () => boolean> = resolvers(...features)
+) => ({
     source,
     entries,
     features,
+    featureResolvers,
 });
 
 describe("asset capability registry lanes", () => {
@@ -106,6 +112,12 @@ describe("asset capability registry lanes", () => {
             }),
         ],
         ["requiredFeature empty", probe("probeTwo", { requiredFeature: "" })],
+        ["no feature and no core availability", probe("probeTwo", { coreAvailability: false })],
+        [
+            "feature and core availability",
+            probe("probeTwo", { requiredFeature: "SOME_FEATURE", coreAvailability: true }),
+        ],
+        ["core availability not a boolean", probe("probeTwo", { coreAvailability: "yes" as any })],
         [
             "route method",
             probe("probeTwo", {
@@ -127,7 +139,7 @@ describe("asset capability registry lanes", () => {
         ["label empty", probe("probeTwo", { label: "" })],
         ["filesConsidered empty string", probe("probeTwo", { filesConsidered: [""] })],
         ["removalEffect empty", probe("probeTwo", { removalEffect: "" })],
-        ["isAvailable missing", probe("probeTwo", { isAvailable: undefined as any })],
+        ["isAvailable not a function", probe("probeTwo", { isAvailable: "yes" as any })],
     ];
 
     test.each(broken)("rule violation names the lane file and the entry: %s", (_name, entry) => {
@@ -156,7 +168,8 @@ describe("asset capability registry lanes", () => {
     test("requiredFeature must be a value of the lane's own enum", () => {
         const addonFeature = ADDON_APP_FEATURES.PHYSNA_ADDON;
         const coreFeature = VAMS_APP_FEATURES.GOVCLOUD;
-        const entry = (feature: string) => probe("probeFeature", { requiredFeature: feature });
+        const entry = (feature: string) =>
+            probe("probeFeature", { requiredFeature: feature, coreAvailability: false });
         // A core value in the add-on lane throws; the same value in the core lane merges.
         expect(() =>
             mergeAssetCapabilityLanes([
@@ -180,6 +193,36 @@ describe("asset capability registry lanes", () => {
                 lane(CUSTOM_SRC, [entry("CUSTOM_X")], Object.values(CUSTOM_APP_FEATURES)),
             ])
         ).toThrow(/requiredFeature/);
+    });
+
+    test("a feature with no resolver in its lane is refused", () => {
+        expect(() =>
+            mergeAssetCapabilityLanes([
+                lane(
+                    ADDON_SRC,
+                    [
+                        probe("probeFeature", {
+                            requiredFeature: ADDON_APP_FEATURES.PHYSNA_ADDON,
+                            coreAvailability: false,
+                        }),
+                    ],
+                    Object.values(ADDON_APP_FEATURES),
+                    {}
+                ),
+            ])
+        ).toThrow(/no feature resolver/);
+    });
+
+    test("the registry size is bounded", () => {
+        const entries = Array.from({ length: MAX_ASSET_CAPABILITIES }, (_, i) =>
+            probe(`probe${String(i).padStart(4, "0")}`)
+        );
+        expect(mergeAssetCapabilityLanes([lane(CORE_SRC, entries)])).toHaveLength(
+            MAX_ASSET_CAPABILITIES
+        );
+        expect(() =>
+            mergeAssetCapabilityLanes([lane(CORE_SRC, [...entries, probe("probeLast")])])
+        ).toThrow(/more than/);
     });
 
     test("a valid governing route with both placeholders merges", () => {

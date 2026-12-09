@@ -6,11 +6,16 @@
 /**
  * System-wide availability of asset capabilities: resolved at synth from configuration, handed to the
  * Lambdas that add or list capabilities as VAMS_AVAILABLE_ASSET_CAPABILITIES. Driven by synthetic probe
- * capabilities that sit behind different feature switches, so the mechanism is proved without a real one.
+ * capabilities behind different feature switches, so the mechanism is proved without a real one.
  *
- * The add-on lane is mocked for the whole file: `probePhysna` follows the Physna add-on switch,
- * `probeEdh` follows the EDH containers switch, `probeAlways` is always on (no feature) and `probeRetired`
- * never is, whatever its predicate says.
+ * An entry is available only while the feature switch it names is enabled (the lane's feature resolver)
+ * and its optional `isAvailable` hook allows it; an entry with no switch declares `coreAvailability`.
+ *
+ * The add-on lane is mocked for the whole file:
+ *  - `probePhysna` needs the PHYSNA_ADDON switch, resolved from the Physna add-on setting;
+ *  - `probeEdh` needs the EDH_WORKSTATIONS switch, resolved from the EDH add-on setting;
+ *  - `probeHooked` needs PHYSNA_ADDON and also a hook that is on only when Physna's tenant id is set;
+ *  - `probeAlways` declares coreAvailability; `probeRetired` is retired.
  */
 
 import { ADDON_APP_FEATURES } from "../../common/addonAppFeatures";
@@ -22,6 +27,7 @@ jest.mock("../../common/addonAssetCapabilities", () => {
         id,
         kind: "optIn",
         requiredFeature: null,
+        coreAvailability: true,
         governingRoute: null,
         eligibility: {
             sameRegionBucketOnly: false,
@@ -35,30 +41,34 @@ jest.mock("../../common/addonAssetCapabilities", () => {
         systemWorkflowIds: ["x"],
         removalEffect: "x",
         retired: false,
-        isAvailable: () => true,
         ...overrides,
     });
+    const feature = (name: string) => ({ requiredFeature: name, coreAvailability: false });
     return {
         ADDON_ASSET_CAPABILITIES: [
-            entry("probePhysna", {
-                requiredFeature: "PHYSNA_ADDON",
-                isAvailable: (c: any) => c.app.addons.usePhysnaSync.enabled === true,
-            }),
-            entry("probeEdh", {
-                requiredFeature: "EDH_WORKSTATIONS",
-                isAvailable: (c: any) => c.app.addons.useEdhWorkstations.enabled === true,
+            entry("probePhysna", feature("PHYSNA_ADDON")),
+            entry("probeEdh", feature("EDH_WORKSTATIONS")),
+            entry("probeHooked", {
+                ...feature("PHYSNA_ADDON"),
+                isAvailable: (c: any) => c.app.addons.usePhysnaSync.tenantId === "hooked-tenant",
             }),
             entry("probeAlways", {}),
             entry("probeRetired", { retired: true }),
         ],
+        ADDON_ASSET_CAPABILITY_FEATURE_RESOLVERS: {
+            PHYSNA_ADDON: (c: any) => c.app.addons.usePhysnaSync.enabled === true,
+            EDH_WORKSTATIONS: (c: any) => c.app.addons.useEdhWorkstations.enabled === true,
+        },
     };
 });
 
 import {
+    assetCapabilityAvailable,
     availableAssetCapabilities,
     availableAssetCapabilitiesEnvValue,
     VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV,
 } from "../../lib/helper/assetCapabilityAvailability";
+import { ASSET_CAPABILITIES } from "../../common/assetCapabilities";
 import { buildTemplateConfig } from "../support/templateSynth";
 
 const ENV_HANDLERS = [
@@ -81,28 +91,70 @@ const envValuesOf = (s: SynthResult): Record<string, string> => {
     return out;
 };
 
-const enablePhysnaOnly = (c: any) => {
-    enableRouteContributingAddons(c);
-    c.app.addons.useEdhWorkstations.enabled = false;
+const setPhysna = (c: any, enabled: boolean, tenantId = "other-tenant") => {
+    c.app.addons.usePhysnaSync.enabled = enabled;
+    c.app.addons.usePhysnaSync.tenantId = tenantId;
 };
+const setEdh = (c: any, enabled: boolean) => {
+    c.app.addons.useEdhWorkstations.enabled = enabled;
+};
+const configWith = (physna: boolean, edh: boolean, tenantId?: string) =>
+    buildTemplateConfig("commercial", (c: any) => {
+        setPhysna(c, physna, tenantId);
+        setEdh(c, edh);
+    });
 
 describe("availableAssetCapabilities", () => {
-    test("lists the entries that are not retired and whose predicate holds, in registry order", () => {
-        const config = buildTemplateConfig("commercial", enablePhysnaOnly);
+    test("feature on: the capability that names it is available, the other is not", () => {
+        const config = configWith(true, false);
         expect(availableAssetCapabilities(config)).toEqual(["probePhysna", "probeAlways"]);
         expect(availableAssetCapabilitiesEnvValue(config)).toBe("probePhysna,probeAlways");
     });
 
-    test("a switch that is off drops its capability", () => {
-        const off = buildTemplateConfig("commercial");
-        off.app.addons.usePhysnaSync.enabled = false;
-        off.app.addons.useEdhWorkstations.enabled = false;
-        expect(availableAssetCapabilities(off)).toEqual(["probeAlways"]);
+    test("feature off: the capability that names it is not available", () => {
+        expect(availableAssetCapabilities(configWith(false, false))).toEqual(["probeAlways"]);
+    });
+
+    test("each capability follows its own feature switch", () => {
+        expect(availableAssetCapabilities(configWith(false, true))).toEqual([
+            "probeEdh",
+            "probeAlways",
+        ]);
+        expect(availableAssetCapabilities(configWith(true, true))).toEqual([
+            "probePhysna",
+            "probeEdh",
+            "probeAlways",
+        ]);
+    });
+
+    test("the hook adds a condition on top of the feature, never replaces it", () => {
+        expect(availableAssetCapabilities(configWith(true, false, "hooked-tenant"))).toContain(
+            "probeHooked"
+        );
+        // Hook true, feature off: not available.
+        expect(availableAssetCapabilities(configWith(false, false, "hooked-tenant"))).not.toContain(
+            "probeHooked"
+        );
+        // Feature on, hook false: not available.
+        expect(availableAssetCapabilities(configWith(true, false))).not.toContain("probeHooked");
+    });
+
+    test("an entry that declares coreAvailability needs no feature", () => {
+        expect(availableAssetCapabilities(configWith(false, false))).toContain("probeAlways");
     });
 
     test("a retired entry is never available", () => {
-        const config = buildTemplateConfig("commercial", enablePhysnaOnly);
-        expect(availableAssetCapabilities(config)).not.toContain("probeRetired");
+        expect(availableAssetCapabilities(configWith(true, true))).not.toContain("probeRetired");
+    });
+
+    test("a switch with no resolver is never enabled (fail closed)", () => {
+        const orphan = {
+            ...ASSET_CAPABILITIES[0],
+            id: "probeOrphan",
+            requiredFeature: "NO_SUCH_SWITCH",
+            coreAvailability: false,
+        };
+        expect(assetCapabilityAvailable(orphan, configWith(true, true))).toBe(false);
     });
 });
 
@@ -117,25 +169,27 @@ describe("the variable on the Lambdas that add or list capabilities", () => {
                 return match ? [match[1]] : [];
             });
 
-    test("commercial: each probe follows its own switch on every Lambda, and tracks the enabled features", () => {
+    test("commercial, Physna feature on: it is on every Lambda and the switch is published with it", () => {
         const on = synthTemplate("commercial", {
-            mutate: enablePhysnaOnly,
+            mutate: (c: any) => {
+                enableRouteContributingAddons(c);
+                setEdh(c, false);
+                setPhysna(c, true);
+            },
             mutateKey: "capabilityAvailabilityPhysnaOn",
             sharedCache: false,
         });
-        const onValues = envValuesOf(on);
-        for (const value of Object.values(onValues)) {
+        for (const value of Object.values(envValuesOf(on))) {
             expect(value).toBe("probePhysna,probeAlways");
         }
-        // The two paths agree: the add-on switch is published and the capability is offered, together.
         expect(features(on)).toContain(ADDON_APP_FEATURES.PHYSNA_ADDON);
     });
 
-    test("commercial: with every probe switch off only the always-on probe remains", () => {
+    test("commercial, every probe switch off: only the always-on probe remains", () => {
         const off = synthTemplate("commercial", {
             mutate: (c: any) => {
-                c.app.addons.usePhysnaSync.enabled = false;
-                c.app.addons.useEdhWorkstations.enabled = false;
+                setPhysna(c, false);
+                setEdh(c, false);
             },
             mutateKey: "capabilityAvailabilityPhysnaOff",
             sharedCache: false,

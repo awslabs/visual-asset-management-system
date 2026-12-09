@@ -39,6 +39,7 @@ def probe(capability_id, **overrides):
         "id": capability_id,
         "kind": "optIn",
         "requiredFeature": None,
+        "coreAvailability": True,
         "governingRoute": None,
         "eligibility": {rule: False for rule in ASSET_CAPABILITY_ELIGIBILITY_RULES},
         "label": "x",
@@ -57,8 +58,8 @@ def test_every_lane_ships_empty_so_the_registry_is_the_empty_core_list():
     assert ASSET_CAPABILITIES == CORE_ASSET_CAPABILITIES == []
 
 
-def test_the_registry_has_twelve_keys_and_three_rules():
-    assert len(ASSET_CAPABILITY_KEYS) == 12
+def test_the_registry_has_thirteen_keys_and_three_rules():
+    assert len(ASSET_CAPABILITY_KEYS) == 13
     assert set(ASSET_CAPABILITY_ELIGIBILITY_RULES) == {
         "sameRegionBucketOnly", "versionedBucketOnly", "derivedRootOnly"}
 
@@ -106,6 +107,9 @@ _BROKEN = [
         "sameRegionBucketOnly": False, "versionedBucketOnly": False, "derivedRootOnly": False,
         "extraRule": False})),
     ("required-feature-empty", probe("probeTwo", requiredFeature="")),
+    ("no-feature-and-no-core-availability", probe("probeTwo", coreAvailability=False)),
+    ("feature-and-core-availability", probe("probeTwo", requiredFeature="SOME_FEATURE", coreAvailability=True)),
+    ("core-availability-not-a-bool", probe("probeTwo", coreAvailability="yes")),
     ("route-bad-method", probe("probeTwo", governingRoute={"method": "PATCH", "pathTemplate": "/x"})),
     ("route-template-no-slash", probe("probeTwo", governingRoute={
         "method": "POST", "pathTemplate": "x/{assetId}"})),
@@ -151,9 +155,24 @@ def test_an_entry_without_an_id_is_named_as_missing():
         merge_asset_capability_lanes([(ADDON_SRC, [entry])])
 
 
+def test_the_registry_size_is_bounded():
+    from common.assetCapabilities import MAX_ASSET_CAPABILITIES
+    entries = [probe(f"probe{i:04d}") for i in range(MAX_ASSET_CAPABILITIES)]
+    assert len(merge_asset_capability_lanes([(CORE_SRC, entries)])) == MAX_ASSET_CAPABILITIES
+    with pytest.raises(AssetCapabilityExtensionError, match="more than"):
+        merge_asset_capability_lanes([(CORE_SRC, entries + [probe("probeLast")])])
+
+
+def test_an_entry_with_a_feature_and_one_that_declares_core_availability_both_merge():
+    merged = merge_asset_capability_lanes([(ADDON_SRC, [
+        probe("probeFeature", requiredFeature="SOME_FEATURE", coreAvailability=False),
+        probe("probeCore")])])
+    assert [entry["id"] for entry in merged] == ["probeFeature", "probeCore"]
+
+
 def test_a_valid_route_with_both_placeholders_and_a_feature_merges():
     merged = merge_asset_capability_lanes([(ADDON_SRC, [probe(
-        "probeRoute", requiredFeature="SOME_FEATURE",
+        "probeRoute", requiredFeature="SOME_FEATURE", coreAvailability=False,
         governingRoute={"method": "POST", "pathTemplate": "/probe/database/{databaseId}/assets/{assetId}/run"})])])
     assert merged[0]["governingRoute"]["method"] == "POST"
 

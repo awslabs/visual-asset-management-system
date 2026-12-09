@@ -331,8 +331,8 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     # Optional existing folder in the database default S3 bucket. Whether the key names a folder or a file is
     # decided against S3 by createAsset, which refuses a file.
     bucketExistingKey: Optional[str] = Field(None, min_length=1, max_length=1024, regex=bucket_existing_key_pattern)
-    # None (omitted or null) and [] stay distinct: omitted leaves the capabilities to the database's
-    # defaults, [] asks for none, a list names the capabilities to add.
+    # None (omitted or null) and [] both store no capabilities today. The two stay distinct in the model so a
+    # later change can give an omitted list a meaning of its own; a list names the capabilities to add.
     assetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
 
     _trim_names = validator('databaseId', 'assetId', 'assetName', pre=True, allow_reuse=True)(trim_name)

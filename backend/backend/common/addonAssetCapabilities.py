@@ -7,7 +7,7 @@ Upstream-owned; an add-on adds one entry per capability here and nowhere in core
 add-on registers its first capability.
 
 The merge in ``common/assetCapabilities.py`` checks every rule and raises at import, naming this file
-and the entry. Each entry has exactly the 12 keys of ``ASSET_CAPABILITY_KEYS`` and mirrors the entry
+and the entry. Each entry has exactly the 13 keys of ``ASSET_CAPABILITY_KEYS`` and mirrors the entry
 in ``infra/common/addonAssetCapabilities.ts`` without its ``isAvailable`` predicate;
 ``infra/test/common/assetCapabilitiesMirror.test.ts`` parses this file as text, so the literal format
 is fixed: one dict per entry, ``{`` and ``},`` on their own lines, one ``"key": value`` per line,

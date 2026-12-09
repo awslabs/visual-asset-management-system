@@ -8,13 +8,20 @@
  * do not conflict on upgrade.
  *
  * Asset capabilities a fork adds to the registry in `assetCapabilities.ts`: one entry per
- * capability, with the shape of `AssetCapabilityLaneEntry`. `requiredFeature` is `null` or a value
- * of `CUSTOM_APP_FEATURES`; `isAvailable(config)` decides, at synth, whether the capability is
- * offered system-wide. Keep the backend twin `backend/backend/custom/customAssetCapabilities.py` in
+ * capability, with the shape of `AssetCapabilityLaneEntry`. `requiredFeature` is a value of
+ * `CUSTOM_APP_FEATURES` with a resolver below that answers, at synth, whether the feature is enabled (an
+ * entry with no feature sets `requiredFeature: null` and `coreAvailability: true`); the optional
+ * `isAvailable(config)` hook can add a condition. Keep the backend twin `backend/backend/custom/customAssetCapabilities.py` in
  * step (the same entries without the predicate; one dict literal per entry, one `"key": value` per
  * line). The merge throws at synth naming this file and the entry when a rule is broken.
  */
 
-import type { AssetCapabilityLaneEntry } from "./assetCapabilities";
+import type { AssetCapabilityFeatureResolver, AssetCapabilityLaneEntry } from "./assetCapabilities";
 
 export const CUSTOM_ASSET_CAPABILITIES: AssetCapabilityLaneEntry[] = [];
+
+/** One resolver per `CUSTOM_APP_FEATURES` value an entry above names as its `requiredFeature`. */
+export const CUSTOM_ASSET_CAPABILITY_FEATURE_RESOLVERS: Record<
+    string,
+    AssetCapabilityFeatureResolver
+> = {};

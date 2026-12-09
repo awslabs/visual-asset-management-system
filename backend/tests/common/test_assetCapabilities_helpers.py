@@ -98,11 +98,13 @@ class TestOutcomes:
         assert "unknownCap" not in error.message
 
     @pytest.mark.parametrize("capability_id", [GAMMA, DELTA])
-    def test_retired_and_unavailable_name_only_the_registry_id(self, monkeypatch, capability_id):
-        install(monkeypatch)
+    def test_retired_and_unavailable_use_the_same_generic_message_as_an_unknown_id(self, monkeypatch, capability_id):
+        logger = install(monkeypatch)
         error = _refused([capability_id])
         assert error.error_code == "CAPABILITY_NOT_AVAILABLE"
-        assert error.message == f"Capability {capability_id} is not available in this deployment."
+        assert error.message == "A requested capability is not available in this deployment."
+        assert capability_id not in error.message
+        assert capability_id in logged_text(logger)
 
     def test_not_allowed_in_database_is_its_own_code_and_leaks_no_database_id(self, monkeypatch):
         logger = install(monkeypatch)

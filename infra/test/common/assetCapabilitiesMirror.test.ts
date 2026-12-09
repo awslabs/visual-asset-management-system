@@ -153,6 +153,7 @@ LANE = [
         "id": "probeOne",
         "kind": "optIn",
         "requiredFeature": None,
+        "coreAvailability": True,
         "governingRoute": {"method": "POST", "pathTemplate": "/x/{assetId}"},
         "eligibility": {"sameRegionBucketOnly": True, "versionedBucketOnly": False, "derivedRootOnly": False},
         "label": "A \\"quoted\\" None label",
@@ -169,6 +170,7 @@ LANE = [
             id: "probeOne",
             kind: "optIn",
             requiredFeature: null,
+            coreAvailability: true,
             governingRoute: { method: "POST", pathTemplate: "/x/{assetId}" },
             eligibility: {
                 sameRegionBucketOnly: true,
@@ -182,7 +184,6 @@ LANE = [
             systemWorkflowIds: ["w"],
             removalEffect: "r",
             retired: false,
-            isAvailable: () => true,
         };
 
         test("a probe literal covering every value type parses equal to its TypeScript twin", () => {
