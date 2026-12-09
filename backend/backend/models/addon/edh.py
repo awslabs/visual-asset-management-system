@@ -170,7 +170,7 @@ class CreateWorkstationRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('name', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({
             'bootstrapId': {'value': values.get('bootstrapId'), 'validator': 'UUID'},
@@ -249,7 +249,7 @@ class WorkstationRecordModel(BaseModel, extra='ignore'):
     _project_edh_failure = validator('edhFailure', pre=True, allow_reuse=True)(edh_failure_projection)
     _project_start_failure = validator('startFailure', pre=True, allow_reuse=True)(start_failure_projection)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _require_one_of(values, 'state', WORKSTATION_STATES)
         _require_one_of(values, 'osFamily', EDH_OS_FAMILIES)
@@ -279,7 +279,7 @@ class OsSignInResponseModel(BaseModel, extra='ignore'):
     credential: str
     password: Optional[str] = None
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _require_one_of(values, 'osFamily', EDH_OS_FAMILIES)
         _require_one_of(values, 'credential', OS_SIGN_IN_CREDENTIALS)
@@ -304,7 +304,7 @@ class RegisterVdiImageRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({
             'stackName': {'value': values.get('stackName'), 'validator': 'OBJECT_NAME'},
@@ -331,7 +331,7 @@ class RegisterSimulationImageRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({
             'stackName': {'value': values.get('stackName'), 'validator': 'OBJECT_NAME'},
@@ -363,7 +363,7 @@ class RegisterCapacityReservationRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('label', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({'label': {'value': values.get('label'), 'validator': 'OBJECT_NAME'}})
         return values
@@ -379,7 +379,7 @@ class UpdateCapacityReservationRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('label', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if all(values.get(key) is None for key in ('label', 'fallbackToOnDemand', 'enabled')):
             raise ValueError("Provide at least one of label, fallbackToOnDemand, enabled")
@@ -453,7 +453,7 @@ class SubmitContainerJobRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('name', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _run_validate({
             'jobDefinition': {'value': values.get('jobDefinition'), 'validator': 'STRING_256'},
@@ -516,7 +516,7 @@ class AmiRecipeComponentModel(BaseModel, extra='ignore'):
     name: Optional[str] = Field(None, min_length=1, max_length=64, regex=edh_component_name_pattern)
     data: Optional[str] = Field(None, min_length=1, max_length=AMI_RECIPE_COMPONENT_DATA_MAX_BYTES)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         has_arn = bool(values.get('arn'))
         has_inline = bool(values.get('name')) or bool(values.get('data'))
@@ -608,7 +608,7 @@ class AmiRecipeRequestModel(BaseModel, extra='ignore'):
             raise ValueError(f"parentImage as an SSM parameter path must start with {EDH_PARENT_SSM_PREFIX}")
         return values
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _require_one_of(values, 'kind', AMI_RECIPE_KINDS)
         _require_one_of(values, 'osFamily', EDH_OS_FAMILIES)

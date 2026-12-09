@@ -633,7 +633,7 @@ For an asset whose base key names one object (created on a file and not yet conv
 :::
 
 :::info[Preview File Extensions]
-An `assetPreview` file, and any file-level preview companion (a `relativeKey` containing `.previewFile.`) inside an `assetFile` upload, must carry one of `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, or `.bmp`. For a companion the extension is everything after the `.previewFile.` marker, so `model.gltf.previewFile.p.png` is read as `.p.png` and refused. One offending file rejects the entire request with `400`; no multipart upload is created for any file in it.
+An `assetPreview` file, and any file-level preview companion (a `relativeKey` containing `.previewFile.`) inside an `assetFile` upload, must carry one of `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, or `.bmp`. For a companion each extension is the text after a `.previewFile.` marker, up to the next marker, and every one must be allowed: `model.gltf.previewFile.p.png` is read as `.p.png` and refused, and `m.glb.previewFile.png.previewFile.webp` is read as `.png` and `.webp` and accepted. One offending file rejects the entire request with `400`; no multipart upload is created for any file in it.
 :::
 
 ---

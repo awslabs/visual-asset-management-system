@@ -122,7 +122,7 @@ GLOBAL pipelines and workflows are shared by every database, so managing them is
 
 Standard working access within a specific database. Can view all data, create and update assets, upload files, archive (soft delete) assets, add, edit, and remove the database's metadata, and execute workflows. Cannot view, unarchive, or permanently delete archived assets, permanently delete assets, create or delete pipelines/workflows/metadata schemas, create the database, edit its details or delete it, or use asset ingestion.
 
-**Constraint summary (20 constraints):**
+**Constraint summary (21 constraints):**
 
 | #   | Constraint                   | Object Type      | Permissions            | Scope                                                                                                                                                                                         |
 | --- | ---------------------------- | ---------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -131,7 +131,8 @@ Standard working access within a specific database. Can view all data, create an
 | 3   | API routes (GET)             | `api`            | GET                    | Broad read access                                                                                                                                                                             |
 | 4   | API routes (POST)            | `api`            | POST                   | Asset operations + database metadata + workflow execution; `/database/` with a trailing slash leaves out `POST /database` (excludes `/ingest-asset`, `/metadataschema`, `/tags`)              |
 | 5   | API routes (PUT)             | `api`            | PUT                    | Asset and database metadata updates under `/database/{DATABASE_ID}/`, which leaves out `PUT /database/{DATABASE_ID}` (excludes `/pipelines`, `/workflows`, `/metadataschema`, `/tags`)        |
-| 6   | API routes (DELETE)          | `api`            | DELETE                 | Archive paths + `/database/{DATABASE_ID}/metadata` + `/workflows/executions` (abort) + standard non-asset deletes                                                                             |
+| 6   | API routes (DELETE)          | `api`            | DELETE                 | `/database/{DATABASE_ID}/metadata` + `/workflows/executions` (abort) + standard non-asset deletes                                                                                             |
+| 6b  | API routes (DELETE archive)  | `api`            | DELETE                 | Paths under `/database/` containing `/assets/` and ending in `/archiveAsset` or `/archiveFile` (archive an asset or a file)                                                                   |
 | 7   | API routes (executions deny) | `api`            | GET, DELETE (deny)     | Paths ending in `/logs` and `/permanent` (admin-only execution routes)                                                                                                                        |
 | 8   | API routes (unarchive deny)  | `api`            | PUT (deny)             | Paths under `/database/{DATABASE_ID}/` ending in `/unarchiveAsset` (admin-only)                                                                                                               |
 | 9   | Database entity              | `database`       | GET, PUT, POST, DELETE | Scoped to specific database; PUT, POST and DELETE reach only the database metadata routes (Tier 1 leaves out create, edit details and delete)                                                 |
@@ -149,7 +150,7 @@ Standard working access within a specific database. Can view all data, create an
 
 **Key design decisions:**
 
--   **Archive vs. permanent delete (two-tier enforcement)** -- The asset entity constraint grants DELETE at Tier 2 because both archive and permanent delete require DELETE on the asset entity. The differentiation happens at Tier 1 API routes: the DELETE API constraint uses the `contains` operator to only match paths containing `archiveAsset` or `archiveFile`, blocking permanent delete paths.
+-   **Archive vs. permanent delete (two-tier enforcement)** -- The asset entity constraint grants DELETE at Tier 2 because both archive and permanent delete require DELETE on the asset entity. The differentiation happens at Tier 1 API routes: the `delete-archive` API constraint matches only the two archive routes, by their own last segment (`ends_with` `/archiveAsset` or `/archiveFile`, with `starts_with` `/database/` and `contains` `/assets/`), so the permanent delete paths are refused.
 -   **No archived records** -- The `database` and `asset` constraints name only `{DATABASE_ID}`, so the role does not reach the database's archived assets or its archived database record (see [Permissions Model: Archived records](../concepts/permissions-model.md#archived-records)). Its compliance constraints name only `{DATABASE_ID}` as well, so the compliance records of archived assets are withheld from it in the same way. The `unarchive deny` constraint also withholds `PUT .../unarchiveAsset` at Tier 1. It names the database because a deny applies across all of a user's roles: an unscoped deny would also block unarchiving in a database where the same user holds an admin role. Archiving and unarchiving files (`archiveFile`, `unarchiveFile`) and asset versions (`assetversions/{id}/archive`, `.../unarchive`) stay available.
 -   **Everyday execution vs. administrative execution routes** -- The Database User can execute workflows, list executions, view execution details, page an execution's detail metadata and files (`/workflows/executions/{executionId}/details/metadata`, `.../details/files`), read its full results (`.../details/results`), abort executions, and re-run executions. Two execution routes are withheld and reserved for administrators: the detailed execution **logs** route (`/workflows/executions/{executionId}/logs`, which exposes full CloudWatch logs) and the execution **permanent delete** route (`/workflows/executions/{executionId}/permanent`). The template grants the broad `/workflows` prefix on POST (execute + re-run) and on DELETE `/workflows/executions` (abort), then layers an explicit `deny` API constraint on paths ending in `/logs` (GET) and `/permanent` (DELETE) — a `deny` overrides the broad `allow`, so those two routes remain admin-only.
 -   **API route method separation** -- Unlike the admin (which uses a single API constraint with all methods), the user has four separate `allow` API constraints, one per HTTP method, each allowing a different route subset, plus the two `deny` constraints above.
@@ -158,26 +159,60 @@ Standard working access within a specific database. Can view all data, create an
 
 **Example constraint: API routes DELETE (archive only)**
 
-This constraint prevents permanent asset deletion while allowing archive operations:
+This constraint allows archive operations and nothing else under an asset, so it prevents permanent asset deletion:
+
+```json
+{
+    "name": "my-project-user-api-routes-delete-archive",
+    "description": "Allow DELETE for archive operations only",
+    "objectType": "api",
+    "criteriaAnd": [
+        {
+            "field": "route__path",
+            "id": "api-arc1",
+            "operator": "starts_with",
+            "value": "/database/"
+        },
+        {
+            "field": "route__path",
+            "id": "api-arc2",
+            "operator": "contains",
+            "value": "/assets/"
+        }
+    ],
+    "criteriaOr": [
+        {
+            "field": "route__path",
+            "id": "api-arc3",
+            "operator": "ends_with",
+            "value": "/archiveAsset"
+        },
+        {
+            "field": "route__path",
+            "id": "api-arc4",
+            "operator": "ends_with",
+            "value": "/archiveFile"
+        }
+    ],
+    "groupPermissions": [
+        {
+            "groupId": "my-project-user",
+            "id": "api-delete-archive",
+            "permission": "DELETE",
+            "permissionType": "allow"
+        }
+    ]
+}
+```
+
+The other DELETE routes of the role sit in their own constraint, each matched by its prefix:
 
 ```json
 {
     "name": "my-project-user-api-routes-delete",
-    "description": "Allow DELETE for archive operations only",
+    "description": "Allow DELETE for subscriptions, asset links and comments",
     "objectType": "api",
     "criteriaOr": [
-        {
-            "field": "route__path",
-            "id": "api-del1",
-            "operator": "contains",
-            "value": "archiveAsset"
-        },
-        {
-            "field": "route__path",
-            "id": "api-del2",
-            "operator": "contains",
-            "value": "archiveFile"
-        },
         {
             "field": "route__path",
             "id": "api-del3",
@@ -214,7 +249,7 @@ This constraint prevents permanent asset deletion while allowing archive operati
 }
 ```
 
-The `contains` operator on `archiveAsset` matches `/database/{id}/assets/{id}/archiveAsset` but does **not** match `/database/{id}/assets/{id}/deleteAsset`. This is the Tier 1 enforcement that distinguishes archive from permanent delete.
+`ends_with` `/archiveAsset` matches `/database/{id}/assets/{id}/archiveAsset` and does **not** match `/database/{id}/assets/{id}/deleteAsset`: the last segment of an archive route is always the route's own name. This is the Tier 1 enforcement that distinguishes archive from permanent delete.
 
 **Example constraint: Asset entity (DELETE for archive, protected by Tier 1)**
 
@@ -545,7 +580,7 @@ VAMS includes pre-built permission templates that you can import to quickly set 
 | Template                  | File                           | Variables                     | Description                                                                                                                                                                                                                           |
 | ------------------------- | ------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Database Admin            | `database-admin.json`          | `DATABASE_ID`, `ROLE_NAME`    | Full management of a specific database, including its compliance (21 constraints)                                                                                                                                                     |
-| Database User             | `database-user.json`           | `DATABASE_ID`, `ROLE_NAME`    | Standard user access with archive-only delete, read-only compliance (25 constraints)                                                                                                                                                  |
+| Database User             | `database-user.json`           | `DATABASE_ID`, `ROLE_NAME`    | Standard user access with archive-only delete, read-only compliance (26 constraints)                                                                                                                                                  |
 | Database Read-Only        | `database-readonly.json`       | `DATABASE_ID`, `ROLE_NAME`    | View-only access to a specific database, plus unsubscribing yourself from asset notifications (18 constraints)                                                                                                                        |
 | Database Tag Admin        | `database-tag-admin.json`      | `DATABASE_ID`, `ROLE_NAME`    | Database-scoped tag and tag type management with global read (7 constraints)                                                                                                                                                          |
 | Global Read-Only          | `global-readonly.json`         | `ROLE_NAME`                   | Read-only access across all databases, plus unsubscribing yourself from asset notifications (18 constraints)                                                                                                                          |

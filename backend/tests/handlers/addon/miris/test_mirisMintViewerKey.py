@@ -396,7 +396,7 @@ class TestAssetDistributionRule:
         response, _ = _invoke(_event(), miris_api, metadata_table=metadata_table, key_table=key_table)
         assert_is_the_quarantine_refusal(response)
         quarantine_block.get_item.assert_called_once_with(
-            Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+            Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID}, ConsistentRead=True)
         metadata_table.get_item.assert_not_called()
         assert miris_api.calls == []
         key_table.put_item.assert_not_called()

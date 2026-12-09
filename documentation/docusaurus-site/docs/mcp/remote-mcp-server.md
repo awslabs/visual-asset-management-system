@@ -6,6 +6,8 @@ VAMS does not deploy a remote MCP server. You host it yourself, in your own acco
 
 ## How the remote mode works
 
+![Remote MCP server: OAuth sign-in, token verification, tool sets and the VAMS API call made with the same token](/img/mcp_remoteServer_flow.png)
+
 ```
 MCP client (Amazon Quick, Claude Code, ...)
    │ HTTPS, Authorization: Bearer <the user's access token>

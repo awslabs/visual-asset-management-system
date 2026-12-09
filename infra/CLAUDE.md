@@ -34,6 +34,7 @@ infra/
   config/
     config.ts                   # Config interfaces, getConfig(), constants
     configFile.ts               # resolveConfigFilePath(): CDK context `configFile` -> path (default config.json)
+    outboundEndpoint.ts         # Endpoint host checks: isInternalHostname + validateOutboundHttpsEndpoint() for outbound endpoints VAMS sends credentials to (Physna, Miris), isLocalHostname for in-VPC endpoints (EDH); ConfigBuilder mirror: ruleHelpers.ts
     config.json                 # Active deployment configuration
     config.template.{commercial,govcloud,eusovereign}.json
     saml-config.ts              # SAML provider settings
@@ -202,6 +203,7 @@ infra/
     v2.5_to_v2.6/upgrade/                        # Transforms pipeline/workflow/execution rows into the V2 tables
     v2.6_to_v2.7/upgrade/                        # Deletes orphaned trigger rows, backfills the vector index, reports retired-pipeline references,
                                                  # adds the templates' bucket read to roles allowed the bucket routes (bucket_read_constraints.py),
+                                                 # moves database-user roles to the anchored archive constraint (archive_route_constraints.py),
                                                  # writes the file version history rows existing versions lack (file_version_history_backfill.py)
 ```
 
