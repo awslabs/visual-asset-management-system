@@ -227,6 +227,44 @@ describe("apiClient backstop", () => {
         expect(mockLogout).not.toHaveBeenCalled();
     });
 
+    it("on 429 with retryOnThrottle: false: throws the 429 ApiError at once, never touches the session", async () => {
+        const fetchMock = jest
+            .fn()
+            .mockResolvedValueOnce(
+                jsonResponse(429, { message: "Too many queries" }, { "Retry-After": "0" }),
+            );
+        (global.fetch as any) = fetchMock;
+        await expect(
+            apiClient.post("thing", { body: {}, retryOnThrottle: false }),
+        ).rejects.toMatchObject({ status: 429, body: { message: "Too many queries" } });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(mockEnsure).not.toHaveBeenCalled();
+        expect(mockLogout).not.toHaveBeenCalled();
+    });
+
+    it("on 429 with retryOnThrottle: true: keeps the single retry", async () => {
+        const fetchMock = jest
+            .fn()
+            .mockResolvedValueOnce(
+                jsonResponse(429, { message: "Rate limit exceeded" }, { "Retry-After": "0" }),
+            )
+            .mockResolvedValueOnce(jsonResponse(200, { ok: 5 }));
+        (global.fetch as any) = fetchMock;
+        await expect(apiClient.post("thing", { body: {}, retryOnThrottle: true })).resolves.toEqual(
+            { ok: 5 },
+        );
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not send retryOnThrottle to the service", async () => {
+        const fetchMock = jest.fn().mockResolvedValueOnce(jsonResponse(200, { ok: 6 }));
+        (global.fetch as any) = fetchMock;
+        await apiClient.post("thing", { body: { a: 1 }, retryOnThrottle: false });
+        const [url, init] = fetchMock.mock.calls[0];
+        expect(String(url)).not.toContain("retryOnThrottle");
+        expect(JSON.stringify(init)).not.toContain("retryOnThrottle");
+    });
+
     it("flattens a structured 400 message (triggerTemplateErrors) into readable lines", async () => {
         const body = {
             message: {
