@@ -1,3 +1,4 @@
+# check=skip=FromPlatformFlagConstDisallowed
 # VAMS CUSTOM DEPENDENCY BUILDER - DOCKER BUILD FILE
 
 # Modify this file when needing to conduct custom actions as part of building lambda dependency requirement

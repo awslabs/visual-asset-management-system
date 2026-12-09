@@ -1050,6 +1050,15 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     item, templates=templates,
                     template_count=_template_count(database_id, pipeline_id)).dict()})
             if database_id:
+                # A listing scoped to one database answers only a caller who may read that database. It
+                # is decided on the id alone, before any read, so an unknown id gets the same refusal.
+                # GLOBAL names the global pipelines, not a database.
+                if database_id != GLOBAL_DATABASE:
+                    if len(claims_and_roles["tokens"]) == 0:
+                        return authorization_error()
+                    if not CasbinEnforcer(claims_and_roles).enforce(
+                            {"object__type": "database", "databaseId": database_id}, "GET"):
+                        return authorization_error()
                 result = get_database_pipelines(database_id, query_parameters, include_archived, claims_and_roles)
             else:
                 result = get_all_pipelines(query_parameters, include_archived, claims_and_roles)

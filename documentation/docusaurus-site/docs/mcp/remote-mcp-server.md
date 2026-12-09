@@ -6,6 +6,8 @@ VAMS does not deploy a remote MCP server. You host it yourself, in your own acco
 
 ## How the remote mode works
 
+![Remote MCP server: OAuth sign-in, token verification, tool sets and the VAMS API call made with the same token](/img/mcp_remoteServer_flow.png)
+
 ```
 MCP client (Amazon Quick, Claude Code, ...)
    │ HTTPS, Authorization: Bearer <the user's access token>
@@ -151,7 +153,10 @@ FROM python:3.12-slim
 WORKDIR /opt/vams
 COPY tools/VamsCLI ./VamsCLI
 COPY tools/VamsMCP ./VamsMCP
-RUN pip install --no-cache-dir ./VamsCLI ./VamsMCP \
+RUN rm -rf ./VamsCLI/build ./VamsCLI/dist ./VamsMCP/build ./VamsMCP/dist \
+    && pip wheel --no-cache-dir --no-deps --wheel-dir /tmp/wheels ./VamsCLI ./VamsMCP \
+    && pip install --no-cache-dir /tmp/wheels/vamscli-*.whl /tmp/wheels/vams_mcp-*.whl \
+    && rm -rf /tmp/wheels \
     && useradd --system --uid 10001 vams
 USER vams
 ENV VAMS_MCP_TRANSPORT=streamable-http \
@@ -340,7 +345,7 @@ Forwarding stays safe because:
 
 ## Upgrade
 
-Upgrade the server as for the local server (`git pull`, then `pip install -e ../VamsCLI` and `pip install --upgrade -e .`), or rebuild the image. Restart it, and refresh each client's tool list. Run `vams-mcp setup-remote` again only when the deployment's auth settings, the endpoint or the client change.
+Upgrade the server as for the local server ([Upgrade steps](mcp-server.md#upgrade-steps): `git pull`, remove the `build` and `dist` folders, build both wheels again and install them with `--upgrade --force-reinstall`), or rebuild the image. Restart it, and refresh each client's tool list. Run `vams-mcp setup-remote` again only when the deployment's auth settings, the endpoint or the client change.
 
 ## Related topics
 

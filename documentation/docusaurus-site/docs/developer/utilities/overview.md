@@ -25,7 +25,7 @@ The credentials need these permissions, with the partition and Region of your de
 -   `dynamodb:GetItem` on the subscription and user tables
 -   `ssm:GetParametersByPath` under the deployment's resource-name prefix
 -   `sns:CreateTopic`, `sns:Subscribe` and `sns:ListSubscriptionsByTopic` on `arn:<partition>:sns:<region>:<account>:AssetTopic*`
--   `kms:Decrypt` on the tables' key
+-   With a customer-managed key on the tables (`app.useKmsCmkEncryption.enabled`): `kms:Decrypt`, `kms:Encrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*` and `kms:DescribeKey` on the tables' key, because the utility updates asset items; the AWS DynamoDB documentation scopes them with the `kms:ViaService` condition `dynamodb.*.amazonaws.com`
 -   `cognito-idp:AdminGetUser` on the user pool, only with `--user-pool-id`
 
 It needs no `sns:DeleteTopic` and no `sns:Unsubscribe`, and you should not grant them.

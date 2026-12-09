@@ -150,7 +150,7 @@ class GeoSearchModel(BaseModel, extra='ignore'):
     bbox: Optional[GeoBoundingBoxModel] = None
     geoJson: Optional[Dict[str, Any]] = Field(None, description="Arbitrary GeoJSON geometry, Feature, or FeatureCollection")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_geo_search(cls, values):
         provided = [name for name, val in (
             ("point", values.get("point")),
@@ -212,7 +212,7 @@ class SimpleSearchRequestModel(BaseModel, extra='ignore'):
             validate_term_count(count_search_terms(v))
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_simple_search_request(cls, values):
         """Validate simple search request parameters"""
         # Set defaults
@@ -316,7 +316,7 @@ class SearchPaginationModel(BaseModel, extra='ignore'):
     from_: Optional[int] = Field(None, alias="from", ge=0, le=10000)  # OpenSearch limit
     size: Optional[int] = Field(None, ge=1, le=2000)  # Reasonable limit for performance
     
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_pagination(cls, values):
         """Validate pagination parameters"""
         from_val = values.get('from_')
@@ -368,7 +368,7 @@ class SearchRequestModel(BaseModel, extra='ignore'):
             validate_term_count(count_search_terms(v))
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_search_request(cls, values):
         """Validate search request parameters"""
         # Validate pagination

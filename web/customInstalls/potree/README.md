@@ -21,6 +21,7 @@ The patch file name must match the pinned commit. When the commit moves, rebase 
 -   Removes Potree's global CSS rules (`a`, `canvas`, `body`) that would restyle the VAMS page.
 -   Removes the sidebar header and About section, and silences Potree's console logging.
 -   Pins the render canvas to `left: 0%`.
+-   Replaces the inline `oncontextmenu` handler on each annotation element (`src/Annotation.js`) with a jQuery `contextmenu` listener. The web Content Security Policy refuses inline event handlers, so the browser would otherwise log a refusal and open its context menu on an annotation label.
 
 VAMS reads only the Potree 2.0 octree format that the Point Cloud Potree Viewer pipeline (`app.pipelines.usePreviewPcPotreeViewer`) writes. The EPT and COPC loaders upstream added in 1.8.2 are built but not used.
 

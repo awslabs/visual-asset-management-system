@@ -1228,3 +1228,114 @@ function auditExport(text: string, dropEverything = false): string {
         expect(dropMarkers(lock)).not.toMatch(/^[A-Za-z0-9][^\s;]*==\S+ ; /m);
     });
 });
+
+/**
+ * Runs the script's `audit_export` with a stand-in for pip-audit that fails on the network for its first
+ * `failures` calls (a ReadTimeout on stderr, no JSON) and then reports one clean package. Returns the number of
+ * calls made and the result (the findings, or the error class and text).
+ */
+function auditExportWithTimeouts(failures: number): { calls: number; result: string } {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "audit-retry-"));
+    try {
+        fs.writeFileSync(path.join(root, "requirements.lock"), "requests==2.0.0\n");
+        const counter = path.join(root, "calls");
+        const fake = [
+            "import json, os, sys",
+            `counter = ${JSON.stringify(counter)}`,
+            "n = int(open(counter).read()) if os.path.exists(counter) else 0",
+            "open(counter, 'w').write(str(n + 1))",
+            `if n < ${failures}:`,
+            "    sys.stderr.write('requests.exceptions.ReadTimeout: HTTPSConnectionPool(host=pypi.org): Read timed out. (read timeout=15)\\n'); sys.exit(1)",
+            "print(json.dumps({'dependencies': [{'name': 'requests', 'version': '2.0.0', 'vulns': []}]}))",
+        ].join("\n");
+        const code = [
+            "import json, sys",
+            `sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, ".github", "scripts"))})`,
+            "import python_dependency_audit as m",
+            "m.RETRY_BACKOFF_SECONDS = 0",
+            `fake = ${JSON.stringify(fake)}`,
+            "try:",
+            "    out = json.dumps(m.audit_export(sys.argv[1], 'requirements.lock', [sys.executable, '-c', fake]))",
+            "except m.AuditError as exc:",
+            "    out = type(exc).__name__ + ': ' + str(exc)",
+            `print(json.dumps({'calls': int(open(${JSON.stringify(
+                counter
+            )}).read()), 'result': out}))`,
+        ].join("\n");
+        return JSON.parse(execFileSync("python3", ["-c", code, root], { encoding: "utf8" }));
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+}
+
+/**
+ * Runs the script's `audit()` on a stubbed two-project tree: project `a` has an allowlist entry (PYSEC-1) that
+ * matches a finding; project `b` has an entry (PYSEC-2) that matches nothing. `auditFails` lists the projects whose
+ * audit raises AuditUnavailable. Returns the exit code and the printed output.
+ */
+function runAudit(auditFails: string[]): { code: number; out: string } {
+    const code = [
+        "import io, json, os, sys, contextlib",
+        `sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, ".github", "scripts"))})`,
+        "import python_dependency_audit as m",
+        "os.environ['PIP_AUDIT_VERSION'] = '2.9.0'",
+        "sys.argv = ['x']",
+        "m.tracked_files = lambda root: [] if root.endswith(('/a', '/b')) else ['a/uv.lock', 'b/uv.lock']",
+        "m.load_allowlist = lambda *a: [",
+        "    {'id': 'PYSEC-1', 'package': 'p', 'projects': ['a']},",
+        "    {'id': 'PYSEC-2', 'package': 'q', 'projects': ['b']}]",
+        "m.check_ranged_inputs = lambda *a: set()",
+        `fails = ${JSON.stringify(auditFails)}`,
+        "state = {}",
+        "def run(command, cwd, check=True):",
+        "    if command[:2] == ['uv', 'lock']: state['project'] = os.path.basename(cwd)",
+        "def audit_export(root, rel, pip_audit):",
+        "    project = state['project']",
+        "    if project in fails:",
+        "        raise m.AuditUnavailable('pip-audit gave no readable result for ' + project)",
+        "    return [('p', '1', ['PYSEC-1'])] if project == 'a' else []",
+        "m.run = run",
+        "m.audit_export = audit_export",
+        "buf = io.StringIO()",
+        "with contextlib.redirect_stdout(buf):",
+        "    rc = m.audit()",
+        "print(json.dumps({'code': rc, 'out': buf.getvalue()}))",
+    ].join("\n");
+    return JSON.parse(execFileSync("python3", ["-c", code], { encoding: "utf8" }));
+}
+
+(hasPython ? describe : describe.skip)("Python audit when pip-audit times out", () => {
+    test("a timeout followed by a success is retried once and yields the result", () => {
+        const { calls, result } = auditExportWithTimeouts(1);
+        expect(calls).toBe(2);
+        expect(JSON.parse(result)).toEqual([]);
+    });
+
+    test("two timeouts fail with one clear error and no further retry", () => {
+        const { calls, result } = auditExportWithTimeouts(2);
+        expect(calls).toBe(2);
+        expect(result).toMatch(
+            /^AuditUnavailable: pip-audit gave no readable result for requirements\.lock/
+        );
+        expect(result).toContain("this project was not audited");
+    });
+
+    test("a clean run makes a single call", () => {
+        expect(auditExportWithTimeouts(0).calls).toBe(1);
+    });
+
+    test("a project that could not be audited fails the run and is not reported as stale", () => {
+        const { code, out } = runAudit(["b"]);
+        expect(code).toBe(1);
+        expect(out).toContain("1 check(s) failed");
+        expect(out).not.toContain("matches no current finding");
+        expect(out).not.toContain("Stale allowlist entry");
+    });
+
+    test("with every project audited, an entry that matches nothing is still stale", () => {
+        const { code, out } = runAudit([]);
+        expect(code).toBe(1);
+        expect(out).toContain("Stale allowlist entry: PYSEC-2 (q) in b");
+        expect(out).not.toContain("Stale allowlist entry: PYSEC-1");
+    });
+});

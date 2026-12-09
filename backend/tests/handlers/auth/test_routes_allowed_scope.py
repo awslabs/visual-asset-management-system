@@ -295,6 +295,8 @@ def _api_allows(service, route, method, database_id, asset_id, tags=()):
     for check in sc.SCOPED_TIER_TWO_CHECKS[(route.path, method)]:
         if check.when == sc.WHEN_GLOBAL_DATABASE and database_id != "GLOBAL":
             continue
+        if check.when == sc.WHEN_NOT_GLOBAL_DATABASE and database_id == "GLOBAL":
+            continue
         if check.when == sc.WHEN_POLICY_HAS_ASSET_LINES and not service.policy_has_object_type("asset"):
             continue
         if check.record == sc.RECORD_UNKNOWN:

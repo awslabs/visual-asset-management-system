@@ -1919,7 +1919,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized.
+                    description: "Not authorized, or the caller may not read the database (the same answer for an unknown databaseId)."
                     content:
                         application/json:
                             schema:
@@ -5393,7 +5393,7 @@ paths:
                                                 type: string
                                                 nullable: true
                 "403":
-                    description: Not authorized.
+                    description: "Not authorized, or the caller may not read the database (the same answer for an unknown databaseId)."
                     content:
                         application/json:
                             schema:
@@ -6638,7 +6638,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to list metadata schemas.
+                    description: "Not authorized, or the caller may not read the database (the same answer for an unknown databaseId). Applies when databaseId names a database."
                     content:
                         application/json:
                             schema:
@@ -6828,7 +6828,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to list pipelines.
+                    description: "Not authorized, or the caller may not read the database (the same answer for an unknown databaseId)."
                     content:
                         application/json:
                             schema:

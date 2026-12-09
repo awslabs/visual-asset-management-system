@@ -983,8 +983,10 @@ def _schema_database_ids(asset_groups, metadata_source_databases):
 
 
 def _build_metadata_schemas(database_ids, event, notices):
-    """The envelope's metadataSchemas entries for the involved databases, after the same permission
-    checks the schema read endpoint applies, appending execute warnings to `notices`.
+    """The envelope's metadataSchemas entries for the involved databases, after the schema read
+    endpoint's schema checks (Tier-1 on the schema route and Tier-2 per schema), appending execute
+    warnings to `notices`. The endpoint's database read check is not applied here: the databases are
+    those of the run's own input assets.
 
     A database's entry is its aggregated schema: its own schemas plus the GLOBAL ones, per entity type,
     with its restrictMetadataOutsideSchemas flag. The entry is emitted only when the caller may read

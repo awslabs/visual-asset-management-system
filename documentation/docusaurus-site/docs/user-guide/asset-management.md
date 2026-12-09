@@ -161,8 +161,9 @@ Archiving a version moves it to a lower-cost storage tier while retaining it in 
 To restore an archived version:
 
 1. Find the archived version in the version list.
-2. Select the **Unarchive** action.
-3. Confirm the unarchive operation. The version becomes fully accessible again.
+2. Select the **Unarchive** action. The version becomes fully accessible again.
+
+In the version list, **Edit**, **Download**, **Archive** and **Unarchive** are greyed out, with the reason, when your role does not allow that action. **Download** needs your role to be allowed both to read the version's files and to download them. When the API refuses an unarchive, a message above the list says that the version was not unarchived and why.
 
 ### Reverting to a Previous Version
 

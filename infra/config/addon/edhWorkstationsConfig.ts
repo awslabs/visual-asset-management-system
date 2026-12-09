@@ -11,6 +11,7 @@
 import { existsSync, readFileSync, statSync } from "fs";
 import { isAbsolute, join } from "path";
 import type { Config } from "../config";
+import { isLocalHostname } from "../outboundEndpoint";
 
 // ============================================================================================
 // Constants that shape the deployment
@@ -527,7 +528,8 @@ export function validateEdhWorkstationsConfig(config: Config): void {
             );
         }
         // The internal load balancer lives in private address space, which the outbound validator
-        // rejects by design; this one keeps the https and loopback/link-local rules only.
+        // rejects by design; this one requires https and refuses only what `isLocalHostname`
+        // matches: loopback, link-local and unspecified addresses, and localhost names.
         validateInternalHttpsEndpoint(edh.edhApiEndpoint, `${edhPath}.edhApiEndpoint`);
 
         if (
@@ -849,7 +851,8 @@ export function validateEdhWorkstationsConfig(config: Config): void {
  *
  * The EDH management load balancer is reached from inside the VPC, so RFC1918 addresses and
  * private-zone names (`.internal`, `.local`) are legitimate destinations here and are not blocked as
- * they are for an outbound endpoint. Loopback and link-local stay blocked: the Lambda holds the EDH
+ * they are for an outbound endpoint. Loopback, link-local and unspecified addresses stay blocked
+ * (`isLocalHostname`, with the outbound check's host name normalization): the Lambda holds the EDH
  * root key, and 169.254.169.254 is the instance metadata endpoint.
  */
 export function validateInternalHttpsEndpoint(endpoint: string, configPath: string): void {
@@ -866,18 +869,11 @@ export function validateInternalHttpsEndpoint(endpoint: string, configPath: stri
         );
     }
 
-    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    const blocked =
-        host === "localhost" ||
-        host.endsWith(".localhost") ||
-        host === "::1" ||
-        /^127\./.test(host) ||
-        /^169\.254\./.test(host); // link-local, including the instance metadata endpoint
-    if (blocked) {
+    if (isLocalHostname(url.hostname)) {
         throw new Error(
-            `Configuration Error: ${configPath} resolves to a loopback or link-local address ` +
-                `(${url.hostname}). This endpoint is called by a Lambda that holds the EDH root key, ` +
-                `so it must name the EDH management load balancer. Got: ${endpoint}`
+            `Configuration Error: ${configPath} must name the EDH management load balancer. Its host ` +
+                `(${url.hostname}) is a loopback, link-local or unspecified address or a localhost ` +
+                `name. The check reads the host as written and does not resolve it. Got: ${endpoint}`
         );
     }
 }

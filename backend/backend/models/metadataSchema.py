@@ -106,7 +106,7 @@ class MetadataSchemaFieldModel(BaseModel, extra='ignore'):
             return v.lower()
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_field_definition(cls, values):
         """Validate field definition constraints"""
         from common.validators import validate
@@ -158,7 +158,7 @@ class MetadataSchemaFieldsModel(BaseModel, extra='ignore'):
     """Container for metadata schema fields"""
     fields: List[MetadataSchemaFieldModel] = Field(..., min_items=1, max_items=MAX_SCHEMA_FIELDS, description="Array of field definitions")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_unique_field_names(cls, values):
         """Ensure all field names are unique"""
         # Validate min_length constraint
@@ -211,7 +211,7 @@ class GetMetadataSchemasRequestModel(BaseModel, extra='ignore'):
             return v
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate databaseId if provided"""
         if values.get('databaseId'):
@@ -261,7 +261,7 @@ class CreateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
             return v
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate schema constraints"""
         from common.validators import validate
@@ -322,7 +322,7 @@ class UpdateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
     # Trimmed before validation, as on create.
     _trim_names = validator('schemaName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate update constraints"""
         from common.validators import validate
