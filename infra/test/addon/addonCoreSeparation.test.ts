@@ -158,6 +158,7 @@ const CORE_FILES_WITHOUT_ADDON_LANE: string[] = [
     "backend/backend/common/responseBudget.py",
     "backend/backend/common/workflows/workflowProvenance.py",
     "backend/backend/common/indexing/envelopeWalker.py",
+    "backend/backend/common/assetScopeClassification.py",
 ];
 
 /**
