@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!--
+    The Physna Integration page moved to developer/addon/physna-integration (#2577). This page keeps the
+    old published URL working on every deploy path (site root and release-X.Y.Z folders), with its query
+    and #anchor. shortcut: a static redirect page, as the site has no redirect plugin; switch to
+    @docusaurus/plugin-client-redirects if more published pages move.
+-->
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Physna Integration has moved</title>
+        <meta name="robots" content="noindex" />
+        <script>
+            (function () {
+                var to = location.pathname.replace(
+                    /developer\/physna-integration(\/index\.html|\/)?$/,
+                    "developer/addon/physna-integration/"
+                );
+                if (to !== location.pathname)
+                    location.replace(to + location.search + location.hash);
+            })();
+        </script>
+        <meta http-equiv="refresh" content="0; url=../addon/physna-integration/" />
+    </head>
+    <body>
+        <p>This page has moved to <a href="../addon/physna-integration/">Physna Integration</a>.</p>
+    </body>
+</html>
