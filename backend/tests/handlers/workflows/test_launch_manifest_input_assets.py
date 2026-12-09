@@ -3,9 +3,9 @@
 
 """Step 1's manifest carries `inputAssets`: each input asset's name and whether VAMS would hand out its
 content (the asset record's `isDistributable` and the quarantine block's answer), so a pipeline reads neither
-the asset table nor the compliance state table. A quarantine state that cannot be read leaves the answer None
-and the launch goes ahead: only a pipeline that needs the answer refuses. Runs the handler through the launch
-harness of `test_envelope_combination_matrix`.
+the asset table nor the compliance state table. A caller's run reuses the answers of the quarantine check that
+runs before the launch; a system run's are read for the manifest (`test_execute_quarantine_block.py`). Runs the
+handler through the launch harness of `test_envelope_combination_matrix`.
 """
 
 from unittest.mock import patch
@@ -34,11 +34,10 @@ def _launch(selection, quarantine):
 
 
 def test_the_first_manifest_names_each_input_asset_and_whether_vams_serves_it():
-    asked = []
-
+    # A caller's run: the quarantine check before the launch already answered for each input asset, so
+    # the manifest takes that answer and reads no state row again.
     def quarantine(database_id, asset_id):
-        asked.append((database_id, asset_id))
-        return asset_id == "a2"
+        raise AssertionError("the state was read a second time")
 
     launch = _launch("twoAssets", quarantine)
 
@@ -47,18 +46,12 @@ def test_the_first_manifest_names_each_input_asset_and_whether_vams_serves_it():
         {"databaseId": "db1", "assetId": "a1", "assetName": "a1", "isDistributable": True,
          "quarantineBlocked": False},
         {"databaseId": "db1", "assetId": "a2", "assetName": "a2", "isDistributable": False,
-         "quarantineBlocked": True},
+         "quarantineBlocked": False},
     ]
-    assert asked == [("db1", "a1"), ("db1", "a2")]
 
 
-def test_a_quarantine_state_that_cannot_be_read_does_not_fail_the_launch():
-    def quarantine(database_id, asset_id):
-        raise RuntimeError("throttled")
-
-    launch = _launch("oneFile", quarantine)
+def test_only_the_steps_own_input_assets_get_a_record():
+    launch = _launch("oneFile", lambda d, a: False)
 
     assert launch.status == 200, launch.body
-    assert launch.first_manifest()["inputAssets"] == [
-        {"databaseId": "db1", "assetId": "a1", "assetName": "a1", "isDistributable": True,
-         "quarantineBlocked": None}]
+    assert [(r["databaseId"], r["assetId"]) for r in launch.first_manifest()["inputAssets"]] == [("db1", "a1")]
