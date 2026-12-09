@@ -284,6 +284,20 @@ class TestACustomEnvironmentComesFromTheSavedTemplate:
         assert f"{setting} comes from the pipeline's saved template; a JSON input file cannot set it" in str(definition)
         sfn.send_task_failure.assert_called_once()
 
+    @pytest.mark.parametrize("section", [["customEnvironmentPath", "envs/pkg.whl"], "envs/pkg.whl"],
+                             ids=["list", "string"])
+    def test_a_json_input_file_section_that_is_not_an_object_sets_nothing(self, section):
+        definition, sfn, _ = _run_with_input_file(TRAIN, {"trainingConfig": section})
+        assert not isinstance(definition, Exception), definition
+        assert definition["customEnvironmentS3Uri"] == ""
+        sfn.send_task_failure.assert_not_called()
+
+    @pytest.mark.parametrize("section", [["customEnvironmentPath", "envs/pkg.whl"], "envs/pkg.whl"],
+                             ids=["list", "string"])
+    def test_a_run_configuration_section_that_is_not_an_object_sets_nothing(self, section):
+        definition = _accepted(section, manifest=_manifest(override_used=True))
+        assert definition["customEnvironmentS3Uri"] == ""
+
     def test_a_json_input_file_still_sets_other_settings(self):
         definition, _, _ = _run_with_input_file(TRAIN, {"trainingConfig": {"numEnvs": 7}})
         assert definition["trainingConfig"]["numEnvs"] == 7

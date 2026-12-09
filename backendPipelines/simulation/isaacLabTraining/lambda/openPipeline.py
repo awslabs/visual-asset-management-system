@@ -715,10 +715,14 @@ def require_saved_template_environment(event, file_training_config) -> None:
     which the step's manifest reports as ``customTemplateOverrideUsed``. A manifest that does not say
     whether the configuration is customized refuses the package too.
     """
+    # A section that is not an object sets nothing, as ``merge_configs`` reads it.
+    file_section = file_training_config if isinstance(file_training_config, dict) else {}
     for setting in CUSTOM_ENVIRONMENT_SETTINGS:
-        if _is_set((file_training_config or {}).get(setting)):
+        if _is_set(file_section.get(setting)):
             raise ValueError(f"{setting} comes from the pipeline's saved template; a JSON input file cannot set it")
-    run_config = event.get("trainingConfig") or {}
+    run_config = event.get("trainingConfig")
+    if not isinstance(run_config, dict):
+        run_config = {}
     named = [setting for setting in CUSTOM_ENVIRONMENT_SETTINGS if _is_set(run_config.get(setting))]
     if not named:
         return

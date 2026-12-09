@@ -1406,7 +1406,11 @@ with.
    Batch job is submitted, with a message naming the setting, even when the customized body keeps the
    saved template's value. Before you update, move those settings into a template of the pipeline; a
    pipeline administrator can make the package path a template tag the template declares, so that each
-   run fills it in. Run such a template without customizing its configuration.
+   run fills it in. Run such a template without customizing its configuration. An Isaac Lab execution
+   already running during the update whose first step starts after it, and that names a custom
+   environment package, fails with this message:
+   `VAMS did not record whether the run's configuration is the pipeline's saved template`. Launching it
+   again works.
 7. **Keep checkpoints and packages named by address in the run asset.** Explicit checkpoint and
    environment addresses must point at the run asset's own files: a `policyS3Uri` or
    `customEnvironmentS3Uri` must be `s3://<asset bucket>/<asset folder>/<path>`, and must not name a file
