@@ -2,6 +2,8 @@
 
 This page is the procedure for an organization whose IAM team must create every IAM role before VAMS is deployed, and whose deployment process may not create roles. It covers finding out which roles VAMS needs, creating and mapping them, the roles the report does not list, the CDK bootstrap roles, and how to keep the roles current when VAMS is updated.
 
+Figures marked "in the proof" come from one full test run on a deployed test environment: roles built from the report, a fresh deployment, an update to a newer VAMS version and the role changes it needed.
+
 The fields of `app.iamRoleConfig` and `infra/config/policy/iamRoleConfig.json` are defined in [Advanced IAM role customization](configuration-reference.md#advanced-iam-role-customization-appiamroleconfig). This page does not repeat them.
 
 :::info[Use this only when role creation is restricted]
@@ -72,10 +74,10 @@ When a newer CDK or VAMS version asks for a newer bootstrap version, export the 
 
 ### Rules for the IAM team
 
-1. **Never accept or create a widened trust policy, even for a short time.** No `*` principal, no `*` or `:*` audience, no account other than your own. The Cognito identity pool role is the case that matters. Its trust policy names the identity pool by reference, and the pool does not exist before the first deploy. Create the role with a placeholder pool id that no pool can have, under the report's own `StringEquals` condition. Deploy. Then set the real pool id with `iam:UpdateAssumeRolePolicy`. This is an IAM-only change: CloudFormation does not read the trust policy of a mapped role, so the deploy does not need the real value. A wildcard audience, even for a few minutes, lets any identity pool in the Region assume the role, and it triggered a security ticket in the proof.
+1. **Never accept or create a widened trust policy, even for a short time.** No `*` principal, no `*` or `:*` audience, no account other than your own. The Cognito identity pool role is the case that matters. Its trust policy names the identity pool by reference, and the pool does not exist before the first deploy. Create the role with a placeholder pool id that no pool can have, under the report's own `StringEquals` condition. Deploy. Then set the real pool id with `iam:UpdateAssumeRolePolicy`. This is an IAM-only change: CloudFormation does not read the trust policy of a mapped role, so the deploy does not need the real value. A wildcard audience, even for a few minutes, lets any identity pool in the Region assume the role. For example, use a placeholder such as `us-east-1:00000000-0000-0000-0000-000000000000` (your Region, a zero UUID).
 2. **Create no inline policy for a role without statements.** IAM rejects an empty `Statement` list. A few roles have only a trust policy and managed policies (5 of 158 in the proof, including the Cognito unauthenticated role and the API Gateway logging role).
 3. **Use the root path `/`** (IAM role paths are not supported), your naming scheme, your tags and your permissions boundary. A pre-created role is not an `AWS::IAM::Role` in the VAMS templates, so the boundary in `environments.aws.PermissionBoundaryArn` is not applied to it. Set the boundary when you create the role.
-4. **Validate every policy and trust document before creating the roles** with IAM Access Analyzer (`aws accessanalyzer validate-policy`, policy types `IDENTITY_POLICY` and `RESOURCE_POLICY` for trust documents). In the proof it found every malformed policy except a pattern under an exact-match condition operator, so also read the condition operators. A condition value that is a pattern needs `StringLike` or `ArnLike`, not `StringEquals` or `ArnEquals`.
+4. **Validate every policy and trust document before creating the roles** with IAM Access Analyzer (`aws accessanalyzer validate-policy`: policy type `IDENTITY_POLICY` for permissions, and policy type `RESOURCE_POLICY` with `--validate-policy-resource-type AWS::IAM::AssumeRolePolicyDocument` for trust documents; see the [AWS CLI reference](https://docs.aws.amazon.com/cli/latest/reference/accessanalyzer/validate-policy.html)). In the proof it found every malformed policy except a pattern under an exact-match condition operator, so also read the condition operators. A condition value that is a pattern needs `StringLike` or `ArnLike`, not `StringEquals` or `ArnEquals`.
 5. **Respect the inline policy size limit of 10,240 characters per role.** The largest policy in the proof was 5,100 characters with name patterns. Exact ARNs for every resource would have pushed six roles to between 12,880 and 17,652 characters. Keep name patterns where the name carries the stack name, and use exact names where it does not.
 
 ### Scope each role
@@ -84,11 +86,13 @@ Whether the IAM team can scope a statement before the first deploy depends on ho
 
 | Resource type                                                                                   | Name before the first deploy                                                                  | Scope                                                                                                                             |
 | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Tables, buckets, functions, queues, topics, the event bus                                       | Generated, and contains the stack name.                                                       | A pattern such as `*<baseStackName>*` works.                                                                                      |
+| Tables, buckets, functions, queues, topics, the event bus                                       | Generated, and contains the stack name.                                                       | Use an anchored prefix of the generated name (see below), not a leading wildcard.                                                 |
 | State machines                                                                                  | `<LogicalId>-<random>`, without the stack name.                                               | Use `<LogicalId>-*` or the deployed name.                                                                                         |
 | The CodeBuild project, Batch queues, secrets, explicitly named log groups, subnets, Cognito ids | Not derived from the stack name (4 of 6 state machines and 21 of 23 log groups in the proof). | Use the literal name where the template sets one. Otherwise use a pattern and narrow to the physical name after the first deploy. |
 
 A name that sits inside an ARN, such as the CodeBuild log group `/aws/codebuild/<project name>` and its report group, needs the project name, not a whole ARN. The report puts the name there.
+
+Write each pattern as a full ARN with a fixed partition, Region and account (`arn:aws:<service>:<region>:<account-id>:<resource type>/<generated prefix>*`, using your partition), and take the prefix from the start of the generated names in your own synthesized templates, ending before the random suffix. A leading wildcard such as `*<baseStackName>*` also matches unrelated resources in the account, and a short or common base name makes that worse, so do not use one and do not use a short or common `baseStackName` with patterns. Review every statement that has `Resource: *` and keep it only for actions that do not support resource-level scoping.
 
 A scope that is too narrow shows only at run time. In the proof the failures were `states:StartExecution` on a pipeline state machine (the pipeline execution failed at start) and `logs:CreateLogStream` on the CodeBuild log group (the image build failed while queued). Run every pipeline you use end to end and read the logs for `AccessDenied`.
 
@@ -134,7 +138,7 @@ In the proof, an upgrade to a newer VAMS version changed 22 roles and added none
 4. **Compare the two mapped reports.** Normalise the CDK token numbers first (replace each `${Token[TOKEN.<n>]}` with a fixed marker), or every token line differs. The result is three lists: new roles, new or changed statements and managed policies on existing roles, and removed roles. Roles that read a CDK asset object (the CodeBuild source of an image build, bucket deployments) name the object key in a statement, and that key changes whenever the source changes, so expect those roles to change on every update.
 5. **The IAM team applies the additions first**: create the new roles, then add the new statements to the existing roles. Keep the old statements for now.
 6. **Add the new mappings**, run `npx cdk synth` (it must succeed) and deploy.
-7. **After the deployment succeeds**, run the end-to-end checks from step 7 of the deployment procedure, then remove the statements and roles that the new report no longer lists. Keeping them until then lets a rollback to the previous version keep working.
+7. **After the deployment succeeds**, run the end-to-end checks from step 7 of the deployment procedure, then remove the statements and roles that the new report no longer lists. Keeping them until then is meant to let a rollback to the previous version keep working; this was not tested.
 
 ## Time and IAM headroom
 
@@ -150,7 +154,7 @@ The configuration of the proof (CloudFront, Cognito, Amazon OpenSearch Serverles
 | Instance profiles (CloudFormation) | 1                                     |
 | Characters in all trust documents  | 21,878                                |
 
-Check your account's role quota (1,500 roles by default) before you start, and the DynamoDB table quota (2,500 by default), because a failed deployment can leave tables behind that count against it.
+Check the account's Roles quota (in Service Quotas) against the count of roles already in the account before you start, and the DynamoDB table quota, because a failed deployment can leave tables behind that count against it.
 
 ## What is checked and what is not
 
@@ -173,7 +177,9 @@ Treat these as untested and run your own proof before relying on the procedure f
 -   Amazon OpenSearch Service (Provisioned) and vector search.
 -   Pre-created or scoped CDK bootstrap roles, a scoped CloudFormation execution role, and a restricted deploy principal for the instance profile actions.
 -   A permissions boundary on the pre-created roles.
--   An external VPC, `useForAllLambdas` set to `true`, the add-ons, and every pipeline except the 3D preview thumbnail and the splat toolbox pipelines (including a GPU job of the splat toolbox pipeline).
+-   An external VPC, `useForAllLambdas` set to `true`, the add-ons, and every pipeline except the 3D preview thumbnail and system GenAI metadata pipelines, which ran to the end, and the splat toolbox pipeline, of which only the image build ran (no GPU job).
+-   Rolling back to the previous VAMS version after an update (the reason to keep old statements until the deployment succeeds, step 7 above, is untested).
+-   Behaviour in other partitions: Access Analyzer validation, quota defaults and policy statements need validating in AWS GovCloud (US) and AWS European Sovereign Cloud.
 -   Teardown (`cdk destroy`) and deleting the roles afterwards.
 -   A VAMS version that adds a new role. The proof update changed existing roles only; detection of a new role was checked with a removed mapping.
 
