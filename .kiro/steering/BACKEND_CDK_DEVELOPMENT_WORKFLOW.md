@@ -800,7 +800,7 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     assetName: str = Field(min_length=1, max_length=256, regex=object_name_pattern)
     databaseId: str = Field(min_length=4, max_length=63, regex=id_pattern)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Use existing validators where possible
         (valid, message) = validate({
@@ -1026,6 +1026,13 @@ model — including the free-text partition as a rule, so a new `description` mu
 named in its `NO_TRIM_FREE_TEXT` map with a reason — so scaffolding the v2 spelling breaks the suite
 rather than shipping an unconstrained field.
 
+**Every post root validator is `@root_validator(skip_on_failure=True)`** (a `pre=True` one stays as
+it is). Pydantic v1 drops a field that failed its own validation from the values a post root
+validator receives, so without the flag that validator finds the field absent and adds a second,
+misleading error to the 400 ("`<field>` is a required field.", "metadata must contain at least 1
+item"). `backend/tests/models/test_post_root_validators_skip_on_failure.py` scans `backend/backend/`
+and fails on a post root validator without it.
+
 ```python
 # ✅ CORRECT - Follow assetsV3.py patterns
 from typing import Dict, List, Optional, Literal
@@ -1040,7 +1047,7 @@ class [Domain]RequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('requiredField', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Custom validation logic
         (valid, message) = validate({
@@ -2289,7 +2296,7 @@ class [Domain]CreateRequestModel(BaseModel, extra='ignore'):
     description: str = Field(min_length=4, max_length=256)
     tags: Optional[List[str]] = []
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Validate tags if provided
         if values.get('tags'):
@@ -2312,7 +2319,7 @@ class [Domain]UpdateRequestModel(BaseModel, extra='ignore'):
     description: Optional[str] = Field(None, min_length=4, max_length=256)
     tags: Optional[List[str]] = None
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Validate tags if provided
         if values.get('tags') is not None:

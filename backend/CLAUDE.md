@@ -841,6 +841,8 @@ Reference: `backend/models/assetsV3.py`
 
 Import `BaseModel` from `aws_lambda_powertools.utilities.parser`; declare `extra='ignore'` on the class; use `Field(...)` with `regex=` (loaded from `common.validators`); attach a `@root_validator` for cross-field logic that calls the `validate()` dispatcher.
 
+Declare every post root validator as `@root_validator(skip_on_failure=True)` (a `pre=True` one stays as it is). Pydantic v1 drops a field that failed its own validation from the values a post root validator receives, so without the flag that validator finds the field absent and adds a second, misleading error to the 400 ("`<field>` is a required field.", "metadata must contain at least 1 item"). `backend/tests/models/test_post_root_validators_skip_on_failure.py` scans `backend/backend/` and fails on a post root validator without it.
+
 ```python
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator, ValidationError
 from pydantic import Field
@@ -854,7 +856,7 @@ class CreateItemRequestModel(BaseModel, extra='ignore'):
     # Names and ids trim their surrounding whitespace; `strip_whitespace=` on Field() does nothing
     _trim_names = validator('databaseId', 'itemName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'tags': {'value': values.get('tags'), 'validator': 'STRING_256_ARRAY', 'optional': True},
