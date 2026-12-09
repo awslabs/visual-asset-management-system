@@ -54,13 +54,16 @@ def _asset(distributable=True, root_key=ROOT):
 EXECUTION_ID = "0123456789abcdef0123456789abcdef"
 
 
-def _event(files, bucket=BUCKET, cross_call=True, raw=None, user=USER, execution_id=EXECUTION_ID):
+def _event(files, bucket=BUCKET, cross_call=True, raw=None, user=USER, execution_id=EXECUTION_ID,
+           on_behalf_of=_UNSET):
     body = raw if raw is not None else json.dumps(
         {"databaseId": DATABASE_ID, "assetId": ASSET_ID, "bucket": bucket,
          "workflowExecutionId": execution_id, "files": files})
     event = {"body": body}
     if cross_call:
         event["lambdaCrossCall"] = {"userName": user} if user else {}
+        if on_behalf_of is not _UNSET:
+            event["lambdaCrossCall"]["onBehalfOf"] = on_behalf_of
     return event
 
 
@@ -82,13 +85,16 @@ CLEAN_OBJECTS = {(f"{ROOT}scene.usda", "v-scene"): "model/vnd.usda",
 
 
 def _run(event, objects=None, asset=None, bucket_name=BUCKET, quarantine=None, failing=None,
-         execution=_UNSET, inputs=_UNSET):
+         execution=_UNSET, inputs=_UNSET, module=None, audit=_UNSET):
     """Invoke the handler over fakes; `failing` names a read (a module attribute) that raises.
 
     `execution` is the recorded workflow execution row (None for none) and `inputs` its input rows
-    matching the request's asset; by default a running execution of USER with the asset as input."""
+    matching the request's asset; by default a running execution of USER with the asset as input.
+    `module` is the handler module (uploadFileRelease by default); `audit=None` keeps its own
+    log_file_download_bulk instead of a MagicMock."""
+    module = module or uploadFileRelease
     s3 = FakeS3(CLEAN_OBJECTS if objects is None else objects)
-    audit = MagicMock()
+    audit = MagicMock() if audit is _UNSET else audit
     executions = MagicMock()
     execution = _execution() if execution is _UNSET else execution
     if isinstance(execution, Exception):
@@ -104,15 +110,16 @@ def _run(event, objects=None, asset=None, bucket_name=BUCKET, quarantine=None, f
     }
     if failing:
         reads[failing] = MagicMock(side_effect=RuntimeError("ProvisionedThroughputExceeded"))
-    with patch.object(uploadFileRelease, "s3", s3), \
-            patch.object(uploadFileRelease, "executions_table", executions), \
-            patch.object(uploadFileRelease, "execution_inputs_table", execution_inputs), \
-            patch.multiple(uploadFileRelease, **reads), \
-            patch.object(uploadFileRelease, "check_quarantine_block", quarantine or MagicMock()), \
-            patch.object(uploadFileRelease, "validateUnallowedFileExtensionAndContentType", REAL_IS_ALLOWED), \
-            patch.object(uploadFileRelease, "log_file_download_bulk", audit):
+    if audit is not None:
+        reads["log_file_download_bulk"] = audit
+    with patch.object(module, "s3", s3), \
+            patch.object(module, "executions_table", executions), \
+            patch.object(module, "execution_inputs_table", execution_inputs), \
+            patch.multiple(module, **reads), \
+            patch.object(module, "check_quarantine_block", quarantine or MagicMock()), \
+            patch.object(module, "validateUnallowedFileExtensionAndContentType", REAL_IS_ALLOWED):
         try:
-            answer = uploadFileRelease.lambda_handler(event, None)
+            answer = module.lambda_handler(event, None)
         finally:
             _run.last_audit, _run.last_s3 = audit, s3
             _run.last_executions, _run.last_inputs = executions, execution_inputs
@@ -324,26 +331,44 @@ def test_a_tree_over_the_file_limit_raises():
 
 
 def test_the_audit_records_name_the_user_the_execution_records():
-    answer, _, audit = _run(_event(TREE))
+    event = _event(TREE)
+    answer, _, audit = _run(event)
 
     assert answer["released"] is True
-    assert audit.call_args.args[0]["lambdaCrossCall"]["userName"] == USER
+    # The request's own event, which its audit context was opened for.
+    assert audit.call_args.args[0] is event
+    assert event["lambdaCrossCall"]["userName"] == USER
     query = _run.last_executions.query.call_args.kwargs
     assert query["KeyConditionExpression"].get_expression()["values"][1] == EXECUTION_ID
 
 
 def test_a_run_with_no_user_is_the_system_user_its_execution_records():
-    answer, _, audit = _run(_event(TREE, user=None), execution=_execution(user="SYSTEM_USER"))
+    event = _event(TREE, user=None)
+    answer, _, audit = _run(event, execution=_execution(user="SYSTEM_USER"))
 
     assert answer["released"] is True
-    assert audit.call_args.args[0]["lambdaCrossCall"]["userName"] == "SYSTEM_USER"
+    assert audit.call_args.args[0] is event
+    assert event["lambdaCrossCall"]["userName"] == "SYSTEM_USER"
+
+
+@pytest.mark.parametrize("cross_call", [{}, {"userName": ""}, None],
+                         ids=["no-user-name", "empty-user-name", "not-an-object"])
+def test_a_run_that_names_no_user_is_the_user_its_execution_records(cross_call):
+    """A cross-call that names no user runs as the user the execution records, and its records name
+    that user."""
+    event = _event(TREE, cross_call=False)
+    event["lambdaCrossCall"] = cross_call
+    answer, _, audit = _run(event, execution=_execution(user=USER))
+
+    assert answer == {"released": True, "fileCount": 2}
+    assert audit.call_args.args[0] is event
+    assert event["lambdaCrossCall"]["userName"] == USER
 
 
 @pytest.mark.parametrize("claimed, recorded", [
     ("mallory@example.com", USER),
-    (None, USER),
     (USER, "SYSTEM_USER"),
-], ids=["other-user", "no-user-for-a-user-run", "user-for-a-system-run"])
+], ids=["other-user", "user-for-a-system-run"])
 def test_a_run_naming_another_user_than_its_execution_records_is_refused(claimed, recorded):
     answer, s3, audit = _run(_event(TREE, user=claimed), execution=_execution(user=recorded))
 
@@ -353,8 +378,47 @@ def test_a_run_naming_another_user_than_its_execution_records_is_refused(claimed
     audit.assert_not_called()
 
 
-@pytest.mark.parametrize("execution", [None, _execution(status="SUCCEEDED"), _execution(status="ABORTED")],
-                         ids=["not-recorded", "succeeded", "aborted"])
+def test_a_run_whose_execution_names_no_user_is_the_system_users():
+    """An execution row without triggeredByUserId is a system run: a user the container names is
+    refused, not taken."""
+    execution = _execution()
+    del execution["triggeredByUserId"]
+    answer, s3, audit = _run(_event(TREE, user=USER), execution=execution)
+
+    assert (answer["released"], answer["message"]) == (False, uploadFileRelease.MSG_USER_MISMATCH)
+    assert s3.heads == []
+    audit.assert_not_called()
+
+
+@pytest.mark.parametrize("user, on_behalf_of, recorded", [
+    (USER, "mallory@example.com", USER),
+    (None, "mallory@example.com", USER),
+    (None, USER, "SYSTEM_USER"),
+    (USER, "", USER),
+], ids=["other-user", "other-user-without-user-name", "user-for-a-system-run", "empty"])
+def test_a_run_on_behalf_of_another_user_than_its_execution_records_is_refused(user, on_behalf_of, recorded):
+    """The audit record's actor names the cross-call's onBehalfOf when it carries one, so it must be
+    the recorded user too."""
+    answer, s3, audit = _run(_event(TREE, user=user, on_behalf_of=on_behalf_of),
+                             execution=_execution(user=recorded))
+
+    assert (answer["released"], answer["message"]) == (False, uploadFileRelease.MSG_USER_MISMATCH)
+    assert s3.heads == []
+    audit.assert_not_called()
+
+
+def test_a_run_on_behalf_of_the_user_its_execution_records_is_released():
+    event = _event(TREE, on_behalf_of=USER)
+    answer, _, audit = _run(event)
+
+    assert answer == {"released": True, "fileCount": 2}
+    assert audit.call_args.args[0] is event
+    assert event["lambdaCrossCall"] == {"userName": USER, "onBehalfOf": USER}
+
+
+@pytest.mark.parametrize("execution", [None, _execution(status="SUCCEEDED"), _execution(status="ABORTED"),
+                                       _execution(status="SKIPPED")],
+                         ids=["not-recorded", "succeeded", "aborted", "skipped"])
 def test_a_run_whose_execution_is_not_in_progress_is_refused(execution):
     answer, s3, audit = _run(_event(TREE), execution=execution)
 

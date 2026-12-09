@@ -18,8 +18,10 @@ The files pass the checks the core download routes apply before they hand out fi
 
 The run is checked against the workflow execution VAMS recorded when it started
 (``workflowExecutionId``): the execution must exist and not have ended, the request's asset must be
-one of its inputs, and the user the cross-call names must be the execution's ``triggeredByUserId``
-(``SYSTEM_USER`` when it names none). The audit records name that recorded user.
+one of its inputs, and a user the cross-call names (``userName``, ``onBehalfOf``) must be the
+execution's ``triggeredByUserId`` (``SYSTEM_USER`` when it names none). The recorded user is written
+into the request's own event before its audit context opens, so the audit records name that user and
+carry the request's record keys.
 
 One refused file refuses the whole run: the upload is a single package, and a partial one would
 stream an incomplete asset. A check that cannot run (a table or S3 read that fails, other than a
@@ -52,7 +54,7 @@ from common.fileAttribution import nested_locations_of_asset
 from common.workflows.executionRecords import TERMINAL_EXECUTION_STATUSES
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import region_routing_s3_client, validateUnallowedFileExtensionAndContentType
-from customLogging.auditLogging import audited_handler, log_file_download_bulk
+from customLogging.auditLogging import audit_request, log_file_download_bulk
 from customLogging.logger import safeLogger
 from models.addon.miris import MirisUploadReleaseRequestModel
 from models.common import BucketNotConnectedError, VAMSGeneralErrorResponse
@@ -121,12 +123,14 @@ def _parse_body(event):
     return body
 
 
-def recorded_run_user(request, claimed_user):
+def recorded_run_user(request, cross_call):
     """The user the run's workflow execution records, which the audit records name.
 
     Raises VAMSGeneralErrorResponse when the execution is not recorded or has ended, the request's
-    asset is not one of its inputs, or the cross-call names another user than it records. A failed
-    table read raises as it is, so the run fails as a release that cannot be checked."""
+    asset is not one of its inputs, or the cross-call names another user than it records, as its
+    `userName` or as its `onBehalfOf` (which the audit record's actor names when present). A
+    cross-call that names no `userName` is the recorded user's. A failed table read raises as it
+    is, so the run fails as a release that cannot be checked."""
     rows = executions_table.query(
         KeyConditionExpression=Key("workflowExecutionId").eq(request.workflowExecutionId),
         Limit=1,
@@ -143,7 +147,10 @@ def recorded_run_user(request, claimed_user):
     ):
         raise VAMSGeneralErrorResponse(MSG_ASSET_NOT_RUN_INPUT)
     recorded = execution.get("triggeredByUserId") or SYSTEM_USER_ID
-    if (claimed_user or SYSTEM_USER_ID) != recorded:
+    claimed_user = cross_call.get("userName")
+    if claimed_user and claimed_user != recorded:
+        raise VAMSGeneralErrorResponse(MSG_USER_MISMATCH)
+    if "onBehalfOf" in cross_call and cross_call["onBehalfOf"] != recorded:
         raise VAMSGeneralErrorResponse(MSG_USER_MISMATCH)
     return recorded
 
@@ -188,7 +195,6 @@ def check_files(request, asset):
     return released, refusals
 
 
-@audited_handler
 def lambda_handler(event, context):
     """Release the run's files when every one passes; the answer is ``{"released": true, ...}``."""
     if not isinstance(event, dict) or "lambdaCrossCall" not in event:
@@ -201,10 +207,29 @@ def lambda_handler(event, context):
         # fails the run as a release that cannot be checked, never as a refused file.
         raise
 
-    cross_call = event.get("lambdaCrossCall")
-    claimed_user = cross_call.get("userName") if isinstance(cross_call, dict) else None
+    if not isinstance(event["lambdaCrossCall"], dict):
+        event["lambdaCrossCall"] = {}
+    cross_call = event["lambdaCrossCall"]
     try:
-        run_user = recorded_run_user(request, claimed_user)
+        run_user = recorded_run_user(request, cross_call)
+    except VAMSGeneralErrorResponse as e:
+        logger.info(f"Refused the upload of asset {request.assetId}: {e}")
+        return refused(_message(e), count=len(request.files))
+    except Exception as e:
+        # Raised, not refused: the run fails as a release that cannot be read, never as a blocked file.
+        logger.exception(f"Error reading the workflow execution of the upload of asset {request.assetId}: {e}")
+        raise
+
+    # The request's audit context resolves the records' user and actor once, when it opens, from
+    # this event: the user the execution records is written into it first, so the records name it.
+    cross_call["userName"] = run_user
+    with audit_request(event, context):
+        return release_files(event, request)
+
+
+def release_files(event, request):
+    """Check the request's files and record their release; the run's user is already checked."""
+    try:
         asset = get_asset_record(asset_table, request.databaseId, request.assetId)
         released, refusals = check_files(request, asset)
     except (VAMSGeneralErrorResponse, BucketNotConnectedError) as e:
@@ -220,10 +245,9 @@ def lambda_handler(event, context):
                     f"{len(request.files)} files did not pass the download checks")
         return refused("A file the upload holds did not pass the download checks.", refusals)
 
-    # The records name the user the execution records, not a name the container sends.
+    # The request's own event: the audit context was opened for it, so the records carry its keys.
     log_file_download_bulk(
-        {**event, "lambdaCrossCall": {**(cross_call if isinstance(cross_call, dict) else {}),
-                                      "userName": run_user}},
+        event,
         request.databaseId,
         request.assetId,
         [{"filePath": path, "versionId": version_id} for path, version_id in released],
