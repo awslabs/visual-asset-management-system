@@ -8,6 +8,8 @@ import * as THREE from "three";
 
 // Import loaders
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+// Decodes KHR_draco_mesh_compression glTF meshes. Its decoder is served beside this bundle (install.js).
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
@@ -40,6 +42,7 @@ try {
 export default {
     THREE,
     GLTFLoader,
+    DRACOLoader,
     OBJLoader,
     FBXLoader,
     STLLoader,

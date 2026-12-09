@@ -40,7 +40,7 @@ class CreateAssetLinkRequestModel(BaseModel, extra='ignore'):
             raise ValueError("assetLinkAliasId can only be used with parentChild relationships")
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # The asset and database identifiers become DynamoDB composite keys
         # ("{databaseId}:{assetId}") and Casbin rule inputs, so they carry the same
@@ -78,7 +78,7 @@ class UpdateAssetLinkRequestModel(BaseModel, extra='ignore'):
     assetLinkAliasId: Optional[str] = Field(None, max_length=128, description="Optional alias ID for multiple parent-child relationships")
     tags: List[str] = Field(default=[], max_items=MAX_TAGS_PER_ASSET_LINK, description="Updated tags for the asset link")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'tags': {'value': values.get('tags'), 'validator': 'STRING_256_ARRAY', 'optional': True},
@@ -99,7 +99,7 @@ class GetAssetLinksRequestModel(BaseModel, extra='ignore'):
     databaseId: str = Field(..., max_length=256, description="Database ID")
     childTreeView: bool = Field(default=False, description="Return tree view for children")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'assetId': {'value': values.get('assetId'), 'validator': 'ASSET_ID'},
@@ -112,7 +112,7 @@ class GetAssetLinksRequestModel(BaseModel, extra='ignore'):
 class GetSingleAssetLinkRequestModel(BaseModel, extra='ignore'):
     assetLinkId: str = Field(..., max_length=256, description="Asset link ID")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # The link id is the table's partition key; the same rule the handler applies.
         (valid, message) = validate({
@@ -125,7 +125,7 @@ class GetSingleAssetLinkRequestModel(BaseModel, extra='ignore'):
 class DeleteAssetLinkRequestModel(BaseModel, extra='ignore'):
     assetLinkId: str = Field(..., max_length=256, description="Asset link ID to delete")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'assetLinkId': {'value': values.get('assetLinkId'), 'validator': 'ID'},

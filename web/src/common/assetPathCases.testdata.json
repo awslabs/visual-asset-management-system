@@ -157,6 +157,142 @@
             ]
         },
         {
+            "name": "a preview whose extension holds .previewFile. (#2504)",
+            "location": "p/m.glb",
+            "keys": [
+                {
+                    "key": "p/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb.previewFile.png.previewFile.webp",
+                    "why": "the file's own preview with extension png.previewFile.webp: the marker that extends the file key decides, not the last one"
+                },
+                {
+                    "key": "p/m.glb.previewFile.previewFile.z",
+                    "path": "/m.glb.previewFile.previewFile.z",
+                    "why": "the second marker overlaps the first; still the file's own preview"
+                },
+                {
+                    "key": "p/m.glb.previewFile.png.previewFile.webp.previewFile.gif",
+                    "path": "/m.glb.previewFile.png.previewFile.webp.previewFile.gif"
+                },
+                {
+                    "key": "p/m.glb/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb/m.glb.previewFile.png.previewFile.webp",
+                    "why": "a preview of the companion entry named like the file, one level down like that entry, so it does not take the path of the file's own preview"
+                },
+                {
+                    "key": "p/m.glb/m.glb/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb/m.glb/m.glb.previewFile.png.previewFile.webp"
+                },
+                {
+                    "key": "p/m.glb/.previewFile.png.previewFile.webp",
+                    "path": "/.previewFile.png.previewFile.webp",
+                    "why": "a companion entry whose name starts with the marker keeps the path after the file key"
+                },
+                {
+                    "key": "p/m.glb/sub.previewFile.png.previewFile.webp",
+                    "path": "/sub.previewFile.png.previewFile.webp"
+                },
+                {
+                    "key": "p/m.glb/m.glb.previewFile.png/m.glb.previewFile.webp",
+                    "path": "/m.glb.previewFile.png/m.glb.previewFile.webp",
+                    "why": "a folder named like a preview is a folder: the marker before a / starts no preview"
+                },
+                {
+                    "key": "p/m.glb/m.glb.PREVIEWFILE.png",
+                    "path": "/m.glb.PREVIEWFILE.png",
+                    "why": "the marker is case-sensitive: an upper-case one is part of a plain name"
+                },
+                {
+                    "key": "p/m.glb.PreviewFile.png",
+                    "path": null,
+                    "why": "not a preview (case-sensitive marker), so not held"
+                },
+                {
+                    "key": "p/m.glb.previewFile.png/x",
+                    "path": null,
+                    "why": "a preview extension holds no /"
+                },
+                { "key": "p/m.glb.previewFile.", "path": null }
+            ]
+        },
+        {
+            "name": "a single file in a folder named like a preview (#2504)",
+            "location": "p/a.previewFile.png/m.glb",
+            "keys": [
+                { "key": "p/a.previewFile.png/m.glb", "path": "/m.glb" },
+                {
+                    "key": "p/a.previewFile.png/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb.previewFile.png.previewFile.webp",
+                    "why": "a marker in a folder of the location is no preview boundary"
+                },
+                {
+                    "key": "p/a.previewFile.png/m.glb/m.glb.previewFile.png",
+                    "path": "/m.glb/m.glb.previewFile.png"
+                }
+            ]
+        },
+        {
+            "name": "a single file at the bucket root with a preview whose extension holds .previewFile. (#2504)",
+            "location": "m.glb",
+            "keys": [
+                {
+                    "key": "m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb.previewFile.png.previewFile.webp"
+                },
+                {
+                    "key": "m.glb/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb/m.glb.previewFile.png.previewFile.webp"
+                }
+            ]
+        },
+        {
+            "name": "a file named like a preview stem, with overlapping markers (#2504)",
+            "location": "p/x.previewFile",
+            "keys": [
+                {
+                    "key": "p/x.previewFile.previewFile.z",
+                    "path": "/x.previewFile.previewFile.z",
+                    "why": "the file's own preview: its marker overlaps the end of the file name, so a search that skips overlapping markers misses it"
+                },
+                {
+                    "key": "p/x.previewFile/x.previewFile.previewFile.png",
+                    "path": "/x.previewFile/x.previewFile.previewFile.png",
+                    "why": "a preview of the companion entry named like the file, one level down; read at a non-overlapping marker it would take the file's own preview's form"
+                }
+            ]
+        },
+        {
+            "name": "a file named .previewFile.x",
+            "location": "p/.previewFile.x",
+            "keys": [
+                { "key": "p/.previewFile.x", "path": "/.previewFile.x" },
+                {
+                    "key": "p/.previewFile.x.previewFile.png",
+                    "path": "/.previewFile.x.previewFile.png"
+                },
+                {
+                    "key": "p/.previewFile.x.previewFile.png.previewFile.webp",
+                    "path": "/.previewFile.x.previewFile.png.previewFile.webp"
+                },
+                {
+                    "key": "p/.previewFile.x/.previewFile.x.previewFile.png",
+                    "path": "/.previewFile.x/.previewFile.x.previewFile.png"
+                },
+                { "key": "p/.previewFile.x/sub.txt", "path": "/sub.txt" }
+            ]
+        },
+        {
+            "name": "a folder location holding a preview whose extension holds .previewFile.",
+            "location": "p/f/",
+            "keys": [
+                {
+                    "key": "p/f/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb.previewFile.png.previewFile.webp",
+                    "why": "a folder location has no chain: every key is the path after the folder"
+                }
+            ]
+        },
+        {
             "name": "a folder location",
             "location": "projects/building-a/",
             "keys": [
@@ -165,6 +301,11 @@
                     "key": "projects/building-a/building-a",
                     "path": "/building-a",
                     "why": "a folder location has no chain: an entry named like the folder sits at its own path"
+                },
+                {
+                    "key": "projects/building-a",
+                    "path": null,
+                    "why": "the folder's name without its trailing \"/\" is another key, not the folder"
                 },
                 { "key": "projects/building-ab/m.glb", "path": null },
                 {
@@ -194,6 +335,11 @@
                     "key": "db1/x1/top.obj",
                     "path": null,
                     "why": "the same asset path without the base prefix is another key"
+                },
+                {
+                    "key": "fr-t1/db1/x1",
+                    "path": null,
+                    "why": "the folder's name without its trailing \"/\" is another key, not the folder"
                 }
             ]
         },

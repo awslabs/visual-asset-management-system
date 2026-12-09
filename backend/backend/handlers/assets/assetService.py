@@ -2395,6 +2395,14 @@ def handle_get_request(event):
                 logger.exception(f"Validation error in query parameters: {v}")
                 return validation_error(body={'message': validation_error_message(v)}, event=event)
 
+            # A listing scoped to one database answers only a caller who may read that database. It is
+            # decided on the id alone, before any read, so an unknown id gets the same refusal.
+            if len(claims_and_roles["tokens"]) == 0:
+                return authorization_error()
+            if not CasbinEnforcer(claims_and_roles).enforce(
+                    {"object__type": "database", "databaseId": path_parameters['databaseId']}, "GET"):
+                return authorization_error()
+
             # Get the assets
             assets_result = get_assets(path_parameters['databaseId'], query_params, show_archived)
             log_action(event, "assetList", database_id=path_parameters['databaseId'],

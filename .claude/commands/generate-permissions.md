@@ -95,10 +95,28 @@ Both archive (soft delete) and permanent delete use the DELETE method on the `as
 
 To allow archive but block permanent delete:
 
--   **Tier 1 (API routes)**: Use `contains` operator to match only `archiveAsset` and `archiveFile` in the DELETE constraint. This blocks `deleteAsset`/`deleteFile` paths since they don't match.
+-   **Tier 1 (API routes)**: Give archive its own DELETE constraint that matches the two archive routes by their last segment: `starts_with /database/` AND `contains /assets/` AND (`ends_with /archiveAsset` OR `ends_with /archiveFile`). The `deleteAsset`/`deleteFile` paths do not match.
 -   **Tier 2 (asset entity)**: Grant DELETE on the asset entity (needed for archive operations to succeed).
 
 Example JSON for archive-only DELETE at Tier 1:
+
+```json
+{
+    "name": "{{ROLE_NAME}}-api-routes-delete-archive",
+    "objectType": "api",
+    "criteriaAnd": [
+        { "field": "route__path", "operator": "starts_with", "value": "/database/" },
+        { "field": "route__path", "operator": "contains", "value": "/assets/" }
+    ],
+    "criteriaOr": [
+        { "field": "route__path", "operator": "ends_with", "value": "/archiveAsset" },
+        { "field": "route__path", "operator": "ends_with", "value": "/archiveFile" }
+    ],
+    "groupPermissions": [{ "action": "DELETE", "type": "allow" }]
+}
+```
+
+The role's other DELETE routes go in their own constraint, each matched by its prefix:
 
 ```json
 {
@@ -106,8 +124,6 @@ Example JSON for archive-only DELETE at Tier 1:
     "objectType": "api",
     "criteriaAnd": [],
     "criteriaOr": [
-        { "field": "route__path", "operator": "contains", "value": "archiveAsset" },
-        { "field": "route__path", "operator": "contains", "value": "archiveFile" },
         { "field": "route__path", "operator": "starts_with", "value": "/unsubscribe" },
         { "field": "route__path", "operator": "starts_with", "value": "/subscriptions" },
         { "field": "route__path", "operator": "starts_with", "value": "/asset-links" },
@@ -271,7 +287,7 @@ Pre-built JSON templates are in `documentation/permissionsTemplates/`:
 | Template                       | Constraints | Variables                     | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------ | ----------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `database-admin.json`          | 21          | `DATABASE_ID`, `ROLE_NAME`    | Admin: full CRUD + compliance administration for the database + permanent delete + pipeline/workflow/schema management + ingestion. Database create limited to its own id (also restores a deleted database). `database` and `asset` constraints name `{{DATABASE_ID}}` and `{{DATABASE_ID}}#deleted`, so the role reaches archived assets (view, unarchive, permanent delete) and the archived database record; its `complianceEvaluation`, `complianceCascade` and `complianceBinding` constraints name both ids too, for the compliance records of archived assets. Tags/tag-types GET-only. Separate scoped + GLOBAL constraints.          |
-| `database-user.json`           | 25          | `DATABASE_ID`, `ROLE_NAME`    | User: create/update/archive assets, manage the database's metadata, read-only compliance, execute workflows. No permanent delete, no archived records, no unarchive (scoped route deny), no database create/edit/delete (Tier 1), no management, no ingestion. Archive-only DELETE enforced at Tier 1. Tags/tag-types GET-only. Separate API constraints per HTTP method. Separate scoped + GLOBAL constraints.                                                                                                                                                                                                                                |
+| `database-user.json`           | 26          | `DATABASE_ID`, `ROLE_NAME`    | User: create/update/archive assets, manage the database's metadata, read-only compliance, execute workflows. No permanent delete, no archived records, no unarchive (scoped route deny), no database create/edit/delete (Tier 1), no management, no ingestion. Archive-only DELETE enforced at Tier 1. Tags/tag-types GET-only. Separate API constraints per HTTP method. Separate scoped + GLOBAL constraints.                                                                                                                                                                                                                                |
 | `database-readonly.json`       | 18          | `DATABASE_ID`, `ROLE_NAME`    | Read-only scoped to a specific database. GET-only on all entities, plus POST on the file download route, the asset export route and the Download as Zip routes, and DELETE on `/unsubscribe` so users unsubscribe themselves.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `database-tag-admin.json`      | 7           | `DATABASE_ID`, `ROLE_NAME`    | Tag admin: create/update/delete tags and tag types scoped to one database, GET on all tags and tag types (GLOBAL ones stay read-only). Web access to the `/auth/tags` pages only. No database, asset, pipeline, workflow or metadataSchema constraints.                                                                                                                                                                                                                                                                                                                                                                                        |
 | `global-readonly.json`         | 18          | `ROLE_NAME`                   | Read-only across all databases (uses `contains .*` wildcards), plus POST on the file download route, the asset export route and the Download as Zip routes, and DELETE on `/unsubscribe` so users unsubscribe themselves. No `DATABASE_ID` variable.                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -290,7 +306,7 @@ The folder also holds add-on templates, named `<addon>-*.json` (the EDH Workstat
 When building a new template, use these as a guide for expected constraint counts:
 
 -   **Admin (database-scoped)**: ~15 constraints (1 web + 4 api + 1 database + 1 asset + 2 pipeline + 2 workflow + 2 metadataSchema + 1 tag + 1 tagType)
--   **User (database-scoped)**: ~20 constraints (1 web + 9 api + 1 database + 1 asset + 2 pipeline + 2 workflow + 2 metadataSchema + 1 tag + 1 tagType)
+-   **User (database-scoped)**: ~21 constraints (1 web + 10 api + 1 database + 1 asset + 2 pipeline + 2 workflow + 2 metadataSchema + 1 tag + 1 tagType)
 -   **Read-only (database-scoped)**: ~17 constraints (1 web + 9 api + 1 database + 1 asset + 1 pipeline + 1 workflow + 1 metadataSchema + 1 tag + 1 tagType)
 -   **Read-only (global)**: ~17 constraints (same structure but uses `contains .*` wildcards instead of `equals {{DATABASE_ID}}`)
 -   **Tag admin (database-scoped)**: ~6 constraints (1 web + 1 api + 2 tag + 2 tagType)
@@ -330,7 +346,8 @@ When the user describes their permission requirements:
     - Always use `{{ROLE_NAME}}` placeholder. Use `{{DATABASE_ID}}` for database-scoped templates. Define any custom variables in the `variables` array.
     - For pipelines, workflows, and metadataSchema: always create separate scoped + GLOBAL constraints (unless it's a global template using `contains .*`)
     - For tags/tag-types: default to GET-only on both API routes and entity constraints
-    - For archive-only roles: use `contains archiveAsset`/`archiveFile` at Tier 1 for DELETE, and grant DELETE at Tier 2 on asset entity
+    - For archive-only roles: match the archive routes at Tier 1 for DELETE with `starts_with /database/` AND `contains /assets/` AND (`ends_with /archiveAsset` OR `ends_with /archiveFile`), and grant DELETE at Tier 2 on asset entity
+    - Match every route by whole path segments (`equals`, `starts_with` on a prefix, `ends_with` on the last segment with its leading `/`). `backend/tests/handlers/auth/test_permission_templates_route_criteria.py` checks this for every shipped template
     - The `groupPermissions` elements in templates only need `action` and `type` fields. The API automatically generates UUIDs for `id` fields and sets `groupId` to the role name.
 
 4. **Write the file** to `documentation/permissionsTemplates/<descriptive-name>.json`

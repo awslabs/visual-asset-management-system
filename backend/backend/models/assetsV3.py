@@ -336,7 +336,7 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         #Validate fields that require more scrutiny past the basic data type (str, bool, etc.) or custom validation logic
         logger.info("Validating custom parameters")
@@ -388,7 +388,7 @@ class UploadFileModel(BaseModel, extra='ignore'):
         return validate_asset_file_path('relativeKey', v, new_object=True, file_only=True)
     num_parts: Optional[int] = Field(None, ge=0, le=MAX_PARTS_PER_FILE)  # Allow 0 parts for zero-byte files; S3 max parts per object
     
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_size_or_parts(cls, values):
         """Ensure either file_size or num_parts is provided and validate part sizes"""
         if values.get('file_size') is None and values.get('num_parts') is None:
@@ -429,7 +429,7 @@ class InitializeUploadRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -534,7 +534,7 @@ class GetUploadStatusRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
         return values
@@ -567,7 +567,7 @@ class CompleteUploadRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -657,7 +657,7 @@ class CompleteExternalUploadRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -875,7 +875,7 @@ class CopyFileRequestModel(BaseModel, extra='ignore'):
         # destinationPath is the key this copy creates; sourcePath is an object that already exists.
         return validate_asset_file_path(field.name, v, new_object=(field.name == 'destinationPath'))
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         logger.info("Validating CopyFileRequestModel parameters")
         validate_asset_identifiers(values)
@@ -940,7 +940,7 @@ class SetPrimaryFileRequestModel(BaseModel, extra='ignore'):
     def validate_file_path(cls, v):
         return validate_asset_file_path('filePath', v)
     
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Convert primaryType to lowercase
         primary_type = values.get('primaryType', '').lower()
@@ -1020,7 +1020,7 @@ class IngestAssetInitializeRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -1082,7 +1082,7 @@ class IngestAssetCompleteRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -1339,7 +1339,7 @@ class UpdateAssetVersionRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('comment', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         comment = values.get('comment')
         version_alias = values.get('versionAlias')
@@ -1457,7 +1457,7 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
             return v
         return validate_asset_file_path('key', v)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         download_type = values.get('downloadType')
         version_id = values.get('versionId')

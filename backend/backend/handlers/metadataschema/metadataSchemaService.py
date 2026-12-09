@@ -757,6 +757,16 @@ def handle_get_request(event):
                 logger.exception(f"Validation error in query parameters: {v}")
                 return validation_error(body={'message': validation_error_message(v)}, event=event)
             
+            # A listing scoped to one database answers only a caller who may read that database. It is
+            # decided on the id alone, before any read, so an unknown id gets the same refusal. GLOBAL
+            # names the global schemas, not a database.
+            if request_model.databaseId and request_model.databaseId != "GLOBAL":
+                if len(claims_and_roles["tokens"]) == 0:
+                    return authorization_error()
+                if not CasbinEnforcer(claims_and_roles).enforce(
+                        {"object__type": "database", "databaseId": request_model.databaseId}, "GET"):
+                    return authorization_error()
+
             # Determine which query to use based on filters
             if request_model.databaseId and request_model.metadataEntityType:
                 # Query by database and entity type

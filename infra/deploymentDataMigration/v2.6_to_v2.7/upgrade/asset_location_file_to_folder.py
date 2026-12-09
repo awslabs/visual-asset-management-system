@@ -66,6 +66,7 @@ for a path with exactly one (``legacy_form``).
 
 import bisect
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -222,11 +223,14 @@ def _is_preview_of(base_key: str, object_key: str) -> bool:
     return bool(extension) and '/' not in extension
 
 
-def _split_preview(key: str) -> Tuple[str, str]:
-    index = key.rfind(PREVIEW_FILE_PATTERN)
-    if index > 0 and _is_preview_of(key[:index], key):
-        return key[:index], key[index:]
-    return key, ''
+def _preview_splits(key: str) -> Iterator[Tuple[str, str]]:
+    """Each ``(base, '.previewFile.{ext}')`` reading of a key as a preview, shortest base first: one per marker,
+    overlapping ones included, that leaves a non-empty base and an extension without ``/``."""
+    index = key.find(PREVIEW_FILE_PATTERN, 1)
+    while index > 0:
+        if _is_preview_of(key[:index], key):
+            yield key[:index], key[index:]
+        index = key.find(PREVIEW_FILE_PATTERN, index + 1)
 
 
 def _chain_depth(location: str, key: str) -> Optional[int]:
@@ -258,10 +262,10 @@ def relative_path_in(location: Optional[str], object_key: Optional[str]) -> Opti
     depth = _chain_depth(loc, object_key)
     if depth is not None:
         return '/' + '/'.join([name] * (depth + 1))
-    body, preview = _split_preview(object_key)
-    depth = _chain_depth(loc, body)
-    if depth is not None:
-        return '/' + '/'.join([name] * (depth + 1)) + preview
+    for body, preview in _preview_splits(object_key):
+        depth = _chain_depth(loc, body)
+        if depth is not None:
+            return '/' + '/'.join([name] * (depth + 1)) + preview
     return object_key[len(loc):]
 
 
@@ -288,7 +292,7 @@ def object_key_for_path(location: Optional[str], relative_path: Optional[str]) -
     if not relative:
         return None
     name = _file_name(loc)
-    for body, preview in ((relative, ''), _split_preview(relative)):
+    for body, preview in itertools.chain(((relative, ''),), _preview_splits(relative)):
         segments = body.split('/')
         if all(segment == name for segment in segments):
             return loc + '/'.join([''] + [name] * (len(segments) - 1)) + preview

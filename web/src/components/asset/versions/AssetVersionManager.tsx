@@ -26,6 +26,13 @@ import { CreateAssetVersionModal } from "./components/CreateAssetVersionModal";
 import { REVERT_VERSION_ROUTE, RevertVersionModal } from "./components/RevertVersionModal";
 import { EditVersionModal } from "./components/EditVersionModal";
 import { ArchiveVersionModal } from "./components/ArchiveVersionModal";
+import {
+    ARCHIVE_VERSION_ROUTE,
+    DOWNLOAD_ROUTE,
+    EDIT_VERSION_ROUTE,
+    GET_VERSION_ROUTE,
+    UNARCHIVE_VERSION_ROUTE,
+} from "./versionRoutes";
 import { useAssetVersions } from "./hooks/useAssetVersions";
 import { useAssetArchived } from "../../../context/ArchivedAssetContext";
 import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
@@ -155,8 +162,10 @@ interface AssetVersionManagerProps {
 export const AssetVersionManager: React.FC<AssetVersionManagerProps> = ({ onVersionsChanged }) => {
     const { databaseId, assetId } = useParams<{ databaseId: string; assetId: string }>();
     const assetArchived = useAssetArchived();
-    // Create New Version and each version's Revert are greyed with their reason unless the role may
-    // call the route their dialog calls; the API still authorizes each request.
+    // Create New Version and each version's Revert, Edit, Download, Archive and Unarchive are greyed
+    // with their reason unless the role may call the route their own action calls (Download: the
+    // version read its dialog makes and the download request after it); the API still authorizes
+    // each request.
     const {
         loading: permissionsLoading,
         failed: permissionsFailed,
@@ -176,6 +185,30 @@ export const AssetVersionManager: React.FC<AssetVersionManagerProps> = ({ onVers
         permissionsFailed,
         can("POST", REVERT_VERSION_ROUTE),
         `Your role does not allow reverting this ${Synonyms.asset}.`
+    );
+    const editDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("PUT", EDIT_VERSION_ROUTE),
+        `Your role does not allow editing versions of this ${Synonyms.asset}.`
+    );
+    const downloadDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("GET", GET_VERSION_ROUTE) && can("POST", DOWNLOAD_ROUTE),
+        `Your role does not allow downloading this ${Synonyms.asset}'s files.`
+    );
+    const archiveDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", ARCHIVE_VERSION_ROUTE),
+        `Your role does not allow archiving versions of this ${Synonyms.asset}.`
+    );
+    const unarchiveDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", UNARCHIVE_VERSION_ROUTE),
+        `Your role does not allow unarchiving versions of this ${Synonyms.asset}.`
     );
 
     // State for modals
@@ -919,6 +952,10 @@ export const AssetVersionManager: React.FC<AssetVersionManagerProps> = ({ onVers
                     <AssetVersionList
                         onRevertVersion={handleRevertVersion}
                         revertDisabledReason={revertDisabledReason}
+                        editDisabledReason={editDisabledReason}
+                        downloadDisabledReason={downloadDisabledReason}
+                        archiveDisabledReason={archiveDisabledReason}
+                        unarchiveDisabledReason={unarchiveDisabledReason}
                         onVersionSelect={handleCompareSelect}
                         onEditVersion={handleEditVersion}
                         onArchiveVersion={handleArchiveVersion}

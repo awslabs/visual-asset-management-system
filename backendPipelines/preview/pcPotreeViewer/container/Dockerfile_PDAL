@@ -1,7 +1,8 @@
+# check=skip=FromPlatformFlagConstDisallowed
 # Copyright 2023 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-FROM --platform=linux/amd64 condaforge/mambaforge:24.9.2-0@sha256:3b5f55c0b2f447cf94b8f67ca9094f9d2a9d316a4506fd5aa915faaf37ae29d4 as build
+FROM --platform=linux/amd64 condaforge/mambaforge:24.9.2-0@sha256:3b5f55c0b2f447cf94b8f67ca9094f9d2a9d316a4506fd5aa915faaf37ae29d4 AS build
 
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 

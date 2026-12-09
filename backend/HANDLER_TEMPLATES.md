@@ -207,7 +207,7 @@ class CreateItemRequestModel(BaseModel, extra='ignore'):
     _trim_names = validator('databaseId', 'itemName', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         logger.info("Validating custom parameters")
         # Add custom validation here

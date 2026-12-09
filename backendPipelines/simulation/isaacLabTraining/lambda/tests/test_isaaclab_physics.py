@@ -19,6 +19,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from isaaclab_manifest_stub import serving_manifest
 from test_config_precedence import _CONTAINER_DIR, _event, _literal_assignments, _load
 
 _SCHEMA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -39,7 +40,7 @@ def _s3(objects=None):
     paginator = MagicMock()
     paginator.paginate.return_value = [{"Contents": []}]
     s3.get_paginator.return_value = paginator
-    return s3
+    return serving_manifest(s3)
 
 
 def _run(event, objects=None):

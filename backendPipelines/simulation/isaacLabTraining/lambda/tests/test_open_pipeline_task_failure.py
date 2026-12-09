@@ -72,6 +72,9 @@ def _load():
     return importlib.import_module("openPipeline")
 
 
+from isaaclab_manifest_stub import MANIFEST_URI, serving_manifest  # noqa: E402
+
+
 def _empty_s3():
     """An s3 client whose config load yields nothing and whose listings are empty."""
     s3 = MagicMock()
@@ -79,7 +82,7 @@ def _empty_s3():
     paginator = MagicMock()
     paginator.paginate.return_value = [{"Contents": []}]
     s3.get_paginator.return_value = paginator
-    return s3
+    return serving_manifest(s3)
 
 
 def _event(**overrides):
@@ -90,6 +93,7 @@ def _event(**overrides):
         "inputS3AssetFilePath": "s3://asset-bucket/xid130a6/scene.usd",
         "outputS3AssetFilesPath": "s3://asset-bucket/pipelines/p1/JOB/output/E1/files/",
         "externalSfnTaskToken": TOKEN,
+        "inputManifestS3Location": MANIFEST_URI,
     }
     event.update(overrides)
     return event
@@ -264,7 +268,7 @@ class TestOperatorSuppliedUrisAreScopedToTheAssetBucket:
             {"Key": "xid130a6/checkpoints/model_499.pt", "LastModified": None},
         ]}]
         s3.get_paginator.return_value = paginator
-        _, payload = self._build(_event(trainingConfig={"mode": "evaluate"}), s3=s3)
+        _, payload = self._build(_event(trainingConfig={"mode": "evaluate"}), s3=serving_manifest(s3))
         assert json.loads(payload["definition"])["trainingConfig"]["policyS3Uri"] == \
             "s3://asset-bucket/xid130a6/checkpoints/model_499.pt"
 
