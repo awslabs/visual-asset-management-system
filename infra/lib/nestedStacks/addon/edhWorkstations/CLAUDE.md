@@ -1,6 +1,6 @@
 # CLAUDE.md -- EDH Workstations add-on (CDK)
 
-> Auto-loaded when Claude Code works within `infra/lib/nestedStacks/addon/edhWorkstations/`. Covers the EDH Workstations add-on's nested stack, its Lambda builders and constructs, the add-on lane entries it contributes to the CDK app, and the tests that pin them. Every rule in `infra/CLAUDE.md` applies here as well; this file adds what is specific to EDH. Tests live in `infra/test/addon/edh/` (synth helpers in `support/edhSynth.ts`); each invariant below names the test that pins it. The backend side is `backend/backend/handlers/addon/edh/CLAUDE.md`, the web side `web/src/addons/edh/CLAUDE.md`, and the operator pages are under `documentation/docusaurus-site/docs/developer/edh-workstations/`, held in place by the docs guard tests and the `placement.ts` descriptor in `infra/test/addon/edh/docs/`. The Kiro mirror is `.kiro/steering/ADDON_EDH_WORKSTATIONS.md` (root `CLAUDE.md` Rule 11).
+> Auto-loaded when Claude Code works within `infra/lib/nestedStacks/addon/edhWorkstations/`. Covers the EDH Workstations add-on's nested stack, its Lambda builders and constructs, the add-on lane entries it contributes to the CDK app, and the tests that pin them. Every rule in `infra/CLAUDE.md` applies here as well; this file adds what is specific to EDH. Tests live in `infra/test/addon/edh/` (synth helpers in `support/edhSynth.ts`); each invariant below names the test that pins it. The backend side is `backend/backend/handlers/addon/edh/CLAUDE.md`, the web side `web/src/addons/edh/CLAUDE.md`, and the operator pages are under `documentation/docusaurus-site/docs/developer/addon/edh-workstations/`, held in place by the docs guard tests and the `placement.ts` descriptor in `infra/test/addon/edh/docs/`. The Kiro mirror is `.kiro/steering/ADDON_EDH_WORKSTATIONS.md` (root `CLAUDE.md` Rule 11).
 
 ---
 
@@ -63,7 +63,7 @@ With the add-on and `amiBuilds` on, `buildEdhWafRuleExclusions` gives both web A
 
 ## Resources the add-on creates
 
-`docs/developer/edh-workstations/resources.md` lists them and `docs/developer/edh-workstations/uninstall.md` their teardown; a change to any of them updates both pages:
+`docs/developer/addon/edh-workstations/resources.md` lists them and `docs/developer/addon/edh-workstations/uninstall.md` their teardown; a change to any of them updates both pages:
 
 -   the `EdhSessionStorageTable` and `EdhAmiRecipeStorageTable` tables (RETAIN like every VAMS table, auto-named)
 -   `EdhAddonLambdaSecurityGroup` (destroyed with the stack; id under the explicitly named `resourceNames/securityGroups/edhAddonLambda` parameter) and the two `resourceNames/addon/dynamoTables/*` parameters
