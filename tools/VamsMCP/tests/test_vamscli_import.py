@@ -7,6 +7,7 @@ else, importing the server and running ``vams-mcp setup-remote`` fail with the i
 a bare ModuleNotFoundError.
 """
 
+import subprocess
 import sys
 
 import pytest
@@ -80,6 +81,30 @@ def test_the_server_uses_the_same_check():
     from vams_mcp import client
 
     assert client.ensure_vamscli_importable is vamscli_import.ensure_vamscli_importable
+
+
+def test_importing_the_server_without_vamscli_gives_the_install_steps(tmp_path):
+    # A fresh interpreter, since this one has imported the client already: vamscli is blocked and the
+    # sibling directory is out of reach, so importing the client must stop at its own check.
+    program = (
+        "import sys\n"
+        "sys.modules['vamscli'] = None\n"
+        "import vams_mcp.vamscli_import as vi\n"
+        f"vi.__file__ = {str(tmp_path / 'VamsMCP' / 'vams_mcp' / 'vamscli_import.py')!r}\n"
+        "try:\n"
+        "    import vams_mcp.client\n"
+        "except ImportError as exc:\n"
+        "    print(type(exc).__name__, exc)\n"
+        "else:\n"
+        "    print('imported')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program], cwd=tmp_path, capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("ImportError vams-mcp needs the vamscli package"), result.stdout
+    for step in INSTALL_STEPS:
+        assert step in result.stdout
 
 
 def test_the_built_package_does_not_require_vamscli():
