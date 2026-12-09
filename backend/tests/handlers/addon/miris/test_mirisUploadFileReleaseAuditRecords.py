@@ -124,6 +124,26 @@ def test_a_run_on_behalf_of_another_user_writes_no_record(release):
     assert not any("mallory" in m for client in clients for m in client.messages())
 
 
+@pytest.mark.parametrize("user, marker", [
+    (None, {}),
+    (USER, {"requestId": "req-from-caller"}),
+    (USER, {"onBehalfOf": "mallory@example.com", "requestId": "req-from-caller"}),
+], ids=["marker-alone", "marker-with-the-recorded-user", "marker-on-behalf-of-another-user"])
+def test_a_run_carrying_a_forwarded_request_marker_is_refused_and_writes_no_record(release, user, marker):
+    """The audit record reads a forwarded request's marker for its actor and request id; the upload
+    job never sends one, so a request carrying it is refused before anything is checked or recorded."""
+    module, clients = release
+    event = _event(TREE, user=user)
+    event[real_audit.AUDIT_INTERNAL_CALL_KEY] = marker
+    answer, s3, _ = _run(event, module=module, audit=None)
+
+    assert (answer["released"], answer.get("message")) == (False, module.MSG_USER_MISMATCH)
+    assert answer["refusedCount"] == len(TREE)
+    assert s3.heads == []
+    assert _download_records(clients) == []
+    assert not any(client.messages() for client in clients)
+
+
 def test_the_records_name_no_user_the_container_sent_but_the_execution_does_not_record(release):
     """[control] The user the execution records is what reaches the record: a different one the
     container sends is refused, so no record ever names it."""

@@ -19,7 +19,8 @@ The files pass the checks the core download routes apply before they hand out fi
 The run is checked against the workflow execution VAMS recorded when it started
 (``workflowExecutionId``): the execution must exist and not have ended, the request's asset must be
 one of its inputs, and a user the cross-call names (``userName``, ``onBehalfOf``) must be the
-execution's ``triggeredByUserId`` (``SYSTEM_USER`` when it names none). The recorded user is written
+execution's ``triggeredByUserId`` (``SYSTEM_USER`` when it names none); a request that carries a
+forwarded request's audit marker (``vamsAuditInternalCall``) is refused. The recorded user is written
 into the request's own event before its audit context opens, so the audit records name that user and
 carry the request's record keys.
 
@@ -54,7 +55,7 @@ from common.fileAttribution import nested_locations_of_asset
 from common.workflows.executionRecords import TERMINAL_EXECUTION_STATUSES
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import region_routing_s3_client, validateUnallowedFileExtensionAndContentType
-from customLogging.auditLogging import audit_request, log_file_download_bulk
+from customLogging.auditLogging import AUDIT_INTERNAL_CALL_KEY, audit_request, log_file_download_bulk
 from customLogging.logger import safeLogger
 from models.addon.miris import MirisUploadReleaseRequestModel
 from models.common import BucketNotConnectedError, VAMSGeneralErrorResponse
@@ -206,6 +207,13 @@ def lambda_handler(event, context):
         # Raised, not refused: a request the pipeline cannot form (such as a tree over the file limit)
         # fails the run as a release that cannot be checked, never as a refused file.
         raise
+
+    # The upload job sends only `lambdaCrossCall` and `body`. A forwarded request's marker sets the
+    # user and request the audit records name, which this function takes from the execution alone.
+    if AUDIT_INTERNAL_CALL_KEY in event:
+        logger.info(f"Refused the upload of asset {request.assetId}: the request carries a forwarded "
+                    f"request marker")
+        return refused(MSG_USER_MISMATCH, count=len(request.files))
 
     if not isinstance(event["lambdaCrossCall"], dict):
         event["lambdaCrossCall"] = {}
