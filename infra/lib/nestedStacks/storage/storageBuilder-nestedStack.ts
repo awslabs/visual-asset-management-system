@@ -105,6 +105,10 @@ export const WORKFLOW_EXECUTION_LOCKS_HOLDER_INDEX = "WorkflowExecutionLocksByHo
 export const ASSET_LOCATION_INDEX = "AssetLocationGSI";
 // Asset rows by bucket registration (bucketId, assetId).
 export const ASSET_BUCKET_ID_INDEX = "BucketIdGSI";
+// Dataset catalog state rows by the database that holds the cataloged asset (catalogedDatabaseId, assetId).
+export const CATALOGED_ASSETS_BY_DATABASE_INDEX = "CatalogedAssetsByDatabaseGSI";
+// Dataset catalog state rows across every database, newest first (allListPartition, dateModified).
+export const CATALOGED_ASSETS_INDEX = "CatalogedAssetsGSI";
 // Construct id of the custom resource that writes the S3 asset buckets table (bucket registrations).
 const ASSET_BUCKETS_TABLE_POPULATOR_ID = "PopulateS3AssetBucketsTable";
 
@@ -214,6 +218,8 @@ export interface storageResources {
         assetFileVersionHistoryStorageTable: dynamodb.Table;
         assetHistoryStorageTable: dynamodb.Table;
         syncTrackingOutboundStorageTable: dynamodb.Table;
+        datasetCatalogStateStorageTable: dynamodb.Table;
+        datasetQueryStorageTable: dynamodb.Table;
         fileAttributeStorageTable: dynamodb.Table;
         pipelineStorageTable: dynamodb.Table;
         rolesStorageTable: dynamodb.Table;
@@ -2177,6 +2183,59 @@ export function storageResourcesBuilder(
         projectionType: dynamodb.ProjectionType.ALL,
     });
 
+    // Dataset catalog tables: per-asset catalog state and query state. Generic names, created in every
+    // deployment so the records survive an add-on disable (RETAIN, auto-named). No stream, for the reason
+    // recorded beside SyncTrackingOutboundStorageTable (the Garnet indexers route stream events by
+    // table-name substring). Both carry a TTL on expiresAt; GSI sparseness comes from the records.
+    const datasetCatalogStateStorageTable = new dynamodb.Table(
+        scope,
+        "DatasetCatalogStateStorageTable",
+        {
+            ...dynamodbDefaultProps,
+            partitionKey: {
+                name: "databaseId:assetId",
+                type: dynamodb.AttributeType.STRING,
+            },
+            sortKey: {
+                name: "recordKey",
+                type: dynamodb.AttributeType.STRING,
+            },
+            timeToLiveAttribute: "expiresAt",
+        }
+    );
+    datasetCatalogStateStorageTable.addGlobalSecondaryIndex({
+        indexName: CATALOGED_ASSETS_BY_DATABASE_INDEX,
+        partitionKey: {
+            name: "catalogedDatabaseId",
+            type: dynamodb.AttributeType.STRING,
+        },
+        sortKey: {
+            name: "assetId",
+            type: dynamodb.AttributeType.STRING,
+        },
+        projectionType: dynamodb.ProjectionType.ALL,
+    });
+    datasetCatalogStateStorageTable.addGlobalSecondaryIndex({
+        indexName: CATALOGED_ASSETS_INDEX,
+        partitionKey: {
+            name: "allListPartition",
+            type: dynamodb.AttributeType.STRING,
+        },
+        sortKey: {
+            name: "dateModified",
+            type: dynamodb.AttributeType.STRING,
+        },
+        projectionType: dynamodb.ProjectionType.ALL,
+    });
+    const datasetQueryStorageTable = new dynamodb.Table(scope, "DatasetQueryStorageTable", {
+        ...dynamodbDefaultProps,
+        partitionKey: {
+            name: "queryKey",
+            type: dynamodb.AttributeType.STRING,
+        },
+        timeToLiveAttribute: "expiresAt",
+    });
+
     const fileAttributeStorageTable = new dynamodb.Table(scope, "FileAttributeStorageTableV2", {
         ...dynamodbDefaultProps,
         partitionKey: {
@@ -3116,6 +3175,8 @@ export function storageResourcesBuilder(
             assetFileVersionHistoryStorageTable: assetFileVersionHistoryStorageTable,
             assetHistoryStorageTable: assetHistoryStorageTable,
             syncTrackingOutboundStorageTable: syncTrackingOutboundStorageTable,
+            datasetCatalogStateStorageTable: datasetCatalogStateStorageTable,
+            datasetQueryStorageTable: datasetQueryStorageTable,
             fileAttributeStorageTable: fileAttributeStorageTable,
             authEntitiesStorageTable: authEntitiesTable,
             tagStorageTable: tagStorageTableV2,
@@ -3796,6 +3857,10 @@ export function storageResourcesBuilder(
             storageResources.dynamo.assetHistoryStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.syncTrackingOutboundStorage]:
             storageResources.dynamo.syncTrackingOutboundStorageTable.tableName,
+        [RESOURCE_PARAM_KEYS.dynamoTables.datasetCatalogStateStorage]:
+            storageResources.dynamo.datasetCatalogStateStorageTable.tableName,
+        [RESOURCE_PARAM_KEYS.dynamoTables.datasetQueryStorage]:
+            storageResources.dynamo.datasetQueryStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.assetFileMetadataVersionsStorage]:
             storageResources.dynamo.assetFileMetadataVersionsStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.assetFileMetadataStorage]:
