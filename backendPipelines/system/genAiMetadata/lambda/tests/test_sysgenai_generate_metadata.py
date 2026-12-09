@@ -650,7 +650,7 @@ class TestGuardrail:
         that reaches the execution record and the log carries each filter's policy, type, action and confidence
         and nothing of the match."""
         s3 = _seed(h.FakeS3())
-        secret = "ACCOUNT 4111-1111-1111-1111 belongs to Jane Q. Public"
+        secret = "ACCOUNT 4111-1111-1111-1111 belongs to Jane Q. Public"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         intervened = {"output": {"message": {"role": "assistant", "content": [{"text": "Blocked by the guardrail."}]}},
                       "stopReason": "guardrail_intervened",
                       "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},

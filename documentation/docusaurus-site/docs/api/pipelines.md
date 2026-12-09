@@ -126,11 +126,11 @@ Same structure as [List all pipelines](#list-all-pipelines).
 
 ### Error responses
 
-| Status | Description                 |
-| ------ | --------------------------- |
-| `400`  | Invalid `databaseId` format |
-| `403`  | Not authorized              |
-| `500`  | Internal server error       |
+| Status | Description                                                                                           |
+| ------ | ----------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId` format                                                                           |
+| `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`) |
+| `500`  | Internal server error                                                                                 |
 
 ---
 
@@ -552,6 +552,8 @@ POST /database/{databaseId}/pipelines/{pipelineId}/templates
 
 A `templateId` already in use on this pipeline is rejected with `400` rather than replacing the template — use [Update a template](#update-a-template) instead.
 
+When the template body is stored in Amazon S3 and the deployment's default bucket cannot be resolved (no registration is marked default, or several are), create and update answer `400` with `The workflow run bucket could not be resolved.` The same answer applies to [Execute a workflow](workflows.md#execute-a-workflow).
+
 #### Request body example
 
 ```json
@@ -843,6 +845,8 @@ default template for this pipeline.
     ]
 }
 ```
+
+A workflow step that names the template as its `defaultTemplateId` is reported the same way, in the same `warnings` array: runs of that workflow that use the step's default template fail until the workflow names a different default template for this pipeline.
 
 #### Error responses
 

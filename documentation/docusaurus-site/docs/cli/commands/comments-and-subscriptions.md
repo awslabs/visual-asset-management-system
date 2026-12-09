@@ -32,7 +32,7 @@ vamscli comment list [OPTIONS]
 | `-v`, `--asset-version-id` | TEXT    | No       | Restrict the listing to one asset version |
 | `--page-size`              | INTEGER | No       | Number of items read per page             |
 | `--max-items`              | INTEGER | No       | Maximum total items to return             |
-| `--starting-token`         | TEXT    | No       | Token to resume from                      |
+| `--starting-token`         | TEXT    | No       | Not used by this listing (see below)      |
 | `--show-archived`          | FLAG    | No       | Also find an archived asset               |
 | `--json-output`            | FLAG    | No       | Output raw JSON response                  |
 
@@ -44,7 +44,7 @@ vamscli comment list -d my-database -a my-archived-asset --show-archived
 ```
 
 :::note[The listing returns no continuation token]
-`--page-size` and `--max-items` bound how much is read, and a token supplied to `--starting-token` is honoured, but the listing returns no token in its response. There is therefore no value to pass back to `--starting-token`, and a listing that stops at `--max-items` cannot be resumed from where it ended. Raise `--max-items` to read further.
+`--page-size` and `--max-items` bound how much is read, but the listing returns no token in its response. There is therefore no value to pass to `--starting-token`: any value is refused with `Invalid request (400): VAMS General Error: Invalid pagination token`. A listing that stops at `--max-items` cannot be resumed from where it ended. Raise `--max-items` to read further.
 
 Soft-deleted comments are not listed.
 :::
@@ -217,7 +217,7 @@ vamscli subscription create -d my-database -i my-asset -s your-username@example.
 
 Another user's ID is refused with `403`, and more than one `-s` with `400` (`Exactly one subscriber is accepted: your own user ID.`). If you are already subscribed, the call is rejected rather than ignored.
 
-Notifications go to the email address on your user profile, or to your user ID when it is an email address; without either, the call is rejected. Amazon SNS sends a confirmation request to each new address, and notifications start once the address is confirmed. When your sign-in carries no email claim, as with an API key, set the profile email with `POST /auth/loginProfile/{userId}` (see [Authentication API](../../api/authentication.md)).
+Notifications go to the email address on your user profile, or to your user ID when it is an email address; without either, the call is rejected. Signing in to the web application, or with `vamscli auth login`, records the email address your sign-in carries on the profile (see [User profile at sign-in](setup-and-auth.md#auth-login)). Amazon SNS sends a confirmation request to each new address, and notifications start once the address is confirmed. When your sign-in carries no email claim, as with an API key, set the profile email with `POST /auth/loginProfile/{userId}` (see [Authentication API](../../api/authentication.md)).
 
 ---
 

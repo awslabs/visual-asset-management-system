@@ -132,7 +132,7 @@ vamscli role user list [OPTIONS]
 
 | Option             | Type    | Required | Description                                                                |
 | ------------------ | ------- | -------- | -------------------------------------------------------------------------- |
-| `--page-size`      | INTEGER | No       | Number of items per page                                                   |
+| `--page-size`      | INTEGER | No       | Accepted, but has no effect on this command                                |
 | `--max-items`      | INTEGER | No       | Maximum total items to fetch (only with `--auto-paginate`, default: 10000) |
 | `--starting-token` | TEXT    | No       | Token for manual pagination                                                |
 | `--auto-paginate`  | Flag    | No       | Automatically fetch all items                                              |
@@ -411,18 +411,21 @@ Import multiple constraints from a pre-defined JSON permission template. Templat
 vamscli role constraint template import [OPTIONS]
 ```
 
-| Option               | Type | Required | Description                                           |
-| -------------------- | ---- | -------- | ----------------------------------------------------- |
-| `-j`, `--json-input` | TEXT | Yes      | Template JSON data as a string or path to a JSON file |
-| `--json-output`      | Flag | No       | Output raw JSON response                              |
+| Option               | Type | Required | Description                                                                   |
+| -------------------- | ---- | -------- | ----------------------------------------------------------------------------- |
+| `-j`, `--json-input` | TEXT | Yes      | Template JSON data as a string or path to a JSON file                         |
+| `--var`              | TEXT | No       | `KEY=VALUE` template variable, repeatable. Overrides the same key in the file |
+| `--role-name`        | TEXT | No       | Role name; sets the `ROLE_NAME` variable                                      |
+| `--json-output`      | Flag | No       | Output raw JSON response                                                      |
 
 ```bash
 vamscli role constraint template import -j ./database-admin.json
+vamscli role constraint template import -j ./database-admin.json --role-name my-admin --var DATABASE_ID=db1
 vamscli role constraint template import -j ./database-admin.json --json-output
 ```
 
 :::note
-The template must include a `variableValues` object containing `ROLE_NAME` and a non-empty `constraints` array. `ROLE_NAME` is used as the `groupId` for all created constraint permissions. Imports missing these fields are rejected before any API call.
+The template must include a `variableValues` object containing `ROLE_NAME` and a non-empty `constraints` array. `ROLE_NAME` is used as the `groupId` for all created constraint permissions. `--var` and `--role-name` are merged into `variableValues` first (they win over the file), so `ROLE_NAME` can come from the flag. A `--var` that is not `KEY=VALUE` is a usage error. Imports missing these fields are rejected before any API call. The role must already exist: the API refuses an import for a role it does not know with a `400` that names the role, and writes no constraint. The command shows that message.
 :::
 
 ### Available templates

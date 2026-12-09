@@ -39,6 +39,7 @@ from common.validators import validate
 from common.resourceNames import get_table_name, ResourceKeys
 from common.auth.apiEvent import normalize_event
 from common.dynamodb import validate_pagination_info, to_update_expr, batch_get_items
+from common.pagingToken import bind_request, issue_token, read_optional_token
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
@@ -72,6 +73,7 @@ from common.workflows.systemRecords import (
     SYSTEM_UPDATE_ALLOWED_FIELDS,
     SYSTEM_WORKFLOW_ARCHIVE_MESSAGE,
 )
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service_name="WorkflowService")
 
@@ -82,6 +84,7 @@ try:
     workflow_table_name = get_table_name(ResourceKeys.WORKFLOW_STORAGE_TABLE_V2)
     triggers_table_name = get_table_name(ResourceKeys.WORKFLOW_TRIGGERS_STORAGE_TABLE)
     pipeline_table_name = get_table_name(ResourceKeys.PIPELINE_STORAGE_TABLE_V2)
+    templates_table_name = get_table_name(ResourceKeys.PIPELINE_TEMPLATES_STORAGE_TABLE)
     workflow_execution_table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTIONS_STORAGE_TABLE_V2)
 except Exception as e:
     logger.exception("Failed resolving resource names")
@@ -127,7 +130,7 @@ MAX_ID_LOOKUP_PAGES = 50
 INTERNAL_ACTION_KEY = wr.INTERNAL_ACTION_KEY
 INTERNAL_ACTION_REFRESH_PIPELINE_REFERENCES = wr.INTERNAL_ACTION_REFRESH_PIPELINE_REFERENCES
 INTERNAL_ACTION_REDEPLOY_WORKFLOW = wr.INTERNAL_ACTION_REDEPLOY_WORKFLOW
-SYSTEM_USER = "SYSTEM_USER"
+SYSTEM_USER = SYSTEM_USER_ID
 
 # Page size for the referencing-workflow walk behind refreshPipelineReferences. The walk itself is
 # not capped: every workflow that references the changed pipeline is redeployed.
@@ -147,6 +150,10 @@ def _triggers_table():
 
 def _pipeline_table():
     return dynamodb.Table(pipeline_table_name)
+
+
+def _templates_table():
+    return dynamodb.Table(templates_table_name)
 
 
 def _execution_count(database_id, workflow_id):
@@ -269,6 +276,43 @@ def _resolve_referenced_pipelines(workflow_database_id, specified_pipelines, cla
 
         records.append((ref, record))
     return None, records
+
+
+def _template_exists(pipeline_database_id, pipeline_id, template_id):
+    return bool(_templates_table().get_item(
+        Key={"pipelineDatabaseId:pipelineId": pr.pipeline_composite_key(pipeline_database_id, pipeline_id),
+             "templateId": template_id}).get("Item"))
+
+
+def _check_default_templates(ref_records, stored_refs=None):
+    """Check each step's `defaultTemplateId` against the pipeline's templates (#1411).
+
+    Returns (error_response_or_None, warnings). A reference that is new or changed in this save and
+    names a template its pipeline does not have is refused with a 400. The caller already passed Tier-2
+    GET on the pipeline (_resolve_referenced_pipelines), so naming the template id discloses nothing
+    beyond what the pipeline's template list shows. A reference that is unchanged from the stored
+    workflow and has since gone stale (the template was deleted) is a warning only, so a rename or an
+    unrelated edit still saves, as for an archived pipeline."""
+    unchanged = {(ref.get("pipelineDatabaseId", ""), ref.get("pipelineId", ""), ref.get("defaultTemplateId") or "")
+                 for ref in (stored_refs or [])}
+    warnings = []
+    for ref, rec in ref_records:
+        template_id = ref.defaultTemplateId or ""
+        if not template_id:
+            continue
+        pipeline_db = rec.get("databaseId", "")
+        pipeline_id = rec.get("pipelineId", "")
+        if _template_exists(pipeline_db, pipeline_id, template_id):
+            continue
+        message = f"template '{template_id}' was not found for pipeline '{pipeline_db}:{pipeline_id}'."
+        if (pipeline_db, pipeline_id, template_id) in unchanged:
+            logger.info(f"Stored default template {template_id} of {pipeline_db}:{pipeline_id} no longer exists")
+            warnings.append(f"The default {message}")
+            continue
+        logger.info(f"Workflow save names unknown default template {template_id} for "
+                    f"{pipeline_db}:{pipeline_id}")
+        return validation_error(body={"message": f"The default {message}"}), warnings
+    return None, warnings
 
 
 #######################
@@ -683,13 +727,16 @@ def _pagination_config(query_params):
     """Boto3 paginator config from the validated query params (validate_pagination_info fills
     maxItems/pageSize/startingToken). Both sizes are clamped to MAX_LIST_PAGE_ITEMS so a caller
     cannot ask one request to accumulate the whole table (and one COUNT query per accumulated row);
-    the remainder is reachable through NextToken."""
+    the remainder is reachable through NextToken.
+
+    The caller's startingToken is an opaque token (common.pagingToken); the paginator gets the
+    cursor it carries."""
     max_items = min(int(query_params["maxItems"]), MAX_LIST_PAGE_ITEMS)
     page_size = min(int(query_params["pageSize"]), max_items)
     return {
         "MaxItems": max_items,
         "PageSize": page_size,
-        "StartingToken": query_params["startingToken"],
+        "StartingToken": read_optional_token(query_params["startingToken"]),
     }
 
 
@@ -717,8 +764,9 @@ def _list_resume_key(item, on_by_date_gsi):
 
 
 def _resume_token(item, on_by_date_gsi):
-    """A paginator-compatible NextToken resuming after `item`, or None. Encoded exactly as the boto3
-    paginator encodes its own, so the caller passes it straight back as startingToken."""
+    """A paginator-compatible cursor resuming after `item`, or None. Encoded exactly as the boto3
+    paginator encodes its own, so the paginator takes it back as StartingToken once the opaque
+    NextToken that carries it is read."""
     key = _list_resume_key(item, on_by_date_gsi)
     if not key:
         return None
@@ -771,13 +819,14 @@ def _filtered_page(page_iterator, include_archived, claims_and_roles, has_trigge
         # The page stopped short of what it read, so the continuation resumes from the last row it
         # kept rather than from the query's own end — otherwise the untrimmed rows would be
         # unreachable instead of deferred. A row that cannot produce a key yields no token, and the
-        # paginator's own token (if any) still applies.
+        # paginator's own token (if any) still applies. Either cursor reaches the caller as an
+        # opaque token (common.pagingToken).
         token = _resume_token(budget_stopped_after, on_by_date_gsi)
         if token:
-            result.NextToken = token
+            result.NextToken = issue_token(token)
             return result
     if "NextToken" in page_iterator:
-        result.NextToken = page_iterator["NextToken"]
+        result.NextToken = issue_token(page_iterator["NextToken"])
     return result
 
 
@@ -857,6 +906,9 @@ def create_workflow(database_id, request, username, claims_and_roles, event=None
         database_id, request.specifiedPipelines, claims_and_roles)
     if err:
         return err
+    err, template_warnings = _check_default_templates(ref_records)
+    if err:
+        return err
 
     record = dict(provisional)
     record["specifiedPipelines"] = [
@@ -870,6 +922,7 @@ def create_workflow(database_id, request, username, claims_and_roles, event=None
     errors, warnings = _save_validation(system_config, pipeline_records)
     if errors:
         return validation_error(body={"message": {"saveErrors": errors}})
+    warnings = list(warnings) + template_warnings
 
     # Generate + deploy the state machine from the referenced pipelines. The returned job names are
     # the ASL's uuid-prefixed per-pipeline output-path job names; persist them on the record so the
@@ -929,6 +982,10 @@ def update_workflow(database_id, workflow_id, request, username, claims_and_role
             database_id, request.specifiedPipelines, claims_and_roles)
         if err:
             return err
+        err, template_warnings = _check_default_templates(
+            ref_records, stored_deployment.get("specifiedPipelines"))
+        if err:
+            return err
         updates["specifiedPipelines"] = [
             wr.build_specified_pipeline_ref(rec.get("databaseId", ""), rec.get("pipelineId", ""),
                                             ref.jobName or "", ref.defaultTemplateId or "")
@@ -977,6 +1034,8 @@ def update_workflow(database_id, workflow_id, request, username, claims_and_role
         if ref_records is not None:
             return validation_error(body={"message": {"saveErrors": errors}})
         warnings = list(warnings) + errors
+    if ref_records is not None:
+        warnings = list(warnings) + template_warnings
 
     # Regenerate the state machine when the pipeline set changed. Persist the refreshed jobNames on
     # the record so the execute handler's output-path reconstruction stays in parity (the per-ref
@@ -1275,6 +1334,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         method = event["requestContext"]["http"]["method"]
 
         claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
         allowed = False
         if len(claims_and_roles["tokens"]) > 0:
             if CasbinEnforcer(claims_and_roles).enforceAPI(event):
@@ -1310,6 +1370,15 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     pipeline_system_configs=_ordered_pipeline_system_configs(
                         item, _batch_pipeline_system_configs([item]))).dict()})
             if database_id:
+                # A listing scoped to one database answers only a caller who may read that database. It
+                # is decided on the id alone, before any read, so an unknown id gets the same refusal.
+                # GLOBAL names the global workflows, not a database.
+                if database_id != GLOBAL_DATABASE:
+                    if len(claims_and_roles["tokens"]) == 0:
+                        return authorization_error()
+                    if not CasbinEnforcer(claims_and_roles).enforce(
+                            {"object__type": "database", "databaseId": database_id}, "GET"):
+                        return authorization_error()
                 listing = get_database_workflows(database_id, query_parameters, include_archived, claims_and_roles)
             else:
                 listing = get_all_workflows(query_parameters, include_archived, claims_and_roles)

@@ -302,7 +302,13 @@ describe("the step in the migration script", () => {
     const main = script.slice(script.indexOf("\ndef main("));
 
     it("runs after orphanedTriggers and before the backfills, and the location steps never hold it", () => {
-        expect(steps.indexOf("bucketReadConstraints")).toBe(steps.indexOf("orphanedTriggers") + 1);
+        // bucketRegistrationLayouts (#1979), which reads and writes only the buckets table, sits between them.
+        expect(steps.indexOf("bucketRegistrationLayouts")).toBe(
+            steps.indexOf("orphanedTriggers") + 1
+        );
+        expect(steps.indexOf("bucketReadConstraints")).toBe(
+            steps.indexOf("bucketRegistrationLayouts") + 1
+        );
         expect(steps.indexOf("bucketReadConstraints")).toBeLessThan(
             steps.indexOf("vectorBackfill")
         );

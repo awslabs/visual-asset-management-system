@@ -42,6 +42,8 @@ from common.metadataSchemaValidation import (
     keys_set_by_write,
     enrich_metadata_with_schema
 )
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from handlers.assets.assetVersions import validate_asset_version_exists, get_asset_metadata_version
 from models.metadata import (
@@ -86,6 +88,7 @@ from models.metadata import (
     DEFAULT_METADATA_MAX_ITEMS,
     DEFAULT_METADATA_PAGE_SIZE,
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -625,6 +628,7 @@ def get_bucket_details(bucket_id: str) -> dict:
             Limit=1
         )
         bucket = response.get("Items", [{}])[0] if response.get("Items") else {}
+        require_connected(bucket)
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix', '/')
         
@@ -638,6 +642,8 @@ def get_bucket_details(bucket_id: str) -> dict:
             'baseAssetsPrefix': base_assets_prefix,
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving bucket configuration")
@@ -1165,8 +1171,8 @@ def create_asset_link_metadata(asset_link_id: str, request_model: CreateAssetLin
             raise VAMSGeneralErrorResponse(RECORD_LIMIT_CHECK_FAILED_MESSAGE, status_code=503)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -1356,8 +1362,8 @@ def update_asset_link_metadata(asset_link_id: str, request_model: UpdateAssetLin
                              "Not authorized to update metadata for this asset link")
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -2342,8 +2348,8 @@ def create_asset_metadata(database_id: str, asset_id: str, request_model: Create
             raise VAMSGeneralErrorResponse(RECORD_LIMIT_CHECK_FAILED_MESSAGE, status_code=503)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -2532,8 +2538,8 @@ def update_asset_metadata(database_id: str, asset_id: str, request_model: Update
                             "Not authorized to update metadata for this asset")
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         composite_key = f"{database_id}:{asset_id}:/"
@@ -3502,8 +3508,8 @@ def create_file_metadata(database_id: str, asset_id: str, request_model: CreateF
             raise VAMSGeneralErrorResponse(RECORD_LIMIT_CHECK_FAILED_MESSAGE, status_code=503)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -3693,8 +3699,8 @@ def update_file_metadata(database_id: str, asset_id: str, request_model: UpdateF
         validate_file_exists(database_id, asset_id, request_model.filePath)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         composite_key = f"{database_id}:{asset_id}:{request_model.filePath}"
@@ -4282,6 +4288,8 @@ def handle_file_metadata_get(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except PermissionError as p:
         return authorization_error(body={'message': str(p)})
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
@@ -4322,6 +4330,8 @@ def handle_file_metadata_post(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except PermissionError as p:
         return authorization_error(body={'message': str(p)})
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         return general_error(status_code=e.status_code, body={"message": str(e)}, event=event)
     except Exception as e:
@@ -4362,6 +4372,8 @@ def handle_file_metadata_put(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except PermissionError as p:
         return authorization_error(body={'message': str(p)})
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
@@ -4402,6 +4414,8 @@ def handle_file_metadata_delete(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except PermissionError as p:
         return authorization_error(body={'message': str(p)})
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
@@ -4538,8 +4552,8 @@ def create_database_metadata(database_id: str, request_model: CreateDatabaseMeta
             raise VAMSGeneralErrorResponse(RECORD_LIMIT_CHECK_FAILED_MESSAGE, status_code=503)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -4698,8 +4712,8 @@ def update_database_metadata(database_id: str, request_model: UpdateDatabaseMeta
                                "Not authorized to update metadata for this database")
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -5370,6 +5384,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

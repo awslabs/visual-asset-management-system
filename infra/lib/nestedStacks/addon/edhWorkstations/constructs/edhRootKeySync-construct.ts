@@ -252,7 +252,7 @@ export class EdhRootKeySyncConstruct extends Construct {
                     reason: `ssm:SendCommand on the instances of this account and Region that carry EDH's controller tags for the configured cluster (ssm:resourceTag/${EDH_CONTROLLER_NODE_TYPE_TAG} = ${EDH_CONTROLLER_NODE_TYPE} and ssm:resourceTag/${EDH_CLUSTER_STACK_NAME_TAG} = the configured edhClusterId); the controller's instance id changes when EDH replaces it. The only document the role may send is the root key sync's own.`,
                     appliesTo: [
                         {
-                            regex: "/^Resource::arn:<AWS::Partition>:ec2:[^:]+:[^:]+:instance\\/\\*$/g",
+                            regex: "/^Resource::arn:<AWS::Partition>:ec2:[^:]+:(?:[^:]+|<AWS::AccountId>):instance\\/\\*$/g",
                         },
                     ],
                 },
@@ -265,7 +265,9 @@ export class EdhRootKeySyncConstruct extends Construct {
                     id: "AwsSolutions-IAM5",
                     reason: "kms:Decrypt and kms:GenerateDataKey on the account's KMS keys only through Secrets Manager (kms:ViaService) and only for the root-key secret (kms:EncryptionContext:SecretARN), for a secret encrypted under a customer managed key whose ARN the configuration does not name.",
                     appliesTo: [
-                        { regex: "/^Resource::arn:<AWS::Partition>:kms:[^:]+:[^:]+:key\\/\\*$/g" },
+                        {
+                            regex: "/^Resource::arn:<AWS::Partition>:kms:[^:]+:(?:[^:]+|<AWS::AccountId>):key\\/\\*$/g",
+                        },
                     ],
                 },
             ],

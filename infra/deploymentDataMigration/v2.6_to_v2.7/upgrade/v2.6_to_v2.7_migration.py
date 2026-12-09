@@ -39,7 +39,8 @@ The v2.7 release introduces:
      ``vectorReindexer`` Lambda, which enumerates the latest live version of every file and enqueues
      one system-workflow execution per file, at most ``app.vectorSearch.indexingConcurrency`` running at once.
      ``--clear-vectors`` deletes every stored vector first (``operation: both``); the default
-     (``operation: enqueue``) leaves existing vectors in place and re-embeds every file. The step
+     (``operation: enqueue``) leaves existing vectors in place and re-embeds the files that have no vector
+     from the current embedding model yet (``--reanalyze-all`` re-embeds every file). The step
      reads the deployment's VECTORSEARCH feature switch first: without it vector search is off and
      the step is skipped (exit 0), so the step also embeds the existing files on a 2.7 deployment
      whose vector search is turned on later.
@@ -78,6 +79,39 @@ The v2.7 release introduces:
      deployment holds) and that has no ``bucket`` constraint the one the shipped role templates carry
      (``GET`` on every registration). It changes no other constraint, reports user-level grants without
      changing them, and a repeat writes nothing.
+  6b. The ``database-user`` template's archive grant in a constraint of its own: from v2.7
+     ``<role>-api-routes-delete-archive`` allows DELETE only on the two archive routes (the path starts with
+     ``/database/``, contains ``/assets/`` and ends with ``/archiveAsset`` or ``/archiveFile``). A role imported
+     before 2.7.0 holds the earlier form, ``contains archiveAsset`` and ``contains archiveFile`` in
+     ``<role>-api-routes-delete``, and a template import only adds constraints. The ``archiveRouteConstraints``
+     step (module ``archive_route_constraints.py``) writes the anchored constraint for each such role and then
+     removes the two criteria from its items, keeping every other criterion; shapes it cannot decide are
+     reported and left unchanged. A repeat writes nothing.
+  7. A folder layout per asset bucket registration: from v2.7 each registration row stores ``assetLayout``
+     (``{assetId}`` or ``{databaseId}/{assetId}``), and the deployment keeps a stored layout and stamps
+     ``{assetId}`` on a row that stores none only for a registration its configuration lists (a retired or
+     run-time row is read as ``{assetId}`` without it). The ``bucketRegistrationLayouts`` step (module
+     ``bucket_registration_layouts.py``) reports every registration with its layout and stamps ``{assetId}``
+     where it is missing, conditional on it still being absent. A check, not a required action.
+  8. Workflow state machine logging (#345): from v2.7 no state machine writes execution data (state input and
+     output) to CloudWatch Logs. The workflow state machines VAMS builds at run time are not in any stack, so a
+     workflow last saved by v2.6 keeps logging it until saved again. The ``workflowStateMachineLogging`` step
+     (module ``workflow_state_machine_logging.py``) turns the setting off on each workflow's state machine and
+     on the published version its executions start on, and points the workflow record at that version. Safe to
+     repeat; a second real run finds nothing to change.
+
+  9. The ``bucketsAndAssetLifecycleReport`` step (module ``buckets_asset_lifecycle_report.py``) reports, and
+     changes nothing: disconnected bucket registrations, pipeline Lambda functions, assets bucket sync created
+     for files at a registration's root, asset ids with control characters and, on request, orphan folders.
+
+  10. The ``auxBaseCollisionsReport`` step (module ``aux_base_collisions_report.py``, #2355) reports, and changes
+     nothing: pairs of assets of one database in different buckets whose locations overlap, so they share
+     preview and viewer data in the preview-data bucket.
+
+Order under ``--steps all`` (each step needs the ones before it): the location steps, ``fileVersionHistoryBackfill``
+and ``assetLocationIndex`` come first, because every step that enumerates files (``searchValueCopies``,
+``vectorBackfill``, ``metadataBackfill``) reads the location index and a real run refuses them until its completion
+marker exists.
 
 Configuration: set ``resource_names_ssm_param_prefix`` (from the core stack output
 ``ResourceNamesSSMParamPrefixOutput``); every table and function name is then resolved from SSM
@@ -86,7 +120,7 @@ supported as optional overrides.
 
 Safety: every run is a DRY RUN unless ``--execute`` is given and the config's ``dry_run`` is false (the
 shipped config sets it true). A real run that changes asset location keys, deletes trigger rows, writes
-constraints, deletes vectors, or launches
+constraints or bucket registration layouts, deletes vectors, or launches
 Bedrock-billed executions is confirmed against the resolved AWS account id - typed at a prompt or
 passed as ``--confirm-account`` - and refused when the identity cannot be resolved or confirmed.
 
@@ -137,12 +171,18 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "tools"))
 from ssm_resource_lookup import ResourceParamKeys, SsmResourceLookup  # noqa: E402
 
-# The assetLocationFileToFolder, fileVersionHistoryBackfill and bucketReadConstraints steps live in their own
-# modules beside this script.
+# The assetLocationFileToFolder, fileVersionHistoryBackfill, bucketRegistrationLayouts, bucketReadConstraints,
+# archiveRouteConstraints and workflowStateMachineLogging steps live in their own modules beside this script.
 sys.path.insert(0, _HERE)
+import archive_route_constraints  # noqa: E402
 import asset_location_file_to_folder as file_to_folder  # noqa: E402
+import bucket_registration_layouts  # noqa: E402
+import buckets_asset_lifecycle_report  # noqa: E402
+import aux_base_collisions_report  # noqa: E402
 import bucket_read_constraints  # noqa: E402
 import file_version_history_backfill as history_backfill  # noqa: E402
+import search_value_copies  # noqa: E402
+import workflow_state_machine_logging  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -1346,6 +1386,150 @@ def run_orphaned_triggers_step(config: dict, args, base_param_prefix, profile, r
 
 
 #######################
+# STEP: bucketRegistrationLayouts
+#######################
+
+def run_bucket_registration_layouts_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
+    """Report each asset bucket registration with its stored layout and stamp {assetId} on each row that stores
+    none. Returns 0 unless a write failed."""
+    step = bucket_registration_layouts.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        buckets_table = resolve('s3_asset_buckets_storage_table_name',
+                                ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
+    except Exception as e:
+        logger.error(f"Failed resolving the S3 asset buckets table name for the {step} step: {e}")
+        return 1
+    output_dir = config.get('bucket_registration_layouts_output_dir') or os.getcwd()
+    dynamodb_client = _session(profile, region).client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 BUCKET REGISTRATION LAYOUTS")
+    logger.info(f"S3 asset buckets table: {buckets_table}")
+    logger.info(f"Output dir:             {output_dir}")
+    logger.info(f"Dry Run: {dry_run}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = bucket_registration_layouts.run_bucket_registration_layouts(
+            dynamodb_client, buckets_table, dry_run, output_dir, log=logger.info, now=start)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. Run it again; a row that stores a layout is never changed.")
+        return 1
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("BUCKET REGISTRATION LAYOUTS SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in bucket_registration_layouts.summary_lines(result, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return bucket_registration_layouts.exit_status(result)
+
+
+#######################
+# STEP: bucketsAndAssetLifecycleReport
+#######################
+
+def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
+    """List the records that need a decision after the upgrade (disconnected bucket registrations, Lambda
+    functions VAMS created for pipelines, empty assets bucket sync made for root files, asset IDs with control
+    characters, and with report_orphan_folders the folders left by failed asset creates). Report only: it writes
+    no row and no object, in a dry run and in a real run alike. Returns 0 unless a read failed."""
+    step = buckets_asset_lifecycle_report.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        tables = {
+            'buckets': resolve('s3_asset_buckets_storage_table_name',
+                               ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE),
+            'databases': resolve('database_storage_table_name', ResourceParamKeys.DATABASE_STORAGE_TABLE),
+            'assets': resolve('asset_storage_table_name', ResourceParamKeys.ASSET_STORAGE_TABLE),
+            'pipelines': resolve('pipeline_storage_table_name_v2', ResourceParamKeys.PIPELINE_STORAGE_TABLE_V2),
+        }
+    except Exception as e:
+        logger.error(f"Failed resolving table names for the {step} step: {e}")
+        return 1
+    output_dir = config.get('buckets_asset_lifecycle_report_output_dir') or os.getcwd()
+    report_orphans = bool(config.get('report_orphan_folders', False)) or bool(getattr(args, 'report_orphan_folders', False))
+    max_keys = int(config.get('buckets_asset_lifecycle_report_max_keys') or buckets_asset_lifecycle_report.DEFAULT_MAX_KEYS)
+    session = _session(profile, region)
+    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+    lambda_client = session.client('lambda')
+    s3_client_for = buckets_asset_lifecycle_report.s3_client_factory(session, region)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 BUCKETS AND ASSET LIFECYCLE REPORT (reads only)")
+    for name, table in tables.items():
+        logger.info(f"{name} table: {table}")
+    logger.info(f"Output dir:             {output_dir}")
+    logger.info(f"Report orphan folders:  {report_orphans} (max keys {max_keys})")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = buckets_asset_lifecycle_report.run_report(
+            dynamodb_client, s3_client_for, lambda_client, tables, output_dir,
+            report_orphan_folders=report_orphans, max_keys=max_keys, log=logger.info, now=start)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. It changes nothing; run it again.")
+        return 1
+    logger.info("=" * 80)
+    logger.info("BUCKETS AND ASSET LIFECYCLE REPORT SUMMARY")
+    for line in buckets_asset_lifecycle_report.summary_lines(result):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return buckets_asset_lifecycle_report.exit_status(result)
+
+
+#######################
+# STEP: auxBaseCollisionsReport
+#######################
+
+def run_aux_base_collisions_report_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
+    """List the pairs of assets of one database in different buckets whose locations produce overlapping
+    aux bases (shared preview and viewer data, #2355). Report only: it writes no row and no object, in a
+    dry run and in a real run alike. Returns 0 unless a read failed or the report was cut short."""
+    step = aux_base_collisions_report.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        tables = {
+            'buckets': resolve('s3_asset_buckets_storage_table_name',
+                               ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE),
+            'assets': resolve('asset_storage_table_name', ResourceParamKeys.ASSET_STORAGE_TABLE),
+        }
+    except Exception as e:
+        logger.error(f"Failed resolving table names for the {step} step: {e}")
+        return 1
+    output_dir = config.get('aux_base_collisions_report_output_dir') or os.getcwd()
+    max_pairs = int(config.get('aux_base_collisions_report_max_pairs') or aux_base_collisions_report.DEFAULT_MAX_PAIRS)
+    session = _session(profile, region)
+    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 AUX BASE COLLISIONS REPORT (reads only)")
+    for name, table in tables.items():
+        logger.info(f"{name} table: {table}")
+    logger.info(f"Output dir:             {output_dir}")
+    logger.info(f"Max pairs reported:     {max_pairs}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = aux_base_collisions_report.run_report(
+            dynamodb_client, tables, output_dir, max_pairs=max_pairs, log=logger.info, now=start)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. It changes nothing; run it again.")
+        return 1
+    logger.info("=" * 80)
+    logger.info("AUX BASE COLLISIONS REPORT SUMMARY")
+    for line in aux_base_collisions_report.summary_lines(result):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return aux_base_collisions_report.exit_status(result)
+
+
+#######################
 # STEP: bucketReadConstraints
 #######################
 
@@ -1390,6 +1574,98 @@ def run_bucket_read_constraints_step(config: dict, args, base_param_prefix, prof
         logger.info(f"  {line}")
     logger.info("=" * 80)
     return bucket_read_constraints.exit_status(result)
+
+
+#######################
+# STEP: archiveRouteConstraints
+#######################
+
+def run_archive_route_constraints_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
+    """Move the pre-v2.7 database-user archive criteria of each role to the anchored archive constraint the
+    v2.7 template carries. Returns 0 unless a write failed; shapes it cannot decide are reported."""
+    step = archive_route_constraints.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        constraints_table = resolve('constraints_storage_table_name', ResourceParamKeys.CONSTRAINTS_STORAGE_TABLE)
+    except Exception as e:
+        logger.error(f"Failed resolving the constraints table name for the {step} step: {e}")
+        return 1
+    output_dir = config.get('archive_route_constraints_output_dir') or os.getcwd()
+    dynamodb_client = _session(profile, region).client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 ARCHIVE ROUTE CONSTRAINTS")
+    logger.info(f"Constraints table: {constraints_table}")
+    logger.info(f"Output dir:        {output_dir}")
+    logger.info(f"Dry Run: {dry_run}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = archive_route_constraints.run_archive_route_constraints(
+            dynamodb_client, constraints_table, dry_run, output_dir, log=logger.info, now=start)
+    except Exception as e:
+        report = archive_route_constraints.report_path(output_dir, dry_run, start)
+        logger.error(f"{step} step failed: {e}. The lines it decided before the error are in {report}. Run it "
+                     "again; an item it already rewrote no longer holds the earlier criteria, so a repeat writes "
+                     "only what this run did not.")
+        return 1
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("ARCHIVE ROUTE CONSTRAINTS SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in archive_route_constraints.summary_lines(result, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return archive_route_constraints.exit_status(result)
+
+
+#######################
+# STEP: workflowStateMachineLogging
+#######################
+
+def run_workflow_state_machine_logging_step(config: dict, args, base_param_prefix, profile, region,
+                                            dry_run) -> int:
+    """Turn execution data off on every run-time workflow state machine and on the version its executions
+    start on. Returns 0 unless a workflow failed or some were left for another run."""
+    step = workflow_state_machine_logging.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        workflow_table = resolve('workflow_storage_table_name_v2', ResourceParamKeys.WORKFLOW_STORAGE_TABLE_V2)
+    except Exception as e:
+        logger.error(f"Failed resolving the workflow table name for the {step} step: {e}")
+        return 1
+    output_dir = config.get('workflow_state_machine_logging_output_dir') or os.getcwd()
+    limit = args.limit if args.limit is not None else config.get('limit')
+    session = _session(profile, region)
+    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+    sfn_client = session.client('stepfunctions', config=Config(retries={'max_attempts': 10, 'mode': 'adaptive'}))
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 WORKFLOW STATE MACHINE LOGGING")
+    logger.info(f"Workflow table: {workflow_table}")
+    logger.info(f"Output dir:     {output_dir}")
+    logger.info(f"Dry Run: {dry_run}   Limit: {limit}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = workflow_state_machine_logging.run_workflow_state_machine_logging(
+            sfn_client, dynamodb_client, workflow_table, dry_run, output_dir, log=logger.info, now=start,
+            limit=limit)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. Run it again; a state machine already changed is not changed twice.")
+        return 1
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("WORKFLOW STATE MACHINE LOGGING SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in workflow_state_machine_logging.summary_lines(result, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return workflow_state_machine_logging.exit_status(result)
 
 
 #######################
@@ -1566,11 +1842,18 @@ def plan_metadata_backfill(state: VectorSearchState, config: dict, requested: bo
 #######################
 
 def build_vector_reindexer_payload(clear_vectors: bool, dry_run: bool,
-                                   limit: Optional[int] = None) -> Dict:
+                                   limit: Optional[int] = None, skip_indexed: bool = False) -> Dict:
     """The vectorReindexer direct-invoke payload: ``both`` (clear every stored vector, then enqueue)
     when ``clear_vectors`` is set, else ``enqueue``. Keys are the reindexer's own camelCase contract;
-    it rejects unknown top-level keys."""
-    payload = {'operation': 'both' if clear_vectors else 'enqueue', 'dryRun': bool(dry_run)}
+    it rejects unknown top-level keys. ``skip_indexed`` adds ``skipIndexed: true`` (``enqueue`` only):
+    the reindexer leaves out a file whose current version already has a vector from the current
+    embedding model, so a repeat run analyzes only what an earlier run did not finish."""
+    # refreshLocationIndex: the reindexer reads the location index's marker uncached, because the marker is written
+    # seconds before this call and a warm container may hold a cached "not ready" (#2388)
+    payload = {'operation': 'both' if clear_vectors else 'enqueue', 'dryRun': bool(dry_run),
+               'refreshLocationIndex': True}
+    if skip_indexed and not clear_vectors:
+        payload['skipIndexed'] = True
     if limit is not None:
         payload['limit'] = int(limit)
     return payload
@@ -1656,8 +1939,26 @@ def invoke_vector_reindexer(lambda_client, function_name: str, payload: Dict,
     return {'statusCode': 200, 'body': body}
 
 
+LOCATION_INDEX_NOT_USED_OUTCOME = ('failed: the reindexer walked the files without the asset location index, so it '
+                                   'skipped every file of an asset not stored at {assetId}/; run the step again')
+
+
+def reindexer_walked_without_index(result: Dict, dry_run: bool) -> bool:
+    """A real run's answer says the reindexer enumerated without the location index (``locationIndexUsed`` false)."""
+    body = result.get('body') if isinstance(result.get('body'), dict) else {}
+    if body.get('locationIndexUsed') is not False:
+        return False
+    if dry_run:
+        logger.warning("The reindexer counted without the asset location index (a dry run before the index "
+                       "exists): its counts leave out every asset not stored at {assetId}/.")
+        return False
+    logger.error("The reindexer reports it walked the files without the asset location index.")
+    return True
+
+
 def describe_vector_backfill_result(result: Dict, function_name: str, clear_vectors: bool,
-                                    dry_run: bool, title: str = 'VECTOR BACKFILL SUMMARY') -> None:
+                                    dry_run: bool, title: str = 'VECTOR BACKFILL SUMMARY',
+                                    skip_indexed: bool = False) -> None:
     """Summarise the invoke outcome and print how to watch the backfill it started. The reindexer's
     ``reindexRunId`` is the run id: its executions carry ``executionGroupId = vec-{reindexRunId}-{chunk}``
     (chunks numbered from 0, one per 1,000 files), the value ``vamscli execution list --group-id``
@@ -1671,6 +1972,7 @@ def describe_vector_backfill_result(result: Dict, function_name: str, clear_vect
     logger.info(title)
     logger.info(f"  Operation:       "
                 f"{'both (clear every vector, then enqueue)' if clear_vectors else 'enqueue'}"
+                f"{' (skipping files already indexed)' if skip_indexed and not clear_vectors else ''}"
                 f"   Dry run: {dry_run}")
     if result.get('timeout'):
         logger.warning("  Outcome:         invocation timed out; the reindexer continues in the "
@@ -1690,6 +1992,9 @@ def describe_vector_backfill_result(result: Dict, function_name: str, clear_vect
         logger.info(f"  Phase: {body['phase']}   {deleted_label}: {body['deleted']}   "
                     f"{enqueued_label}: {body['enqueued']}   Chunks: {chunks}   "
                     f"Invocations: {body['invocations']}")
+        if 'skipped' in body:
+            logger.info(f"  Skipped:         {body['skipped']} file(s) already indexed by the current "
+                        "embedding model (--reanalyze-all analyzes them again)")
         if body['continued']:
             logger.info("  Continued:       the reindexer re-invoked itself to finish; the counts above "
                         "cover the invocations so far")
@@ -1723,7 +2028,8 @@ def describe_vector_backfill_result(result: Dict, function_name: str, clear_vect
 
 def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, region, dry_run,
                              clear_vectors: bool,
-                             state: Optional[VectorSearchState] = None) -> StepResult:
+                             state: Optional[VectorSearchState] = None,
+                             reanalyze_all: bool = False) -> StepResult:
     """Invoke the deployed vectorReindexer to (clear and) re-embed every latest live file, or skip it.
 
     Whether to run is decided from the deployment itself (``read_vector_search_state``): with the
@@ -1735,7 +2041,9 @@ def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, reg
     main() already read for the run's plan; it is read here when not given.
 
     The step runs on any 2.7 deployment, as often as needed: on an upgrade, and when vector search is
-    turned on later (or off and on again), the reindexer enumerates the files as they are then."""
+    turned on later (or off and on again), the reindexer enumerates the files as they are then. A repeat
+    run skips the files whose current version already has a vector from the current embedding model
+    (``skipIndexed``); ``reanalyze_all`` and ``clear_vectors`` analyze every file."""
     if state is None:
         state = read_vector_search_state(config, base_param_prefix, profile, region)
     plan = plan_vector_backfill(state, config)
@@ -1752,7 +2060,8 @@ def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, reg
 
     limit = args.limit if args.limit is not None else config.get('limit')
     invocation_type = 'Event' if args.async_invoke else 'RequestResponse'
-    payload = build_vector_reindexer_payload(clear_vectors, dry_run, limit)
+    skip_indexed = not clear_vectors and not reanalyze_all
+    payload = build_vector_reindexer_payload(clear_vectors, dry_run, limit, skip_indexed=skip_indexed)
 
     logger.info("=" * 80)
     logger.info("VAMS v2.6 -> v2.7 VECTOR INDEX BACKFILL")
@@ -1763,7 +2072,7 @@ def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, reg
 
     lambda_client = _session(profile, region).client('lambda', config=_LAMBDA_CLIENT_CONFIG)
     result = invoke_vector_reindexer(lambda_client, function_name, payload, invocation_type)
-    describe_vector_backfill_result(result, function_name, clear_vectors, dry_run)
+    describe_vector_backfill_result(result, function_name, clear_vectors, dry_run, skip_indexed=skip_indexed)
 
     if result.get('timeout'):
         # The reindexer self-continues; a timed-out client read is not a failed backfill.
@@ -1771,6 +2080,8 @@ def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, reg
                              "continues in the background")
     if 'error' in result:
         return StepResult(1, f"failed: {result.get('error')}")
+    if reindexer_walked_without_index(result, dry_run):
+        return StepResult(1, LOCATION_INDEX_NOT_USED_OUTCOME)
     return StepResult(0, "completed (dry run: nothing launched)" if dry_run else "completed")
 
 
@@ -1821,8 +2132,51 @@ def run_metadata_backfill_step(config: dict, args, base_param_prefix, profile, r
                              "continues in the background")
     if 'error' in result:
         return StepResult(1, f"failed: {result.get('error')}")
+    if reindexer_walked_without_index(result, dry_run):
+        return StepResult(1, LOCATION_INDEX_NOT_USED_OUTCOME)
     return StepResult(0, "completed (dry run: nothing launched)" if dry_run else "completed")
 
+
+
+#######################
+# STEP: searchValueCopies
+#######################
+
+def read_search_value_copies_plan(config: dict, base_param_prefix: Optional[str], profile: Optional[str],
+                                  region: Optional[str]) -> search_value_copies.ValueCopiesPlan:
+    """The OpenSearch reindexer to invoke (read-only): the ``os_reindexer_function_name`` override, else the
+    name published under lambdaFunctions/crOsReindexer. Neither: OpenSearch is not enabled, the step is skipped."""
+    override = config.get('os_reindexer_function_name')
+    override = None if _is_unset(override) else str(override)
+    published = None
+    if override is None and base_param_prefix:
+        try:
+            lookup = SsmResourceLookup(base_param_prefix, profile=profile, region=region)
+            published = lookup.resolve(ResourceParamKeys.CR_OS_REINDEXER_FUNCTION)
+        except KeyError:
+            published = None
+        except Exception as e:
+            return search_value_copies.ValueCopiesPlan(
+                'error', reason=f"the SSM parameters under {base_param_prefix} could not be read ({e}).")
+    elif override is None:
+        return search_value_copies.ValueCopiesPlan(
+            'error', reason="resource_names_ssm_param_prefix is not set, so the OpenSearch reindexer cannot be "
+                            "resolved. Set the prefix from the core stack output ResourceNamesSSMParamPrefixOutput, "
+                            "or set os_reindexer_function_name.")
+    return search_value_copies.plan_search_value_copies(published, override)
+
+
+def run_search_value_copies_step(config: dict, args, base_param_prefix, profile, region, dry_run,
+                                 plan: Optional[search_value_copies.ValueCopiesPlan] = None) -> StepResult:
+    """Re-send every asset and file document through the indexers so each carries the lower-cased value copies
+    (see search_value_copies.py). A dry run counts and writes nothing."""
+    if plan is None:
+        plan = read_search_value_copies_plan(config, base_param_prefix, profile, region)
+    limit = args.limit if args.limit is not None else config.get('limit')
+    lambda_client = (_session(profile, region).client('lambda', config=_LAMBDA_CLIENT_CONFIG)
+                     if plan.action == 'run' else None)
+    result = search_value_copies.run_step(lambda_client, plan, dry_run, limit, args.async_invoke, logger)
+    return StepResult(result['rc'], result['outcome'])
 
 #######################
 # STEP: systemPipelineRetirement (report only)
@@ -2163,8 +2517,11 @@ REVIEW_OUTSIDE_REGISTRATION_PREFIX = 'outsideRegistrationPrefix'
 # The location is the registration's own prefix, which create refuses since v2.6.1. Such a row holds
 # every key under the prefix, so it is indexed: an ownership check must still see it.
 REVIEW_REGISTRATION_ROOT = 'registrationRoot'
+# The row stores no location (an asset row from before stored locations): the backend reads it as holding its
+# own folder under the registration's prefix (common.assetLocations.derive_location), so the step indexes that.
+REVIEW_DERIVED_LOCATION = 'derivedLocation'
 REVIEW_REASONS = (REVIEW_SHARED_LOCATION, REVIEW_NESTED_LOCATION, REVIEW_SINGLE_OBJECT_LOCATION,
-                  REVIEW_OUTSIDE_REGISTRATION_PREFIX, REVIEW_REGISTRATION_ROOT)
+                  REVIEW_OUTSIDE_REGISTRATION_PREFIX, REVIEW_REGISTRATION_ROOT, REVIEW_DERIVED_LOCATION)
 
 _ASSET_LOCATION_PROJECTION = '#db, #a, #bid, #al, #lb, #lk'
 _ASSET_LOCATION_NAMES = {'#db': 'databaseId', '#a': 'assetId', '#bid': 'bucketId', '#al': 'assetLocation',
@@ -2185,14 +2542,10 @@ def normalize_location(key: Optional[str]) -> str:
 
 def normalize_base_prefix(base_assets_prefix: Optional[str]) -> str:
     """A registration prefix with a trailing `/` and no leading `/` ('' is the bucket root), as
-    common.assetLocations.normalize_base_prefix."""
-    if not base_assets_prefix:
-        return ''
-    if not base_assets_prefix.endswith('/'):
-        base_assets_prefix += '/'
-    if base_assets_prefix.startswith('/'):
-        base_assets_prefix = base_assets_prefix[1:]
-    return base_assets_prefix
+    common.assetLocations.normalize_base_prefix: slashes at either end are dropped, so `//` is the bucket root.
+    Pinned to the backend by backend/tests/common/test_migration_helper_parity.py."""
+    trimmed = (base_assets_prefix or '').strip('/')
+    return f"{trimmed}/" if trimmed else ''
 
 
 def _is_preview_of(base_key: str, object_key: str) -> bool:
@@ -2287,6 +2640,58 @@ def _plain_attr(item: Dict, name: str):
     return _ASSET_LOCATION_DESERIALIZER.deserialize(value)
 
 
+ASSET_LOCATION_INDEX_MISSING_OUTCOME = ('skipped: the asset location index is not complete (no completion marker); run '
+                                        '--steps assetLocationIndex to exit 0, then run this step')
+
+
+def asset_location_index_problem(config: dict, base_param_prefix, profile, region) -> Optional[str]:
+    """Why the asset location index cannot be relied on now, or None when its completion marker is present.
+
+    The file enumeration behind the search, vector and metadata re-index steps reads the v2.6 layout (the first
+    path segment is the asset id) until the marker exists, and skips every file of an asset stored anywhere else
+    while the step still reports success. The marker is the one fact that says it reads every asset's own location.
+    A marker that cannot be read counts as missing."""
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        asset_table = resolve('asset_storage_table_name', ResourceParamKeys.ASSET_STORAGE_TABLE)
+    except Exception as e:
+        return f"the asset table name cannot be resolved ({e})"
+    marker_name = config.get('asset_location_index_marker_parameter')
+    if _is_unset(marker_name):
+        marker_name = asset_location_marker_name(base_param_prefix)
+    if not marker_name:
+        return "no completion marker name can be built (set resource_names_ssm_param_prefix)"
+    try:
+        value = _session(profile, region).client('ssm', config=_SSM_CLIENT_CONFIG).get_parameter(
+            Name=marker_name)['Parameter']['Value']
+    except ClientError as e:
+        code = e.response.get('Error', {}).get('Code')
+        if code == 'ParameterNotFound':
+            return f"the completion marker {marker_name} does not exist"
+        return f"the completion marker {marker_name} cannot be read ({code})"
+    try:
+        marker = json.loads(value)
+    except (TypeError, ValueError):
+        marker = None
+    if not (isinstance(marker, dict) and marker.get('version') == ASSET_LOCATION_INDEX_MARKER_VERSION
+            and marker.get('status') == ASSET_LOCATION_INDEX_STATUS_COMPLETE
+            and marker.get('assetTable') == asset_table):
+        return f"the completion marker {marker_name} does not record a completed index of {asset_table}"
+    return None
+
+
+def derive_location(registration: Dict, database_id: str, asset_id: str) -> str:
+    """The folder an asset with no stored location holds (common.assetLocations.derive_location):
+    `{prefix}{assetId}/`, or `{prefix}{databaseId}/{assetId}/` on a `{databaseId}/{assetId}` registration.
+    An archived row's database id carries the `#deleted` suffix, which the folder never does."""
+    if database_id.endswith(ARCHIVED_ASSET_DATABASE_SUFFIX):
+        database_id = database_id[:-len(ARCHIVED_ASSET_DATABASE_SUFFIX)]
+    prefix = normalize_base_prefix((registration or {}).get('baseAssetsPrefix'))
+    if (registration or {}).get('assetLayout') == '{databaseId}/{assetId}':
+        return f"{prefix}{database_id}/{asset_id}/"
+    return f"{prefix}{asset_id}/"
+
+
 def plan_asset_location(row: Dict, registration: Optional[Dict]) -> Tuple[Optional[Dict[str, str]], Optional[str], List[str]]:
     """What the step writes for one asset row (wire format): (attributes or None, the reason a row
     is not indexed or None, review notes for an indexed row).
@@ -2298,14 +2703,22 @@ def plan_asset_location(row: Dict, registration: Optional[Dict]) -> Tuple[Option
         return None, NOT_INDEXED_NO_BUCKET_ID, []
     if registration is None or not registration.get('bucketName'):
         return None, NOT_INDEXED_REGISTRATION_MISSING, []
-    if not isinstance(stored_key, str) or stored_key == '':
+    notes = []
+    if stored_key == '':
         return None, NOT_INDEXED_NO_LOCATION, []
+    if not isinstance(stored_key, str):
+        # No stored location: the backend holds the row's own folder for it, so the index does too
+        database_id = _plain_attr(row, 'databaseId')
+        asset_id = _plain_attr(row, 'assetId')
+        if not isinstance(asset_id, str) or not asset_id or not isinstance(database_id, str) or not database_id:
+            return None, NOT_INDEXED_NO_LOCATION, []
+        stored_key = derive_location(registration, database_id, asset_id)
+        notes.append(REVIEW_DERIVED_LOCATION)
     location = normalize_location(stored_key)
     if not location:
         return None, NOT_INDEXED_BUCKET_ROOT, []
     prefix = normalize_base_prefix(registration.get('baseAssetsPrefix'))
     folder_form = location if location.endswith('/') else location + '/'
-    notes = []
     if prefix and folder_form == prefix:
         notes.append(REVIEW_REGISTRATION_ROOT)
     if not location.endswith('/'):
@@ -2476,20 +2889,25 @@ class AssetLocationBackfill:
     def _write(self, row: Dict, attributes: Dict[str, str]) -> str:
         """Write the attributes, conditional on the row still existing at the location it was read
         with. Returns 'written', 'gone' or 'failed'."""
-        stored_key = _plain_attr(row, 'assetLocation')['Key']
+        stored = _plain_attr(row, 'assetLocation')
+        # A row with no stored location (indexed at its derived folder) must still have none when the write lands
+        has_location = isinstance(stored, dict) and isinstance(stored.get('Key'), str)
         request = {
             'TableName': self.asset_table,
             'Key': {'databaseId': row['databaseId'], 'assetId': row['assetId']},
             'UpdateExpression': 'SET #lb = :lb, #lk = :lk',
-            'ConditionExpression': 'attribute_exists(#db) AND #al.#k = :key',
+            'ConditionExpression': ('attribute_exists(#db) AND #al.#k = :key' if has_location
+                                    else 'attribute_exists(#db) AND attribute_not_exists(#al)'),
             'ExpressionAttributeNames': {'#lb': ASSET_LOCATION_BUCKET_ATTRIBUTE,
                                          '#lk': ASSET_LOCATION_KEY_ATTRIBUTE,
-                                         '#db': 'databaseId', '#al': 'assetLocation', '#k': 'Key'},
+                                         '#db': 'databaseId', '#al': 'assetLocation'},
             'ExpressionAttributeValues': {
                 ':lb': {'S': attributes[ASSET_LOCATION_BUCKET_ATTRIBUTE]},
-                ':lk': {'S': attributes[ASSET_LOCATION_KEY_ATTRIBUTE]},
-                ':key': {'S': stored_key}},
+                ':lk': {'S': attributes[ASSET_LOCATION_KEY_ATTRIBUTE]}},
         }
+        if has_location:
+            request['ExpressionAttributeNames']['#k'] = 'Key'
+            request['ExpressionAttributeValues'][':key'] = {'S': stored['Key']}
         for attempt in range(1, ASSET_LOCATION_WRITE_ATTEMPTS + 1):
             self._pace()
             try:
@@ -3502,15 +3920,19 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 #######################
 
 STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder',
-                'fileVersionHistoryBackfill', 'orphanedTriggers', 'bucketReadConstraints', 'vectorBackfill',
-                'metadataBackfill', 'systemPipelineRetirement', 'assetLocationIndex', 'all')
+                'fileVersionHistoryBackfill', 'assetLocationIndex', 'orphanedTriggers', 'bucketRegistrationLayouts',
+                'bucketReadConstraints', 'archiveRouteConstraints', 'searchValueCopies', 'vectorBackfill',
+                'metadataBackfill', 'systemPipelineRetirement', 'workflowStateMachineLogging',
+                'bucketsAndAssetLifecycleReport', 'auxBaseCollisionsReport', 'all')
 
 
 def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vectors: bool,
                    backfills_metadata: bool = False, fixes_locations: bool = False,
                    indexes_locations: bool = False, converts_locations: bool = False,
                    copies_comments: bool = False, adds_bucket_reads: bool = False,
-                   backfills_history: bool = False) -> str:
+                   stamps_layouts: bool = False, backfills_history: bool = False,
+                   updates_logging: bool = False,
+                   reindexes_search: bool = False, moves_archive_rules: bool = False) -> str:
     """What a real run changes, deletes, bills or rewrites, phrased to follow "This run will"."""
     parts = []
     if fixes_locations:
@@ -3528,9 +3950,21 @@ def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vecto
     if copies_comments:
         parts.append('copy every comment and subscription into the tables keyed by database and asset id '
                      '(commentSubscriptionKeys)')
+    if stamps_layouts:
+        parts.append('record the layout {assetId} on each asset bucket registration that stores none '
+                     '(bucketRegistrationLayouts)')
+    if updates_logging:
+        parts.append('turn execution data off on every workflow state machine and publish a new version of it '
+                     '(workflowStateMachineLogging)')
     if adds_bucket_reads:
         parts.append('add a bucket read constraint to each role allowed GET /buckets, POST /database or '
                      'PUT /database/{databaseId} that has no bucket constraint (bucketReadConstraints)')
+    if moves_archive_rules:
+        parts.append('add the anchored archive constraint to each role holding the pre-v2.7 database-user archive '
+                     'criteria and remove those criteria (archiveRouteConstraints)')
+    if reindexes_search:
+        parts.append('write every asset and file document of the search indexes again, with the lower-cased '
+                     'value copies (searchValueCopies)')
     if clears_vectors:
         parts.append('delete every stored vector (vectorBackfill --clear-vectors)')
     if backfills_vectors:
@@ -3588,8 +4022,8 @@ def _config_limit(value) -> Optional[int]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description='VAMS v2.6 to v2.7 data migration (asset location folder keys, file version history backfill, '
-                    'orphaned trigger cleanup, '
+        description='VAMS v2.6 to v2.7 data migration (asset location folder keys, asset location file to folder, '
+                    'file version history backfill, orphaned trigger cleanup, bucket registration layouts, '
                     'bucket read constraints, vector index backfill, system-pipeline retirement report, comment '
                     'and subscription keys, asset location index backfill). '
                     'Dry run by default.',
@@ -3618,8 +4052,20 @@ Examples:
   # Delete orphaned trigger rows only
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps orphanedTriggers
 
+  # Report each asset bucket registration's layout and record {assetId} where none is stored
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute \\
+      --steps bucketRegistrationLayouts
+
   # Give roles allowed the bucket routes the bucket read the shipped templates carry (writes constraints)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps bucketReadConstraints
+
+  # Move the pre-v2.7 database-user archive criteria to the anchored archive constraint (writes constraints)
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute \\
+      --steps archiveRouteConstraints
+
+  # Turn execution data off on the workflow state machines VAMS built at run time (#345)
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute \\
+      --steps workflowStateMachineLogging
 
   # Rebuild the vector index from scratch (clears every stored vector first)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps vectorBackfill --clear-vectors
@@ -3657,8 +4103,11 @@ Notes:
     it) and when the pipeline is not enabled.
   - vectorBackfill finishes when the reindexer has ENQUEUED the work; the executions it launches run on
     afterwards. The summary prints how to watch them.
-  - --clear-vectors defaults to FALSE: the default re-embeds every latest file in place. Pass it only
+  - --clear-vectors defaults to FALSE: the default re-embeds the latest files in place. Pass it only
     when the stored vectors must go first (a model change, or a rebuild from scratch).
+  - A repeat vectorBackfill skips files whose current version already has a vector from the current
+    embedding model, so it analyzes only what an earlier run did not finish. --reanalyze-all analyzes
+    every file again; --clear-vectors always does.
   - assetLocationFolderKeys reads one object, the versions of that one key and at most one key under it per
     asset row whose location key has no trailing '/', writes each finding to
     assetLocationFolderKeys-<mode>-report.jsonl, and saves its scan position after every page (--resume
@@ -3703,6 +4152,37 @@ Notes:
     'ambiguous': name their database in comment_subscription_resolution_file and run the step again. A
     repeat copies only what earlier runs left ('alreadyCopied' for the rest), so it never brings back a
     deleted comment, an unsubscribed user or a deleted subscription.
+  - bucketRegistrationLayouts reads the S3 asset buckets table (one paged Scan) and reports every asset bucket
+    registration, retired and run-time rows included, with its stored layout (assetLayout). A real run records
+    {assetId}, the layout of every registration before 2.7.0, on each row that stores none (one UpdateItem,
+    conditional on the attribute still being absent) and changes nothing else; no file moves. The v2.7
+    deployment records the same layout on the rows of the registrations its configuration lists, so this is a
+    check, not a required action. One line per registration goes to
+    bucketRegistrationLayouts-<mode>-report-<UTC time>.jsonl in bucket_registration_layouts_output_dir; a
+    repeat records nothing. It runs after orphanedTriggers under --steps all and does not wait for the
+    location steps.
+  - workflowStateMachineLogging reads the workflow table (one paged Scan) and, for each workflow with a state
+    machine, the machine and the published version its record names. When either still includes execution
+    data it calls UpdateStateMachine with the logging configuration only (level and destination unchanged,
+    includeExecutionData false) and publishes a new version, then points the workflow record's
+    workflowVersionArn at it, conditional on the record still naming the version read. The definition, role and
+    tracing setting are not sent. A dry run lists what would change; a repeat changes nothing; a machine that
+    no longer exists is reported. At most 1000 machines are changed per run (re-run to resume). One line per
+    workflow goes to workflowStateMachineLogging-<mode>-report-<UTC time>.jsonl in
+    workflow_state_machine_logging_output_dir. It runs after archiveRouteConstraints under --steps all.
+  - bucketsAndAssetLifecycleReport only reads (the S3 asset buckets, database, asset and pipeline tables, Amazon
+    S3 and AWS Lambda) and writes one report, bucketsAndAssetLifecycleReport-report-<UTC time>.jsonl in
+    buckets_asset_lifecycle_report_output_dir, so it needs no --execute and no confirmation, and a repeat gives
+    the same report. It lists the bucket registrations that left the configuration (with their databases and
+    asset counts), the Lambda functions VAMS created for pipelines, the empty assets bucket sync created for
+    files placed directly under a base prefix, asset IDs with control characters and, with
+    --report-orphan-folders, empty folders left by failed asset creates. It runs last of the bucket and workflow steps, after workflowStateMachineLogging, under
+    --steps all and does not wait for the location steps.
+  - auxBaseCollisionsReport only reads (the S3 asset buckets and asset tables) and writes one report,
+    auxBaseCollisionsReport-report-<UTC time>.jsonl in aux_base_collisions_report_output_dir, so it needs no
+    --execute and no confirmation, and a repeat gives the same report. It lists the pairs of assets of one
+    database in different buckets whose locations overlap (shared preview and viewer data, #2355). It runs
+    after bucketsAndAssetLifecycleReport under --steps all and does not wait for the location steps.
   - bucketReadConstraints reads the api and bucket constraints (two Query calls on the constraints table's
     ObjectTypeIndex) and the database ids (one Scan of the database table) and, for each role whose own
     constraints allow GET /buckets, POST /database or PUT /database/<id> for a database it holds, and that
@@ -3715,6 +4195,20 @@ Notes:
     only). It runs after orphanedTriggers under --steps all and does not
     wait for the location steps. Skipping it: re-import the templates (or add a bucket constraint by hand)
     for roles that list buckets or create or update databases.
+  - archiveRouteConstraints reads the api constraints (one Query on the constraints table's ObjectTypeIndex)
+    and, for each role whose own item holds the pre-v2.7 database-user archive criteria (route__path contains
+    archiveAsset / archiveFile in criteriaOr, criteriaAnd empty, only DELETE allow entries), writes the
+    anchored archive constraint of the v2.7 template (one conditional PutItem, or on a later run one
+    conditional UpdateItem adding a route to the one an earlier run wrote; none when the role already
+    holds the template's one) and then removes the two criteria from each such item (one conditional
+    UpdateItem, or a conditional DeleteItem for an item left with no criterion). It reports, and does not
+    change, user-level grants, other shapes holding the words, a role that also holds a narrower anchored
+    archive constraint, and any other api allow route criterion that does not match whole segments (a contains
+    or ends_with value not beginning with '/', or on a DELETE allow a one-segment contains value with no
+    closing '/'). One line per decision goes to archiveRouteConstraints-<mode>-report-<UTC time>.jsonl in
+    archive_route_constraints_output_dir as it is made; a repeat writes nothing. It runs after
+    bucketReadConstraints under --steps all and does not wait for the location steps. Skipping it: edit each
+    database-user role's <role>-api-routes-delete as the upgrade guide describes.
         """
     )
 
@@ -3736,11 +4230,20 @@ Notes:
     parser.add_argument('--clear-vectors', dest='clear_vectors', action='store_true',
                         help='vectorBackfill: delete every stored vector before re-embedding '
                              '(reindexer operation "both" instead of "enqueue"). Default: false.')
+    parser.add_argument('--reanalyze-all', dest='reanalyze_all', action='store_true',
+                        help='vectorBackfill: analyze every file again, including files whose current version '
+                             'already has a vector from the current embedding model (each file starts one '
+                             'Bedrock-billed analysis run). Default: false, a repeat run skips them.')
     parser.add_argument('--generate-metadata-for-existing-files', dest='generate_metadata',
                         action='store_true',
                         help='metadataBackfill: with the system pipeline on and vector search off, analyze '
                              'every existing latest live file with the system workflow for this run (sets '
                              'the config\'s generate_metadata_for_existing_files). Default: false.')
+    parser.add_argument('--report-orphan-folders', dest='report_orphan_folders', action='store_true',
+                        help='bucketsAndAssetLifecycleReport: also list the first-level folders under each '
+                             'active registration that hold only a folder marker and that no asset names '
+                             '(one listing per registration, bounded by buckets_asset_lifecycle_report_max_keys). '
+                             'Default: false.')
     parser.add_argument('--async', dest='async_invoke', action='store_true',
                         help='vectorBackfill: invoke the reindexer asynchronously and return at once '
                              '(recommended for very large deployments)')
@@ -3748,8 +4251,8 @@ Notes:
                         help='AWS profile name')
     parser.add_argument('--region',
                         help='AWS region')
-    parser.add_argument('--log-level', choices=['DEBUG', 'INFO', 'WARNING', 'ERROR'], default='INFO',
-                        help='Logging level (default: INFO)')
+    parser.add_argument('--log-level', choices=['DEBUG', 'INFO', 'WARNING', 'ERROR'], default=None,
+                        help='Logging level (default: the config\'s log_level, else INFO)')
     parser.add_argument('--confirm-account', dest='confirm_account', type=_account_id,
                         help='Expected 12-digit AWS account id. The migration refuses to run when the '
                              'resolved account differs; when it matches, a real run needs no '
@@ -3762,9 +4265,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    logging.getLogger().setLevel(getattr(logging, args.log_level))
-
     config = load_config_from_file(args.config)
+    # The flag wins; otherwise the config's log_level (the shipped config carries one), else INFO
+    config_level = str(config.get('log_level') or '').upper()
+    if args.log_level is None:
+        args.log_level = config_level if config_level in ('DEBUG', 'INFO', 'WARNING', 'ERROR') else 'INFO'
+        if config_level and config_level != args.log_level:
+            logger.warning(f"log_level '{config.get('log_level')}' in {args.config} is not one of DEBUG, INFO, "
+                           "WARNING, ERROR; using INFO.")
+    logging.getLogger().setLevel(getattr(logging, args.log_level))
     # The config's limit follows the --limit rule, so a 0 or a negative there cannot stop a step before its first
     # row either; refused before anything is read
     try:
@@ -3776,12 +4285,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_file_to_folder = args.steps in ('assetLocationFileToFolder', 'all')
     run_history_backfill = args.steps in ('fileVersionHistoryBackfill', 'all')
     run_orphaned_triggers = args.steps in ('orphanedTriggers', 'all')
+    run_search_value_copies = args.steps in ('searchValueCopies', 'all')
     run_vector_backfill = args.steps in ('vectorBackfill', 'all')
     run_metadata_backfill = args.steps in ('metadataBackfill', 'all')
     run_retirement_report = args.steps in ('systemPipelineRetirement', 'all')
     run_asset_location_index = args.steps in ('assetLocationIndex', 'all')
     run_comment_subscription_keys = args.steps in ('commentSubscriptionKeys', 'all')
+    run_bucket_registration_layouts = args.steps in ('bucketRegistrationLayouts', 'all')
     run_bucket_read_constraints = args.steps in ('bucketReadConstraints', 'all')
+    run_archive_route_constraints = args.steps in ('archiveRouteConstraints', 'all')
+    run_workflow_logging = args.steps in ('workflowStateMachineLogging', 'all')
+    # Report only: reads, writes nothing, so it is neither gated nor held by the location steps
+    run_lifecycle_report = args.steps in ('bucketsAndAssetLifecycleReport', 'all')
+    run_aux_collisions_report = args.steps in ('auxBaseCollisionsReport', 'all')
 
     # Dry run unless --execute was given (args.dry_run is False only then) AND the config does not
     # pin dry_run: true. Either source can force a dry run; neither can force a real one alone.
@@ -3793,6 +4309,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
     # CLI flag wins; otherwise fall back to config (default false)
     clear_vectors = args.clear_vectors or bool(config.get('clear_vectors', False))
+    reanalyze_all = args.reanalyze_all or bool(config.get('reanalyze_all', False))
     generate_metadata = args.generate_metadata or bool(config.get('generate_metadata_for_existing_files', False))
     profile = args.profile or config.get('aws_profile')
     region = args.region or config.get('aws_region')
@@ -3814,6 +4331,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         vector_plan = plan_vector_backfill(vector_state, config)
     if run_metadata_backfill:
         metadata_plan = plan_metadata_backfill(vector_state, config, generate_metadata)
+    value_copies_plan = None
+    if run_search_value_copies:
+        value_copies_plan = read_search_value_copies_plan(config, base_param_prefix, profile, region)
+    reindexes_search = run_search_value_copies and value_copies_plan.action == 'run'
     backfills_vectors = run_vector_backfill and vector_plan.action == 'run'
     backfills_metadata = run_metadata_backfill and metadata_plan.action == 'run'
 
@@ -3826,10 +4347,29 @@ def main(argv: Optional[List[str]] = None) -> int:
         step_plan.append('assetLocationFileToFolder')
     if run_history_backfill:
         step_plan.append('fileVersionHistoryBackfill')
+    if run_asset_location_index:
+        step_plan.append('assetLocationIndex')
     if run_orphaned_triggers:
         step_plan.append('orphanedTriggers')
+    if run_bucket_registration_layouts:
+        step_plan.append('bucketRegistrationLayouts')
     if run_bucket_read_constraints:
         step_plan.append('bucketReadConstraints')
+    if run_archive_route_constraints:
+        step_plan.append('archiveRouteConstraints')
+    if run_workflow_logging:
+        step_plan.append('workflowStateMachineLogging')
+    if run_lifecycle_report:
+        step_plan.append('bucketsAndAssetLifecycleReport')
+    if run_aux_collisions_report:
+        step_plan.append('auxBaseCollisionsReport')
+    if run_search_value_copies:
+        if value_copies_plan.action == 'skip':
+            step_plan.append(f"searchValueCopies ({search_value_copies.SKIPPED_NO_OPENSEARCH})")
+        elif value_copies_plan.action == 'error':
+            step_plan.append("searchValueCopies (fails: the OpenSearch reindexer cannot be resolved)")
+        else:
+            step_plan.append('searchValueCopies')
     if run_vector_backfill:
         if vector_plan.action == 'skip':
             step_plan.append(f"vectorBackfill ({VECTOR_BACKFILL_SKIPPED_OUTCOME})")
@@ -3846,8 +4386,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             step_plan.append('metadataBackfill')
     if run_retirement_report:
         step_plan.append('systemPipelineRetirement')
-    if run_asset_location_index:
-        step_plan.append('assetLocationIndex')
 
     # Echo the resolved target before anything is deleted or billed. The shipped config template leaves
     # aws_profile and aws_region null, so boto3 falls back to the ambient environment, and the SSM
@@ -3856,10 +4394,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     # resolve identical parameter paths, and nothing else in this script would reveal which account
     # it had reached.
     #
-    # The gate covers every step that deletes, bills or rewrites rows: orphanedTriggers deletes rows,
-    # a real vectorBackfill launches one Bedrock-billed execution per file whether or not it clears the
-    # stored vectors first, assetLocationIndex writes every asset row, and bucketReadConstraints writes
-    # constraints. systemPipelineRetirement only reads.
+    # The gate covers every step that deletes, bills or rewrites rows: commentSubscriptionKeys writes comment
+    # and subscription rows, assetLocationFolderKeys and assetLocationFileToFolder change asset rows (a move
+    # copies files), fileVersionHistoryBackfill writes file version history rows, orphanedTriggers deletes
+    # rows, bucketRegistrationLayouts writes bucket registration rows, bucketReadConstraints and
+    # archiveRouteConstraints write constraints, a real vectorBackfill or metadataBackfill launches one
+    # Bedrock-billed execution per file (vectorBackfill whether or not it clears the stored vectors first) and
+    # assetLocationIndex writes every asset row. systemPipelineRetirement only reads.
     clears_vectors = backfills_vectors and clear_vectors
     if not confirm_migration_target(
         profile=profile,
@@ -3868,15 +4409,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         dry_run=dry_run,
         args_dry_run=args.dry_run,
         gated=run_location_keys or run_file_to_folder or run_orphaned_triggers or backfills_vectors or backfills_metadata
+        or reindexes_search
         or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints
-        or run_history_backfill,
+        or run_archive_route_constraints
+        or run_bucket_registration_layouts or run_workflow_logging or run_history_backfill,
         gated_summary=_gated_summary(run_orphaned_triggers, backfills_vectors, clears_vectors,
                                      backfills_metadata, fixes_locations=run_location_keys,
                                      indexes_locations=run_asset_location_index,
                                      converts_locations=run_file_to_folder,
                                      copies_comments=run_comment_subscription_keys,
                                      adds_bucket_reads=run_bucket_read_constraints,
-                                     backfills_history=run_history_backfill),
+                                     stamps_layouts=run_bucket_registration_layouts,
+                                     backfills_history=run_history_backfill,
+                                     reindexes_search=reindexes_search,
+                                     updates_logging=run_workflow_logging,
+                                     moves_archive_rules=run_archive_route_constraints),
         confirm_account=args.confirm_account,
         step_plan=step_plan,
     ):
@@ -3889,7 +4436,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     # location index is built from the keys that step fixes. A dry run writes and bills nothing, so it goes on.
     location_keys_unfinished = False
     held_outcome = LOCATION_KEYS_UNFINISHED_OUTCOME
-    held_steps = [step for step, selected in (('vectorBackfill', run_vector_backfill),
+    held_steps = [step for step, selected in (('searchValueCopies', run_search_value_copies),
+                                              ('vectorBackfill', run_vector_backfill),
                                               ('metadataBackfill', run_metadata_backfill),
                                               ('assetLocationIndex', run_asset_location_index)) if selected]
 
@@ -3957,11 +4505,43 @@ def main(argv: Optional[List[str]] = None) -> int:
         if result.rc != 0:
             exit_code = result.rc
 
+    # Right after the location steps and before every step that enumerates files: until the completion marker
+    # exists, the file enumeration behind the search, vector and metadata re-index steps reads the v2.6 layout (the
+    # first path segment is the asset id) and skips each file of an asset stored anywhere else, still reporting
+    # success. The index step needs nothing from the steps below it.
+    if run_asset_location_index and location_keys_unfinished:
+        logger.info("")
+        logger.error("assetLocationIndex skipped: assetLocationFolderKeys did not finish in this run, and the "
+                     "index is built from the location keys that step fixes. Re-run it until it exits 0, then "
+                     "run --steps assetLocationIndex. A key that can never be read (an unregistered bucket) "
+                     "keeps it non-zero: once you have checked its report, run --steps assetLocationIndex on "
+                     "its own.")
+        outcomes.append(('assetLocationIndex', held_outcome))
+        exit_code = exit_code or 1
+    elif run_asset_location_index:
+        logger.info("")
+        logger.info("##### STEP: Asset location index backfill #####")
+        rc = run_asset_location_index_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('assetLocationIndex', rc)
+        if rc != 0:
+            exit_code = rc
+
     if run_orphaned_triggers:
         logger.info("")
         logger.info("##### STEP: Orphaned workflow-trigger cleanup #####")
         rc = run_orphaned_triggers_step(config, args, base_param_prefix, profile, region, dry_run)
         _record('orphanedTriggers', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads and writes the S3 asset buckets table only, so the location steps never hold it. The v2.7 deployment
+    # stamps the same layout on the configured registrations' rows (readers treat a retired or run-time row
+    # without it as {assetId}), so this is the operator's check of the stored layouts, not a required action.
+    if run_bucket_registration_layouts:
+        logger.info("")
+        logger.info("##### STEP: Bucket registration layouts #####")
+        rc = run_bucket_registration_layouts_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('bucketRegistrationLayouts', rc)
         if rc != 0:
             exit_code = rc
 
@@ -3975,28 +4555,108 @@ def main(argv: Optional[List[str]] = None) -> int:
         if rc != 0:
             exit_code = rc
 
+    # Reads and writes only the constraints table; it does not depend on the location steps.
+    if run_archive_route_constraints:
+        logger.info("")
+        logger.info("##### STEP: Archive route constraints #####")
+        rc = run_archive_route_constraints_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('archiveRouteConstraints', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads the workflow table and writes only each record's version ARN, and Step Functions logging
+    # configurations; it does not depend on the location steps.
+    if run_workflow_logging:
+        logger.info("")
+        logger.info("##### STEP: Workflow state machine logging #####")
+        rc = run_workflow_state_machine_logging_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('workflowStateMachineLogging', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads only (the S3 asset buckets, database, asset and pipeline tables, Amazon S3 and AWS Lambda), so it needs
+    # no confirmation and nothing holds it back.
+    if run_lifecycle_report:
+        logger.info("")
+        logger.info("##### STEP: Buckets and asset lifecycle report #####")
+        rc = run_buckets_asset_lifecycle_report_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('bucketsAndAssetLifecycleReport', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads only (the S3 asset buckets and asset tables), so it needs no confirmation and nothing holds it back.
+    if run_aux_collisions_report:
+        logger.info("")
+        logger.info("##### STEP: Aux base collisions report #####")
+        rc = run_aux_base_collisions_report_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('auxBaseCollisionsReport', rc)
+        if rc != 0:
+            exit_code = rc
+
     if location_keys_unfinished and held_steps:
         logger.info("")
         held_names = ' and '.join(filter(None, (', '.join(held_steps[:-1]), held_steps[-1])))
         logger.warning(f"assetLocationFolderKeys did not finish, so {held_names} "
                        f"{'is' if len(held_steps) == 1 else 'are'} skipped on this run. Fix what its report lists "
-                       "and re-run assetLocationFolderKeys until it exits 0, then run --steps vectorBackfill (or "
-                       "metadataBackfill) and --steps assetLocationIndex. A key that can never be read (an "
+                       "and re-run assetLocationFolderKeys until it exits 0, then run --steps assetLocationIndex and, "
+                       "once it exits 0, --steps searchValueCopies, vectorBackfill (or metadataBackfill). A key that can never be read (an "
                        "unregistered bucket) keeps it non-zero: once you have checked the report, run each of "
                        "these steps on its own.")
         for step in held_steps:
             if step != 'assetLocationIndex':
                 outcomes.append((step, held_outcome))
 
+    # The three steps below enumerate files through the location index. Without its completion marker they would
+    # skip every asset not stored at `{assetId}/` and still report success: a real run refuses them, a dry run says so.
+    marker_problem = None
+    if (reindexes_search or backfills_vectors or backfills_metadata) and not location_keys_unfinished:
+        marker_problem = asset_location_index_problem(config, base_param_prefix, profile, region)
+        if marker_problem:
+            logger.warning("!" * 80)
+            logger.warning(f"The asset location index is not complete: {marker_problem}.")
+            logger.warning("searchValueCopies, vectorBackfill and metadataBackfill would skip every file of an asset "
+                           "that is not stored at {assetId}/ and still report success.")
+            logger.warning("Run --steps assetLocationIndex (under --steps all it runs before them) until it exits 0.")
+            logger.warning("!" * 80)
+    reindex_held = bool(marker_problem) and not dry_run
+
+    def _hold_for_marker(step: str) -> None:
+        logger.error(f"{step} skipped: the asset location index is not complete ({marker_problem}).")
+        outcomes.append((step, ASSET_LOCATION_INDEX_MISSING_OUTCOME))
+
+    # After the location steps (the reindexer enumerates the files at the paths they settle) and before the
+    # billed backfills; it only re-sends documents, so nothing is billed.
+    if run_search_value_copies and location_keys_unfinished:
+        pass  # reported with the other held steps below
+    elif reindexes_search and reindex_held:
+        _hold_for_marker('searchValueCopies')
+        exit_code = exit_code or 1
+    elif run_search_value_copies and backfills_wait:
+        logger.error(f"searchValueCopies skipped: {FILE_TO_FOLDER_STEP} did not finish in this run.")
+        outcomes.append(('searchValueCopies', BACKFILL_SKIPPED_AFTER_FILE_TO_FOLDER))
+        exit_code = exit_code or 1
+    elif run_search_value_copies:
+        logger.info("")
+        logger.info("##### STEP: Search value copies (re-index existing documents) #####")
+        result = run_search_value_copies_step(config, args, base_param_prefix, profile, region, dry_run,
+                                              plan=value_copies_plan)
+        outcomes.append(('searchValueCopies', result.outcome))
+        if result.rc != 0:
+            exit_code = result.rc
+
     if run_vector_backfill and backfills_wait:
         logger.error(f"vectorBackfill skipped: {FILE_TO_FOLDER_STEP} did not finish in this run.")
         outcomes.append(('vectorBackfill', BACKFILL_SKIPPED_AFTER_FILE_TO_FOLDER))
+        exit_code = exit_code or 1
+    elif backfills_vectors and reindex_held:
+        _hold_for_marker('vectorBackfill')
         exit_code = exit_code or 1
     elif run_vector_backfill and not location_keys_unfinished:
         logger.info("")
         logger.info("##### STEP: Vector index backfill #####")
         result = run_vector_backfill_step(config, args, base_param_prefix, profile, region, dry_run,
-                                          clear_vectors=clear_vectors, state=vector_state)
+                                          clear_vectors=clear_vectors, state=vector_state,
+                                          reanalyze_all=reanalyze_all)
         outcomes.append(('vectorBackfill', result.outcome))
         if result.rc != 0:
             exit_code = result.rc
@@ -4004,6 +4664,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if run_metadata_backfill and backfills_wait and metadata_plan.action == 'run':
         logger.error(f"metadataBackfill skipped: {FILE_TO_FOLDER_STEP} did not finish in this run.")
         outcomes.append(('metadataBackfill', BACKFILL_SKIPPED_AFTER_FILE_TO_FOLDER))
+        exit_code = exit_code or 1
+    elif backfills_metadata and reindex_held:
+        _hold_for_marker('metadataBackfill')
         exit_code = exit_code or 1
     elif run_metadata_backfill and not location_keys_unfinished:
         logger.info("")
@@ -4021,23 +4684,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         rc = run_system_pipeline_retirement_step(config, args, base_param_prefix, profile, region,
                                                  dry_run)
         _record('systemPipelineRetirement', rc)
-        if rc != 0:
-            exit_code = rc
-
-    if run_asset_location_index and location_keys_unfinished:
-        logger.info("")
-        logger.error("assetLocationIndex skipped: assetLocationFolderKeys did not finish in this run, and the "
-                     "index is built from the location keys that step fixes. Re-run it until it exits 0, then "
-                     "run --steps assetLocationIndex. A key that can never be read (an unregistered bucket) "
-                     "keeps it non-zero: once you have checked its report, run --steps assetLocationIndex on "
-                     "its own.")
-        outcomes.append(('assetLocationIndex', held_outcome))
-        exit_code = exit_code or 1
-    elif run_asset_location_index:
-        logger.info("")
-        logger.info("##### STEP: Asset location index backfill #####")
-        rc = run_asset_location_index_step(config, args, base_param_prefix, profile, region, dry_run)
-        _record('assetLocationIndex', rc)
         if rc != 0:
             exit_code = rc
 

@@ -162,4 +162,17 @@ describe("AssetDetailsPane for an archived asset", () => {
         await waitFor(() => expect(mockCheckSubscription).toHaveBeenCalled());
         await waitFor(() => expect(mockDownloadAsset).toHaveBeenCalled());
     });
+
+    it("renders Edit enabled on a live asset, with no gate prop (#2451)", async () => {
+        // The pane takes no Edit gate; ViewAsset.permissions.test.tsx holds the per-role proof.
+        const { onOpenUpdateAsset } = renderPane({
+            isArchived: false,
+            asset: { ...archivedAsset, status: undefined },
+        });
+        const edit = screen.getByRole("button", { name: "Edit" });
+        expect(edit).not.toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(edit);
+        expect(onOpenUpdateAsset).toHaveBeenCalledTimes(1);
+        await screen.findByRole("button", { name: /subscribe/i });
+    });
 });

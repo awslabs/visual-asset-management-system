@@ -44,6 +44,7 @@ import {
 import { CogConvertCodeBuildConstruct } from "./cogConvertCodeBuild-construct";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
 import path = require("path");
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface CogConvertConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -400,28 +401,10 @@ export class CogConvertConstruct extends Construct {
             // timeout and reaches pipelineEnd — which releases the external task token — rather
             // than being cut short by an execution-level States.Timeout.
             timeout: COG_CONVERT_STATE_MACHINE_TIMEOUT,
-            // ERROR level without execution data: the execution input carries the workflow's task
-            // token (externalSfnTaskToken) and the Batch state's payload the internal one, which every
-            // VAMS logger redacts and which must not persist in a log group. The run's stages and their
-            // errors are in the execution history and the Lambda and container logs.
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: false,
-                level: sfn.LogLevel.ERROR,
-            },
+            // Level ALL without execution data (stateMachineLogs): the input carries the workflow's task token.
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
-        NagSuppressions.addResourceSuppressions(stateMachine, [
-            {
-                id: "AwsSolutions-SF1",
-                reason:
-                    "The state machine logs errors, not every event, on purpose: its execution input carries the " +
-                    "workflow's task token (externalSfnTaskToken) and the batch task's payload the internal one, " +
-                    "which every VAMS logger redacts and which must not persist in a log group, and ERROR level " +
-                    "without execution data cannot store them. The run's stages and errors are in the execution " +
-                    "history and in the Lambda and container logs.",
-            },
-        ]);
 
         // Open pipeline Lambda
         const allowedExtensions = ".tif,.tiff";

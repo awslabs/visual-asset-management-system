@@ -19,7 +19,8 @@ same bucket. ``attribute_object`` answers it in this order:
    does not finish within its page limit) goes on to step 3, as before the index.
 3. Before the index is ready: the stamp metadata (``databaseid``/``assetid``) the caller read from the
    object, then the first folder under a registered prefix (``assetIdGSI``), each accepted only when
-   the asset row's registration is in the event's bucket and its stored location contains the key. A
+   the asset row's registration is in the event's bucket and its stored location contains the key. On a
+   ``{databaseId}/{assetId}`` registration the first two folders name the asset, which is read by its key. A
    stamped file outside its asset's location, or in another bucket, is not attributed to that asset.
 
 Two live assets on one location, or two databases with the asset id of the first folder, attribute
@@ -33,12 +34,14 @@ REGISTRATION_CACHE_TTL_SECONDS.
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from boto3.dynamodb.conditions import Key
 from common.bucketRegistrations import active_registrations, primary_registrations, same_registration
 from common.assetLocations import (
     ARCHIVED_DATABASE_SUFFIX,
+    LOOKUP_POOL_SIZE,
     RESOLVED_AMBIGUOUS,
     RESOLVED_FOUND,
     RESOLVED_TOO_DEEP,
@@ -46,9 +49,12 @@ from common.assetLocations import (
     Resolution,
     derive_location,
     index_ready,
+    names_database,
+    nested_locations_in_index,
     nested_locations_of,
     normalize_base_prefix,
     normalize_location,
+    parse_layout,
     relative_path_in,
     resolve_owner,
 )
@@ -310,10 +316,14 @@ def _from_first_folder(asset_table, buckets_table, bucket_name: str, object_key:
         prefix = normalize_base_prefix(registration.get('baseAssetsPrefix'))
         if prefix and not object_key.startswith(prefix):
             continue
+        group_ids = {str(r.get('bucketId') or '') for r in active if same_registration(r, registration)}
+        if names_database(registration):
+            # A {databaseId}/{assetId} registration names the asset by its key: two databases may each hold an
+            # asset with one id there, so the id alone is never looked up.
+            return _from_layout_key(asset_table, registration, group_ids, object_key, include_archived)
         first_folder, separator, _ = object_key[len(prefix):].partition('/')
         if not first_folder or not separator:
             continue
-        group_ids = {str(r.get('bucketId') or '') for r in active if same_registration(r, registration)}
         rows = _query_all(asset_table, IndexName='assetIdGSI', KeyConditionExpression=Key('assetId').eq(first_folder))
         live: List[FileAttribution] = []
         archived: List[FileAttribution] = []
@@ -338,6 +348,21 @@ def _from_first_folder(asset_table, buckets_table, bucket_name: str, object_key:
             return chosen[0]
         return NOT_ATTRIBUTED_RESULT
     return NOT_ATTRIBUTED_RESULT
+
+
+def _from_layout_key(asset_table, registration: Dict[str, Any], group_ids, object_key: str,
+                     include_archived: bool) -> FileAttribution:
+    """The asset the first two folders of a `{databaseId}/{assetId}` registration's key name, read by its key,
+    accepted only in this registration and when its stored location holds the key."""
+    parsed = parse_layout(registration, object_key)
+    if parsed is None:
+        return NOT_ATTRIBUTED_RESULT
+    row, archived = read_asset_row(asset_table, parsed.database_id, parsed.asset_id, include_archived)
+    if not row or str(row.get('bucketId') or '') not in group_ids:
+        return NOT_ATTRIBUTED_RESULT
+    attribution = _attribution_from_row(row, archived, registration, object_key, RESOLVED_BY_FIRST_FOLDER,
+                                        database_id=parsed.database_id, asset_id=parsed.asset_id)
+    return attribution if attribution is not None else NOT_ATTRIBUTED_RESULT
 
 
 def _held_by_archived_owner(resolution: Resolution) -> bool:
@@ -543,6 +568,70 @@ def folder_input_exclude_locations(asset_table, bucket_name: str, asset_root: Op
         return []
     nested = nested_locations_of(asset_table, bucket_name, asset_root, asset_table_name=asset_table_name)
     return sorted(location for location in nested.locations if location.startswith(key))
+
+
+# The nested locations one manifest lists across its `assetNestedLocations`. Every pipeline function and
+# container of the step reads the manifest whole, so the list is bounded; an asset root whose locations
+# would pass the bound gets `locations` None, as a root that cannot be read does.
+MAX_MANIFEST_NESTED_LOCATIONS = 2000
+
+
+def manifest_asset_nested_locations(asset_table, input_files, *,
+                                    asset_table_name: Optional[str] = None) -> List[Dict[str, Any]]:
+    """The manifest's `assetNestedLocations`: one record per distinct asset root among `input_files` (the
+    manifest entries' `assetRootBucket` and `assetRootS3Key`) in which other assets, live or archived, are
+    stored, `{"bucket", "assetRootS3Key", "locations"}`, `locations` sorted. The keys those locations hold are
+    the nested assets' files, not the input asset's, so a pipeline that reads a file of the run's asset named
+    by a run setting refuses one they hold.
+
+    A root with none nested has no record. `locations` is None when the answer is not known: the location
+    index is not ready (or its marker cannot be read), the index cannot be read for the root, or the manifest
+    would list more than MAX_MANIFEST_NESTED_LOCATIONS; a pipeline then refuses every such file of that asset.
+    Entries without an asset root (an earlier step's output that shadows no input) name none.
+
+    The roots are read LOOKUP_POOL_SIZE at a time, in parallel, and the records keep the roots' order. Once
+    the bound is passed no further batch is read: that root and every later one get `locations` None."""
+    table_name = asset_table_name or getattr(asset_table, 'name', '')
+    roots = []
+    for entry in input_files or ():
+        bucket = (entry or {}).get('assetRootBucket') or ''
+        root = normalize_location((entry or {}).get('assetRootS3Key'))
+        if bucket and root and (bucket, root) not in roots:
+            roots.append((bucket, root))
+    if not roots:
+        return []
+
+    def read(bucket_and_root):
+        bucket, root = bucket_and_root
+        try:
+            return sorted(nested_locations_in_index(asset_table, bucket, root).locations)
+        except Exception as e:
+            logger.warning(f"The locations nested in {root} could not be read for the manifest: "
+                           f"{type(e).__name__}")
+            return None
+
+    passed = not index_ready(table_name)
+    records, listed = [], 0
+    for start in range(0, len(roots), LOOKUP_POOL_SIZE):
+        batch = roots[start:start + LOOKUP_POOL_SIZE]
+        if passed:
+            results = [None] * len(batch)
+        elif len(batch) == 1:
+            results = [read(batch[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                results = list(pool.map(read, batch))
+        for (bucket, root), locations in zip(batch, results):
+            if not passed and locations is not None and listed + len(locations) > MAX_MANIFEST_NESTED_LOCATIONS:
+                logger.warning(f"{len(locations)} locations are nested in {root}, more than the manifest lists")
+                passed = True
+            if passed:
+                locations = None
+            if locations == []:
+                continue
+            listed += len(locations or ())
+            records.append({"bucket": bucket, "assetRootS3Key": root, "locations": locations})
+    return records
 
 
 def nested_locations_for_asset_type(asset_table, asset: Optional[Dict[str, Any]], bucket_name: str,

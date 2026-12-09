@@ -1541,6 +1541,8 @@ class TestAssetDownloadCommand:
                 ]
             }
             
+            # The server names the file's preview (issue #1310)
+            mocks['api_client'].get_file_info.return_value = {'previewFile': '/model.gltf.previewFile.png'}
             # Mock download URLs (main file + preview)
             mocks['api_client'].download_asset_file.side_effect = [
                 {'downloadUrl': 'https://s3.amazonaws.com/bucket/model.gltf', 'expiresIn': 86400},
@@ -1688,6 +1690,48 @@ class TestAssetDownloadCommand:
             # Streaming path skips file-by-file verification
             assert '✓ Download completed successfully!' in result.output
     
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    def test_download_long_file_name_fails_that_file_only(self, mock_asyncio_run, cli_runner, assets_command_mocks, tmp_path):
+        """Issue #2471: a name over 255 bytes on a non-streamed route is reported per file, not as a raw Errno 36."""
+        long_name = 'a' * 300 + '.txt'
+        with assets_command_mocks as mocks:
+            mocks['api_client'].list_asset_files.return_value = {
+                'items': [{'relativePath': f'/{long_name}', 'isFolder': False, 'size': 3}]
+            }
+            mocks['api_client'].download_asset_file.return_value = {
+                'downloadUrl': 'https://s3.amazonaws.com/bucket/long', 'expiresIn': 86400
+            }
+            mock_asyncio_run.return_value = {
+                'overall_success': False,
+                'total_files': 1,
+                'successful_files': 0,
+                'failed_files': 1,
+                'total_size': 0,
+                'total_size_formatted': '0 B',
+                'download_duration': 0.1,
+                'average_speed': 0,
+                'average_speed_formatted': '0 B/s',
+                'successful_downloads': [],
+                'failed_downloads': [{
+                    'relative_key': f'/{long_name}',
+                    'error': 'File name too long (255 bytes at most, 255 UTF-16 units on Windows)'
+                }]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'assets', 'download', str(tmp_path),
+                '-d', 'test-database',
+                '-a', 'test-asset',
+                '--file-key', f'/{long_name}',
+                '--json-output'
+            ])
+
+            assert 'Errno 36' not in result.output
+            assert 'Download failed:' not in result.output
+            assert result.exit_code != 0
+            assert 'File name too long' in result.output
+            assert '"failed_files": 1' in result.output
+
     @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
     def test_download_json_output(self, mock_asyncio_run, cli_runner, assets_command_mocks):
         """Test download with JSON output."""

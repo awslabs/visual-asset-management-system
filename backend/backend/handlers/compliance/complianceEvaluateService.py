@@ -15,7 +15,6 @@ Evaluation runs through `handlers/compliance/complianceEvaluationStore.run_evalu
 synchronously; pipeline rules launch workflow executions that the workflow callback finalizes).
 """
 
-import base64
 import json
 import time
 from datetime import datetime, timedelta, timezone
@@ -41,6 +40,7 @@ from common.compliance.assetAccess import (
 )
 from common.compliance import knownDatabase
 from common.compliance.knownDatabase import database_not_found
+from common.pagingToken import InvalidPagingTokenError, bind_request, issue_token, read_token
 from common.validators import validate
 from common.compliance.routeAudit import (
     audit_outcome, created_value, failure_outcome, request_parameters, response_count,
@@ -136,6 +136,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 def _handle_request(event) -> APIGatewayProxyResponseV2:
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
 
     try:
         method = event["requestContext"]["http"]["method"]
@@ -532,9 +533,13 @@ def sweep_schema(event, schema_name, starting_token=None):
 
     # A database binding governs every asset of the database: an asset it does not record yet (one
     # whose creation event was not processed) is registered under it first, in each bound database
-    # the caller may evaluate, so the sweep reaches it.
+    # the caller may evaluate, so the sweep reaches it. A deleted database's row
+    # (`<databaseId>#deleted`) keeps its binding, and its history is read only: nothing is
+    # registered under it, where no evaluation would resolve the record.
     if position.phase == SWEEP_PHASE_REGISTER:
-        databases = sorted(store.databases_bound_to_schema(schema_name))
+        databases = sorted(database_id
+                           for database_id in store.databases_bound_to_schema(schema_name)
+                           if not databaseRetirement.is_deleted_scope(database_id))
         if position.database_id:
             databases = [database_id for database_id in databases
                          if database_id >= position.database_id]
@@ -756,8 +761,14 @@ class _SweepWalk:
 
     def register(self, database_id, schema_name, cursor):
         """Register the database's unrecorded assets a page at a time from `cursor`, within the
-        budget; returns the cursor to go on from, None when the database's rows are done."""
+        budget; returns the cursor to go on from, None when the database's rows are done. Before
+        each page the database's deleted generation is checked: a sweep call that listed the bound
+        databases before the database was deleted must not register the assets of a re-created
+        database of the same id (under the old binding) while that move runs; the database's
+        registration then ends, with nothing registered for the page. One read per page."""
         while True:
+            if store.database_moving(database_id):
+                return None
             registered, cursor = store.register_unrecorded_assets_page(
                 database_id, schema_name, cursor)
             self.registered += registered
@@ -831,6 +842,8 @@ class _SweepWalk:
 
 # The field of a sweep's continuation token: the instant its first call started.
 SWEEP_TOKEN_FIELD = "sweepStartedAt"
+# The purpose a sweep's or Evaluate All's token is sealed for, so a listing token is never one.
+SWEEP_TOKEN_PURPOSE = "complianceSweep"
 
 
 def _parse_instant(value):
@@ -866,23 +879,24 @@ def _string_key(value, keys):
 
 def _sweep_position(starting_token, cursor_keys, cursor_matches):
     """The walk a token continues, or the start of a new walk (no token, now); None for a token
-    that is not one of this walk: malformed, naming a future instant, an unknown phase, or a cursor
-    that is not a key of the table or index the phase reads (`cursor_keys` for the records,
-    `listing.BASE_STATE_KEYS` for the asset rows) or not of this request (`cursor_matches`). A
-    token of the earlier form (the start instant alone) goes on from the start of the walk."""
+    that is not one of this walk: not one this deployment sealed for this caller and request
+    (`common.pagingToken`, which also refuses an expired one), naming a future instant, an unknown
+    phase, or a cursor that is not a key of the table or index the phase reads (`cursor_keys` for
+    the records, `listing.BASE_STATE_KEYS` for the asset rows) or not of this request
+    (`cursor_matches`)."""
     now = datetime.now(timezone.utc)
     if not starting_token:
         return _SweepPosition(now, SWEEP_PHASE_REGISTER)
     try:
-        decoded = json.loads(base64.b64decode(starting_token, validate=True).decode("utf-8"))
-    except (ValueError, TypeError):
+        decoded = read_token(starting_token, purpose=SWEEP_TOKEN_PURPOSE)
+    except InvalidPagingTokenError:
         return None
     if not isinstance(decoded, dict):
         return None
     started_at = _parse_instant(decoded.get(SWEEP_TOKEN_FIELD))
     if started_at is None or started_at > now + timedelta(minutes=5):
         return None
-    phase = decoded.get("phase", SWEEP_PHASE_REGISTER)
+    phase = decoded.get("phase")
     database_id = decoded.get("databaseId")
     cursor = decoded.get("cursor")
     if phase == SWEEP_PHASE_REGISTER:
@@ -902,13 +916,14 @@ def _sweep_position(starting_token, cursor_keys, cursor_matches):
 
 
 def _sweep_token(started_at, phase, database_id, cursor):
-    """The continuation token of a walk: its start, its phase, and where it goes on."""
+    """The continuation token of a walk: its start, its phase, and where it goes on, sealed to
+    this caller and request (`common.pagingToken`), so it names no row and cannot be made by hand."""
     token = {SWEEP_TOKEN_FIELD: started_at.isoformat(), "phase": phase}
     if database_id:
         token["databaseId"] = database_id
     if cursor:
         token["cursor"] = cursor
-    return base64.b64encode(json.dumps(token).encode("utf-8")).decode("utf-8")
+    return issue_token(token, purpose=SWEEP_TOKEN_PURPOSE)
 
 
 def _sweep_candidates(rows, started_at, key):
@@ -971,7 +986,7 @@ def get_evaluations(event, database_id, asset_id, query_params):
     }
     starting_token = query_params.get("startingToken")
     if starting_token:
-        exclusive_start_key = _decode_key_token(starting_token, EVALUATION_ASSET_INDEX_KEY_ATTRIBUTES)
+        exclusive_start_key = listing.decode_token(starting_token, EVALUATION_ASSET_INDEX_KEY_ATTRIBUTES)
         # A token of another asset's history names another partition of the index, which DynamoDB
         # refuses as a start key.
         if exclusive_start_key is None or \
@@ -984,8 +999,7 @@ def get_evaluations(event, database_id, asset_id, query_params):
     result = {"evaluations": [failure_access.evaluation_for_caller(reads, evaluation)
                               for evaluation in response.get("Items", [])]}
     if "LastEvaluatedKey" in response:
-        result["NextToken"] = base64.b64encode(
-            json.dumps(response["LastEvaluatedKey"], default=str).encode("utf-8")).decode("utf-8")
+        result["NextToken"] = listing.encode_token(response["LastEvaluatedKey"])
     return success(body=result)
 
 
@@ -1338,20 +1352,3 @@ def _index_backfilling(error):
     details = error.response.get("Error", {}) if hasattr(error, "response") else {}
     return (details.get("Code") == "ValidationException"
             and "backfilling" in str(details.get("Message", "")).lower())
-
-
-def _decode_key_token(token, key_attributes):
-    """The index key a Base64 JSON token carries, or None when the token is malformed — not Base64
-    JSON, not an object, or missing a string value for one of `key_attributes` (a key from another
-    listing would otherwise reach DynamoDB and fail the request as an internal error)."""
-    try:
-        decoded = json.loads(base64.b64decode(token, validate=True).decode("utf-8"))
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(decoded, dict):
-        return None
-    if any(not isinstance(decoded.get(name), str) for name in key_attributes):
-        return None
-    return {name: decoded[name] for name in key_attributes}
-
-

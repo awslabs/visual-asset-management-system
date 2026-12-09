@@ -24,11 +24,11 @@ The token is returned to the browser so the iframe can load Physna's hosted view
 
 #### Query parameters
 
-| Parameter      | Type   | Required | Description                                                     |
-| -------------- | ------ | -------- | --------------------------------------------------------------- |
-| `databaseId`   | string | Yes      | VAMS database ID the asset belongs to.                          |
-| `assetId`      | string | Yes      | VAMS asset ID.                                                  |
-| `relativePath` | string | Yes      | Relative path of the file within the asset, beginning with `/`. |
+| Parameter      | Type   | Required | Description                                                                                                                                                       |
+| -------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`   | string | Yes      | VAMS database ID the asset belongs to.                                                                                                                            |
+| `assetId`      | string | Yes      | VAMS asset ID.                                                                                                                                                    |
+| `relativePath` | string | Yes      | Relative path of the file within the asset, beginning with `/`. For an asset record with no stored location, the file's key `/{assetId}/{path}` is also accepted. |
 
 #### Responses
 
@@ -668,12 +668,12 @@ Stops any session, regardless of owner; the stop is sent to EDH as the session's
 
 #### Responses
 
-| HTTP  | Body                                                                                                                                                                          |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `200` | The instance item with `state: STOPPED`; the VAMS record's `connectionAvailable` is cleared.                                                                                  |
-| `400` | `{ "message": "sessionId is invalid" }`                                                                                                                                       |
-| `404` | `{ "message": "Session not found" }` — neither EDH nor VAMS knows the id; answered only to a caller allowed on a session of every OS family; any other caller receives `403`. |
-| `409` | `{ "message": "Session is not running in EDH" }` — EDH no longer lists the session; deactivate it instead.                                                                    |
+| HTTP  | Body                                                                                                                                                                                                                                                                                   |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200` | The instance item with `state: STOPPED`; the VAMS record's `connectionAvailable` is cleared.                                                                                                                                                                                           |
+| `400` | `{ "message": "sessionId is invalid" }`                                                                                                                                                                                                                                                |
+| `404` | `{ "message": "Session not found" }` — neither EDH nor VAMS knows the id; answered only to a caller allowed on a session of every OS family; any other caller receives `403`.                                                                                                          |
+| `409` | `{ "message": "Session is not running in EDH" }` — EDH no longer lists the session; deactivate it instead. Also `{ "message": "This workstation has not been placed yet. Deactivate it instead." }` for a new launch EDH has not placed on an instance (state `pending` or `placing`). |
 
 #### Authorization
 
@@ -1230,3 +1230,85 @@ Terminates one of the caller's container jobs on the backend the query names. Th
 
 -   **API tier:** `DELETE` on `/addon/edh/containers/jobs/{jobId}`.
 -   **Object tier:** `DELETE` on `edhContainer` from the listed job record's definition.
+
+---
+
+## Miris Spatial Streaming add-on
+
+The Miris Spatial Streaming add-on serves the two routes the Miris viewer plugin calls for a USD file: the stream status and a viewer key. Both are deployed only when `app.addons.useMirisStreaming.enabled` is `true`; the VAMS CLI and MCP server do not call them. See [Miris Spatial Streaming](../developer/addon/miris-spatial-streaming/overview.md) for the viewer, viewer keys, and configuration.
+
+Both routes read the Miris asset UUID server side from the file's `miris_asset_uuid` metadata, so a caller reaches only a stream the file itself references. Before any call that depends on the UUID, they read the Miris asset with the Miris Integration Key and require its binding tags, `vams-asset-{assetId}` and `vams-database-{databaseId}`; a missing asset or tag is `notBound`. Both routes take the same fields, as query parameters on the status route and as a JSON body on the viewer key route:
+
+| Field        | Type   | Required | Description                                                                                                                                                 |
+| ------------ | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId` | string | Yes      | VAMS database ID the asset belongs to.                                                                                                                      |
+| `assetId`    | string | Yes      | VAMS asset ID.                                                                                                                                              |
+| `filePath`   | string | Yes      | The file's asset-relative path (`/folder/scene.usd`) or its full object key, which is reduced to the asset-relative path. A path ending in `/` is rejected. |
+
+### GET `/addon/miris/asset-status`
+
+Returns the stream metadata recorded on the file and the stream's state. The state is advisory: anything short of a definitive processing failure or a missing binding is `unknown`, and the response still carries the UUID.
+
+#### Response fields (200)
+
+| Field             | Type            | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `filePath`        | string          | The normalized asset-relative path, for example `/scene.usd`.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `mirisAssetUuid`  | string or null  | `miris_asset_uuid`; null when absent or empty.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `sourceVersionId` | string or null  | `miris_source_version_id`; null when absent, empty when the source version was not known at upload.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `uploadedAt`      | string or null  | `miris_uploaded_at` (ISO 8601); null when absent.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `displayName`     | string or null  | `miris_display_name`; null when absent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `state`           | string          | One of the states below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `stale`           | boolean or null | `true` when a file the stream was built from (the root file, its sublayers and references, or a texture or other asset it uses) was removed from the asset or changed since the upload, `false` when none was, and null when this cannot be established: the file records no `miris_dependency_manifest` or no usable `miris_asset_uuid`, the manifest or the asset listing cannot be read, the manifest does not match its SHA-256 ID, or the comparison does not finish before the request deadline. |
+
+#### States
+
+| `state`       | Meaning                                                                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notStreamed` | `miris_asset_uuid` is absent or empty. Miris is not called.                                                                                     |
+| `invalidUuid` | `miris_asset_uuid` is not a UUID. Miris is not called.                                                                                          |
+| `notBound`    | The Miris asset is missing, Miris reports it `deleted`, or it lacks a binding tag.                                                              |
+| `unknown`     | The state could not be established: the add-on is not configured, or Miris was unreachable, timed out, or returned an error or no usable state. |
+| Miris state   | The processing state Miris reports, such as `preview`, `streamable`, `error`, or `failed`.                                                      |
+
+Errors: `400` for invalid query parameters, or for an asset that does not exist when the caller may read it; `403` when Tier 1 or Tier 2 authorization is denied, whether or not the asset exists; and `500` for an unexpected error.
+
+### POST `/addon/miris/viewer-key`
+
+Returns a viewer key that can stream the file's Miris asset once both authorization tiers, the asset distribution rule of the core download routes, and the binding check pass. The key is minted for the one Miris asset and expires `viewerKeyTtlMinutes` minutes later. Its key ID is recorded in the add-on's viewer key table, and a cleanup function deletes the key from Miris after it expires. Each mint writes a `mirisViewerKeyMint` audit record, and a `fileStream` record in the file-download-streamed audit log group (`streamType` `mirisViewerKey`) for the file, as the core stream route records a file it serves.
+
+The key material is never stored, logged, or audited. Responses carry `Cache-Control: no-cache, no-store`.
+
+#### Response fields (200)
+
+| Field            | Type   | Description                         |
+| ---------------- | ------ | ----------------------------------- |
+| `filePath`       | string | The normalized asset-relative path. |
+| `mirisAssetUuid` | string | The Miris asset the key can stream. |
+| `viewerKey`      | string | The viewer key material.            |
+| `expiresAt`      | string | The key's expiry, RFC 3339 UTC.     |
+
+#### Errors (body: `message`, and `state` when the error concerns the file's stream)
+
+| HTTP  | `state`                 | Cause                                                                                                                                                                                                                                         |
+| ----- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400` | `invalidUuid`           | `miris_asset_uuid` is not a UUID.                                                                                                                                                                                                             |
+| `400` | --                      | Invalid request body, or, for a caller who may read the asset, the asset does not exist (`Asset not found`); any other caller gets `403` whether or not it exists.                                                                            |
+| `400` | --                      | `Asset not distributable`, or `Asset is quarantined and cannot be downloaded` while the quarantine block is on.                                                                                                                               |
+| `400` | --                      | `Asset location not found`: the asset's storage bucket is not registered.                                                                                                                                                                     |
+| `400` | --                      | `Unallowed file extension or content type in asset file`: the core stream route's blocklist refuses the file at the version the key streams (`miris_source_version_id`, else the current object).                                             |
+| `403` | `notBound`              | The Miris asset is missing or lacks a binding tag. The message names both tags.                                                                                                                                                               |
+| `403` | --                      | Tier 1 or Tier 2 authorization denied.                                                                                                                                                                                                        |
+| `404` | `fileNotFound`          | `File not found`: the file is archived or no longer exists. Checked before its metadata or Miris is read.                                                                                                                                     |
+| `404` | `notStreamed`           | The file records no Miris stream.                                                                                                                                                                                                             |
+| `404` | `sourceVersionNotFound` | The file is live, but the version in `miris_source_version_id` is not at its key or is a delete marker: the file was moved or renamed, which copies its metadata to the new key, or that version was deleted. Upload the file to Miris again. |
+| `409` | --                      | The asset's storage bucket registration is not connected to this deployment, as the core stream route answers.                                                                                                                                |
+| `500` | --                      | The file check could not be completed: an Amazon S3 error other than not found. The file is never read as live.                                                                                                                               |
+| `500` | --                      | A minted key could not be recorded (VAMS attempts to delete it from Miris), or the key lifetime is invalid.                                                                                                                                   |
+| `502` | --                      | Miris could not be reached, or did not create the key.                                                                                                                                                                                        |
+| `503` | --                      | The Integration Key secret or the Miris API base URL is not configured.                                                                                                                                                                       |
+| `504` | --                      | The request deadline passed before Miris answered.                                                                                                                                                                                            |
+
+### Authorization
+
+Both routes enforce Tier 1 on the route (`objectType: "api"`) and Tier 2 `GET` on the `databaseId` / `assetId` combination (`objectType: "asset"`) before any metadata is read; the viewer key route checks `GET` because a viewer key grants streaming only. The Database Admin, Database User, Database Read-Only, and Global Read-Only permission templates grant both routes, and the seeded `basicReadOnly` role gains both when the add-on is enabled.

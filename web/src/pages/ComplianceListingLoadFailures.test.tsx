@@ -44,13 +44,16 @@ jest.mock("react-router", () => ({
 // The pages run as a caller who may call no route (so no database list is fetched); the asset tab
 // as one who may call every route.
 let mockAllowAll = false;
-jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({
-        loading: false,
-        can: (method: string, path: string) =>
-            mockAllowAll || (method === "GET" && path === "/compliance/state/{databaseId}"),
-    }),
-}));
+jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
+        () => ({
+            loading: false,
+            can: (method: string, path: string) =>
+                mockAllowAll || (method === "GET" && path === "/compliance/state/{databaseId}"),
+        })
+    )
+);
 
 jest.mock("../services/ComplianceService", () => ({
     ...jest.requireActual("../services/ComplianceService"),
@@ -65,7 +68,7 @@ jest.mock("../services/ComplianceService", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 /** The heading's text of the page's table, with its counter. */

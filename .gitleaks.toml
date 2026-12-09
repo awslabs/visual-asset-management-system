@@ -176,6 +176,11 @@ regexes = [
     '''(t|e)\._sortKey(Forward|Shadow),i=e\._sortKey(Forward|Shadow);''',
     '''this\._keys0,r=this\._indices0;''',
     '''this\.keyGenerator,s=this\.gpuSorter;''',
+    # Test manifest field in backendPipelines/genAi/nvidia/cosmos/transfer/container/tests/
+    # test_transfer_container_control_nested.py, added by 9175f14a37 (#2514): generic-api-key reads the
+    # `assetRootS3Key` field as a key because its name ends in "Key". The value is a made-up S3 key prefix
+    # of an asset root. Anchored on the whole match, so it cannot cover another value.
+    '''^assetRootS3Key": "vams/xidOTHER/"$''',
 
     # ---- 2.7.0 release-candidate scan (gitleaks 8.30.1, git mode origin/main..e4c3c278f) ----
     #
@@ -199,6 +204,11 @@ regexes = [
     # {"stepIndex": n}.
     '''["]eyJzdGVwSW5kZXgiOiAwfQ==["]''',  # pragma: allowlist secret
 
+    # Test pagination cursor in backend/tests/handlers/auth/test_database_listing_read_check.py (the
+    # LATER_PAGE startingToken): base64 of {"databaseId": "db-a"}. A cursor is not a credential.
+    # Anchored on both quotes.
+    '''["]eyJkYXRhYmFzZUlkIjogImRiLWEifQ==["]''',  # pragma: allowlist secret
+
     # AWS access key ids written as redaction-test input in backend/tests/common/auditSearch/
     # test_audit_search_parsers.py, test_audit_search_redaction_export_matcher.py and
     # backend/tests/handlers/workflows/test_execution_list_log_bound.py. Each has the AKIA or ASIA prefix
@@ -214,6 +224,14 @@ regexes = [
     # segments are 0 to 24 characters, or the header says alg none; an HS256 signature is 43 characters
     # and an RS256 one 342, so none was ever a valid token. Listed in full.
     '''(?:^|["])(?:eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ1MSIsInBhZCI6IiJ9\.|eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ4In0\.c2lnbmF0dXJl(?:c2lnbmF0dXJl)?|eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ1c2VyLWEifQ\.c2lnbmF0dXJlLWE|eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ1c2VyLWIifQ\.c2lnbmF0dXJlLWI|eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJleGFtcGxlLXVzZXIifQ\.c2lnbmF0dXJlLXZhbHVl|eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0\.eyJ1c2VybmFtZSI6ImFsaWNlIn0\.)["]''',  # pragma: allowlist secret
+
+    # Token stubs in tools/VamsCLI/tests/test_api_client_login_profile_record.py, whose subject is which
+    # token a sign-in's login-profile POST sends. Each is an {"alg":"RS256"} header, a one-claim payload
+    # ({"token_use":"access"}, {"token_use":"id"}, {"iss":"external"}) and a signature segment of 8 to 14
+    # characters that is base64 of the words sig-access, sig-id and sig-ext; an RS256 signature is 342
+    # characters, so none was ever a valid token. Listed in full, anchored on the closing quote and on the
+    # opening quote or the start of the rule's match, as the JWT entry above is.
+    '''(?:^|["])(?:eyJhbGciOiJSUzI1NiJ9\.eyJ0b2tlbl91c2UiOiJhY2Nlc3MifQ\.c2lnLWFjY2Vzcw|eyJhbGciOiJSUzI1NiJ9\.eyJ0b2tlbl91c2UiOiJpZCJ9\.c2lnLWlk|eyJhbGciOiJSUzI1NiJ9\.eyJpc3MiOiJleHRlcm5hbCJ9\.c2lnLWV4dA)["]''',  # pragma: allowlist secret
 
     # LOCAL_ADMIN_PASSWORD in backend/tests/handlers/addon/edh/test_edh_log_redaction_keys.py: a
     # readable lowercase test word used as redaction-test input. Anchored on the closing quote.
@@ -232,4 +250,16 @@ regexes = [
     # One entry per key, the exact 32-character value anchored on both quotes.
     '''["]Kq3ZtR8mWv2NpXc7LbYd5HsJf9GaUe4E["]''',  # pragma: allowlist secret
     '''["]Pz7XwQ2rTn5VbMc8LkJh3GdFs6AyUe9R["]''',  # pragma: allowlist secret
+
+    # KEY_A and KEY_B in backend/tests/handlers/addon/miris/test_mirisViewerKeyCleanup.py (KEY_A also as
+    # KEY_ID in test_mirisIntegration.py and test_mirisMintViewerKey.py): hand-built UUIDs standing in
+    # for Miris viewer key IDs, which name a key and authorize nothing. One entry per value, anchored
+    # on both quotes.
+    '''["]3f2b8c1e\-9a4d\-4e7f\-8b6a\-1c2d3e4f5a6b["]''',  # pragma: allowlist secret
+    '''["]0a1b2c3d\-4e5f\-4a6b\-8c7d\-9e0f1a2b3c4d["]''',  # pragma: allowlist secret
+
+    # STATIC_KEY of web/src/visualizerPlugin/viewers/MirisStreamViewerPlugin/MirisStreamViewerComponent.test.tsx
+    # as it stands in the file's history (the tree now uses a plain word): a hand-built stub of a viewer
+    # key the mocked route returned. Anchored on both quotes.
+    '''["]key\-1234567890abcdef["]''',  # pragma: allowlist secret
 ]

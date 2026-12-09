@@ -39,6 +39,14 @@ MAX_LIST_MAX_ITEMS = 30000
 MAX_CONSTRAINT_LIST_PAGE_SIZE = 3000
 # Opaque base64 pagination tokens; matches the execution/history listing bound.
 MAX_LIST_TOKEN_LENGTH = 4096
+# The user-role listing's token seals the (createdOn, userId) of the last user returned
+# (common.pagingToken). Its longest form: a userId of 256 letters outside the Basic Multilingual
+# Plane (the USERID validator's maximum), each written as a 12-character surrogate-pair escape
+# (3072), a createdOn of 26 characters (utc_now().isoformat()), and 35 characters of JSON with the
+# expiry, 3133 bytes, padded to 3136; plus a 12-byte nonce and a 16-byte tag, 3164 bytes, is 4219
+# base64url characters after the 3-character "v1." prefix: 4222 in all. This bound is the next
+# multiple of 512 above that, which still leaves a request URL well under 8192 characters.
+MAX_USER_ROLES_TOKEN_LENGTH = 4608
 
 # The operators whose obj_rule is a regexMatch(...) call. Casbin evaluates that through Python's `re`,
 # which raises TypeError on a list — and CasbinEnforcer catches the exception and returns False, so ONE
@@ -887,7 +895,7 @@ class GetUserRolesRequestModel(BaseModel, extra='ignore'):
     """Request model for listing user roles"""
     maxItems: Optional[int] = Field(default=30000, ge=1, le=MAX_LIST_MAX_ITEMS)
     pageSize: Optional[int] = Field(default=3000, ge=1, le=MAX_LIST_PAGE_SIZE)
-    startingToken: Optional[str] = Field(None, max_length=MAX_LIST_TOKEN_LENGTH)
+    startingToken: Optional[str] = Field(None, max_length=MAX_USER_ROLES_TOKEN_LENGTH)
 
 
 class CreateUserRolesRequestModel(BaseModel, extra='ignore'):
@@ -908,7 +916,7 @@ class CreateUserRolesRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:
@@ -954,7 +962,7 @@ class UpdateUserRolesRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:
@@ -998,7 +1006,7 @@ class DeleteUserRolesRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:

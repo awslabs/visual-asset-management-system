@@ -8,6 +8,7 @@ import * as cdk from "aws-cdk-lib";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as kms from "aws-cdk-lib/aws-kms";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as sns from "aws-cdk-lib/aws-sns";
@@ -23,7 +24,10 @@ import {
     buildStreamAuxiliaryPreviewAssetFunction,
     buildZipDownloadServiceFunction,
 } from "../../lib/lambdaBuilder/assetFunctions";
-import { buildExecuteWorkflowV2Function } from "../../lib/lambdaBuilder/workflowFunctions";
+import {
+    buildExecuteWorkflowV2Function,
+    buildInterimPipelineTrackingFunction,
+} from "../../lib/lambdaBuilder/workflowFunctions";
 import * as Config from "../../config/config";
 import * as Service from "../../lib/helper/service-helper";
 import * as fs from "fs";
@@ -71,6 +75,8 @@ const GUARDED_FUNCTIONS = [
     "assetFiles",
     // A caller's workflow run reads its input files' bytes.
     "executeWorkflow",
+    // Each later step's manifest carries its input assets' quarantine state (inputAssets).
+    "interimPipelineTracking",
 ] as const;
 
 const buildFixture = (quarantineBlocksDownload: boolean) => {
@@ -107,7 +113,10 @@ const buildFixture = (quarantineBlocksDownload: boolean) => {
         s3: lazy((id: string) => new s3.Bucket(stack, id)),
         cloudWatchAuditLogGroups: lazy(logGroup),
         sns: lazy((id: string) => new sns.Topic(stack, id)),
-        encryption: { kmsKey },
+        encryption: {
+            kmsKey,
+            pagingTokenSecret: new secretsmanager.Secret(stack, "PagingTokenSecret"),
+        },
         eventBridge: {
             orchestrationBus: new events.EventBus(stack, "OrchestrationBus"),
             eventSourcePrefix: "vams-test",
@@ -172,6 +181,15 @@ const buildFixture = (quarantineBlocksDownload: boolean) => {
             resources,
             stubFunction("MetadataServiceStub"),
             logGroup("WorkflowsLogGroup"),
+            config,
+            vpc,
+            subnets
+        ),
+        interimPipelineTracking: buildInterimPipelineTrackingFunction(
+            stack,
+            layer,
+            resources,
+            logGroup("InterimWorkflowsLogGroup"),
             config,
             vpc,
             subnets
@@ -254,6 +272,34 @@ describe("quarantineBlocksDownload wiring on the Lambdas the quarantine guard ru
             expect(roleReadsStateTable(fixture, id)).toBe(true);
         });
 
+        test("the interim step's only grant on the state table is GetItem on its ARN", () => {
+            // Every (action, resource) pair on the role that names the table: an index resource, a
+            // wildcard suffix or another action shows in the diff.
+            const roleId = roleLogicalIdOf(fixture, "interimPipelineTracking");
+            const tableId = JSON.parse(fixture.stateTableArnRef)["Fn::GetAtt"][0];
+            const pairs = new Set<string>();
+            for (const type of ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"]) {
+                for (const policy of Object.values(fixture.template.findResources(type)) as any[]) {
+                    if (!JSON.stringify(policy.Properties?.Roles ?? []).includes(roleId)) {
+                        continue;
+                    }
+                    for (const statement of policy.Properties?.PolicyDocument?.Statement ?? []) {
+                        for (const action of ([] as string[]).concat(statement.Action ?? [])) {
+                            for (const resource of ([] as any[]).concat(statement.Resource ?? [])) {
+                                const json = JSON.stringify(resource);
+                                if (json.includes(`"${tableId}"`)) {
+                                    const form =
+                                        json === fixture.stateTableArnRef ? "<table>" : json;
+                                    pairs.add(`${statement.Effect} ${action} ${form}`);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            expect([...pairs].sort()).toEqual(["Allow dynamodb:GetItem <table>"]);
+        });
+
         test("the state-table grant is read-only", () => {
             // The guard performs one GetItem; none of these Lambdas writes compliance state.
             for (const type of ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"]) {
@@ -303,6 +349,7 @@ describe("quarantineBlocksDownload wiring on the Lambdas the quarantine guard ru
             const alwaysSet: Partial<Record<(typeof GUARDED_FUNCTIONS)[number], string>> = {
                 assetFiles: "SEND_EMAIL_FUNCTION_NAME",
                 executeWorkflow: "METADATA_SERVICE_LAMBDA_FUNCTION_NAME",
+                interimPipelineTracking: "ORCHESTRATION_BUS_ARN",
             };
             for (const id of GUARDED_FUNCTIONS) {
                 expect(environmentOf(fixture, id)).toHaveProperty(

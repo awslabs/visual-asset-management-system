@@ -18,13 +18,14 @@ other ``common.workflows`` record helpers.
 from typing import Optional
 
 from common.workflows.workflowRecords import build_file_upload_trigger_config
+from common.constants import SYSTEM_USER_ID
 
 # The marker the import custom resource adds to its cross-call envelope:
 # {"lambdaCrossCall": {"userName": "SYSTEM_USER", "source": IMPORT_SOURCE_MARKER}}.
 IMPORT_SOURCE_MARKER = "vamsSchemaImport"
 
 # The identity the importer runs as. The marker is trusted only together with it.
-_IMPORT_USER_NAME = "SYSTEM_USER"
+_IMPORT_USER_NAME = SYSTEM_USER_ID
 
 # Refusal messages. Every refusal is a 400 with an explicit body: the CLI and the MCP server surface
 # a 400 message verbatim and discard the body of a 403. A PUT refusal names the field it refuses: the

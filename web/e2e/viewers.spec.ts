@@ -1102,6 +1102,29 @@ test.describe("viewer render proof (seeded samples)", () => {
                     ).toBeGreaterThan(POTREE_MIN_POINT_SHARE);
                 }).toPass({ timeout: 30_000 });
                 console.log(`[viewers] ${c.sample} potree point share ${share.toFixed(4)}`);
+                // Potree blocks the browser context menu on each annotation label (the viewer always
+                // has its root annotation) with a listener the CSP allows, not an inline handler it
+                // refuses; the CSP check at the end of the case reports any refusal.
+                const menuBlocked = await page.evaluate(() =>
+                    Array.from(document.querySelectorAll("#potree_render_area .annotation")).map(
+                        (element) => {
+                            const event = new MouseEvent("contextmenu", {
+                                bubbles: true,
+                                cancelable: true,
+                            });
+                            element.dispatchEvent(event);
+                            return event.defaultPrevented;
+                        }
+                    )
+                );
+                expect(
+                    menuBlocked.length,
+                    `${fileName}: Potree created no annotation`
+                ).toBeGreaterThan(0);
+                expect(
+                    menuBlocked.every(Boolean),
+                    `${fileName}: an annotation label lets the browser context menu open`
+                ).toBe(true);
             } else if (c.kind === "supersplat") {
                 // The editor mounts as one iframe on the self-hosted build, handed this file.
                 const editor = page.locator('iframe[title="SuperSplat Editor"]');
@@ -1470,4 +1493,44 @@ test.describe("IFC BIM viewer panel actions (seeded samples)", () => {
             expect(outside, `${fileName} reached hosts outside the deployment`).toEqual([]);
         });
     }
+});
+
+/**
+ * #1166 and #2233 (own block, to keep merges simple): the file page mounts its viewer once, after the
+ * asset lookup answers, and a cold Three.js open never fails on the bundle global.
+ */
+test.describe("File page — viewer mounts once (#1166, #2233)", () => {
+    test("one stream request for a file when the asset lookup answers late, no bundle error", async ({
+        page,
+    }) => {
+        const files = await findAssetFiles(page, ["glb"], { distributableOnly: true });
+        const ref = files?.get("glb");
+        test.skip(!ref, "No distributable .glb file in this environment");
+        const bundleErrors: string[] = [];
+        page.on("console", (message) => {
+            if (/ThreeJS bundle not loaded/.test(message.text())) bundleErrors.push(message.text());
+        });
+        const streams: string[] = [];
+        page.on("request", (request) => {
+            if (/\/download\/stream\//.test(request.url()) && request.method() === "GET") {
+                streams.push(request.url());
+            }
+        });
+        // The asset read answers 5 s late: the viewer must wait for it instead of mounting twice.
+        await page.route(
+            new RegExp(`/database/${ref!.databaseId}/assets/${ref!.assetId}(\\?.*)?$`),
+            async (route) => {
+                await new Promise((resolve) => setTimeout(resolve, 5_000));
+                await route.fallback();
+            }
+        );
+        const key = encodeURIComponent(ref!.key);
+        await page.goto(`/#/databases/${ref!.databaseId}/assets/${ref!.assetId}/file/${key}`, {
+            waitUntil: "domcontentloaded",
+        });
+        await page.waitForLoadState("networkidle").catch(() => undefined);
+        await page.waitForTimeout(3_000);
+        expect(streams.length).toBeLessThanOrEqual(1);
+        expect(bundleErrors).toEqual([]);
+    });
 });

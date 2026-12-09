@@ -22,6 +22,7 @@ from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, va
 from aws_lambda_powertools.utilities.parser.models import (
     APIGatewayProxyEventV2Model
 )
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger()
 
@@ -52,6 +53,11 @@ MAX_PAGINATION_TOKEN_LENGTH = 4096
 MAX_PARTS_PER_FILE = 10000
 # Maximum number of files accepted in a single upload-initialize request.
 MAX_FILES_PER_UPLOAD_REQUEST = 1000
+# Most tags one asset write (create, update, ingest) accepts, sized well above real use. Reads and exports
+# of an asset that already holds more still work, and an update that leaves `tags` out never checks it.
+MAX_TAGS_PER_ASSET_REQUEST = 50
+# Most files one asset version request may list (`files`); `useLatestFiles` takes the whole asset.
+MAX_FILES_PER_ASSET_VERSION_REQUEST = 10000
 # Maximum total parts across all files in a single upload-initialize request.
 # This bounds the init Lambda's time/memory AND the presigned-URL response payload,
 # which must stay under the AWS Lambda synchronous response limit (6 MB) and the API
@@ -84,9 +90,19 @@ UPLOAD_RESPONSE_BASE_OVERHEAD_BYTES = 2048
 
 # Maximum file keys accepted in a single bulk download request. Each key
 # produces one presigned URL in the response, so this cap keeps the response
-# payload under the AWS Lambda synchronous response limit (6 MB). Do not raise
-# it without re-checking the worst-case response-size math (keys x URL length).
+# payload under the AWS Lambda synchronous response limit (6 MB) for ordinary
+# keys. The cap alone does not bound the response, because each URL carries the
+# file's S3 key percent-encoded, so download_asset_files_bulk also measures the
+# response it built and refuses one over MAX_DOWNLOAD_RESPONSE_BYTES. Do not
+# raise it without re-checking the worst-case response-size math (keys x URL length).
 MAX_KEYS_PER_DOWNLOAD_REQUEST = 1500
+
+# Budget for the serialized bulk download response, counted as sent: the JSON body
+# escaped once more inside the Lambda proxy envelope. It leaves 64 KiB of headroom
+# under the 6 MiB Lambda response limit for the envelope's status code and headers,
+# which add a few hundred bytes, so 1,500 keys of letters and digits at the
+# 1,024-byte S3 key limit still fit.
+MAX_DOWNLOAD_RESPONSE_BYTES = 6 * 1024 * 1024 - 64 * 1024
 
 # S3 caps an object key at 1024 UTF-8 bytes. An asset-relative path is combined
 # with the asset base prefix to build that key, so it is bounded by the same
@@ -186,6 +202,9 @@ def validate_asset_identifiers(values: dict) -> dict:
     return values
 
 
+NEW_ASSET_ID_CONSECUTIVE_DOTS_MESSAGE = "Asset identifier cannot contain two dots in a row ('..')"
+
+
 def validate_ascii_asset_id(value: str) -> str:
     """Reject an asset id a caller chose that the new-ID rule refuses: a non-ASCII
     or non-printable character, or a last character the rest of the id does not
@@ -203,6 +222,12 @@ def validate_ascii_asset_id(value: str) -> str:
     id cannot end in '!', '#', '%', ')' or a symbol such as '™', while an id an
     earlier release stored with one of those characters still matches ASSET_ID.
 
+    A new id holds no two dots in a row ('..x', 'a..b'): the id is the asset
+    location's folder name, and the file-path validators refuse a key with a
+    '..' sequence. An id an earlier release stored that way still matches
+    ASSET_ID, and its location is valid to the location models below, which
+    refuse only a '..' path segment.
+
     The printable check is not covered by the ASCII one. The shared
     ``filename_pattern`` admits ``\\s``, so a tab or a newline inside an id
     satisfies both that pattern and ``isascii()`` — ``"asset\\tname"`` is valid
@@ -218,6 +243,10 @@ def validate_ascii_asset_id(value: str) -> str:
         message = "Asset identifier must contain only printable characters"
         logger.error(message)
         raise ValueError(message)
+    if '..' in value:
+        message = NEW_ASSET_ID_CONSECUTIVE_DOTS_MESSAGE
+        logger.error(message)
+        raise ValueError(message)
     if not new_asset_id_regex.fullmatch(value):
         message = ("Asset identifier must end with a letter, digit, underscore, "
                    "comma, apostrophe or hyphen")
@@ -227,20 +256,34 @@ def validate_ascii_asset_id(value: str) -> str:
 
 ########################Common Asset Models##########################
 
+
+LOCATION_KEY_TRAVERSAL_MESSAGE = "Key cannot contain path traversal sequences"
+
+
+def validate_stored_location_key(value: str) -> str:
+    """Refuse a stored location key that holds a '..' path segment.
+
+    The location models check keys VAMS wrote (an asset's location, its preview
+    key), not caller input, so the check is by segment: '..x/' and 'db/..x/' are
+    the location of an asset whose id starts with two dots, which an earlier
+    release could create, while '../x', 'a/../b', 'a/..' and '..' are refused.
+    Request validators keep their own, stricter rules.
+    """
+    if '..' in value.split('/'):
+        raise ValueError(LOCATION_KEY_TRAVERSAL_MESSAGE)
+    return value
+
+
 class AssetLocationModel(BaseModel, extra='ignore'):
     """Model for asset location in S3.
 
     Key is a stored S3 object key relative to the bucket root (e.g.
     "bucketPrefix/assetId/"), NOT an asset-relative path, so it carries no
-    leading '/'. Bounded to the S3 key limit and rejects traversal sequences.
+    leading '/'. Bounded to the S3 key limit and rejects a '..' path segment.
     """
     Key: str = Field(min_length=1, max_length=MAX_S3_KEY_LENGTH)
 
-    @validator('Key')
-    def validate_key(cls, v):
-        if '..' in v:
-            raise ValueError("Key cannot contain path traversal sequences")
-        return v
+    _validate_key = validator('Key', allow_reuse=True)(validate_stored_location_key)
 
 class AssetPreviewLocationModel(BaseModel, extra='ignore'):
     """Model for asset preview location in S3.
@@ -250,11 +293,7 @@ class AssetPreviewLocationModel(BaseModel, extra='ignore'):
     """
     Key: str = Field(min_length=1, max_length=MAX_S3_KEY_LENGTH)
 
-    @validator('Key')
-    def validate_key(cls, v):
-        if '..' in v:
-            raise ValueError("Key cannot contain path traversal sequences")
-        return v
+    _validate_key = validator('Key', allow_reuse=True)(validate_stored_location_key)
 
 class CurrentVersionModel(BaseModel, extra='ignore'):
     """Model for current version information"""
@@ -262,7 +301,7 @@ class CurrentVersionModel(BaseModel, extra='ignore'):
     DateModified: str
     Comment: str = ""
     description: str = ""
-    createdBy: str = "SYSTEM_USER"
+    createdBy: str = SYSTEM_USER_ID
     versionAlias: Optional[str] = None
 
 class AssetVersionListItemModel(BaseModel, extra='ignore'):
@@ -271,7 +310,7 @@ class AssetVersionListItemModel(BaseModel, extra='ignore'):
     DateModified: str
     Comment: str = ""
     description: str = ""
-    createdBy: str = "SYSTEM_USER"
+    createdBy: str = SYSTEM_USER_ID
     isCurrent: bool = False
     fileCount: int = 0  # Number of available files for this version
     versionAlias: Optional[str] = None
@@ -287,7 +326,7 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     assetName: str = Field(min_length=1, max_length=256)
     description: str = Field(min_length=4, max_length=256)
     isDistributable: bool
-    tags: Optional[list[str]] = []
+    tags: Optional[list[str]] = Field([], max_items=MAX_TAGS_PER_ASSET_REQUEST)
     # Optional existing folder in the database default S3 bucket. Whether the key names a folder or a file is
     # decided against S3 by createAsset, which refuses a file.
     bucketExistingKey: Optional[str] = Field(None, min_length=1, max_length=1024, regex=bucket_existing_key_pattern)
@@ -297,7 +336,7 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         #Validate fields that require more scrutiny past the basic data type (str, bool, etc.) or custom validation logic
         logger.info("Validating custom parameters")
@@ -349,7 +388,7 @@ class UploadFileModel(BaseModel, extra='ignore'):
         return validate_asset_file_path('relativeKey', v, new_object=True, file_only=True)
     num_parts: Optional[int] = Field(None, ge=0, le=MAX_PARTS_PER_FILE)  # Allow 0 parts for zero-byte files; S3 max parts per object
     
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_size_or_parts(cls, values):
         """Ensure either file_size or num_parts is provided and validate part sizes"""
         if values.get('file_size') is None and values.get('num_parts') is None:
@@ -390,7 +429,7 @@ class InitializeUploadRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -495,7 +534,7 @@ class GetUploadStatusRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
         return values
@@ -528,7 +567,7 @@ class CompleteUploadRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -578,6 +617,10 @@ class FileCompletionResult(BaseModel, extra='ignore'):
     # Copy job ingesting this file asynchronously (workflow outputs over the async threshold, when the
     # caller named an ingestion batch). Absent for every other file.
     ingestionJobId: Optional[str] = None
+    # The S3 VersionId of the object this completion wrote at the file's final key in the asset (#1929).
+    # Absent when unknown: an unversioned bucket, a file handed to a copy job (it lands later), or a
+    # failed file. Response only; nothing stores it here.
+    versionId: Optional[str] = None
 
 class ExternalFileModel(BaseModel, extra='ignore'):
     """Model for an external file in a completion request"""
@@ -614,7 +657,7 @@ class CompleteExternalUploadRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('assetId', 'databaseId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -832,7 +875,7 @@ class CopyFileRequestModel(BaseModel, extra='ignore'):
         # destinationPath is the key this copy creates; sourcePath is an object that already exists.
         return validate_asset_file_path(field.name, v, new_object=(field.name == 'destinationPath'))
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         logger.info("Validating CopyFileRequestModel parameters")
         validate_asset_identifiers(values)
@@ -897,7 +940,7 @@ class SetPrimaryFileRequestModel(BaseModel, extra='ignore'):
     def validate_file_path(cls, v):
         return validate_asset_file_path('filePath', v)
     
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Convert primaryType to lowercase
         primary_type = values.get('primaryType', '').lower()
@@ -969,7 +1012,7 @@ class IngestAssetInitializeRequestModel(BaseModel, extra='ignore'):
     assetName: str = Field(min_length=1, max_length=256)
     description: str = Field(min_length=4, max_length=256)
     isDistributable: bool = True
-    tags: Optional[list[str]] = []
+    tags: Optional[list[str]] = Field([], max_items=MAX_TAGS_PER_ASSET_REQUEST)
     files: List[UploadFileModel]
 
     _trim_names = validator('databaseId', 'assetId', 'assetName', pre=True, allow_reuse=True)(trim_name)
@@ -977,7 +1020,7 @@ class IngestAssetInitializeRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -1030,7 +1073,7 @@ class IngestAssetCompleteRequestModel(BaseModel, extra='ignore'):
     assetName: str = Field(min_length=1, max_length=256)
     description: str = Field(min_length=4, max_length=256)
     isDistributable: bool = True
-    tags: Optional[list[str]] = []
+    tags: Optional[list[str]] = Field([], max_items=MAX_TAGS_PER_ASSET_REQUEST)
     uploadId: str
     files: List[UploadFileCompletionModel]
 
@@ -1039,7 +1082,7 @@ class IngestAssetCompleteRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -1104,7 +1147,7 @@ class UpdateAssetRequestModel(BaseModel, extra='ignore'):
     assetName: Optional[str] = Field(None, min_length=1, max_length=256)
     description: Optional[str] = Field(None, min_length=4, max_length=256)
     isDistributable: Optional[bool] = None
-    tags: Optional[List[str]] = None
+    tags: Optional[List[str]] = Field(None, max_items=MAX_TAGS_PER_ASSET_REQUEST)
 
     # assetName trims on the same terms as the create and ingest models. Without it an asset created
     # as `Landing Gear` could be RENAMED to `  Landing Gear  ` and stored padded — a near-duplicate
@@ -1115,7 +1158,9 @@ class UpdateAssetRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
     
-    @root_validator
+    # skip_on_failure: a field that already failed (an over-limit `tags` list, say) is missing from `values`,
+    # and the check below would add a second, wrong clause ("At least one field must be provided").
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
@@ -1194,6 +1239,9 @@ class AssetResponseModel(BaseModel, extra='ignore'):
     status: Optional[str] = "active" #Used for determining archived vs non-archived (active)
     bucketId: str = None
     bucketName: str = None
+    # "active", or "disconnected" when the registration of the asset's bucket left the configuration (its
+    # file and workflow actions answer 409). Absent when the bucket row could not be read.
+    bucketStatus: Optional[str] = None
     currentVersion: Optional[CurrentVersionModel] = None
     assetLocation: Optional[AssetLocationModel] = None
     previewLocation: Optional[AssetPreviewLocationModel] = None
@@ -1233,7 +1281,8 @@ class AssetFileVersionItemModel(BaseModel, extra='ignore'):
 class CreateAssetVersionRequestModel(BaseModel, extra='ignore'):
     """Request model for creating a new asset version"""
     useLatestFiles: bool = False  # If true, use latest files in S3 bucket
-    files: Optional[List[AssetFileVersionItemModel]] = None  # List of files and their S3 versions
+    files: Optional[List[AssetFileVersionItemModel]] = Field(
+        None, max_items=MAX_FILES_PER_ASSET_VERSION_REQUEST)  # List of files and their S3 versions
     comment: str = Field(min_length=1, max_length=256)  # Required comment for the version
     versionAlias: Optional[str] = Field(None, max_length=64)  # Optional alias for the version
 
@@ -1290,7 +1339,7 @@ class UpdateAssetVersionRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('comment', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         comment = values.get('comment')
         version_alias = values.get('versionAlias')
@@ -1379,6 +1428,10 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
       - A key with no version (plain string, or object without versionId, or a
         single `key` with no `versionId`) resolves to the latest file version.
     An asset-version pin and per-file versionIds are mutually exclusive.
+
+    An `assetPreview` download serves the preview the asset record stores, so a
+    `key` sent with it names nothing: it is dropped unread, and an older client
+    that still sends the stored preview key is answered as one that does not.
     """
     downloadType: Literal["assetFile", "assetPreview"]
     key: Optional[str] = Field(None, min_length=1, max_length=MAX_S3_KEY_LENGTH)
@@ -1389,6 +1442,13 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
     assetVersionId: Optional[str] = None  # Resolve S3 versionId from asset version snapshot
     assetVersionIdAlias: Optional[str] = None  # Resolve via version alias
 
+    @validator('key', pre=True)
+    def drop_key_for_asset_preview(cls, v, values):
+        # Runs before the field's own checks, so the dropped key is neither parsed nor validated
+        if values.get('downloadType') == "assetPreview":
+            return None
+        return v
+
     @validator('key')
     def validate_key(cls, v):
         # An absent or null key downloads the asset's base location, so only a
@@ -1397,7 +1457,7 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
             return v
         return validate_asset_file_path('key', v)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         download_type = values.get('downloadType')
         version_id = values.get('versionId')

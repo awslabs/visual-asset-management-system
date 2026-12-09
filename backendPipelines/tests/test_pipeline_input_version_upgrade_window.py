@@ -25,9 +25,9 @@ _FIXTURES = os.path.join(_REPO_ROOT, "backendPipelines", "tests", "fixtures", "p
 # Git blob ids of each image's utils/pipeline/objects.py at development
 # ebc5f9d9ffd7e14047ebeaf58a446f425d38283b (`git ls-tree ebc5f9d9f <path>`).
 SNAPSHOT_BLOBS = {
-    "thumbnail_objects.py": "66776a07f94b6fa43a4308af313d3825eee1c003",
-    "potree_objects.py": "fac33bc5e06a723254a32851769b2ed60ae6a3ae",
-    "coord_transform_objects.py": "7e42fc3c442da95afd66ba19ac9ed97ff27485d8",
+    "thumbnail_objects.py": "66776a07f94b6fa43a4308af313d3825eee1c003",  # pragma: allowlist secret - test fixture, a hash or id, not a secret
+    "potree_objects.py": "fac33bc5e06a723254a32851769b2ed60ae6a3ae",  # pragma: allowlist secret - test fixture, a hash or id, not a secret
+    "coord_transform_objects.py": "7e42fc3c442da95afd66ba19ac9ed97ff27485d8",  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 }
 
 # Container objects.py -> (the container's entry module, the pipeline's constructPipeline)

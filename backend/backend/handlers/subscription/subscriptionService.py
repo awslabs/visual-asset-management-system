@@ -2,6 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 import copy
+import os
 import boto3
 import json
 
@@ -30,6 +31,7 @@ from common.commentSubscriptionKeys import (
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action, log_authorization
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import bind_request, issue_token, read_optional_token
 from common.snsTopicNames import asset_sns_topic_name
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 
@@ -40,6 +42,11 @@ retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 dynamodb = boto3.resource('dynamodb', config=retry_config)
 dynamodb_client = boto3.client('dynamodb', config=retry_config)
 sns_client = boto3.client('sns', config=retry_config)
+
+# USER_POOL_ID is set only when Amazon Cognito is the deployment's identity provider and the function runs
+# outside the VPC (VAMS creates no Cognito interface endpoint); without it there is no pool to read from
+user_pool_id = os.environ.get("USER_POOL_ID", "")
+cognito_client = boto3.client('cognito-idp', config=retry_config) if user_pool_id else None
 
 # Hard-coded allowed values for subscription fields
 ALLOWED_EVENT_NAMES = [
@@ -117,12 +124,13 @@ def get_subscriptions(query_params, event=None):
     deserializer = TypeDeserializer()
     paginator = dynamodb_client.get_paginator('scan')
 
+    # The startingToken carries the paginator's own NextToken, sealed (common.pagingToken)
     page_iterator = paginator.paginate(
         TableName=subscription_table_name,
         PaginationConfig={
             'MaxItems': int(query_params['maxItems']),
             'PageSize': int(query_params['pageSize']),
-            'StartingToken': query_params['startingToken']
+            'StartingToken': read_optional_token(query_params.get('startingToken'))
         }
     ).build_full_result()
 
@@ -167,7 +175,7 @@ def get_subscriptions(query_params, event=None):
 
     result = {"Items": items}
     if 'NextToken' in page_iterator:
-        result['NextToken'] = page_iterator['NextToken']
+        result['NextToken'] = issue_token(page_iterator['NextToken'])
 
     if event is not None:
         log_action(event, "subscriptionList", item_count=len(result["Items"]),
@@ -185,9 +193,13 @@ def create_sns_topic(asset_id, database_id):
 
 
 def add_sns_topic_in_asset(asset_id, database_id, sns_topic):
+    """Record the topic on the asset row. True when it is recorded, False when the asset is gone.
+
+    Conditional on the record still existing: the asset may be archived or deleted since it was
+    read, and an unconditional update_item would re-create a phantom record containing only the key.
+    A second first subscription that raced this one wrote the same topic ARN (CreateTopic is idempotent
+    for one name), so the write is the same value."""
     asset_table = dynamodb.Table(asset_table_name)
-    # Conditional on the record still existing: the asset may be archived or deleted since it was
-    # read, and an unconditional update_item would re-create a phantom record containing only the key
     try:
         asset_table.update_item(
             Key={'databaseId': database_id, 'assetId': asset_id},
@@ -195,10 +207,11 @@ def add_sns_topic_in_asset(asset_id, database_id, sns_topic):
             ConditionExpression='attribute_exists(assetId)',
             ExpressionAttributeValues={':sns_topic': sns_topic}
         )
+        return True
     except ClientError as e:
         if e.response['Error']['Code'] == 'ConditionalCheckFailedException':
-            logger.warning(f"Asset no longer exists; skipping snsTopic update - {asset_id}")
-            return
+            logger.warning(f"Asset no longer exists; snsTopic not recorded - {asset_id}")
+            return False
         raise
 
 
@@ -268,8 +281,16 @@ def create_sns_subscriptions(database_id, asset_id, emails):
     asset_sns_topic = asset_obj.get("snsTopic")
 
     if not asset_sns_topic:
+        # The asset's topic is created here, on its first subscription, and nowhere else (#1557)
         asset_sns_topic = create_sns_topic(asset_id, database_id)
-        add_sns_topic_in_asset(asset_id, database_id, asset_sns_topic)
+        if not add_sns_topic_in_asset(asset_id, database_id, asset_sns_topic):
+            # The asset was archived or deleted since it was read: no row points at the topic, so it
+            # is removed (best effort) and nothing is subscribed to it (#2203)
+            try:
+                sns_client.delete_topic(TopicArn=asset_sns_topic)
+            except Exception as e:
+                logger.warning(f"Could not remove the unused topic of asset {asset_id}: {e}")
+            raise VAMSGeneralErrorResponse("Asset could not be resolved for this subscription.")
 
     for subscriber in emails:
         sns_client.subscribe(
@@ -287,6 +308,24 @@ def get_subscription_obj(event_name, entity_name, database_id, entity_id):
     return resp.get('Item')
 
 
+def get_cognito_email(userId):
+    """The email attribute of the Amazon Cognito user userId, or None when the deployment has no pool to read
+    (not Cognito, or the function runs in the VPC), the user does not exist, or the pool cannot be read."""
+    if not cognito_client or not user_pool_id:
+        return None
+    try:
+        user = cognito_client.admin_get_user(UserPoolId=user_pool_id, Username=userId)
+    except ClientError as e:
+        code = e.response.get('Error', {}).get('Code')
+        if code != 'UserNotFoundException':
+            logger.warning(f"Could not read the Cognito user of a subscriber: {code}")
+        return None
+    for attribute in user.get('UserAttributes', []):
+        if attribute.get('Name') == 'email':
+            return attribute.get('Value') or None
+    return None
+
+
 def get_userProfile_Email(userId):
 
     #Try to get user email information
@@ -298,10 +337,15 @@ def get_userProfile_Email(userId):
     )
 
     #Lookup user profile email and use that.
-    #If not available or blank, set to userID and validate it's in email format
+    #A user who has signed in to neither the web app nor VamsCLI has no profile; use the email of their
+    #Amazon Cognito user (#1354).
+    #If neither is available or blank, set to userID and validate it's in email format
     email = None
     if 'Item' in response:
         email = response['Item'].get('email','')
+
+    if not email:
+        email = get_cognito_email(userId)
 
     if not email or email == '':
         (valid, message) = validate({
@@ -349,6 +393,12 @@ def create_subscription(body):
             emails.append(email)
 
     if not items:
+        # The email subscriptions come first and the row after them (#2205): a failed subscribe leaves no row,
+        # so a retry is not answered "Subscription already exists" with nothing subscribed
+        if body["entityName"] == "Asset":
+            logger.info("creating subscription")
+            create_sns_subscriptions(body["databaseId"], body["entityId"], emails)
+
         subscription_table.put_item(
             Item={
                 **_row_key(body),
@@ -358,10 +408,6 @@ def create_subscription(body):
                 'subscribers': body["subscribers"]
             }
         )
-
-        if body["entityName"] == "Asset":
-            logger.info("creating subscription")
-            create_sns_subscriptions(body["databaseId"], body["entityId"], emails)
 
     else:
         existing_subscribers = [item["S"] for item in items["subscribers"]['L']]
@@ -498,6 +544,7 @@ def lambda_handler(event, context):
 
         global claims_and_roles
         claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
 
         queryParameters = event.get('queryStringParameters', {})
         validate_pagination_info(queryParameters)

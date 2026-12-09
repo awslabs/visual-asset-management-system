@@ -90,7 +90,11 @@ from common.bucketRegistrations import active_registrations, primary_bucket_id, 
 from common.assetLocations import (
     RESOLVED_FOUND,
     index_ready,
+    reset_index_ready_cache,
+    layout_of,
     load_bucket_locations,
+    names_database,
+    parse_layout,
     relative_path_in,
 )
 from customLogging.logger import safeLogger
@@ -797,7 +801,8 @@ class ReindexUtility:
                     dry_run,
                     limit - results['total_count'] if limit else None,
                     bucket_id,
-                    member_ids.get(primary_bucket_id(bucket_config))
+                    member_ids.get(primary_bucket_id(bucket_config)),
+                    layout_of(bucket_config)
                 )
                 
                 results['success_count'] += bucket_results['success']
@@ -1111,12 +1116,15 @@ class ReindexUtility:
         dry_run: bool,
         limit: Optional[int] = None,
         bucket_id: Optional[str] = None,
-        member_bucket_ids: Optional[List[str]] = None
+        member_bucket_ids: Optional[List[str]] = None,
+        asset_layout: Optional[str] = None
     ) -> Dict:
         """Process all objects in a bucket and update AssetsMetadata table.
 
         `member_bucket_ids` are the bucketIds of every row for the walked registration's location (the
-        walked row first); an asset of any of them is the location's. None means `bucket_id` alone."""
+        walked row first); an asset of any of them is the location's. None means `bucket_id` alone.
+        `asset_layout` is the registration's layout (#1979): on `{databaseId}/{assetId}` the first two folders
+        name the asset by its key before the location index is ready."""
         location_ids = [i for i in (member_bucket_ids or [bucket_id]) if i]
         results = {
             'success': 0,
@@ -1134,6 +1142,8 @@ class ReindexUtility:
             current_timestamp = datetime.now(timezone.utc).isoformat()
 
             base_prefix = normalize_base_prefix(base_prefix)
+            layout_registration = {'baseAssetsPrefix': base_prefix, 'assetLayout': asset_layout}
+            database_layout = names_database(layout_registration)
             # Once the location index is ready, the bucket's index partition is read once and each
             # key is attributed in memory to the asset (live, else archived) whose stored location
             # holds it, with no HeadObject. Before that, the first folder and the stamp decide.
@@ -1221,7 +1231,35 @@ class ReindexUtility:
                         # is issued only when the key does not resolve to an active
                         # asset (for example an archived asset, whose record has moved
                         # to the {databaseId}#deleted partition).
-                        asset_id = self._extract_asset_id_from_key(obj['Key'], base_prefix)
+                        # On a {databaseId}/{assetId} registration the key names the asset by its key, read with
+                        # its registration and containment checked; the first folder is the database, so it is
+                        # never resolved as an asset id here (the stamp below still binds when it is held).
+                        if database_layout:
+                            parsed = parse_layout(layout_registration, obj['Key'])
+                            if parsed and self._is_valid_asset_id(parsed.asset_id):
+                                file_path = self._stamped_asset_file_path(
+                                    bucket_id, parsed.database_id, parsed.asset_id, obj['Key'], location_ids)
+                                if file_path:
+                                    files_batch.append({
+                                        'databaseId': parsed.database_id,
+                                        'assetId': parsed.asset_id,
+                                        'original_asset_id': parsed.asset_id,
+                                        'relative_path': file_path,
+                                    })
+                                    results['total'] += 1
+                                    if len(files_batch) >= self.memory_batch_size:
+                                        if dry_run:
+                                            results['success'] += len(files_batch)
+                                        else:
+                                            batch_results = self._update_files_in_metadata_table(
+                                                files_batch, current_timestamp)
+                                            results['success'] += batch_results['success']
+                                            results['failed'] += batch_results['failed']
+                                            results['errors'].extend(batch_results['errors'])
+                                        files_batch = []
+                                    continue
+                        asset_id = None if database_layout else self._extract_asset_id_from_key(obj['Key'],
+                                                                                               base_prefix)
                         if asset_id and not self._is_valid_asset_id(asset_id):
                             asset_id = None
                         database_id = self._resolve_in_location(location_ids, asset_id) if asset_id else None
@@ -1268,6 +1306,10 @@ class ReindexUtility:
                             continue
 
                         if file_path is None:
+                            # No path was set from a stored location above (the layout and stamp
+                            # branches do that), so before the location index is ready the path is
+                            # the key minus the base prefix and the asset id (its first segment).
+                            # Once the index is ready the stored location decides the path.
                             file_path = relative_file_key(obj['Key'], base_prefix, asset_id)
 
                         files_batch.append({
@@ -1739,7 +1781,13 @@ def lambda_handler(event: Dict, context: Any) -> Dict:
             dry_run = event.get('dry_run', False)
             limit = event.get('limit')
             clear_indexes = event.get('clear_indexes', False)
-            
+            refresh_location_index = event.get('refresh_location_index', False) is True
+            if refresh_location_index:
+                # The migration writes the location index's completion marker and invokes this function seconds
+                # later: a warm container may hold a cached "not ready" answer, which would make the file walk read
+                # the v2.6 layout and skip every file of an asset not stored at {assetId}/ (#2388).
+                reset_index_ready_cache()
+
             logger.info(f"Direct invocation - Operation: {operation}, Dry run: {dry_run}, Limit: {limit}, Clear indexes: {clear_indexes}")
             
             results = {}
@@ -1783,13 +1831,17 @@ def lambda_handler(event: Dict, context: Any) -> Dict:
             if failure_reasons:
                 logger.error("Reindexing did not complete: " + "; ".join(failure_reasons))
 
+            body = {
+                'message': 'Reindexing completed',
+                'failures': failure_reasons,
+                'results': results
+            }
+            if refresh_location_index:
+                # What the file walk used: the migration fails its step when this is false
+                body['locationIndexUsed'] = index_ready(ASSET_STORAGE_TABLE_NAME)
             return {
                 'statusCode': 200,
-                'body': json.dumps({
-                    'message': 'Reindexing completed',
-                    'failures': failure_reasons,
-                    'results': results
-                }, cls=DecimalEncoder)
+                'body': json.dumps(body, cls=DecimalEncoder)
             }
     
     except ReindexIncompleteError:

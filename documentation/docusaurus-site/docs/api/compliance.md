@@ -57,7 +57,7 @@ GET /compliance/schemas
         }
     ],
     "createScopes": ["survey-project"],
-    "NextToken": "eyJsYXRlc3RWZXJzaW9uIjoi..."
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -188,7 +188,7 @@ The rule types and what each check reads:
 | `versionCoverage` | Every current file not matched by `excludePaths` has its current S3 version recorded in some asset version                                                                                             | The current files and the asset versions' file records                                                                                                                                          |
 | `assetAttributes` | `assetName` / `description` matches `matches` or does not match `notMatches`; `tags` carries every `requiredTags` entry, no `forbiddenTags` entry and at least `minTags` tags                          | The asset record                                                                                                                                                                                |
 
-Path, name and description patterns are Python regular expressions searched (`re.search`) in the value; a file path is matched without its leading `/`, so `^models/` anchors at the asset root. Every pattern is checked when the schema is saved — it must compile, may not repeat a group that itself repeats or alternates or use a backreference, and must stay within the backtracking budget (a path pattern, which runs against keys of up to 1024 characters, admits at most two unbounded quantifiers when it begins with `^` and one when it does not; a name or description pattern admits three and two) — and the `400` message names the field, never the pattern. Bounds: at most 25 checks per `metadata`, `fileStructure`, `versionCoverage` or `assetAttributes` rule; at most 25 patterns of 1-512 characters per `requiredPaths`, `forbiddenPaths` or `excludePaths` list, and per metadata rule `includePaths` or `excludePaths` list; at most 50 tags of 1-256 characters per `requiredTags` or `forbiddenTags` list. See [Compliance — The vams-rules-v1 format](../concepts/compliance.md#the-vams-rules-v1-format) for each type in full, including why `versionCoverage` fails after every upload until a version is created.
+Path, name and description patterns are Python regular expressions searched (`re.search`) in the value; a file path is matched without its leading `/`, so `^models/` anchors at the asset root (only one `/` is removed: the file `//x.glb` is matched as `/x.glb`). Every pattern is checked when the schema is saved — it must compile, may not repeat a group that itself repeats or alternates or use a backreference, and must stay within the backtracking budget (a path pattern, which runs against keys of up to 1024 characters, admits at most two unbounded quantifiers when it begins with `^` and one when it does not; a name or description pattern admits three and two) — and the `400` message names the field, never the pattern. Bounds: at most 25 checks per `metadata`, `fileStructure`, `versionCoverage` or `assetAttributes` rule; at most 25 patterns of 1-512 characters per `requiredPaths`, `forbiddenPaths` or `excludePaths` list, and per metadata rule `includePaths` or `excludePaths` list; at most 50 tags of 1-256 characters per `requiredTags` or `forbiddenTags` list. See [Compliance — The vams-rules-v1 format](../concepts/compliance.md#the-vams-rules-v1-format) for each type in full, including why `versionCoverage` fails after every upload until a version is created.
 
 A metadata rule's `metadataSchemaRef` names a metadata schema by `schemaName` and, optionally, `databaseId`. Without `databaseId` the metadata schema is looked up in the database of the asset being evaluated, then in `GLOBAL`, so one compliance schema bound to several databases uses each database's own metadata schema of that name where it has one. `databaseId` pins the lookup to that database (then `GLOBAL`) and is limited to the compliance schema's scope: a GLOBAL compliance schema may name only `GLOBAL`, a database-scoped one `GLOBAL` or its own database. The same limit applies to a pipeline rule's `pipelineRef.databaseId` and `pipelineRef.pipelineDatabaseId`; another database is refused with `400`. Its `scope` selects what it validates, and its `metadataSchemaRef` must name a metadata schema of the matching entity type (`assetMetadata`, `fileMetadata`, `fileAttribute`, `assetLinkMetadata`); a schema that is not found under that type records the rule as `status: error`, never a pass. The schema is read whether or not it is enabled; its enabled setting governs metadata write validation only. `includePaths` / `excludePaths` narrow the `files` and `fileAttributes` scopes and are refused on the others; `linkDirection` (`parents`, `children`, `related`) and `relationshipType` (`parentChild`, `related`) narrow the `links` scope and are refused on the others. Every file or link in scope must pass:
 
@@ -372,7 +372,7 @@ A move to another scope is refused with `400` when the new scope is a database a
 
 ## Delete a compliance schema
 
-Deletes every version of a schema that no database or asset is bound to, and records a `schema_deleted` audit entry. Remove the schema's bindings first — the delete is refused while any database or asset compliance record still names it.
+Deletes every version of a schema that no database or asset is bound to, and records a `schema_deleted` audit entry. Remove the schema's bindings first — the delete is refused while a database binds the schema or an asset compliance record under a database id names it, an archived asset's record included. A deleted database's row and records (`<databaseId>#deleted`) do not count, and the delete does not change them.
 
 ```
 DELETE /compliance/schemas/{schemaName}
@@ -396,11 +396,11 @@ DELETE /compliance/schemas/{schemaName}
 
 ### Error responses
 
-| Status | Description                                                                                                                                                   |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid `schemaName`, the schema does not exist, the schema is bound to a database or asset, or the schema belongs to a deleted database (or one being moved) |
-| `403`  | Not authorized                                                                                                                                                |
-| `500`  | Internal server error                                                                                                                                         |
+| Status | Description                                                                                                                                                                                                 |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `schemaName`, the schema does not exist, the schema is bound to a database or asset (a deleted database's binding does not count), or the schema belongs to a deleted database (or one being moved) |
+| `403`  | Not authorized                                                                                                                                                                                              |
+| `500`  | Internal server error                                                                                                                                                                                       |
 
 ---
 
@@ -762,9 +762,9 @@ POST /compliance/evaluate/{databaseId}
 
 ### Request body
 
-| Field           | Type   | Required | Description                                                                     |
-| --------------- | ------ | -------- | ------------------------------------------------------------------------------- |
-| `startingToken` | string | No       | The previous call's `NextToken`, to continue that evaluation; omit to start one |
+| Field           | Type   | Required | Description                                                                                                                                                                                                        |
+| --------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `startingToken` | string | No       | The previous call's `NextToken`, unmodified, to continue that evaluation; omit to start one. It is opaque, works only for the user it was issued to on the same database, and expires 24 hours after it was issued |
 
 ### Response
 
@@ -803,7 +803,7 @@ POST /compliance/evaluate/{databaseId}
 
 | Status | Description                                                                                                                                                            |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid `databaseId` or `startingToken`, or the database does not exist                                                                                                |
+| `400`  | Invalid `databaseId`, `Invalid pagination token` (a `startingToken` this evaluation did not issue to the caller, or an expired one), or the database does not exist    |
 | `403`  | Not authorized                                                                                                                                                         |
 | `409`  | The compliance data of a deleted database with this id is still being moved, or a binding change of the database is still being applied or stopped while being applied |
 | `500`  | Internal server error                                                                                                                                                  |
@@ -820,9 +820,9 @@ POST /compliance/sweep/{schemaName}
 
 ### Request body
 
-| Field           | Type   | Required | Description                                                                |
-| --------------- | ------ | -------- | -------------------------------------------------------------------------- |
-| `startingToken` | string | No       | The previous call's `NextToken`, to continue that sweep; omit to start one |
+| Field           | Type   | Required | Description                                                                                                                                                                                                 |
+| --------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `startingToken` | string | No       | The previous call's `NextToken`, unmodified, to continue that sweep; omit to start one. It is opaque, works only for the user it was issued to on the same schema, and expires 24 hours after it was issued |
 
 ### Response
 
@@ -862,11 +862,11 @@ POST /compliance/sweep/{schemaName}
 
 ### Error responses
 
-| Status | Description                                                           |
-| ------ | --------------------------------------------------------------------- |
-| `400`  | Invalid `schemaName` or `startingToken`, or the schema does not exist |
-| `403`  | Not authorized                                                        |
-| `500`  | Internal server error                                                 |
+| Status | Description                                                                                                                                                  |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid `schemaName`, `Invalid pagination token` (a `startingToken` this sweep did not issue to the caller, or an expired one), or the schema does not exist |
+| `403`  | Not authorized                                                                                                                                               |
+| `500`  | Internal server error                                                                                                                                        |
 
 ---
 
@@ -917,7 +917,7 @@ GET /compliance/evaluations/{databaseId}/{assetId}
             "completedAt": "2026-03-15T10:31:12+00:00"
         }
     ],
-    "NextToken": "eyJldmFsdWF0aW9uSWQiOiAiLi4uIn0="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -1034,7 +1034,7 @@ GET /compliance/state/{databaseId}
             "lastEvaluationStatus": "error"
         }
     ],
-    "NextToken": "eyJvZmZzZXQiOiAxfQ=="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -1253,7 +1253,7 @@ GET /compliance/cascades
             "executionOrder": "[]"
         }
     ],
-    "NextToken": "eyJjYXNjYWRlSWQiOiAiLi4uIn0="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 

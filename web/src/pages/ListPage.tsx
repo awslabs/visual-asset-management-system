@@ -47,6 +47,10 @@ function ListPageBody(props: any) {
         onCreateCallback,
         editEnabled,
         hideDeleteButton = false,
+        deleteEnabled,
+        // Receives the rows the table shows (the current page), so a page can decide its row
+        // actions for each row.
+        onItemsChange,
         customFilterControls,
         customHeaderActions,
         onSelectionChange,
@@ -67,6 +71,8 @@ function ListPageBody(props: any) {
     const [loading, setLoading] = useState(true);
     const [allItems, setAllItems] = useState<any[]>([]);
     const [error, setError] = useState<string | null>(null);
+    // Kept apart from `error`, which the alert can dismiss: the table then still says nothing loaded.
+    const [loadFailed, setLoadFailed] = useState(false);
 
     const [openNewElement, setOpenNewElement] = useState(false);
 
@@ -88,6 +94,7 @@ function ListPageBody(props: any) {
                 }
 
                 if (items !== false && Array.isArray(items)) {
+                    setLoadFailed(false);
                     setAllItems(
                         //@todo fix workflow delete return
                         includeArchived
@@ -96,12 +103,15 @@ function ListPageBody(props: any) {
                     );
                 } else if (typeof items === "string" && items.trim() !== "") {
                     // The service layer returns the API error message string on failure.
+                    setLoadFailed(true);
                     setError(items);
                 } else {
+                    setLoadFailed(true);
                     setError("Failed to load data. Please try refreshing.");
                 }
             } catch (err: any) {
                 console.error("Error loading data:", err);
+                setLoadFailed(true);
                 setError(
                     err.message || "An error occurred while loading data. Please try refreshing."
                 );
@@ -181,12 +191,15 @@ function ListPageBody(props: any) {
                     <TableList
                         allItems={allItems}
                         loading={loading}
+                        loadFailed={loadFailed}
                         listDefinition={listDefinition}
                         databaseId={databaseId}
                         editEnabled={editEnabled}
                         setReload={setReload}
                         UpdateSelectedElement={CreateNewElement}
                         hideDeleteButton={hideDeleteButton}
+                        deleteEnabled={deleteEnabled}
+                        onItemsChange={onItemsChange}
                         customFilterControls={customFilterControls}
                         customHeaderActions={customHeaderActions}
                         onSelectionChange={onSelectionChange}
@@ -232,8 +245,10 @@ ListPage.propTypes = {
     fetchElements: PropTypes.func.isRequired,
     fetchAllElements: PropTypes.func,
     onCreateCallback: PropTypes.func,
-    editEnabled: PropTypes.bool,
+    editEnabled: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
     hideDeleteButton: PropTypes.bool,
+    deleteEnabled: PropTypes.func,
+    onItemsChange: PropTypes.func,
     customFilterControls: PropTypes.element,
     customHeaderActions: PropTypes.node,
     onSelectionChange: PropTypes.func,

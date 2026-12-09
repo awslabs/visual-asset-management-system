@@ -26,22 +26,30 @@ from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
 from common.tagScope import GLOBAL_SCOPE
 from common.s3 import region_routing_s3_client, bucket_region_fields
-from common.snsTopicNames import asset_sns_topic_name
 from common.s3MetadataKeys import folder_marker_metadata
 # normalize_base_prefix: the one normalization of a registration's baseAssetsPrefix ("assets",
 # "assets/" and "/assets/" are one prefix) that every prefix comparison here goes through.
 from common.assetLocations import (
     LocationTooDeepError,
     derive_location,
+    layout_fields,
     find_conflicts,
     index_ready,
     location_attributes,
     locations_share_key,
+    names_database,
     normalize_base_prefix,
+    ARCHIVED_DATABASE_SUFFIX,
+)
+from common.auxBaseCollisions import (
+    AUX_OVERLAP_EXISTING_KEY_MESSAGE, AUX_OVERLAP_MESSAGE, assert_no_cross_bucket_aux_overlap,
 )
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message, AssetLocationInUseError
 from models.assetsV3 import CreateAssetRequestModel, CreateAssetResponseModel, validate_ascii_asset_id
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients
 retry_config = Config(
@@ -53,7 +61,6 @@ retry_config = Config(
 
 region = os.environ['AWS_REGION']
 dynamodb = boto3.resource('dynamodb', config=retry_config)
-sns_client = boto3.client('sns', config=retry_config)
 sqs_client = boto3.client('sqs', config=retry_config)
 s3_client = region_routing_s3_client()
 logger = safeLogger(service_name="CreateAsset")
@@ -131,6 +138,7 @@ def get_default_bucket_details(databaseId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -148,12 +156,64 @@ def get_default_bucket_details(databaseId):
             # The registration's bucket-sync created-events queue, written by the deploy (absent on
             # rows from earlier releases).
             'syncCreatedQueueUrl': bucket.get('syncCreatedQueueUrl'),
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting database default bucket details: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting database default bucket details.")
     
+
+# The answer of save_asset_details when the (databaseId, assetId) record already exists; create_asset reads it to
+# tell a lost race from another failure when it cleans up
+ASSET_ALREADY_EXISTS_ERROR = "VAMS General Error: Asset with specified ID already exists"
+
+
+def _new_asset_record(request_model, database_id, asset_id, initial_version_id, s3_bucket_id, s3_bucket, s3_key):
+    """The row of a newly created asset (no files yet)."""
+    return {
+        'databaseId': database_id,
+        'assetId': asset_id,
+        'assetName': request_model.assetName,
+        'description': request_model.description,
+        'isDistributable': request_model.isDistributable,
+        'tags': request_model.tags if request_model.tags else [],
+        'assetType': 'none',  # No files yet
+        'currentVersionId': initial_version_id,
+        'bucketId': s3_bucket_id,
+        'assetLocation': {
+            'Key': s3_key,
+        },
+        **location_attributes(s3_bucket, s3_key),
+    }
+
+
+def _undo_failed_create(bucket, key, marker_version, database_id, asset_id, version_id, lost_to_existing_asset):
+    """Remove the folder marker and the initial version record a failed asset create left behind (#1385).
+
+    Best effort, logged, never raises (the original error goes on). The marker goes by its VersionId, so no
+    delete marker is left and a marker another create wrote to the same key is not touched; on an unversioned
+    bucket (marker_version is '') a plain delete. When the create lost a race to an asset that now owns the ID
+    (`lost_to_existing_asset`), the version record is that asset's and an unversioned marker is its marker, so
+    neither is removed."""
+    try:
+        if marker_version:
+            s3_client.delete_object(Bucket=bucket, Key=key, VersionId=marker_version)
+        elif marker_version == '' and not lost_to_existing_asset:
+            s3_client.delete_object(Bucket=bucket, Key=key)
+        else:
+            logger.warning(f"The folder marker {key} of a failed create was left in place")
+    except Exception as e:
+        logger.exception(f"Could not remove the folder marker {key} after a failed asset create: {e}")
+    if version_id is not None and not lost_to_existing_asset:
+        try:
+            dynamodb.Table(asset_versions_table_name).delete_item(
+                Key={'databaseId:assetId': f"{database_id}:{asset_id}", 'assetVersionId': f"{version_id}"})
+        except Exception as e:
+            logger.exception(f"Could not remove the initial version record of {database_id}/{asset_id}: {e}")
+
 
 def save_asset_details(asset_data):
     """Save a NEW asset record to DynamoDB.
@@ -177,21 +237,6 @@ def save_asset_details(asset_data):
     except Exception as e:
         logger.exception(f"Error saving asset details: {e}")
         raise VAMSGeneralErrorResponse("Error saving asset.")
-
-def create_sns_topic_for_asset(database_id, asset_id):
-    """Create an SNS topic for an asset.
-
-    Topic names are built by common.snsTopicNames.asset_sns_topic_name so asset
-    creation and subscription recreate the same collision-safe name.
-    """
-    try:
-        topic_response = sns_client.create_topic(
-            Name=asset_sns_topic_name(database_id, asset_id))
-        return topic_response['TopicArn']
-    except Exception as e:
-        logger.exception(f"Error creating SNS topic: {e}")
-        raise VAMSGeneralErrorResponse(f"Error creating SNS topic.")
-
 
 def _scopes_for_database(database_id):
     """Return the tag/tag-type resolution scopes for an asset's database.
@@ -398,6 +443,23 @@ FILE_EXISTING_KEY_MESSAGE = ("The specified bucketExistingKey names a file. It m
                              "in /) that holds the asset's files.")
 RESERVED_ASSET_ID_MESSAGE = ("The specified assetId is the name of a folder VAMS reserves for system use. "
                              "Choose another asset ID.")
+DATABASE_FOLDER_EXISTING_KEY_MESSAGE = ("The specified bucketExistingKey must name a folder inside this database's "
+                                        "own folder (the folder named after the database ID) in the database "
+                                        "default S3 bucket location.")
+
+
+def existing_key_in_database_folder(s3_key, base_prefix, database_id):
+    """Whether a resolved bucketExistingKey names a folder strictly inside `{base prefix}{databaseId}/`, the folder a
+    `{databaseId}/{assetId}` registration keeps the database's assets in (#1979).
+
+    The key is read as the folder it names: its leading slashes are dropped, as normalize_location_key drops them,
+    and a trailing `/` is added. The comparison is exact, as S3 keys are. The database folder itself, a folder of
+    only empty segments directly in it, and every key outside it are not inside."""
+    folder = normalize_location_key(s3_key)
+    if not folder.endswith('/'):
+        folder += '/'
+    database_folder = f"{normalize_base_prefix(base_prefix)}{database_id}/"
+    return folder.startswith(database_folder) and folder[len(database_folder):].strip('/') != ''
 
 
 def is_reserved_asset_id(asset_id):
@@ -630,6 +692,15 @@ def assert_existing_key_not_owned(bucket_ids, resolved_s3_key, bucket_name=None)
         raise VAMSGeneralErrorResponse("Error validating S3 location")
 
 
+def assert_location_unique_in_database(database_id, bucket_name, resolved_s3_key, message=None):
+    """Refuse a location whose auxiliary base overlaps that of an asset of the SAME database in ANOTHER bucket
+    (`common.auxBaseCollisions`). Runs on both branches of the create: a `bucketExistingKey` (the in-bucket
+    ownership refusal's text, extended) and the location the registration derives."""
+    assert_no_cross_bucket_aux_overlap(
+        asset_table, buckets_table, asset_storage_table_name, database_id, bucket_name, resolved_s3_key,
+        message=message or AUX_OVERLAP_MESSAGE)
+
+
 def assert_derived_asset_key_not_owned(bucket_ids, asset_id, resolved_s3_key, database_id=None):
     """Ensure no asset RECORD already owns the location derived from an assetId.
 
@@ -725,7 +796,7 @@ def create_prefix_folder(bucket, prefix, database_id, asset_id):
     """
     try:
         # Create an empty object with the prefix to simulate a folder
-        s3_client.put_object(
+        put_response = s3_client.put_object(
             Bucket=bucket,
             Key=prefix,
             Body='',
@@ -735,12 +806,13 @@ def create_prefix_folder(bucket, prefix, database_id, asset_id):
             Metadata=folder_marker_metadata(database_id, asset_id),
         )
         logger.info(f"Created prefix folder {prefix} in bucket {bucket}")
-        return True
+        # The marker's VersionId ('' on an unversioned bucket), so a failed create can remove exactly this marker
+        return put_response.get('VersionId') or ''
     except Exception as e:
         logger.exception(f"Error creating prefix folder: {e}")
         raise VAMSGeneralErrorResponse("Error creating the asset S3 location")
 
-def create_initial_version_record(database_id, asset_id, version_id, description, created_by='SYSTEM_USER'):
+def create_initial_version_record(database_id, asset_id, version_id, description, created_by=SYSTEM_USER_ID):
     """Create initial version record in the asset versions table
 
     Args:
@@ -863,7 +935,7 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
         }
     )
     if 'Item' not in db_response:
-        raise VAMSGeneralErrorResponse("VAMS General Error: Database does not exist")
+        raise VAMSGeneralErrorResponse("Database does not exist")
     
     # Validate tags exist in the system (only if we aren't generating from S3 external where we don't know tags)
     if not s3ExternalGenerated:
@@ -891,6 +963,10 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
     # (databaseId, assetId) and cannot see the other database's record. Closing
     # this needs a per-location claim record written with a conditional put, which
     # is a data-model change and is tracked separately.
+
+    # Set only when this call writes the folder marker of a new asset (see the failure cleanup below)
+    marker_written = False
+    marker_version = None
 
     if request_model.bucketExistingKey:
         # Use the provided existing key (must still be at the base path for the database id -> bucket id provided)
@@ -927,6 +1003,16 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
                 f"{normalize_base_prefix(s3_bucket_prefix)!r}")
             raise VAMSGeneralErrorResponse(error_msg)
 
+        # On a `{databaseId}/{assetId}` registration the key names a folder inside the caller's database folder,
+        # `{prefix}{databaseId}/`, never that folder itself, as the registration root is refused above (#1979).
+        # Checked here, before the S3 reads and the ownership checks below, with one message. Bucket sync's own
+        # create (s3ExternalGenerated) places an asset of the fallback database at a folder that names a database
+        # that does not exist, and is not checked here.
+        if (names_database(bucketDetails) and not s3ExternalGenerated
+                and not existing_key_in_database_folder(s3_key, s3_bucket_prefix, databaseId)):
+            logger.error(f"bucketExistingKey {s3_key} is not inside the folder of database {databaseId}")
+            raise VAMSGeneralErrorResponse(DATABASE_FOLDER_EXISTING_KEY_MESSAGE)
+
         # A key inside a VAMS system folder holds system data, never an asset's files. Refused before any
         # S3 read, with a message that names no other record.
         if is_reserved_existing_key(s3_key, s3_bucket_prefix):
@@ -953,6 +1039,7 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
         # Reject if another asset (in any database sharing this bucket) already owns
         # this S3 location, so an asset cannot be bound onto another asset's data.
         assert_existing_key_not_owned(colocated_bucket_ids, s3_key, s3_bucket)
+        assert_location_unique_in_database(databaseId, s3_bucket, s3_key, AUX_OVERLAP_EXISTING_KEY_MESSAGE)
 
         logger.info(f"Using existing S3 key: {s3_key} in bucket: {s3_bucket}")
     else:
@@ -968,6 +1055,9 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
         # S3 data has been permanently expunged, so nothing remains under the
         # prefix to find. Limited to this assetId, being an exact index lookup.
         assert_derived_asset_key_not_owned(colocated_bucket_ids, assetId, s3_key, databaseId)
+        # Layer 3, the database's other buckets: the derived folder must not overlap the auxiliary base of an
+        # asset of this database in another bucket (a database moved to another registration).
+        assert_location_unique_in_database(databaseId, s3_bucket, s3_key)
 
         # Layer 2, S3 itself: catches occupancy of the prefix whoever owns it —
         # including an asset whose key does not derive from its assetId (a
@@ -987,40 +1077,34 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
             logger.info(f"Binding S3-external asset to existing prefix: {s3_key} in bucket: {s3_bucket}")
         else:
             logger.info(f"Creating new prefix folder: {s3_key} in bucket: {s3_bucket}")
-            create_prefix_folder(s3_bucket, s3_key, databaseId, assetId)
+            marker_version = create_prefix_folder(s3_bucket, s3_key, databaseId, assetId)
+            marker_written = True
     
     # Get username for version creation
-    username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-    
-    # Create initial version record in versions table
-    initial_version_id = create_initial_version_record(
-        databaseId,
-        assetId,
-        '0',
-        request_model.description,
-        username
-    )
-    
-    # Create asset record with new structure
-    asset = {
-        'databaseId': databaseId,
-        'assetId': assetId,
-        'assetName': request_model.assetName,
-        'description': request_model.description,
-        'isDistributable': request_model.isDistributable,
-        'tags': request_model.tags if request_model.tags else [],
-        'assetType': 'none',  # No files yet
-        'snsTopic': create_sns_topic_for_asset(databaseId, assetId),
-        'currentVersionId': initial_version_id,
-        'bucketId': s3_bucket_id,
-        'assetLocation' : {
-            'Key': s3_key,
-        },
-        **location_attributes(s3_bucket, s3_key),
-    }
-    
-    # Save asset to DynamoDB
-    save_asset_details(asset)
+    username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+
+    # From here to the save, a failure leaves the folder marker written above (and the version record) behind,
+    # and the version-aware occupancy check then refuses the same asset ID for good (#1385). The marker and the
+    # version record this call made are removed again (best effort) before the error goes on.
+    initial_version_id = None
+    try:
+        # Create initial version record in versions table
+        initial_version_id = create_initial_version_record(
+            databaseId,
+            assetId,
+            '0',
+            request_model.description,
+            username
+        )
+        asset = _new_asset_record(request_model, databaseId, assetId, initial_version_id, s3_bucket_id,
+                                  s3_bucket, s3_key)
+        # Save asset to DynamoDB
+        save_asset_details(asset)
+    except Exception as create_error:
+        if marker_written:
+            _undo_failed_create(s3_bucket, s3_key, marker_version, databaseId, assetId, initial_version_id,
+                                lost_to_existing_asset=(str(create_error) == ASSET_ALREADY_EXISTS_ERROR))
+        raise
 
     # The files already at an existing key raise no S3 event: bucket sync imports them (and sets the
     # asset type from them) on request.
@@ -1118,6 +1202,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValueError as v:
         logger.exception(f"Value error: {v}")
         return validation_error(body={'message': str(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

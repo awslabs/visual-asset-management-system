@@ -106,6 +106,20 @@ def _validated_bearer_token(token: Any) -> str:
     return token
 
 
+# The prefix of a VAMS API key; the API's authorizer tells an API key from a JWT by it.
+_API_KEY_PREFIX = 'vams_'  # pragma: allowlist secret - constant, the API key prefix, not a key
+
+
+def _login_profile_email(response: Any) -> Optional[str]:
+    """The non-blank email of a login profile response, else None."""
+    try:
+        profile = response.json()
+    except Exception:
+        return None
+    email = profile.get('email') if isinstance(profile, dict) else None
+    return email if isinstance(email, str) and email.strip() else None
+
+
 _REDIRECT_TARGET_REFUSED_MESSAGE = (
     "The request was redirected to {host}, which refused it (HTTP 403). That host is not the VAMS API, so "
     "signing in again does not change the result: a presigned URL may have expired, or the network path "
@@ -246,6 +260,55 @@ def api_version_too_old_message(api_version, profile_name) -> str:
         f"since this profile was set up, run 'vamscli --profile {profile_name} auth login' to refresh "
         "the stored API version."
     )
+
+
+def _json_as_api_error(http_error: "requests.exceptions.HTTPError", error: Exception) -> Exception:
+    """Finish a typed error a method raises for a status code it maps.
+
+    `--json-output` and the MCP tools report its `error_type` as `APIError`, which is what the generic
+    error reported before the methods mapped those statuses (`error_type_name`; owner decision 45: only
+    the message gets specific). The class stays typed, so commands keep their `except` clauses.
+
+    A 404 also carries the server's own message after the CLI's wording ("Asset 'a' not found in database
+    'd': <server message>"), because a 404 can name a missing database or route as well as the asset.
+    The wording alone is kept when the body has no message or says the same.
+    """
+    error.json_error_type = "APIError"
+    try:
+        if http_error.response is not None and http_error.response.status_code == 404:
+            server_message = _api_error_message(http_error.response, "")
+            text = str(error)
+            if server_message and server_message.lower() not in text.lower():
+                error.args = (f"{text}: {server_message}",)
+    except Exception:
+        pass
+    return error
+
+
+def _generic_api_error(e: "requests.exceptions.HTTPError", prefix: str = "") -> Exception:
+    """The error `_make_request` raises for a non-2xx response nothing mapped more specifically.
+
+    A method that passes `raise_http_errors=True` maps the statuses it knows (400, 404, 409) onto its own
+    typed errors and ends its handler with ``raise _generic_api_error(e, "...")`` for every
+    other status, so a 5xx or an unmapped 4xx reads, and is scrubbed, exactly as it does for a method
+    that does not opt in. Using ``str(e)`` instead would put the full request URL in the message.
+    """
+    status_code = e.response.status_code
+    fallback = scrub_text(str(e))
+    error_message = _api_error_message(e.response, fallback)
+    if status_code == 429:
+        # A 429 that is a business refusal (not throttling) reaches here; never wrapped in the prefix.
+        return RateLimitExceededError(f"Rate limit exceeded: {fallback}")
+    if status_code >= 500:
+        text = (f"Server error ({status_code}): {error_message}. "
+                "The VAMS API is experiencing issues. Please try again later.")
+    elif status_code == 404:
+        text = f"Resource not found (404): {error_message}"
+    elif status_code == 400:
+        text = f"Invalid request (400): {error_message}"
+    else:
+        text = f"API request failed ({status_code}): {error_message}"
+    return APIError(prefix + text)
 
 
 def _classify_403(response) -> str:
@@ -750,32 +813,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 # The caller maps the status code and the handler's body itself.
                 raise
 
-            # Handle other HTTP errors with appropriate messages
-            status_code = e.response.status_code
-            fallback = scrub_text(str(e))
-
-            if status_code == 429:
-                # This shouldn't happen due to the check above, but just in case
-                raise RateLimitExceededError(f"Rate limit exceeded: {fallback}")
-            elif status_code >= 500:
-                # Server errors (500, 502, 503, 504, etc.)
-                error_message = _api_error_message(e.response, fallback)
-                raise APIError(
-                    f"Server error ({status_code}): {error_message}. "
-                    "The VAMS API is experiencing issues. Please try again later."
-                )
-            elif status_code == 404:
-                # Not found errors
-                error_message = _api_error_message(e.response, fallback)
-                raise APIError(f"Resource not found (404): {error_message}")
-            elif status_code == 400:
-                # Bad request errors
-                error_message = _api_error_message(e.response, fallback)
-                raise APIError(f"Invalid request (400): {error_message}")
-            else:
-                # Other HTTP errors
-                error_message = _api_error_message(e.response, fallback)
-                raise APIError(f"API request failed ({status_code}): {error_message}")
+            raise _generic_api_error(e)
         except requests.exceptions.ConnectionError as e:
             _raise_if_redirect_target_unreachable(e, url)
             raise APIError(
@@ -1148,17 +1186,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             raise APIUnavailableError(_VERSION_CHECK_UNREADABLE_MESSAGE.format(error=type(e).__name__))
     
     def call_login_profile(self, user_id: str) -> Dict[str, Any]:
-        """Call login profile API to refresh user profile and validate authentication."""
+        """Validate the sign-in with the login profile API, and record the profile when it has no email.
+
+        The GET validates the credential and returns the stored profile. When that profile has no
+        email, the sign-in POST the web application makes follows (``_record_login_profile``).
+        ``email_recorded`` is True or False once a response showed the profile, and None when no
+        profile was written (an API key) or the write failed, ``profile_record_error`` then saying why.
+        """
         try:
             endpoint = f"{API_LOGIN_PROFILE}/{_path_segment(user_id)}"
             response = self.get(endpoint, include_auth=True)
-            
-            # If we get here, the authentication was successful
-            return {
-                'success': True,
-                'user_id': user_id,
-                'profile_refreshed': True
-            }
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code in [401, 403]:
@@ -1184,6 +1221,47 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             raise
         except Exception as e:
             raise APIError(f"Failed to call login profile API: {e}")
+
+        # The authentication was successful.
+        result = {
+            'success': True,
+            'user_id': user_id,
+            'profile_refreshed': True
+        }
+        # shortcut: a profile that already has an email is not rewritten, so a changed email reaches it
+        # through the web application's sign-in only; rewrite it here too once the CLI can tell that the
+        # sign-in token carries an email, so a token without one never blanks a stored address.
+        if _login_profile_email(response):
+            result['email_recorded'] = True
+        else:
+            result.update(self._record_login_profile(endpoint))
+        return result
+
+    def _record_login_profile(self, endpoint: str) -> Dict[str, Any]:
+        """Send the web application's sign-in POST, so the API writes the user's login profile.
+
+        The request has no body: the API takes the email from the verified token's claims, and the CLI
+        never supplies one. An Amazon Cognito sign-in sends its ID token, as the web application does;
+        it is the Cognito token that carries the email claim in every partition. Any other sign-in
+        sends the credential the GET used. A VAMS API key writes nothing. A failure is returned rather
+        than raised, since the GET has already validated the sign-in.
+        """
+        if self._bearer_token is not None:
+            credential, id_token = self._bearer_token, None
+        else:
+            auth_profile = (self.profile_manager.load_auth_profile() if self.profile_manager else None) or {}
+            credential, id_token = auth_profile.get('access_token'), auth_profile.get('id_token')
+        if not isinstance(credential, str) or credential.startswith(_API_KEY_PREFIX):
+            return {'email_recorded': None}
+
+        try:
+            writer = self
+            if isinstance(id_token, str) and id_token:
+                writer = APIClient(self.base_url, self.profile_manager, bearer_token=id_token)
+            response = writer.post(endpoint, include_auth=True)
+        except Exception as e:
+            return {'email_recorded': None, 'profile_record_error': str(e)}
+        return {'email_recorded': _login_profile_email(response) is not None}
     
     def get_secure_config(self) -> Dict[str, Any]:
         """
@@ -1197,14 +1275,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When API call fails
         """
         try:
-            response = self.get(API_SECURE_CONFIG, include_auth=True)
+            response = self.get(API_SECURE_CONFIG, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Feature switches API call failed: {e}")
+            raise _generic_api_error(e, "Failed to fetch feature switches: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1229,7 +1304,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When API call fails
         """
         try:
-            response = self.post(API_ASSETS, data=asset_data, include_auth=True)
+            response = self.post(API_ASSETS, data=asset_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -1237,16 +1312,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise AssetAlreadyExistsError(f"Asset already exists: {error_message}")
+                    raise _json_as_api_error(e, AssetAlreadyExistsError(f"Asset already exists: {error_message}"))
                 else:
-                    raise InvalidAssetDataError(f"Invalid asset data: {error_message}")
+                    raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid asset data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise DatabaseNotFoundError("Database not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, DatabaseNotFoundError("Database not found"))
             else:
-                raise APIError(f"Asset creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create asset: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1274,26 +1347,24 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """
         try:
             endpoint = route_path(API_DATABASE_ASSET, databaseId=database_id, assetId=asset_id)
-            response = self.put(endpoint, data=update_data, include_auth=True)
+            response = self.put(endpoint, data=update_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid update data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid update data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset update failed: {e}")
+                raise _generic_api_error(e, "Failed to update asset: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1324,7 +1395,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if show_archived:
                 params['showArchived'] = 'true'
                 
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -1332,14 +1403,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get asset: {e}")
+                raise _generic_api_error(e, "Failed to get asset: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1360,21 +1429,19 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         }
         
         try:
-            response = self.post(endpoint, data=data, include_auth=True)
+            response = self.post(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid upload data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid upload data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Upload initialization failed: {e}")
+                raise _generic_api_error(e, "Failed to initialize upload: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1399,7 +1466,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         }
         
         try:
-            response = self.post(endpoint, data=data, include_auth=True)
+            response = self.post(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -1416,24 +1483,22 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid completion data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid completion data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'upload' in error_message.lower():
-                    raise FileUploadError(f"Upload '{upload_id}' not found")
+                    raise _json_as_api_error(e, FileUploadError(f"Upload '{upload_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             elif e.response.status_code == 409:
                 # Some files failed but others may have succeeded
                 error_data = e.response.json() if e.response.content else {}
                 return error_data  # Return the partial success response
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Upload completion failed: {e}")
+                raise _generic_api_error(e, "Failed to complete upload: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1447,21 +1512,19 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """Create a folder in an asset."""
         try:
             endpoint = route_path(API_CREATE_FOLDER, databaseId=database_id, assetId=asset_id)
-            response = self.post(endpoint, data=folder_data, include_auth=True)
+            response = self.post(endpoint, data=folder_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid folder data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid folder data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Folder creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create folder: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1473,17 +1536,15 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """List files in an asset."""
         try:
             endpoint = route_path(API_LIST_FILES, databaseId=database_id, assetId=asset_id)
-            response = self.get(endpoint, include_auth=True, params=params or {})
+            response = self.get(endpoint, include_auth=True, params=params or {}, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to list files: {e}")
+                raise _generic_api_error(e, "Failed to list asset files: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1519,10 +1580,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 raise InvalidAssetDataError(f"Invalid upload status request: {error_message}")
-            elif e.response.status_code == 401:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get upload status: {e}")
+                raise _generic_api_error(e, "Failed to get upload status: ")
 
         except RouteNotDeployedError as e:
             # The deployment has no upload status route (older than this CLI).
@@ -1538,7 +1597,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """Get detailed information about a specific file."""
         try:
             endpoint = route_path(API_FILE_INFO, databaseId=database_id, assetId=asset_id)
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -1547,12 +1606,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get file info: {e}")
+                raise _generic_api_error(e, "Failed to get file information: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1564,25 +1621,23 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """Move a file within an asset."""
         try:
             endpoint = route_path(API_MOVE_FILE, databaseId=database_id, assetId=asset_id)
-            response = self.post(endpoint, data=move_data, include_auth=True)
+            response = self.post(endpoint, data=move_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid move operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid move operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"File move failed: {e}")
+                raise _generic_api_error(e, "Failed to move file: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1594,25 +1649,23 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """Copy a file within an asset or to another asset."""
         try:
             endpoint = route_path(API_COPY_FILE, databaseId=database_id, assetId=asset_id)
-            response = self.post(endpoint, data=copy_data, include_auth=True)
+            response = self.post(endpoint, data=copy_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid copy operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid copy operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"File copy failed: {e}")
+                raise _generic_api_error(e, "Failed to copy file: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1624,25 +1677,23 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """Archive a file (soft delete)."""
         try:
             endpoint = route_path(API_ARCHIVE_FILE, databaseId=database_id, assetId=asset_id)
-            response = self.delete(endpoint, include_auth=True, json=archive_data)
+            response = self.delete(endpoint, include_auth=True, json=archive_data, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid archive operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid archive operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"File archive failed: {e}")
+                raise _generic_api_error(e, "Failed to archive file: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1654,25 +1705,23 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """Unarchive a previously archived file."""
         try:
             endpoint = route_path(API_UNARCHIVE_FILE, databaseId=database_id, assetId=asset_id)
-            response = self.post(endpoint, data=unarchive_data, include_auth=True)
+            response = self.post(endpoint, data=unarchive_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid unarchive operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid unarchive operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"File unarchive failed: {e}")
+                raise _generic_api_error(e, "Failed to unarchive file: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1684,7 +1733,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """Delete the asset preview file."""
         try:
             endpoint = route_path(API_DELETE_ASSET_PREVIEW, databaseId=database_id, assetId=asset_id)
-            response = self.delete(endpoint, include_auth=True)
+            response = self.delete(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -1693,12 +1742,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'preview' in error_message.lower():
                     raise APIError(f"Asset preview not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset preview deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete asset preview: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1710,25 +1757,23 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """Delete auxiliary preview asset files."""
         try:
             endpoint = route_path(API_DELETE_AUXILIARY_PREVIEW, databaseId=database_id, assetId=asset_id)
-            response = self.delete(endpoint, include_auth=True, json=delete_data)
+            response = self.delete(endpoint, include_auth=True, json=delete_data, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid delete operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid delete operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'auxiliary' in error_message.lower() or 'preview' in error_message.lower():
                     raise APIError(f"Auxiliary files not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Auxiliary files deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete auxiliary preview files: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1757,10 +1802,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 else:
                     raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"File deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete file: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1773,25 +1816,23 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         try:
             endpoint = route_path(
                 API_REVERT_FILE_VERSION, databaseId=database_id, assetId=asset_id, versionId=version_id)
-            response = self.post(endpoint, data=revert_data, include_auth=True)
+            response = self.post(endpoint, data=revert_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid revert operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid revert operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'version' in error_message.lower() or 'file' in error_message.lower():
                     raise APIError(f"File or version not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"File revert failed: {e}")
+                raise _generic_api_error(e, "Failed to revert file version: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1803,25 +1844,23 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """Set or remove primary type metadata for a file."""
         try:
             endpoint = route_path(API_SET_PRIMARY_FILE, databaseId=database_id, assetId=asset_id)
-            response = self.put(endpoint, data=primary_data, include_auth=True)
+            response = self.put(endpoint, data=primary_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid primary file operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid primary file operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Set primary file failed: {e}")
+                raise _generic_api_error(e, "Failed to set primary file: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1857,7 +1896,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if reason:
                 data['reason'] = reason
 
-            response = self.delete(endpoint, include_auth=True, json=data)
+            response = self.delete(endpoint, include_auth=True, json=data, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -1865,22 +1904,20 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already archived' in error_message.lower():
-                    raise AssetAlreadyArchivedError(f"Asset is already archived: {error_message}")
+                    raise _json_as_api_error(e, AssetAlreadyArchivedError(f"Asset is already archived: {error_message}"))
                 else:
-                    raise InvalidAssetDataError(f"Invalid archive operation: {error_message}")
+                    raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid archive operation: {error_message}"))
                     
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset archive failed: {e}")
+                raise _generic_api_error(e, "Failed to archive asset: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -1922,7 +1959,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if unarchive_files:
                 data['unarchiveFiles'] = True
 
-            response = self.put(endpoint, data=data)
+            response = self.put(endpoint, data=data, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
@@ -1930,22 +1967,20 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'not archived' in error_message.lower() or 'not in a valid archived state' in error_message.lower():
-                    raise AssetNotArchivedError(f"Asset is not archived: {error_message}")
+                    raise _json_as_api_error(e, AssetNotArchivedError(f"Asset is not archived: {error_message}"))
                 else:
-                    raise InvalidAssetDataError(f"Invalid unarchive operation: {error_message}")
+                    raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid unarchive operation: {error_message}"))
 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset unarchive failed: {e}")
+                raise _generic_api_error(e, "Failed to unarchive asset: ")
 
         except GlobalInfrastructureError:
             raise
@@ -2002,10 +2037,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 else:
                     raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete asset: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2032,7 +2065,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When API call fails
         """
         try:
-            response = self.post(API_DATABASE, data=database_data, include_auth=True)
+            response = self.post(API_DATABASE, data=database_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -2040,16 +2073,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise DatabaseAlreadyExistsError(f"Database already exists: {error_message}")
+                    raise _json_as_api_error(e, DatabaseAlreadyExistsError(f"Database already exists: {error_message}"))
                 elif 'bucket' in error_message.lower() and 'not found' in error_message.lower():
-                    raise BucketNotFoundError(f"Bucket not found: {error_message}")
+                    raise _json_as_api_error(e, BucketNotFoundError(f"Bucket not found: {error_message}"))
                 else:
-                    raise InvalidDatabaseDataError(f"Invalid database data: {error_message}")
+                    raise _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Database creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create database: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2088,7 +2119,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             # Remove databaseId from data as it's in the path
             update_data = {k: v for k, v in database_data.items() if k != 'databaseId'}
             
-            response = self.put(endpoint, data=update_data, include_auth=True)
+            response = self.put(endpoint, data=update_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -2096,16 +2127,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'bucket' in error_message.lower() and 'not found' in error_message.lower():
-                    raise BucketNotFoundError(f"Bucket not found: {error_message}")
+                    raise _json_as_api_error(e, BucketNotFoundError(f"Bucket not found: {error_message}"))
                 else:
-                    raise InvalidDatabaseDataError(f"Invalid database data: {error_message}")
+                    raise _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise DatabaseNotFoundError("Database not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, DatabaseNotFoundError("Database not found"))
             else:
-                raise APIError(f"Database update failed: {e}")
+                raise _generic_api_error(e, "Failed to update database: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2134,16 +2163,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if show_deleted:
                 params['showDeleted'] = 'true'
                 
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
-                raise APIError(f"Failed to get database: {e}")
+                raise _generic_api_error(e, "Failed to get database: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2156,7 +2183,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         List databases using the /database GET endpoint.
         
         Args:
-            show_deleted: Whether to include deleted databases
+            show_deleted: True lists ONLY the deleted databases (active ones are not listed)
             params: Optional pagination parameters (maxItems, pageSize, startingToken)
         
         Returns:
@@ -2170,14 +2197,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if show_deleted:
                 query_params['showDeleted'] = 'true'
                 
-            response = self.get(API_DATABASE, include_auth=True, params=query_params)
+            response = self.get(API_DATABASE, include_auth=True, params=query_params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list databases: {e}")
+            raise _generic_api_error(e, "Failed to list databases: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2202,20 +2226,18 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """
         try:
             endpoint = route_path(API_DATABASE_BY_ID, databaseId=database_id)
-            response = self.delete(endpoint, include_auth=True)
+            response = self.delete(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise DatabaseDeletionError(f"Database deletion failed: {error_message}")
+                raise _json_as_api_error(e, DatabaseDeletionError(f"Database deletion failed: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
-                raise APIError(f"Database deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete database: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2238,14 +2260,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """
         try:
             query_params = params or {}
-            response = self.get(API_BUCKETS, include_auth=True, params=query_params)
+            response = self.get(API_BUCKETS, include_auth=True, params=query_params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list buckets: {e}")
+            raise _generic_api_error(e, "Failed to list buckets: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2277,14 +2296,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 query_params['databaseId'] = database_id
             if scope:
                 query_params['scope'] = scope
-            response = self.get(API_TAGS, include_auth=True, params=query_params)
+            response = self.get(API_TAGS, include_auth=True, params=query_params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list tags: {e}")
+            raise _generic_api_error(e, "Failed to list tags: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2309,7 +2325,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When API call fails
         """
         try:
-            response = self.post(API_TAGS, data=tags_data, include_auth=True)
+            response = self.post(API_TAGS, data=tags_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -2317,16 +2333,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise TagAlreadyExistsError(f"Tag already exists: {error_message}")
+                    raise _json_as_api_error(e, TagAlreadyExistsError(f"Tag already exists: {error_message}"))
                 elif 'tagtype' in error_message.lower() and "doesn't exist" in error_message.lower():
-                    raise TagTypeNotFoundError(f"Tag type not found: {error_message}")
+                    raise _json_as_api_error(e, TagTypeNotFoundError(f"Tag type not found: {error_message}"))
                 else:
-                    raise InvalidTagDataError(f"Invalid tag data: {error_message}")
+                    raise _json_as_api_error(e, InvalidTagDataError(f"Invalid tag data: {error_message}"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Tag creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create tags: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2351,7 +2365,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When API call fails
         """
         try:
-            response = self.put(API_TAGS, data=tags_data, include_auth=True)
+            response = self.put(API_TAGS, data=tags_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -2360,16 +2374,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 
                 if 'tagname or tagtype' in error_message.lower() and "don't exist" in error_message.lower():
                     if 'tagtype' in error_message.lower():
-                        raise TagTypeNotFoundError(f"Tag type not found: {error_message}")
+                        raise _json_as_api_error(e, TagTypeNotFoundError(f"Tag type not found: {error_message}"))
                     else:
-                        raise TagNotFoundError(f"Tag not found: {error_message}")
+                        raise _json_as_api_error(e, TagNotFoundError(f"Tag not found: {error_message}"))
                 else:
-                    raise InvalidTagDataError(f"Invalid tag data: {error_message}")
+                    raise _json_as_api_error(e, InvalidTagDataError(f"Invalid tag data: {error_message}"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Tag update failed: {e}")
+                raise _generic_api_error(e, "Failed to update tags: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2397,20 +2409,18 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             query_params = {}
             if database_id:
                 query_params['databaseId'] = database_id
-            response = self.delete(endpoint, include_auth=True, params=query_params)
+            response = self.delete(endpoint, include_auth=True, params=query_params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidTagDataError(f"Invalid tag deletion: {error_message}")
+                raise _json_as_api_error(e, InvalidTagDataError(f"Invalid tag deletion: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise TagNotFoundError(f"Tag '{tag_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, TagNotFoundError(f"Tag '{tag_id}' not found"))
             else:
-                raise APIError(f"Tag deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete tag: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2440,14 +2450,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 query_params['databaseId'] = database_id
             if scope:
                 query_params['scope'] = scope
-            response = self.get(API_TAG_TYPES, include_auth=True, params=query_params)
+            response = self.get(API_TAG_TYPES, include_auth=True, params=query_params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list tag types: {e}")
+            raise _generic_api_error(e, "Failed to list tag types: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2471,7 +2478,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When API call fails
         """
         try:
-            response = self.post(API_TAG_TYPES, data=tag_types_data, include_auth=True)
+            response = self.post(API_TAG_TYPES, data=tag_types_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -2479,14 +2486,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise TagTypeAlreadyExistsError(f"Tag type already exists: {error_message}")
+                    raise _json_as_api_error(e, TagTypeAlreadyExistsError(f"Tag type already exists: {error_message}"))
                 else:
-                    raise InvalidTagTypeDataError(f"Invalid tag type data: {error_message}")
+                    raise _json_as_api_error(e, InvalidTagTypeDataError(f"Invalid tag type data: {error_message}"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Tag type creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create tag types: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2510,20 +2515,18 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When API call fails
         """
         try:
-            response = self.put(API_TAG_TYPES, data=tag_types_data, include_auth=True)
+            response = self.put(API_TAG_TYPES, data=tag_types_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidTagTypeDataError(f"Invalid tag type data: {error_message}")
+                raise _json_as_api_error(e, InvalidTagTypeDataError(f"Invalid tag type data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise TagTypeNotFoundError("Tag type not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, TagTypeNotFoundError("Tag type not found"))
             else:
-                raise APIError(f"Tag type update failed: {e}")
+                raise _generic_api_error(e, "Failed to update tag types: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2552,7 +2555,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             query_params = {}
             if database_id:
                 query_params['databaseId'] = database_id
-            response = self.delete(endpoint, include_auth=True, params=query_params)
+            response = self.delete(endpoint, include_auth=True, params=query_params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -2560,16 +2563,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'currently in use' in error_message.lower() or 'cannot delete' in error_message.lower():
-                    raise TagTypeInUseError(f"Tag type is in use: {error_message}")
+                    raise _json_as_api_error(e, TagTypeInUseError(f"Tag type is in use: {error_message}"))
                 else:
-                    raise InvalidTagTypeDataError(f"Invalid tag type deletion: {error_message}")
+                    raise _json_as_api_error(e, InvalidTagTypeDataError(f"Invalid tag type deletion: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise TagTypeNotFoundError(f"Tag type '{tag_type_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, TagTypeNotFoundError(f"Tag type '{tag_type_id}' not found"))
             else:
-                raise APIError(f"Tag type deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete tag type: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2600,26 +2601,24 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """
         try:
             endpoint = route_path(API_CREATE_ASSET_VERSION, databaseId=database_id, assetId=asset_id)
-            response = self.post(endpoint, data=request_data, include_auth=True)
+            response = self.post(endpoint, data=request_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetVersionDataError(f"Invalid version data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetVersionDataError(f"Invalid version data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise AssetVersionOperationError(f"Asset version creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create asset version: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2655,28 +2654,26 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 assetId=asset_id, 
                 assetVersionId=asset_version_id
             )
-            response = self.post(endpoint, data=request_data or {}, include_auth=True)
+            response = self.post(endpoint, data=request_data or {}, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetVersionDataError(f"Invalid revert data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetVersionDataError(f"Invalid revert data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise AssetVersionRevertError(f"Asset version revert failed: {e}")
+                raise _generic_api_error(e, "Failed to revert asset version: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2704,7 +2701,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         try:
             endpoint = route_path(API_GET_ASSET_VERSIONS, databaseId=database_id, assetId=asset_id)
             query_params = params or {}
-            response = self.get(endpoint, include_auth=True, params=query_params)
+            response = self.get(endpoint, include_auth=True, params=query_params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -2712,14 +2709,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get asset versions: {e}")
+                raise _generic_api_error(e, "Failed to get asset versions: ")
 
         except GlobalInfrastructureError:
             raise
@@ -2748,7 +2743,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         try:
             endpoint = route_path(API_GET_ASSET_HISTORY, databaseId=database_id, assetId=asset_id)
             query_params = params or {}
-            response = self.get(endpoint, include_auth=True, params=query_params)
+            response = self.get(endpoint, include_auth=True, params=query_params, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
@@ -2756,14 +2751,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
-            elif e.response.status_code == 401:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get asset history: {e}")
+                raise _generic_api_error(e, "Failed to get asset history: ")
 
         except GlobalInfrastructureError:
             raise
@@ -2799,9 +2792,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 assetVersionId=asset_version_id
             )
             if show_archived:
-                response = self.get(endpoint, include_auth=True, params={'showArchived': 'true'})
+                response = self.get(endpoint, include_auth=True, params={'showArchived': 'true'}, raise_http_errors=True)
             else:
-                response = self.get(endpoint, include_auth=True)
+                response = self.get(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -2809,16 +2802,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get asset version: {e}")
+                raise _generic_api_error(e, "Failed to get asset version: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -2854,28 +2845,26 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 assetId=asset_id,
                 assetVersionId=asset_version_id
             )
-            response = self.put(endpoint, data=data, include_auth=True)
+            response = self.put(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetVersionDataError(f"Invalid update data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetVersionDataError(f"Invalid update data: {error_message}"))
 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise AssetVersionOperationError(f"Asset version update failed: {e}")
+                raise _generic_api_error(e, "Failed to update asset version: ")
 
         except GlobalInfrastructureError:
             raise
@@ -2909,28 +2898,26 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 assetId=asset_id,
                 assetVersionId=asset_version_id
             )
-            response = self.post(endpoint, include_auth=True)
+            response = self.post(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetVersionArchiveError(f"Archive failed: {error_message}")
+                raise _json_as_api_error(e, AssetVersionArchiveError(f"Archive failed: {error_message}"))
 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise AssetVersionArchiveError(f"Asset version archive failed: {e}")
+                raise _generic_api_error(e, "Failed to archive asset version: ")
 
         except GlobalInfrastructureError:
             raise
@@ -2964,28 +2951,26 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 assetId=asset_id,
                 assetVersionId=asset_version_id
             )
-            response = self.post(endpoint, include_auth=True)
+            response = self.post(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetVersionArchiveError(f"Unarchive failed: {error_message}")
+                raise _json_as_api_error(e, AssetVersionArchiveError(f"Unarchive failed: {error_message}"))
 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise AssetVersionArchiveError(f"Asset version unarchive failed: {e}")
+                raise _generic_api_error(e, "Failed to unarchive asset version: ")
 
         except GlobalInfrastructureError:
             raise
@@ -3014,7 +2999,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When API call fails
         """
         try:
-            response = self.post(API_ASSET_LINKS, data=link_data, include_auth=True)
+            response = self.post(API_ASSET_LINKS, data=link_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -3022,19 +3007,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise AssetLinkAlreadyExistsError(f"Asset link already exists: {error_message}")
+                    raise _json_as_api_error(e, AssetLinkAlreadyExistsError(f"Asset link already exists: {error_message}"))
                 elif 'cycle' in error_message.lower():
-                    raise CycleDetectionError(f"Creating link would create cycle: {error_message}")
+                    raise _json_as_api_error(e, CycleDetectionError(f"Creating link would create cycle: {error_message}"))
                 elif 'not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise AssetNotFoundError(f"Asset not found: {error_message}")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset not found: {error_message}"))
                 else:
-                    raise AssetLinkValidationError(f"Invalid asset link data: {error_message}")
+                    raise _json_as_api_error(e, AssetLinkValidationError(f"Invalid asset link data: {error_message}"))
                     
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkPermissionError(f"Not authorized to create asset link: {error_message}")
             else:
-                raise APIError(f"Asset link creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create asset link: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3059,17 +3041,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """
         try:
             endpoint = route_path(API_ASSET_LINKS_SINGLE, assetLinkId=asset_link_id)
-            response = self.get(endpoint, include_auth=True)
+            response = self.get(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkPermissionError(f"Not authorized to view asset link: {error_message}")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
-                raise APIError(f"Failed to get asset link: {e}")
+                raise _generic_api_error(e, "Failed to get asset link: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3096,21 +3075,18 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """
         try:
             endpoint = route_path(API_ASSET_LINKS_UPDATE, assetLinkId=asset_link_id)
-            response = self.put(endpoint, data=update_data, include_auth=True)
+            response = self.put(endpoint, data=update_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkValidationError(f"Invalid update data: {error_message}")
+                raise _json_as_api_error(e, AssetLinkValidationError(f"Invalid update data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkPermissionError(f"Not authorized to update asset link: {error_message}")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
-                raise APIError(f"Asset link update failed: {e}")
+                raise _generic_api_error(e, "Failed to update asset link: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3135,17 +3111,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         """
         try:
             endpoint = route_path(API_ASSET_LINKS_DELETE, assetLinkId=asset_link_id)
-            response = self.delete(endpoint, include_auth=True)
+            response = self.delete(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkPermissionError(f"Not authorized to delete asset link: {error_message}")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
-                raise APIError(f"Asset link deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete asset link: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3181,27 +3154,24 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if show_archived:
                 params['showArchived'] = 'true'
                 
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkValidationError(f"Invalid parameters: {error_message}")
+                raise _json_as_api_error(e, AssetLinkValidationError(f"Invalid parameters: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkPermissionError(f"Not authorized to view asset links: {error_message}")
             else:
-                raise APIError(f"Failed to get asset links: {e}")
+                raise _generic_api_error(e, "Failed to get asset links for asset: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3243,7 +3213,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if show_archived:
                 params['showArchived'] = 'true'
                 
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -3251,14 +3221,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get asset metadata: {e}")
+                raise _generic_api_error(e, "Failed to get asset metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3293,26 +3261,24 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 'updateType': update_type
             }
             
-            response = self.put(endpoint, data=data, include_auth=True)
+            response = self.put(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid metadata data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid metadata data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset metadata update failed: {e}")
+                raise _generic_api_error(e, "Failed to update asset metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3342,7 +3308,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             endpoint = route_path(API_ASSET_METADATA, databaseId=database_id, assetId=asset_id)
             data = {'metadataKeys': metadata_keys}
             
-            response = self.delete(endpoint, include_auth=True, json=data)
+            response = self.delete(endpoint, include_auth=True, json=data, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -3350,14 +3316,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset metadata deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete asset metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3404,7 +3368,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if show_archived:
                 params['showArchived'] = 'true'
                 
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -3412,16 +3376,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get file metadata: {e}")
+                raise _generic_api_error(e, "Failed to get file metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3461,28 +3423,26 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 'updateType': update_type
             }
             
-            response = self.put(endpoint, data=data, include_auth=True)
+            response = self.put(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid metadata data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid metadata data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"File metadata update failed: {e}")
+                raise _generic_api_error(e, "Failed to update file metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3518,7 +3478,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 'metadataKeys': metadata_keys
             }
             
-            response = self.delete(endpoint, include_auth=True, json=data)
+            response = self.delete(endpoint, include_auth=True, json=data, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -3526,16 +3486,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"File metadata deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete file metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3571,17 +3529,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if show_archived:
                 params['showArchived'] = 'true'
                 
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkPermissionError(f"Not authorized to view metadata for this asset link: {error_message}")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
-                raise APIError(f"Failed to get asset link metadata: {e}")
+                raise _generic_api_error(e, "Failed to get asset link metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3615,21 +3570,18 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 'updateType': update_type
             }
             
-            response = self.put(endpoint, data=data, include_auth=True)
+            response = self.put(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkValidationError(f"Invalid metadata data: {error_message}")
+                raise _json_as_api_error(e, AssetLinkValidationError(f"Invalid metadata data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkPermissionError(f"Not authorized to update metadata for this asset link: {error_message}")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
-                raise APIError(f"Asset link metadata update failed: {e}")
+                raise _generic_api_error(e, "Failed to update asset link metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3658,17 +3610,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             endpoint = route_path(API_ASSET_LINK_METADATA, assetLinkId=asset_link_id)
             data = {'metadataKeys': metadata_keys}
             
-            response = self.delete(endpoint, include_auth=True, json=data)
+            response = self.delete(endpoint, include_auth=True, json=data, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkPermissionError(f"Not authorized to delete metadata for this asset link: {error_message}")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
-                raise APIError(f"Asset link metadata deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete asset link metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3699,16 +3648,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if starting_token:
                 params['startingToken'] = starting_token
                 
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
-                raise APIError(f"Failed to get database metadata: {e}")
+                raise _generic_api_error(e, "Failed to get database metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3741,20 +3688,18 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 'updateType': update_type
             }
             
-            response = self.put(endpoint, data=data, include_auth=True)
+            response = self.put(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidDatabaseDataError(f"Invalid metadata data: {error_message}")
+                raise _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid metadata data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
-                raise APIError(f"Database metadata update failed: {e}")
+                raise _generic_api_error(e, "Failed to update database metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3782,16 +3727,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             endpoint = route_path(API_DATABASE_METADATA, databaseId=database_id)
             data = {'metadataKeys': metadata_keys}
             
-            response = self.delete(endpoint, include_auth=True, json=data)
+            response = self.delete(endpoint, include_auth=True, json=data, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
-                raise APIError(f"Database metadata deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete database metadata: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3835,19 +3778,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if starting_token:
                 params['startingToken'] = starting_token
 
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}"))
                 
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AuthenticationError(f"Authentication failed: {error_message}")
             else:
-                raise APIError(f"Failed to get metadata schema: {e}")
+                raise _generic_api_error(e, "Failed to get metadata schema: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3895,7 +3835,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if starting_token:
                 params['startingToken'] = starting_token
                 
-            response = self.get(endpoint, include_auth=True, params=params)
+            response = self.get(endpoint, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -3906,15 +3846,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if database_id and 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}"))
                 else:
                     raise APIError(f"Metadata schemas not found: {error_message}")
                 
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AuthenticationError(f"Authentication failed: {error_message}")
             else:
-                raise APIError(f"Failed to list metadata schemas: {e}")
+                raise _generic_api_error(e, "Failed to list metadata schemas: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -3944,7 +3881,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 databaseId=database_id,
                 metadataSchemaId=metadata_schema_id
             )
-            response = self.get(endpoint, include_auth=True)
+            response = self.get(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -3952,15 +3889,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}"))
                 else:
                     raise APIError(f"Metadata schema '{metadata_schema_id}' not found: {error_message}")
                 
-            elif e.response.status_code in [401, 403]:
-                error_message = _api_error_message(e.response, str(e))
-                raise AuthenticationError(f"Authentication failed: {error_message}")
             else:
-                raise APIError(f"Failed to get metadata schema: {e}")
+                raise _generic_api_error(e, "Failed to get metadata schema by ID: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -4007,10 +3941,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise InvalidMetadataSchemaDataError(
                     f"Metadata schema creation failed: {error_message}")
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Metadata schema creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create metadata schema: ")
 
         except GlobalInfrastructureError:
             raise
@@ -4064,10 +3996,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise InvalidMetadataSchemaDataError(
                     f"Metadata schema update failed: {error_message}")
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Metadata schema update failed: {e}")
+                raise _generic_api_error(e, "Failed to update metadata schema: ")
 
         except GlobalInfrastructureError:
             raise
@@ -4122,10 +4052,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise MetadataSchemaDeletionError(
                     f"Metadata schema deletion failed: {error_message}")
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Metadata schema deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete metadata schema: ")
 
         except GlobalInfrastructureError:
             raise
@@ -4170,7 +4098,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if asset_version_alias:
                 data["assetVersionIdAlias"] = asset_version_alias
                 
-            response = self.post(endpoint, data=data, include_auth=True)
+            response = self.post(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -4178,30 +4106,22 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 raise APIError(f"Invalid download request: {error_message}")
                 
-            elif e.response.status_code == 401:
-                error_message = _api_error_message(e.response, str(e))
-                if 'not distributable' in error_message.lower():
-                    raise APIError(f"Asset not distributable: {error_message}")
-                else:
-                    raise AuthenticationError(f"Authentication failed: {e}")
                     
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             elif e.response.status_code == 410:
                 # File version archived/deleted
                 raise APIError("File version has been archived and cannot be downloaded")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset download failed: {e}")
+                raise _generic_api_error(e, "Failed to download asset file: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -4247,7 +4167,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if asset_version_alias:
                 data["assetVersionIdAlias"] = asset_version_alias
 
-            response = self.post(endpoint, data=data, include_auth=True)
+            response = self.post(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
@@ -4257,13 +4177,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
             else:
-                raise APIError(f"Asset bulk download failed: {e}")
+                raise _generic_api_error(e, "Failed to generate bulk download URLs: ")
 
         except GlobalInfrastructureError:
             raise
@@ -4293,7 +4211,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 "downloadType": "assetPreview"
             }
                 
-            response = self.post(endpoint, data=data, include_auth=True)
+            response = self.post(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -4301,27 +4219,19 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 raise APIError(f"Invalid download request: {error_message}")
                 
-            elif e.response.status_code == 401:
-                error_message = _api_error_message(e.response, str(e))
-                if 'not distributable' in error_message.lower():
-                    raise APIError(f"Asset not distributable: {error_message}")
-                else:
-                    raise AuthenticationError(f"Authentication failed: {e}")
                     
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'preview' in error_message.lower():
                     raise APIError(f"Asset preview not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset preview download failed: {e}")
+                raise _generic_api_error(e, "Failed to download asset preview: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -4436,26 +4346,24 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         try:
             endpoint = route_path(API_ASSET_EXPORT, databaseId=database_id, assetId=asset_id)
             # Backend expects POST with JSON body.
-            response = self.post(endpoint, data=export_params, include_auth=True)
+            response = self.post(endpoint, data=export_params, include_auth=True, raise_http_errors=True)
             return self._resolve_staged_export_payload(response)
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid export parameters: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid export parameters: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Asset export failed: {e}")
+                raise _generic_api_error(e, "Failed to export asset: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -4520,8 +4428,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return InvalidZipDownloadRequestError(f"Zip download request refused: {message}")
         if status == 400:
             return InvalidZipDownloadRequestError(f"Zip download request refused: {message}")
-        if status == 401:
-            return AuthenticationError(f"Authentication failed: {e}")
         return APIError(f"Failed to {action}: {message}")
 
     def _zip_request(self, method: str, endpoint: str, action: str,
@@ -4890,8 +4796,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if database_id:
                     raise DatabaseNotFoundError(f"Database '{database_id}' not found")
                 raise APIError("Failed to list pipelines: the /pipelines route returned 404")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to list pipelines: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -4908,8 +4812,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise PipelineNotFoundError(f"Pipeline '{pipeline_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get pipeline: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -4929,8 +4831,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise InvalidPipelineDataError(msg)
             if e.response.status_code == 404:
                 raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to create pipeline: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -4947,8 +4847,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise PipelineNotFoundError(f"Pipeline '{pipeline_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidPipelineDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to update pipeline: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -4963,8 +4861,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise PipelineNotFoundError(f"Pipeline '{pipeline_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to archive pipeline: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -4998,8 +4894,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise PipelineNotFoundError(f"Pipeline '{pipeline_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to list templates: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5016,8 +4910,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise PipelineTemplateNotFoundError(f"Template '{template_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get template: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5038,8 +4930,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise InvalidPipelineTemplateDataError(msg)
             if e.response.status_code == 404:
                 raise PipelineNotFoundError(f"Pipeline '{pipeline_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to create template: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5059,8 +4949,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise PipelineTemplateNotFoundError(f"Template '{template_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidPipelineTemplateDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to update template: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5077,8 +4965,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise PipelineTemplateNotFoundError(f"Template '{template_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to delete template: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5098,8 +4984,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise PipelineTemplateNotFoundError(f"Template '{template_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get tag schema: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5119,8 +5003,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise PipelineTemplateNotFoundError(f"Template '{template_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidPipelineTemplateDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to set tag schema: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5142,8 +5024,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to list workflows: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5160,8 +5040,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise WorkflowNotFoundError(f"Workflow '{workflow_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get workflow: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5178,8 +5056,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise InvalidWorkflowDataError(self._pwe_error_message(e))
             if e.response.status_code == 404:
                 raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to create workflow: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5196,8 +5072,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise WorkflowNotFoundError(f"Workflow '{workflow_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidWorkflowDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to update workflow: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5212,8 +5086,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise WorkflowNotFoundError(f"Workflow '{workflow_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to archive workflow: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5235,8 +5107,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise WorkflowNotFoundError(f"Workflow '{workflow_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to list triggers: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5260,8 +5130,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise WorkflowTriggerNotFoundError(f"Trigger '{trigger_type}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get trigger: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5282,8 +5150,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise WorkflowNotFoundError(f"Workflow '{workflow_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidWorkflowTriggerDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to set trigger: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5301,8 +5167,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise WorkflowTriggerNotFoundError(f"Trigger '{trigger_type}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to delete trigger: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5330,8 +5194,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'already running' in msg.lower() or 'conflicting execution' in msg.lower():
                     raise WorkflowAlreadyRunningError(msg)
                 raise WorkflowExecutionError(msg)
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise WorkflowExecutionError(f"Workflow execution failed: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5364,8 +5226,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'asset' in msg.lower():
                     raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
                 raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            if e.response.status_code == 401:
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to list workflow executions: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5382,8 +5242,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         try:
             return self._pwe_request('GET', API_WORKFLOW_EXECUTIONS_GLOBAL, params=params or {})
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to list executions: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5413,8 +5271,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise ExecutionNotFoundError(f"Execution '{execution_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get execution details: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5439,8 +5295,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise ExecutionNotFoundError(f"Execution '{execution_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidExecutionDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get execution detail metadata: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5465,8 +5319,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise ExecutionNotFoundError(f"Execution '{execution_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidExecutionDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get execution detail files: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5491,8 +5343,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise ExecutionNotFoundError(f"Execution '{execution_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidExecutionDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get execution results: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5529,8 +5379,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise ExecutionNotFoundError(f"Execution '{execution_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidExecutionDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to get execution logs: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5549,8 +5397,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise ExecutionNotFoundError(
                     f"No executions found for group '{group_id}'" if group_id
                     else f"Execution '{execution_id}' not found")
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to abort execution: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5570,8 +5416,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise ExecutionNotFoundError(f"Execution '{execution_id}' not found")
             if e.response.status_code == 400:
                 raise InvalidExecutionDataError(self._pwe_error_message(e))
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to re-run execution: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5591,8 +5435,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'in progress' in msg.lower():
                     raise ExecutionInProgressError(msg)
                 raise InvalidExecutionDataError(msg)
-            if e.response.status_code in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to permanently delete execution: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise
@@ -5652,11 +5494,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 503:
                 raise SearchUnavailableError(_api_error_message(e.response, str(e)))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Search query failed ({e.response.status_code}): "
-                               f"{_api_error_message(e.response, str(e))}")
+                raise _generic_api_error(e, "Failed to execute search query: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -5706,10 +5545,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 503:
                 raise SearchUnavailableError(_api_error_message(e.response, str(e)))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Natural-language search failed: {e}")
+                raise _generic_api_error(e, "Failed to execute natural-language search: ")
 
         except GlobalInfrastructureError:
             raise
@@ -5770,11 +5607,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 503:
                 raise SearchUnavailableError(_api_error_message(e.response, str(e)))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Simple search query failed ({e.response.status_code}): "
-                               f"{_api_error_message(e.response, str(e))}")
+                raise _generic_api_error(e, "Failed to execute simple search query: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -5794,7 +5628,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             APIError: When API call fails or search is disabled
         """
         try:
-            response = self.get(API_SEARCH_MAPPING, include_auth=True)
+            response = self.get(API_SEARCH_MAPPING, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -5805,10 +5639,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 else:
                     raise APIError(f"Search mapping endpoint not found: {error_message}")
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get search mapping: {e}")
+                raise _generic_api_error(e, "Failed to get search mapping: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -5837,14 +5669,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         
         try:
             query_params = params or {}
-            response = self.get(API_ROLES, include_auth=True, params=query_params)
+            response = self.get(API_ROLES, include_auth=True, params=query_params, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list roles: {e}")
+            raise _generic_api_error(e, "Failed to list roles: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -5877,7 +5706,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from .exceptions import RoleAlreadyExistsError, InvalidRoleDataError
         
         try:
-            response = self.post(API_ROLES, data=role_data, include_auth=True)
+            response = self.post(API_ROLES, data=role_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -5885,14 +5714,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise RoleAlreadyExistsError(f"Role already exists: {error_message}")
+                    raise _json_as_api_error(e, RoleAlreadyExistsError(f"Role already exists: {error_message}"))
                 else:
-                    raise InvalidRoleDataError(f"Invalid role data: {error_message}")
+                    raise _json_as_api_error(e, InvalidRoleDataError(f"Invalid role data: {error_message}"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Role creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create role: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -5928,7 +5755,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from .exceptions import RoleNotFoundError, InvalidRoleDataError
         
         try:
-            response = self.put(API_ROLES, data=role_data, include_auth=True)
+            response = self.put(API_ROLES, data=role_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -5936,16 +5763,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'does not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise RoleNotFoundError(f"Role not found: {error_message}")
+                    raise _json_as_api_error(e, RoleNotFoundError(f"Role not found: {error_message}"))
                 else:
-                    raise InvalidRoleDataError(f"Invalid role data: {error_message}")
+                    raise _json_as_api_error(e, InvalidRoleDataError(f"Invalid role data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise RoleNotFoundError("Role not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, RoleNotFoundError("Role not found"))
             else:
-                raise APIError(f"Role update failed: {e}")
+                raise _generic_api_error(e, "Failed to update role: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -5974,20 +5799,18 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         
         try:
             endpoint = route_path(API_ROLE_BY_ID, roleId=role_name)
-            response = self.delete(endpoint, include_auth=True)
+            response = self.delete(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise RoleDeletionError(f"Role deletion failed: {error_message}")
+                raise _json_as_api_error(e, RoleDeletionError(f"Role deletion failed: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise RoleNotFoundError(f"Role '{role_name}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, RoleNotFoundError(f"Role '{role_name}' not found"))
             else:
-                raise APIError(f"Role deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete role: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6028,10 +5851,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise CognitoUserOperationError(f"Cognito not enabled: {error_message}")
                 raise CognitoUserOperationError(f"Invalid list parameters: {error_message}")
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to list Cognito users: {e}")
+                raise _generic_api_error(e, "Failed to list Cognito users: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6080,10 +5901,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 else:
                     raise InvalidCognitoUserDataError(f"Invalid user data: {error_message}")
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"User creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create Cognito user: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6133,10 +5952,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 404:
                 raise CognitoUserNotFoundError(f"User '{user_id}' not found")
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"User update failed: {e}")
+                raise _generic_api_error(e, "Failed to update Cognito user: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6180,10 +5997,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 404:
                 raise CognitoUserNotFoundError(f"User '{user_id}' not found")
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"User deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete Cognito user: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6233,10 +6048,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 404:
                 raise CognitoUserNotFoundError(f"User '{user_id}' not found")
                 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Password reset failed: {e}")
+                raise _generic_api_error(e, "Failed to reset Cognito user password: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6264,7 +6077,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         
         try:
             query_params = params or {}
-            response = self.get(API_CONSTRAINTS, include_auth=True, params=query_params)
+            response = self.get(API_CONSTRAINTS, include_auth=True, params=query_params, raise_http_errors=True)
             result = response.json()
             
             # Backend wraps response in "message" field for backward compatibility
@@ -6274,10 +6087,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return result
             
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list constraints: {e}")
+            raise _generic_api_error(e, "Failed to list constraints: ")
 
         except GlobalInfrastructureError:
             raise
@@ -6299,7 +6109,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from ..constants import API_AUTH_ROUTES_API
 
         try:
-            response = self.get(API_AUTH_ROUTES_API, include_auth=True)
+            response = self.get(API_AUTH_ROUTES_API, include_auth=True, raise_http_errors=True)
             result = response.json()
 
             # Backend wraps response in "message" field for backward compatibility
@@ -6308,10 +6118,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return result
 
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list API routes: {e}")
+            raise _generic_api_error(e, "Failed to list API routes: ")
 
         except GlobalInfrastructureError:
             raise
@@ -6319,10 +6126,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except Exception as e:
             raise APIError(f"Failed to list API routes: {e}")
 
-    def list_allowed_api_routes(self) -> Dict[str, Any]:
+    def list_allowed_api_routes(self, database_id: Optional[str] = None,
+                                asset_id: Optional[str] = None) -> Dict[str, Any]:
         """
         List the VAMS API routes and methods the current user is authorized to
         call, using the /auth/routes/api/allowed GET endpoint.
+
+        Args:
+            database_id: Optional database the listing is decided for: each route with a
+                {databaseId} segment is then evaluated for this database.
+            asset_id: Optional asset in that database (requires database_id): {assetId}
+                segments are then evaluated for this asset.
 
         Returns:
             API response data with the allowed API routes (routes: [{path, methods, category}], userId)
@@ -6334,7 +6148,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from ..constants import API_AUTH_ROUTES_API_ALLOWED
 
         try:
-            response = self.get(API_AUTH_ROUTES_API_ALLOWED, include_auth=True)
+            params = {}
+            if database_id:
+                params['databaseId'] = database_id
+                if asset_id:
+                    params['assetId'] = asset_id
+            response = self.get(API_AUTH_ROUTES_API_ALLOWED, params=params or None, include_auth=True,
+                                raise_http_errors=True)
             result = response.json()
 
             # Backend wraps response in "message" field for backward compatibility
@@ -6343,10 +6163,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return result
 
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list allowed API routes: {e}")
+            raise _generic_api_error(e, "Failed to list allowed API routes: ")
 
         except GlobalInfrastructureError:
             raise
@@ -6371,7 +6188,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from ..constants import API_AUTH_CONSTRAINT_PERMISSION_OBJECTS
 
         try:
-            response = self.get(API_AUTH_CONSTRAINT_PERMISSION_OBJECTS, include_auth=True)
+            response = self.get(API_AUTH_CONSTRAINT_PERMISSION_OBJECTS, include_auth=True, raise_http_errors=True)
             result = response.json()
 
             # Backend wraps response in "message" field for backward compatibility
@@ -6380,10 +6197,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return result
 
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list constraint permission objects: {e}")
+            raise _generic_api_error(e, "Failed to list constraint permission objects: ")
 
         except GlobalInfrastructureError:
             raise
@@ -6411,7 +6225,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         
         try:
             endpoint = route_path(API_CONSTRAINT_BY_ID, constraintId=constraint_id)
-            response = self.get(endpoint, include_auth=True)
+            response = self.get(endpoint, include_auth=True, raise_http_errors=True)
             result = response.json()
             
             # Extract constraint from response
@@ -6421,11 +6235,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ConstraintNotFoundError(f"Constraint '{constraint_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, ConstraintNotFoundError(f"Constraint '{constraint_id}' not found"))
             else:
-                raise APIError(f"Failed to get constraint: {e}")
+                raise _generic_api_error(e, "Failed to get constraint: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6466,7 +6278,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise InvalidConstraintDataError("Constraint identifier is required")
             
             endpoint = route_path(API_CONSTRAINT_BY_ID, constraintId=constraint_id)
-            response = self.post(endpoint, data=constraint_data, include_auth=True)
+            response = self.post(endpoint, data=constraint_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -6474,14 +6286,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise ConstraintAlreadyExistsError(f"Constraint already exists: {error_message}")
+                    raise _json_as_api_error(e, ConstraintAlreadyExistsError(f"Constraint already exists: {error_message}"))
                 else:
-                    raise InvalidConstraintDataError(f"Invalid constraint data: {error_message}")
+                    raise _json_as_api_error(e, InvalidConstraintDataError(f"Invalid constraint data: {error_message}"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Constraint creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create constraint: ")
                 
         except InvalidConstraintDataError:
             raise
@@ -6515,7 +6325,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             constraint_data['identifier'] = constraint_id
             
             endpoint = route_path(API_CONSTRAINT_BY_ID, constraintId=constraint_id)
-            response = self.post(endpoint, data=constraint_data, include_auth=True)
+            response = self.post(endpoint, data=constraint_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -6523,16 +6333,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'does not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise ConstraintNotFoundError(f"Constraint not found: {error_message}")
+                    raise _json_as_api_error(e, ConstraintNotFoundError(f"Constraint not found: {error_message}"))
                 else:
-                    raise InvalidConstraintDataError(f"Invalid constraint data: {error_message}")
+                    raise _json_as_api_error(e, InvalidConstraintDataError(f"Invalid constraint data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise ConstraintNotFoundError(f"Constraint '{constraint_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, ConstraintNotFoundError(f"Constraint '{constraint_id}' not found"))
             else:
-                raise APIError(f"Constraint update failed: {e}")
+                raise _generic_api_error(e, "Failed to update constraint: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6561,20 +6369,18 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         
         try:
             endpoint = route_path(API_CONSTRAINT_BY_ID, constraintId=constraint_id)
-            response = self.delete(endpoint, include_auth=True)
+            response = self.delete(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ConstraintDeletionError(f"Constraint deletion failed: {error_message}")
+                raise _json_as_api_error(e, ConstraintDeletionError(f"Constraint deletion failed: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise ConstraintNotFoundError(f"Constraint '{constraint_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, ConstraintNotFoundError(f"Constraint '{constraint_id}' not found"))
             else:
-                raise APIError(f"Constraint deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete constraint: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6607,7 +6413,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from .exceptions import InvalidConstraintDataError, TemplateImportError
 
         try:
-            response = self.post(API_CONSTRAINTS_TEMPLATE_IMPORT, data=template_data, include_auth=True)
+            response = self.post(API_CONSTRAINTS_TEMPLATE_IMPORT, data=template_data, include_auth=True, raise_http_errors=True)
             result = response.json()
 
             # Backend wraps response in "message" field for backward compatibility
@@ -6618,11 +6424,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidConstraintDataError(f"Invalid template data: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, InvalidConstraintDataError(f"Invalid template data: {error_message}"))
             else:
-                raise TemplateImportError(f"Template import failed: {e}")
+                raise _generic_api_error(e, "Failed to import constraints template: ")
 
         except (InvalidConstraintDataError, AuthenticationError, TemplateImportError, GlobalInfrastructureError):
             raise
@@ -6649,7 +6453,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         
         try:
             query_params = params or {}
-            response = self.get(API_USER_ROLES, include_auth=True, params=query_params)
+            response = self.get(API_USER_ROLES, include_auth=True, params=query_params, raise_http_errors=True)
             result = response.json()
             
             # Backend wraps response in "message" field for backward compatibility
@@ -6659,10 +6463,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return result
             
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list user roles: {e}")
+            raise _generic_api_error(e, "Failed to list user roles: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6692,7 +6493,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from .exceptions import UserRoleAlreadyExistsError, InvalidUserRoleDataError
         
         try:
-            response = self.post(API_USER_ROLES, data=user_role_data, include_auth=True)
+            response = self.post(API_USER_ROLES, data=user_role_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -6700,14 +6501,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exist' in error_message.lower():
-                    raise UserRoleAlreadyExistsError(f"User role already exists: {error_message}")
+                    raise _json_as_api_error(e, UserRoleAlreadyExistsError(f"User role already exists: {error_message}"))
                 else:
-                    raise InvalidUserRoleDataError(f"Invalid user role data: {error_message}")
+                    raise _json_as_api_error(e, InvalidUserRoleDataError(f"Invalid user role data: {error_message}"))
                     
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"User role creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create user roles: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6737,7 +6536,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from .exceptions import UserRoleNotFoundError, InvalidUserRoleDataError
         
         try:
-            response = self.put(API_USER_ROLES, data=user_role_data, include_auth=True)
+            response = self.put(API_USER_ROLES, data=user_role_data, include_auth=True, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
@@ -6745,16 +6544,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'does not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise UserRoleNotFoundError(f"User role not found: {error_message}")
+                    raise _json_as_api_error(e, UserRoleNotFoundError(f"User role not found: {error_message}"))
                 else:
-                    raise InvalidUserRoleDataError(f"Invalid user role data: {error_message}")
+                    raise _json_as_api_error(e, InvalidUserRoleDataError(f"Invalid user role data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise UserRoleNotFoundError("User role not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, UserRoleNotFoundError("User role not found"))
             else:
-                raise APIError(f"User role update failed: {e}")
+                raise _generic_api_error(e, "Failed to update user roles: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6783,20 +6580,18 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         
         try:
             data = {'userId': user_id}
-            response = self.delete(API_USER_ROLES, include_auth=True, json=data)
+            response = self.delete(API_USER_ROLES, include_auth=True, json=data, raise_http_errors=True)
             return response.json()
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise UserRoleDeletionError(f"User role deletion failed: {error_message}")
+                raise _json_as_api_error(e, UserRoleDeletionError(f"User role deletion failed: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise UserRoleNotFoundError(f"User roles for '{user_id}' not found")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
+                raise _json_as_api_error(e, UserRoleNotFoundError(f"User roles for '{user_id}' not found"))
             else:
-                raise APIError(f"User role deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete user roles: ")
                 
         except GlobalInfrastructureError:
             raise
@@ -6846,14 +6641,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         params = self._api_key_pagination_params(max_items, page_size, starting_token)
 
         try:
-            response = self.get(API_AUTH_API_KEYS, include_auth=True, params=params)
+            response = self.get(API_AUTH_API_KEYS, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list API keys: {e}")
+            raise _generic_api_error(e, "Failed to list API keys: ")
 
         except GlobalInfrastructureError:
             raise
@@ -6897,10 +6689,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
                 raise APIError(f"Invalid request (400): {error_message}")
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get API key: {e}")
+                raise _generic_api_error(e, "Failed to get API key: ")
 
         except GlobalInfrastructureError:
             raise
@@ -6930,18 +6720,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from .exceptions import ApiKeyCreationError
 
         try:
-            response = self.post(API_AUTH_API_KEYS, data=data, include_auth=True)
+            response = self.post(API_AUTH_API_KEYS, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyCreationError(f"API key creation failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyCreationError(f"API key creation failed: {error_message}"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"API key creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create API key: ")
 
         except GlobalInfrastructureError:
             raise
@@ -6973,21 +6761,19 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         endpoint = route_path(API_AUTH_API_KEY, apiKeyId=api_key_id)
 
         try:
-            response = self.put(endpoint, data=data, include_auth=True)
+            response = self.put(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyUpdateError(f"API key update failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyUpdateError(f"API key update failed: {error_message}"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"API key update failed: {e}")
+                raise _generic_api_error(e, "Failed to update API key: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7016,21 +6802,19 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         endpoint = route_path(API_AUTH_API_KEY, apiKeyId=api_key_id)
 
         try:
-            response = self.delete(endpoint, include_auth=True)
+            response = self.delete(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyDeletionError(f"API key deletion failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyDeletionError(f"API key deletion failed: {error_message}"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"API key deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete API key: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7063,14 +6847,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         params = self._api_key_pagination_params(max_items, page_size, starting_token)
 
         try:
-            response = self.get(API_AUTH_USER_API_KEYS, include_auth=True, params=params)
+            response = self.get(API_AUTH_USER_API_KEYS, include_auth=True, params=params, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list user API keys: {e}")
+            raise _generic_api_error(e, "Failed to list user API keys: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7116,10 +6897,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
                 raise APIError(f"Invalid request (400): {error_message}")
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get user API key: {e}")
+                raise _generic_api_error(e, "Failed to get user API key: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7152,18 +6931,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from .exceptions import ApiKeyCreationError
 
         try:
-            response = self.post(API_AUTH_USER_API_KEYS, data=data, include_auth=True)
+            response = self.post(API_AUTH_USER_API_KEYS, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyCreationError(f"API key creation failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyCreationError(f"API key creation failed: {error_message}"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"API key creation failed: {e}")
+                raise _generic_api_error(e, "Failed to create user API key: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7199,21 +6976,19 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         endpoint = route_path(API_AUTH_USER_API_KEY, apiKeyId=api_key_id)
 
         try:
-            response = self.put(endpoint, data=data, include_auth=True)
+            response = self.put(endpoint, data=data, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyUpdateError(f"API key update failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyUpdateError(f"API key update failed: {error_message}"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"API key update failed: {e}")
+                raise _generic_api_error(e, "Failed to update user API key: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7244,21 +7019,19 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         endpoint = route_path(API_AUTH_USER_API_KEY, apiKeyId=api_key_id)
 
         try:
-            response = self.delete(endpoint, include_auth=True)
+            response = self.delete(endpoint, include_auth=True, raise_http_errors=True)
             return response.json()
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyDeletionError(f"API key deletion failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyDeletionError(f"API key deletion failed: {error_message}"))
 
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"API key deletion failed: {e}")
+                raise _generic_api_error(e, "Failed to delete user API key: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7335,10 +7108,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to list comments: {e}")
+                raise _generic_api_error(e, "Failed to list comments: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7413,10 +7184,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 raise InvalidCommentDataError(f"Comment could not be read: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to get comment: {e}")
+                raise _generic_api_error(e, "Failed to get comment: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7467,10 +7236,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 raise InvalidCommentDataError(f"Comment could not be added: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to add comment: {e}")
+                raise _generic_api_error(e, "Failed to add comment: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7520,10 +7287,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 raise InvalidCommentDataError(f"Comment could not be updated: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to update comment: {e}")
+                raise _generic_api_error(e, "Failed to update comment: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7569,10 +7334,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 raise InvalidCommentDataError(f"Comment could not be deleted: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to delete comment: {e}")
+                raise _generic_api_error(e, "Failed to delete comment: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7622,10 +7385,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             return response.json()
 
         except requests.exceptions.HTTPError as e:
-            if e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
-            else:
-                raise APIError(f"Failed to list subscriptions: {e}")
+            raise _generic_api_error(e, "Failed to list subscriptions: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7692,10 +7452,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise SubscriptionAlreadyExistsError(error_message)
                 raise InvalidSubscriptionDataError(
                     f"Subscription could not be created: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to create subscription: {e}")
+                raise _generic_api_error(e, "Failed to create subscription: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7745,10 +7503,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise SubscriptionNotFoundError(error_message)
                 raise InvalidSubscriptionDataError(
                     f"Subscription could not be updated: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to update subscription: {e}")
+                raise _generic_api_error(e, "Failed to update subscription: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7797,10 +7553,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise SubscriptionNotFoundError(error_message)
                 raise InvalidSubscriptionDataError(
                     f"Subscription could not be deleted: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to delete subscription: {e}")
+                raise _generic_api_error(e, "Failed to delete subscription: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7849,10 +7603,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'not exist' in error_message.lower() or 'not found' in error_message.lower():
                     raise SubscriptionNotFoundError(error_message)
                 raise InvalidSubscriptionDataError(f"Unsubscribe failed: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to unsubscribe: {e}")
+                raise _generic_api_error(e, "Failed to unsubscribe: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7900,10 +7652,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 raise InvalidSubscriptionDataError(
                     f"Subscription check failed: {error_message}")
-            elif e.response.status_code in [401, 403]:
-                raise AuthenticationError(f"Authentication failed: {e}")
             else:
-                raise APIError(f"Failed to check subscription: {e}")
+                raise _generic_api_error(e, "Failed to check subscription: ")
 
         except GlobalInfrastructureError:
             raise
@@ -7974,8 +7724,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             status = e.response.status_code if e.response is not None else None
             error_message = _api_error_message(e.response, str(e))
-            if status in (401, 403):
-                raise AuthenticationError(f"Authentication failed: {error_message}")
             if status == 404 or (status == 400 and 'not found' in error_message.lower()):
                 raise self._compliance_not_found_error(error_message)
             if status == 400:
@@ -8680,8 +8428,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 "Search not found. The handle is unknown, has expired or is not yours.")
         if status == 400:
             return InvalidAuditRequestError(f"Audit request refused: {message}")
-        if status == 401:
-            return AuthenticationError(f"Authentication failed: {e}")
         if status == 429:
             return AuditSearchError(
                 "The audit search was throttled. Wait a moment and try again.")

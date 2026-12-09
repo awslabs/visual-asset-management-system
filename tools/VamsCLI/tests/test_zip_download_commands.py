@@ -19,6 +19,7 @@ from vamscli.utils.exceptions import (
     ZipDownloadNotFoundError,
     ZipDownloadNotReadyError,
     ZipDownloadStateError,
+    ZipDownloadTimeoutError,
 )
 
 PRESIGNED = "https://bucket.s3.amazonaws.com/vams.preparedDownloads/a.zip?X-Amz-Signature=abc123secret"
@@ -162,6 +163,36 @@ class TestCreate:
             assert data["error_type"] == "ZipDownloadFailedError"
             assert data["status"] == "FAILED" and data["requestId"] == "r1"
             assert "blocked type" in data["errorMessage"]
+            # A FAILED job has no archive, so the output offers no command to download it.
+            assert "Download it later" not in result.output
+
+    @pytest.mark.parametrize("end_state", ["FAILED", "CANCELLED"])
+    def test_a_job_that_ended_failed_offers_no_download_command(
+            self, cli_runner, generic_command_mocks, end_state):
+        """The job reached a failed end state: the failure is reported, and the 'download it later'
+        hint is not, because no archive exists to download. (output_info prints nothing in JSON
+        mode, so the hint only exists in text output.)"""
+        with generic_command_mocks("zip_download") as mocks:
+            mocks["api_client"].create_zip_download.return_value = JOB
+            mocks["api_client"].get_zip_download.return_value = {
+                **JOB, "status": end_state, "errorMessage": "ZIPDOWNLOAD: /a.exe is a blocked type"}
+            result = _invoke(cli_runner, "create", *SCOPE, "--whole-asset", "--wait")
+            assert result.exit_code == 1
+            # Control: the failure itself is reported, so the absence asserted below is not vacuous.
+            assert f"ended {end_state}" in result.output and "blocked type" in result.output
+            assert "Download it later" not in result.output
+            assert "vamscli zip-download download" not in result.output
+
+    def test_a_wait_that_timed_out_still_offers_the_download_command(
+            self, cli_runner, generic_command_mocks):
+        """A timeout leaves the job running, so the archive may still arrive: the hint stays."""
+        with generic_command_mocks("zip_download") as mocks:
+            mocks["api_client"].create_zip_download.return_value = JOB
+            mocks["api_client"].get_zip_download.side_effect = ZipDownloadTimeoutError(
+                "Zip download 'r1' is still RUNNING after 1 seconds; it keeps running.")
+            result = _invoke(cli_runner, "create", *SCOPE, "--whole-asset", "--wait")
+            assert result.exit_code == 1
+            assert "vamscli zip-download download -d db -a a -r r1" in result.output
 
     def test_download_to_never_shows_the_url_secrets_even_with_verbose(
             self, cli_runner, generic_command_mocks, tmp_path, monkeypatch):

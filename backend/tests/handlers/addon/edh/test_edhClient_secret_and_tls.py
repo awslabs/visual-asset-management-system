@@ -100,7 +100,7 @@ class TestRootKeyLoader:
 
     def test_the_secret_field_name_is_root_key(self):
         import backend.backend.handlers.addon.edh.common.edhClient as ec
-        assert ec.EDH_ROOT_KEY_SECRET_FIELD == "rootKey"
+        assert ec.EDH_ROOT_KEY_SECRET_FIELD == "rootKey"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_a_secrets_manager_error_is_an_auth_error(self, monkeypatch):
         ec, fake = _install_secret(monkeypatch, _client_error("AccessDeniedException"))

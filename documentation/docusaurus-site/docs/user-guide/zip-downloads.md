@@ -9,13 +9,13 @@ Download as Zip is available when your administrator enables it for the deployme
 -   Any mix of files and folders from one asset, or the whole asset.
 -   The current files, or the file versions recorded in an asset version.
 -   Only assets that are distributable and not archived.
--   Only assets whose location is a folder. Download the files of an asset created on a single Amazon S3 object before v2.7, which the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` has not converted to a folder, directly instead.
+-   Only assets whose location is a folder. Download the files of an asset created on a single Amazon S3 object, which the upgrade step `assetLocationFileToFolder` has not converted to a folder, directly instead.
 
 The archive holds the files the **File Manager** lists. The generated preview images of files (`{file}.previewFile.{ext}`, such as `model.glb.previewFile.png`), which the file list does not show, are left out of every zip download, under a folder, in the whole asset and in an asset version alike. A selection that holds nothing but such preview files is refused with **The selection has no files**.
 
 VAMS refuses the whole archive, rather than leaving files out, when a selected file is archived, a deleted version, in an archive storage class (Amazon S3 Glacier Flexible Retrieval or Glacier Deep Archive), or has a blocked executable file type, and when the selection exceeds the deployment's limits on file count or total size. The reason names the file, so you can adjust the selection and try again.
 
-VAMS also refuses an archive that holds a file and a folder of the same name, such as the file `/a.txt` and the file `/a.txt/b.txt`, because no folder can hold both when the archive is extracted. The reason names the file and one path in the folder (`'/a.txt' is a file and '/a.txt/b.txt' is in a folder of the same name`). Download the file and the folder separately: select the file alone in one zip download and the folder alone in another. An asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder, for example `/model.glb` and `/model.glb/notes.txt`, so its whole asset is refused the same way.
+VAMS also refuses an archive that holds a file and a folder of the same name, such as the file `/a.txt` and the file `/a.txt/b.txt`, because no folder can hold both when the archive is extracted. The reason names the file and one path in the folder (`'/a.txt' is a file and '/a.txt/b.txt' is in a folder of the same name`). Download the file and the folder separately: select the file alone in one zip download and the folder alone in another. An asset converted from a single file by the upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder, for example `/model.glb` and `/model.glb/notes.txt`, so its whole asset is refused the same way.
 
 ## Creating a zip download
 
@@ -29,6 +29,10 @@ VAMS also refuses an archive that holds a file and a folder of the same name, su
     - **Archive name** -- optional. VAMS adds the extension for the format and replaces characters that are not allowed in file names.
 5. Choose **Create zip download**. The archive job appears with the status **Queued** in the asset's **Download Queue** tab and in **My Download Queue**. The confirmation message's **View Download Queue** switches this asset page to its **Download Queue** tab (the page address gains `?tab=zipDownloads`, so the link can be bookmarked or shared).
 
+![Export menu on the File Manager tab with three files selected, listing Download Files, Download as Zip and Share File(s) URL](/img/download_as_zip_export_menu_20261208_v2.7.png)
+
+![Download as Zip dialog showing the selection, contents, format, compression and archive name options](/img/download_as_zip_dialog_20261208_v2.7.png)
+
 **Download as Zip** is hidden for an asset that is not distributable or is archived.
 
 When the selection includes an archived or deleted file or folder, the dialog lists it and **Create zip download** stays unavailable; remove it from the selection, or restore it first. A selection can hold up to 1,000 files and folders; files inside a selected folder count as that folder, so select folders for larger selections.
@@ -37,6 +41,8 @@ When the selection includes an archived or deleted file or folder, the dialog li
 
 The Download Queue lists your download jobs. Archive jobs from Download as Zip are the only kind today. Each asset has a **Download Queue** tab that lists your jobs for that asset. The **My Download Queue** page in the profile menu (the menu with your user name in the top bar; `#/zipdownloads`) lists them across every asset, and shows only your own jobs.
 
+![Download Queue tab listing two finished archive jobs with their format, size, status, expiry and download and delete actions](/img/download_queue_tab_20261208_v2.7.png)
+
 ### Your jobs and every user's jobs
 
 The asset's **Download Queue** tab opens on **My jobs**. When your role allows it, a **My jobs** / **Show all users** toggle at the right end of the row above the table lists every user's jobs for that asset, with a **Requested by** column. Your administrator grants it through the all-users list route (see [Permissions](../developer/permissions.md#zip-download-routes-on-roles-built-from-earlier-templates)); you also need read access to the asset. Without it, the choice is not shown. A finished job shows its download button only when the download would be allowed, in **My jobs** and on the **My Download Queue** page as well: on an asset that is quarantined without an exception, while `app.compliance.quarantineBlocksDownload` is on, no row offers one.
@@ -44,7 +50,7 @@ The asset's **Download Queue** tab opens on **My jobs**. When your role allows i
 -   You can download another user's finished archive when your role lets you download files from that asset. Its files are checked again when you choose **Download**, as for your own jobs.
 -   Only the user who requested a job can cancel or delete it, so another user's job shows no **Cancel** or **Delete**.
 -   Another user's job shows its selection summary (counts of files and folders), not the list of selected paths.
--   Jobs created before this view was added appear only to their requester until they expire.
+-   A job whose record has no asset key (a record that predates the asset index) appears only to its requester until it expires.
 -   Each download of another user's archive is recorded in the audit log with both user IDs.
 
 The search box above each list finds jobs by asset ID, asset name, request ID, archive name, or (with **Show all users**) the requester, and the refresh button beside it reloads the list. The search covers the jobs already loaded; when more jobs exist than one load holds, choose **Load more** to add older jobs, which the search then includes.
@@ -69,7 +75,7 @@ Each job's actions are icon buttons in its **Actions** column, named for screen 
 
 ## Retention
 
-A zip download is available for 7 days after the job was created; the **Expires** column shows when. After that it is removed from the list and its archive can no longer be downloaded. The archive file itself is deleted automatically by an Amazon S3 lifecycle rule, usually within a day or two after the job expires. An archive of an asset that is later archived or permanently deleted can no longer be downloaded either, and is deleted the same way. Download the archive before it expires, or create a new zip download.
+A zip download is available for 7 days after the job was created; the **Expires** column shows when. After that it is removed from the list and its archive can no longer be downloaded. The archive file itself is deleted automatically by an Amazon S3 lifecycle rule, usually within a day or two after the job expires. An archive of an asset that is later archived can no longer be downloaded either, and is deleted the same way. When an asset is permanently deleted, every user's zip downloads of it are deleted with it, including one that is still being built. The Zip Archive run of such a job ends **Failed** on the **Executions** page (with **Show system runs**); this failure is expected and needs no action. Download the archive before it expires, or create a new zip download.
 
 ## Limits
 

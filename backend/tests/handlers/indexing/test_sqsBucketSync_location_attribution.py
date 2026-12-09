@@ -31,7 +31,7 @@ _PATCHED_ATTRS = (
     "resolve_owner", "index_ready", "find_conflicts", "sqs_client", "rejected_queue_url",
     "sns_client", "file_indexer_sns_topic_arn", "events_client", "orchestration_bus_name",
     "orchestration_event_source_prefix", "dynamodb", "is_versioning_enabled", "delete_s3_object",
-    "lookup_databases", "get_bucket_info_from_bucket_id", "create_new_database",
+    "lookup_databases", "get_bucket_info_from_bucket_id", "registration_row", "create_new_database",
     "lookup_archived_database", "database_id", "is_object_permanently_deleted",
     "delete_file_metadata_on_s3_delete", "determine_asset_type", "_update_asset_type_attribute",
     "SNS_MESSAGE_MAX_BYTES", "EVENTBRIDGE_ENTRY_MAX_BYTES", "PUBLISH_SIZE_MARGIN_BYTES",
@@ -46,13 +46,21 @@ def _tagged(m):
 @pytest.fixture(autouse=True)
 def _restore_module_attrs():
     m = _load()
-    saved = {name: getattr(m, name) for name in _PATCHED_ATTRS}
+    # A name the module does not define (a test run against an earlier bucket sync) is removed again afterwards.
+    saved = {name: getattr(m, name) for name in _PATCHED_ATTRS if hasattr(m, name)}
+    # The registration cache too: a row an earlier test left there would answer a read this test's tables
+    # cannot, and the result would depend on which tests ran first in the worker.
     m.database_cache.clear()
+    m.s3_buckets_cache.clear()
     m._queue_urls.clear()
     yield saved
     for name, value in saved.items():
         setattr(m, name, value)
+    for name in set(_PATCHED_ATTRS) - set(saved):
+        if hasattr(m, name):
+            delattr(m, name)
     m.database_cache.clear()
+    m.s3_buckets_cache.clear()
     m._queue_urls.clear()
 
 
@@ -73,11 +81,17 @@ def _found(entry):
 NOT_FOUND = al.Resolution(al.RESOLVED_NOT_FOUND)
 
 
+REGISTRATION = {"bucketId": "bucket-1", "bucketName": BUCKET, "baseAssetsPrefix": "/"}
+
+
 def _wire(m, live=None, resolve=(NOT_FOUND,), ready=False, conflicts=()):
     m.asset_bucket_name = BUCKET
     m.asset_bucket_prefix = ""
     m.RESERVED_S3_PREFIX_FOLDERS = set()
     m.get_bucket_id = MagicMock(return_value="bucket-1")
+    # The registration row bucket sync reads per record: bucket-1 at the bucket root with the {assetId} layout.
+    m.registration_row = MagicMock(side_effect=lambda bucket_id: dict(REGISTRATION) if bucket_id == "bucket-1"
+                                   else None)
     m.validate_asset_id = MagicMock(return_value=True)
     m.lookup_asset = MagicMock(return_value=live)
     m.lookup_archived_asset = MagicMock(return_value=None)

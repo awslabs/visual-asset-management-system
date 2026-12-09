@@ -12,16 +12,19 @@ This software includes third party software subject to the following copyrights:
 
 **Development Dependencies (NPM)**
 
-| Package                          | Version | License      |
-| :------------------------------- | :------ | :----------- |
-| @typescript-eslint/eslint-plugin | ^5.57.0 | MIT          |
-| @typescript-eslint/parser        | ^5.57.0 | BSD-2-Clause |
-| eslint                           | ^8.37.0 | MIT          |
-| eslint-plugin-react              | ^7.32.2 | MIT          |
-| prettier                         | ^2.8.7  | MIT          |
-| standard-version                 | ^9.3.2  | ISC          |
-| @types/sanitize-html             | ^2.16.2 | MIT          |
-| minimist                         | ^1.2.7  | MIT          |
+| Package                   | Version  | License    |
+| :------------------------ | :------- | :--------- |
+| @eslint/js                | ^9.39.5  | MIT        |
+| eslint                    | ^9.39.5  | MIT        |
+| eslint-plugin-react       | ^7.37.5  | MIT        |
+| eslint-plugin-react-hooks | ^7.1.1   | MIT        |
+| globals                   | ^17.14.0 | MIT        |
+| typescript                | ~5.9.3   | Apache-2.0 |
+| typescript-eslint         | ^8.74.0  | MIT        |
+| prettier                  | ^2.8.7   | MIT        |
+| standard-version          | ^9.3.2   | ISC        |
+| @types/sanitize-html      | ^2.16.2  | MIT        |
+| minimist                  | ^1.2.7   | MIT        |
 
 ---
 
@@ -71,6 +74,7 @@ This software includes third party software subject to the following copyrights:
 | fast-xml-parser                     | ^5.12.0       | MIT                     |
 | fcs                                 | ^0.1.3        | MIT                     |
 | geotiff                             | ^3.0.5        | MIT                     |
+| jest                                | ^30.5.2       | MIT                     |
 | jodit                               | 4.13.10       | MIT                     |
 | jodit-react                         | ^5.3.21       | MIT                     |
 | localforage                         | ^1.10.0       | Apache-2.0              |
@@ -117,33 +121,38 @@ This software includes third party software subject to the following copyrights:
 
 **3D Visualization Libraries**
 
-| Package                    | Version                                                      | License               |
-| :------------------------- | :----------------------------------------------------------- | :-------------------- |
-| @babylonjs/core            | [9.33.1](https://www.npmjs.com/package/@babylonjs/core)      | Apache-2.0            |
-| @babylonjs/loaders         | [9.33.1](https://www.npmjs.com/package/@babylonjs/loaders)   | Apache-2.0            |
-| @needle-tools/engine       | [aab170a](https://github.com/needle-tools/usd-viewer)        | Apache-2.0 (Modified) |
-| @thatopen/components       | [3.6.0](https://github.com/ThatOpen/engine_components)       | MIT                   |
-| @thatopen/components-front | [3.6.0](https://github.com/ThatOpen/engine_components)       | MIT                   |
-| @thatopen/fragments        | [3.6.0](https://github.com/ThatOpen/engine_fragment)         | MIT                   |
-| camera-controls            | [3.1.2](https://github.com/yomotsu/camera-controls)          | MIT                   |
-| @cesium/engine             | [26.4.0](https://github.com/CesiumGS/cesium)                 | Apache-2.0            |
-| fflate                     | [0.8.3, 0.8.2](https://github.com/101arrowz/fflate)          | MIT                   |
-| lichtblick                 | [v1.29.1](https://github.com/lichtblick-suite/lichtblick)    | MPL-2.0\*\*\*         |
-| online-3d-viewer           | [0.18.0](https://github.com/kovacsv/Online3DViewer)          | MIT                   |
-| playcanvas                 | [2.23.3](https://github.com/playcanvas/engine)               | MIT                   |
-| potree                     | [5636cd47](https://github.com/potree/potree)                 | BSD-2-Clause          |
-| copc                       | [0.0.5-alpha.1](https://github.com/connormanning/copc.js)    | MIT                   |
-| laz-perf                   | [0.0.5](https://github.com/hobuinc/laz-perf)                 | Apache-2.0            |
-| cross-fetch                | [3.1.5](https://github.com/lquixada/cross-fetch)             | MIT                   |
-| supersplat                 | [v3.7.0](https://github.com/playcanvas/supersplat)           | MIT                   |
-| three                      | [0.184.0, 0.187.0](https://threejs.org/)                     | MIT                   |
-| occt-import-js             | [0.0.22](https://github.com/kovacsv/occt-import-js)          | LGPL-2.1\*            |
-| web-ifc                    | [0.0.77, 0.0.68](https://github.com/ThatOpen/engine_web-ifc) | MPL-2.0\*\*           |
-| draco3d                    | [1.5.7](https://github.com/google/draco)                     | Apache-2.0            |
-| rhino3dm                   | [8.17.0](https://github.com/mcneel/rhino3dm)                 | MIT                   |
-| @simonwep/pickr            | [1.9.0](https://github.com/Simonwep/pickr)                   | MIT                   |
+| Package                    | Version                                                              | License               |
+| :------------------------- | :------------------------------------------------------------------- | :-------------------- |
+| @babylonjs/core            | [9.33.1](https://www.npmjs.com/package/@babylonjs/core)              | Apache-2.0            |
+| @babylonjs/loaders         | [9.33.1](https://www.npmjs.com/package/@babylonjs/loaders)           | Apache-2.0            |
+| @miris-inc/components      | [0.0.8-7ebe332](https://www.npmjs.com/package/@miris-inc/components) | Apache-2.0            |
+| @miris-inc/core            | [0.0.8-7ebe332](https://www.npmjs.com/package/@miris-inc/core)       | Apache-2.0            |
+| @miris-inc/three           | [0.0.8-7ebe332](https://www.npmjs.com/package/@miris-inc/three)      | Apache-2.0            |
+| @needle-tools/engine       | [aab170a](https://github.com/needle-tools/usd-viewer)                | Apache-2.0 (Modified) |
+| @thatopen/components       | [3.6.0](https://github.com/ThatOpen/engine_components)               | MIT                   |
+| @thatopen/components-front | [3.6.0](https://github.com/ThatOpen/engine_components)               | MIT                   |
+| @thatopen/fragments        | [3.6.0](https://github.com/ThatOpen/engine_fragment)                 | MIT                   |
+| camera-controls            | [3.1.2](https://github.com/yomotsu/camera-controls)                  | MIT                   |
+| @cesium/engine             | [26.4.0](https://github.com/CesiumGS/cesium)                         | Apache-2.0            |
+| fflate                     | [0.8.3, 0.8.2](https://github.com/101arrowz/fflate)                  | MIT                   |
+| lichtblick                 | [v1.29.1](https://github.com/lichtblick-suite/lichtblick)            | MPL-2.0\*\*\*         |
+| online-3d-viewer           | [0.18.0](https://github.com/kovacsv/Online3DViewer)                  | MIT                   |
+| playcanvas                 | [2.23.3](https://github.com/playcanvas/engine)                       | MIT                   |
+| potree                     | [5636cd47](https://github.com/potree/potree)                         | BSD-2-Clause          |
+| copc                       | [0.0.5-alpha.1](https://github.com/connormanning/copc.js)            | MIT                   |
+| laz-perf                   | [0.0.5](https://github.com/hobuinc/laz-perf)                         | Apache-2.0            |
+| cross-fetch                | [3.1.5](https://github.com/lquixada/cross-fetch)                     | MIT                   |
+| supersplat                 | [v3.7.0](https://github.com/playcanvas/supersplat)                   | MIT                   |
+| three                      | [0.184.0, 0.185.1, 0.187.0](https://threejs.org/)                    | MIT                   |
+| occt-import-js             | [0.0.22](https://github.com/kovacsv/occt-import-js)                  | LGPL-2.1\*            |
+| web-ifc                    | [0.0.77, 0.0.68](https://github.com/ThatOpen/engine_web-ifc)         | MPL-2.0\*\*           |
+| draco3d                    | [1.5.7](https://github.com/google/draco)                             | Apache-2.0            |
+| rhino3dm                   | [8.17.0](https://github.com/mcneel/rhino3dm)                         | MIT                   |
+| @simonwep/pickr            | [1.9.0](https://github.com/Simonwep/pickr)                           | MIT                   |
 
-The That Open Engine packages, `camera-controls`, `fflate`, and `web-ifc` are built into the self-contained IFC/BIM viewer bundle declared in `web/customInstalls/thatopenwebifc/package.json`. `supersplat` is the PlayCanvas SuperSplat editor, cloned at the pinned tag by `web/customInstalls/supersplat/superSplatInstall.js`, built, and served from `web/public/viewers/supersplat`; that script also copies the upstream license text to `THIRD_PARTY_LICENSE_SUPERSPLAT.txt` beside the built viewer. `web-ifc`, `rhino3dm`, `occt-import-js` and `draco3d` are also declared by the Online3DViewer install (`web/customInstalls/online3dviewer/package.json`), whose script copies each beside the viewer bundle in place of the CDN URLs the upstream bundle requests; that viewer carries its own `web-ifc` 0.0.68 alongside the 0.0.77 in the IFC/BIM bundle. `@babylonjs/core`, `@babylonjs/loaders` and `fflate` are built into the Gaussian splat viewer bundle declared in `web/customInstalls/babylonjs/package.json`; `web/customInstalls/babylonjs/babylonjsInstall.js` also copies fflate's UMD build beside that bundle in place of the CDN URL the Babylon.js splat loader falls back to. The IFC/BIM bundle stays on `web-ifc` 0.0.77 rather than 0.0.78, whose single-threaded browser build fails every IFC import ([ThatOpen/engine_web-ifc#2219](https://github.com/ThatOpen/engine_web-ifc/issues/2219)); it moves to the first release that carries the upstream fix. `@simonwep/pickr` arrives with `online-3d-viewer` and the version shown is the one resolved in that install's lockfile. `@needle-tools/engine` ships inside the prebuilt USD viewer that `web/customInstalls/needletools-usd-viewer/usdViewerInstall.js` clones from `needle-tools/usd-viewer` at the commit shown, and `potree` is cloned at the commit shown and patched by `web/customInstalls/potree/potreeInstall.js`; the Potree build also ships `copc`, `laz-perf` (its WebAssembly decoder) and `cross-fetch` (its browser fetch ponyfill), which Potree vendors in `libs/copc` and which that script checks by SHA-256 against the versions shown. `lichtblick` is the Lichtblick robotics visualization web app, cloned at the tag shown (commit `95713edb309d77589b130286642ab149995a5f7b`, verified before the build) by `web/customInstalls/robotics/roboticsViewerInstall.js`, installed from its own upstream lockfile, built with a VAMS-authored overlay, and served from `web/public/viewers/robotics`; that script copies the upstream license text to `THIRD_PARTY_LICENSE_LICHTBLICK.txt` and writes `SOURCE.txt` (repository, tag and commit) beside the built viewer. The built viewer also contains the npm packages that lockfile resolves, each under its own license.
+The That Open Engine packages, `camera-controls`, `fflate`, and `web-ifc` are built into the self-contained IFC/BIM viewer bundle declared in `web/customInstalls/thatopenwebifc/package.json`. `supersplat` is the PlayCanvas SuperSplat editor, cloned at the pinned tag by `web/customInstalls/supersplat/superSplatInstall.js`, built, and served from `web/public/viewers/supersplat`; that script also copies the upstream license text to `THIRD_PARTY_LICENSE_SUPERSPLAT.txt` beside the built viewer. `web-ifc`, `rhino3dm`, `occt-import-js` and `draco3d` are also declared by the Online3DViewer install (`web/customInstalls/online3dviewer/package.json`), whose script copies each beside the viewer bundle in place of the CDN URLs the upstream bundle requests; that viewer carries its own `web-ifc` 0.0.68 alongside the 0.0.77 in the IFC/BIM bundle. The Three.js viewer install (`web/customInstalls/threejs/install.js`) copies the Draco glTF decoder that `three` 0.187.0 ships in `examples/jsm/libs/draco/gltf/` (`draco_wasm_wrapper.js` and `draco_decoder.wasm`, Google Draco, Apache-2.0) beside that viewer's bundle, which loads it to open Draco-compressed glTF files. `@babylonjs/core`, `@babylonjs/loaders` and `fflate` are built into the Gaussian splat viewer bundle declared in `web/customInstalls/babylonjs/package.json`; `web/customInstalls/babylonjs/babylonjsInstall.js` also copies fflate's UMD build beside that bundle in place of the CDN URL the Babylon.js splat loader falls back to. The IFC/BIM bundle stays on `web-ifc` 0.0.77 rather than 0.0.78, whose single-threaded browser build fails every IFC import ([ThatOpen/engine_web-ifc#2219](https://github.com/ThatOpen/engine_web-ifc/issues/2219)); it moves to the first release that carries the upstream fix. `@simonwep/pickr` arrives with `online-3d-viewer` and the version shown is the one resolved in that install's lockfile. `@needle-tools/engine` ships inside the prebuilt USD viewer that `web/customInstalls/needletools-usd-viewer/usdViewerInstall.js` clones from `needle-tools/usd-viewer` at the commit shown, and `potree` is cloned at the commit shown and patched by `web/customInstalls/potree/potreeInstall.js`; the Potree build also ships `copc`, `laz-perf` (its WebAssembly decoder) and `cross-fetch` (its browser fetch ponyfill), which Potree vendors in `libs/copc` and which that script checks by SHA-256 against the versions shown. `lichtblick` is the Lichtblick robotics visualization web app, cloned at the tag shown (commit `95713edb309d77589b130286642ab149995a5f7b`, verified before the build) by `web/customInstalls/robotics/roboticsViewerInstall.js`, installed from its own upstream lockfile, built with a VAMS-authored overlay, and served from `web/public/viewers/robotics`; that script copies the upstream license text to `THIRD_PARTY_LICENSE_LICHTBLICK.txt` and writes `SOURCE.txt` (repository, tag and commit) beside the built viewer. The built viewer also contains the npm packages that lockfile resolves, each under its own license.
+
+The `@miris-inc/*` packages are the Miris web SDK, used by the optional Miris Spatial Streaming add-on viewer. They are declared, with the `three` 0.185.1 they render with, in `web/customInstalls/miris/package.json`, and `web/customInstalls/miris/mirisInstall.js` bundles them into `web/public/viewers/miris` only when the deployment configuration enables `app.addons.useMirisStreaming`; the other custom installs carry their own `three`. Streaming with the SDK calls [Miris](https://miris.com/) Spatial Streaming, a commercial service on the public internet that requires a Miris account and is subject to the Miris terms of service.
 
 \* **OpenCascade Technology (OCCT) License Note**: `occt-import-js` is the OpenCascade-based importer for STEP (.stp, .step), IGES (.iges), and BREP (.brep) files used by the Online3DViewer viewer. The install script copies its worker script, JavaScript, and WebAssembly binary beside the viewer bundle in place of the CDN URL the upstream bundle requests, and the viewer loads them only when a file in one of those formats is opened. It is distributed under LGPL-2.1 and is consumed unmodified as a separately loaded module, so the LGPL-2.1 terms apply to that library's own files. The Three.js viewer bundle does not include it; `web/customInstalls/threejs/package.json` describes how to add it.
 
@@ -178,16 +187,20 @@ This software includes third party software subject to the following copyrights:
 
 **Python Backend Libraries**
 
-| Name                  | Version    | License    |
-| :-------------------- | :--------- | :--------- |
-| aws-lambda-powertools | 2.36.0     | MIT-0      |
-| pydantic              | 1.10.13    | MIT        |
-| opensearch-py         | 2.7.1      | Apache-2.0 |
-| casbin                | 1.36.0     | Apache-2.0 |
-| locked-dict           | 2023.10.22 | MIT        |
-| boto3                 | 1.43.126   | Apache-2.0 |
-| botocore              | 1.43.126   | Apache-2.0 |
-| urllib3               | >=2.6.0,<3 | MIT        |
+| Name                  | Version    | License                    |
+| :-------------------- | :--------- | :------------------------- |
+| aws-lambda-powertools | 2.36.0     | MIT-0                      |
+| pydantic              | 1.10.13    | MIT                        |
+| opensearch-py         | 2.7.1      | Apache-2.0                 |
+| casbin                | 1.36.0     | Apache-2.0                 |
+| locked-dict           | 2023.10.22 | MIT                        |
+| boto3                 | 1.43.126   | Apache-2.0                 |
+| botocore              | 1.43.126   | Apache-2.0                 |
+| urllib3               | >=2.6.0,<3 | MIT                        |
+| requests              | 2.34.2     | Apache-2.0                 |
+| cryptography          | 50.0.2     | Apache-2.0 OR BSD-3-Clause |
+| cffi                  | 2.0.0      | MIT                        |
+| pycparser             | 2.23       | BSD-3-Clause               |
 
 ---
 
@@ -333,13 +346,15 @@ release's PyPI metadata.
 
 | Name                  | Version | License                        | Notes                                                                                                                            |
 | :-------------------- | :------ | :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
-| Blender               | 5.2.3   | GPL-3.0-or-later               | Invoked as a subprocess inside an image built in the deploying account; not linked. https://projects.blender.org/blender/blender |
+| Blender               | 5.2.5   | GPL-3.0-or-later               | Invoked as a subprocess inside an image built in the deploying account; not linked. https://projects.blender.org/blender/blender |
 | boto3                 | 1.43.89 | Apache-2.0                     | AWS SDK for Python                                                                                                               |
 | botocore              | 1.43.89 | Apache-2.0                     | AWS SDK for Python (core)                                                                                                        |
 | numpy                 | 2.4.3   | BSD-3-Clause                   | Mesh attribute computation                                                                                                       |
 | trimesh               | 4.11.4  | MIT                            | Mesh loading and attribute extraction                                                                                            |
 | aws-lambda-powertools | 3.2.0   | MIT-0                          | Lambda utilities                                                                                                                 |
 | usd-core              | 26.8    | Modified Apache-2.0 (TOST-1.0) | OpenUSD Python bindings: the handler reads USD layers to find the files a scene references                                       |
+| urllib3               | 2.8.0   | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
+| setuptools            | 84.2.1  | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
 
 **3D render Lambda image (Dockerfile.lambda)**
 
@@ -367,34 +382,34 @@ release's PyPI metadata.
 
 **Media extraction image**
 
-| Name                               | Version     | License                                | Notes                                                                                                                                                                  |
-| :--------------------------------- | :---------- | :------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| FFmpeg (bundled by imageio-ffmpeg) | 7.0.2       | GPL-3.0-or-later                       | Static binary shipped inside the imageio-ffmpeg wheel (the johnvansickle.com static build, configured with `--enable-gpl --enable-version3`); invoked as a subprocess. |
-| aws-lambda-powertools              | 3.2.0       | MIT-0                                  | Lambda utilities                                                                                                                                                       |
-| boto3                              | 1.43.89     | Apache-2.0                             | AWS SDK for Python                                                                                                                                                     |
-| botocore                           | 1.43.89     | Apache-2.0                             | AWS SDK for Python (core)                                                                                                                                              |
-| certifi                            | 2026.10.23  | MPL-2.0                                | CA bundle (pyproj dependency)                                                                                                                                          |
-| charset-normalizer                 | 3.5.1       | MIT                                    | Text encoding detection                                                                                                                                                |
-| defusedxml                         | 0.7.1       | PSF-2.0                                | Safe XML parsing                                                                                                                                                       |
-| et_xmlfile                         | 2.0.0       | MIT                                    | Streaming XML writer (openpyxl dependency)                                                                                                                             |
-| imageio-ffmpeg                     | 0.6.0       | BSD-2-Clause                           | FFmpeg wrapper for video frame extraction                                                                                                                              |
-| jmespath                           | 1.1.0       | MIT                                    | JSON querying (boto3 dependency)                                                                                                                                       |
-| lxml                               | 6.1.3       | BSD-3-Clause                           | XML processing (python-docx / python-pptx dependency)                                                                                                                  |
-| numpy                              | 2.5.5       | BSD-3-Clause AND 0BSD AND MIT AND Zlib | Array library (tifffile); bundles OpenBLAS, libgfortran (GCC exception)                                                                                                |
-| openpyxl                           | 3.1.5       | MIT                                    | Excel workbook text extraction                                                                                                                                         |
-| Pillow                             | 13.0.0      | MIT-CMU                                | Image processing                                                                                                                                                       |
-| pyproj                             | 3.8.0       | MIT                                    | Footprint reprojection; bundles PROJ, libcurl, libtiff, SQLite                                                                                                         |
-| pypdfium2                          | 5.13.0      | BSD-3-Clause / Apache-2.0 (PDFium)     | PDF page rendering                                                                                                                                                     |
-| python-dateutil                    | 2.9.0.post0 | Apache-2.0 / BSD-3-Clause (dual)       | Date parsing (boto3 dependency)                                                                                                                                        |
-| python-docx                        | 1.2.0       | MIT                                    | Word document text extraction                                                                                                                                          |
-| python-pptx                        | 1.0.2       | MIT                                    | PowerPoint document text extraction                                                                                                                                    |
-| s3transfer                         | 0.19.2      | Apache-2.0                             | S3 transfer manager (boto3 dependency)                                                                                                                                 |
-| six                                | 1.17.0      | MIT                                    | Python 2/3 compatibility (dependency)                                                                                                                                  |
-| tifffile                           | 2026.11.16  | BSD-3-Clause                           | TIFF header reading for GeoTIFF/COG facts                                                                                                                              |
-| tinytag                            | 2.3.2       | MIT                                    | Audio and video metadata tags                                                                                                                                          |
-| typing-extensions                  | 4.16.0      | PSF-2.0                                | Typing backports                                                                                                                                                       |
-| urllib3                            | 2.8.0       | MIT                                    | HTTP client (boto3 dependency)                                                                                                                                         |
-| XlsxWriter                         | 3.2.9       | BSD-2-Clause                           | Excel writer (python-pptx dependency)                                                                                                                                  |
+| Name                  | Version     | License                                | Notes                                                                                                                               |
+| :-------------------- | :---------- | :------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
+| FFmpeg                | 9.1         | GPL-3.0-or-later                       | FFmpeg-Builds (BtbN) static linux64 GPL release build, checksum-verified at build time; run through imageio-ffmpeg as a subprocess. |
+| aws-lambda-powertools | 3.2.0       | MIT-0                                  | Lambda utilities                                                                                                                    |
+| boto3                 | 1.43.89     | Apache-2.0                             | AWS SDK for Python                                                                                                                  |
+| botocore              | 1.43.89     | Apache-2.0                             | AWS SDK for Python (core)                                                                                                           |
+| certifi               | 2026.10.23  | MPL-2.0                                | CA bundle (pyproj dependency)                                                                                                       |
+| charset-normalizer    | 3.5.1       | MIT                                    | Text encoding detection                                                                                                             |
+| defusedxml            | 0.7.1       | PSF-2.0                                | Safe XML parsing                                                                                                                    |
+| et_xmlfile            | 2.0.0       | MIT                                    | Streaming XML writer (openpyxl dependency)                                                                                          |
+| imageio-ffmpeg        | 0.8.2       | BSD-2-Clause                           | FFmpeg wrapper for video frame extraction; the binary the wheel bundles is removed from the image                                   |
+| jmespath              | 1.1.0       | MIT                                    | JSON querying (boto3 dependency)                                                                                                    |
+| lxml                  | 6.1.3       | BSD-3-Clause                           | XML processing (python-docx / python-pptx dependency)                                                                               |
+| numpy                 | 2.5.5       | BSD-3-Clause AND 0BSD AND MIT AND Zlib | Array library (tifffile); bundles OpenBLAS, libgfortran (GCC exception)                                                             |
+| openpyxl              | 3.1.5       | MIT                                    | Excel workbook text extraction                                                                                                      |
+| Pillow                | 13.0.0      | MIT-CMU                                | Image processing                                                                                                                    |
+| pyproj                | 3.8.0       | MIT                                    | Footprint reprojection; bundles PROJ, libcurl, libtiff, SQLite                                                                      |
+| pypdfium2             | 5.13.0      | BSD-3-Clause / Apache-2.0 (PDFium)     | PDF page rendering                                                                                                                  |
+| python-dateutil       | 2.9.0.post0 | Apache-2.0 / BSD-3-Clause (dual)       | Date parsing (boto3 dependency)                                                                                                     |
+| python-docx           | 1.2.0       | MIT                                    | Word document text extraction                                                                                                       |
+| python-pptx           | 1.0.2       | MIT                                    | PowerPoint document text extraction                                                                                                 |
+| s3transfer            | 0.19.2      | Apache-2.0                             | S3 transfer manager (boto3 dependency)                                                                                              |
+| six                   | 1.17.0      | MIT                                    | Python 2/3 compatibility (dependency)                                                                                               |
+| tifffile              | 2026.11.16  | BSD-3-Clause                           | TIFF header reading for GeoTIFF/COG facts                                                                                           |
+| tinytag               | 2.3.2       | MIT                                    | Audio and video metadata tags                                                                                                       |
+| typing-extensions     | 4.16.0      | PSF-2.0                                | Typing backports                                                                                                                    |
+| urllib3               | 2.8.0       | MIT                                    | HTTP client (boto3 dependency)                                                                                                      |
+| XlsxWriter            | 3.2.9       | BSD-2-Clause                           | Excel writer (python-pptx dependency)                                                                                               |
 
 \* **Blender License Note**: Blender is the GPL-3.0 renderer of the pipeline's BLENDER branch. The image installs the official Blender release and runs it as a separate process (`blender --background`), writing rendered views to disk; no VAMS code is linked against Blender and no Blender code is modified or redistributed by this repository. The GPL-3.0 terms apply to Blender's own files, whose license text ships beside it in the image (`GPL3-license.txt`).
 
@@ -494,6 +509,27 @@ The Video SOP/BOM Extraction container uses the Debian-based `python:3.12-slim` 
 **FFmpeg License Notice**
 
 Debian builds FFmpeg with `--enable-gpl`, so the `ffmpeg` and `ffprobe` binaries in this image are licensed under the GNU General Public License version 2 or later (GPL-2.0-or-later). The pipeline runs them as separate processes over a command line and does not link against the FFmpeg libraries; the binaries are consumed unmodified from the Debian package. The GPL terms apply only when this optional pipeline (`app.pipelines.useGenAiVideoSopBom.enabled`) is enabled. Review the license requirements with your legal team before enabling it.
+
+### Miris Upload Pipeline
+
+**Miris Upload Pipeline Dependencies** (direct dependencies, as pinned by `container/uv.lock` and installed from its hashed export `container/requirements.txt`)
+
+| Name     | Version | License                                          | Notes                                                                   |
+| :------- | :------ | :----------------------------------------------- | :---------------------------------------------------------------------- |
+| usd-core | 25.11   | TOST-1.0 (Apache-2.0 with a different Section 6) | OpenUSD Python bindings for USD dependency discovery and USDZ packaging |
+| requests | 2.34.2  | Apache-2.0                                       | HTTPS client for the Miris API                                          |
+| boto3    | 1.35.99 | Apache-2.0                                       | AWS SDK for Python (Amazon S3, AWS Secrets Manager)                     |
+| botocore | 1.35.99 | Apache-2.0                                       | Low-level AWS service client library used by boto3                      |
+
+The lock also pins the packages these require (`certifi`, `charset-normalizer`, `idna`, `jmespath`, `python-dateutil`, `s3transfer`, `six`, and `urllib3`) by version and hash.
+
+**Container Base Image**
+
+The Miris Upload container uses the Debian-based `python:3.12-slim` Docker Official Image from the Amazon ECR Public Gallery, pinned by digest, and applies the Debian security updates published since the image was built.
+
+**Miris Spatial Streaming Service**
+
+The pipeline uploads USD assets to [Miris](https://miris.com/) Spatial Streaming, a commercial service on the public internet that requires a Miris account and is subject to the Miris terms of service. The pipeline is optional and runs only when `app.addons.useMirisStreaming.upload.enabled` is `true`.
 
 ### Gaussian Splat Toolbox Pipeline
 
@@ -806,15 +842,6 @@ from NVIDIA's published download URL, which the recipe exposes as a parameter.
 Operators accept the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license)
 by building this recipe; the build answers NVIDIA's first-run licence and telemetry prompts
 non-interactively, which is a record of that acceptance, not a substitute for it.
-
-The root key sync's Lambda layer (`backendAddons/edh/rootKeySync/lambdaLayer/`) installs these Python
-packages from PyPI when the layer is built:
-
-| Name         | Version | License                    |
-| :----------- | :------ | :------------------------- |
-| cryptography | 50.0.2  | Apache-2.0 OR BSD-3-Clause |
-| cffi         | 2.0.0   | MIT                        |
-| pycparser    | 2.22    | BSD-3-Clause               |
 
 ---
 

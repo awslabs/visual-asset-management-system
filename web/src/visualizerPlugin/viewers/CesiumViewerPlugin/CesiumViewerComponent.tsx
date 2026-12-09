@@ -7,6 +7,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from
 import { getDualValidAccessToken } from "../../../utils/authTokenUtils";
 import { appCache } from "../../../services/appCache";
 import { ViewerPluginProps } from "../../core/types";
+import { VIEWER_LAYER, PANEL_BOTTOM, aboveHostFooter } from "../../core/viewerLayers";
 import { CesiumDependencyManager } from "./dependencies";
 import { installPresignedStreamReads } from "./presignedStreamReads";
 import CesiumSceneGraph from "./components/CesiumSceneGraph";
@@ -1574,7 +1575,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         top: "0",
                         left: "0",
                         right: "0",
-                        zIndex: 1001,
+                        zIndex: VIEWER_LAYER.notice,
                         pointerEvents: "none",
                     }}
                 >
@@ -1731,7 +1732,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         top: "50%",
                         left: "50%",
                         transform: "translate(-50%, -50%)",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.cover,
                         backgroundColor:
                             "color-mix(in srgb, var(--vams-bg-primary) 90%, transparent)",
                         padding: "20px",
@@ -1767,14 +1768,14 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 <div
                     style={{
                         position: "absolute",
-                        bottom: "10px",
+                        bottom: aboveHostFooter(70),
                         right: "10px",
                         backgroundColor: "rgba(0, 0, 0, 0.7)",
                         color: "white",
                         padding: "8px 12px",
                         borderRadius: "4px",
                         fontSize: "0.9em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.info,
                     }}
                 >
                     {loadedTilesets.length === 1
@@ -1790,12 +1791,12 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         position: "fixed",
                         top: overlayTop,
                         left: "10px",
-                        bottom: "20px",
+                        bottom: PANEL_BOTTOM,
                         backgroundColor: "rgba(0, 0, 0, 0.85)",
                         color: "white",
                         borderRadius: "8px",
                         fontSize: "0.85em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.panel,
                         minWidth: "280px",
                         maxWidth: "320px",
                         display: "flex",
@@ -2438,7 +2439,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         borderRadius: "4px",
                         cursor: "pointer",
                         fontSize: "0.8em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.panel,
                     }}
                     title="Show scene controls"
                 >
@@ -2451,14 +2452,14 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 <div
                     style={{
                         position: "absolute",
-                        bottom: "60px",
-                        left: "10px",
+                        bottom: aboveHostFooter(120),
+                        right: "10px",
                         backgroundColor: "rgba(76, 175, 80, 0.9)",
                         color: "white",
                         padding: "12px 16px",
                         borderRadius: "4px",
                         fontSize: "0.85em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.info,
                         maxWidth: "300px",
                     }}
                 >
@@ -2490,8 +2491,12 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         padding: "12px 16px",
                         borderRadius: "8px",
                         fontSize: "0.85em",
-                        zIndex: 1000,
-                        maxWidth: "300px",
+                        zIndex: VIEWER_LAYER.info,
+                        // Never wider than the room beside the scene panel (up to 320px wide, 10px
+                        // from the left edge) less a margin on each side.
+                        maxWidth: showControls
+                            ? "min(300px, max(140px, calc(100% - 320px - 10px - 24px)))"
+                            : "300px",
                         boxSizing: "border-box",
                         maxHeight: `min(50%, calc(100% - ${overlayTop} - ${OVERLAY_BOTTOM_PX}px))`,
                         overflowY: "auto",
@@ -2540,14 +2545,14 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 <div
                     style={{
                         position: "absolute",
-                        bottom: "10px",
-                        left: "10px",
+                        bottom: aboveHostFooter(10),
+                        right: "10px",
                         backgroundColor: "rgba(0, 0, 0, 0.7)",
                         color: "white",
                         padding: "8px 12px",
                         borderRadius: "4px",
                         fontSize: "0.8em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.info,
                         maxWidth: "300px",
                     }}
                 >

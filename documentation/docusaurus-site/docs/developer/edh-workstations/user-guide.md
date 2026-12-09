@@ -47,6 +47,8 @@ In a deployment with the add-on, the default `basicReadOnly` role can also open 
 
 The **EDH User** and **EDH Admin** permission templates (`edh-user.json` and `edh-admin.json`) grant the workstation and administration rows and `GET` on the `/auth/routes` prefix, which covers the `GET /auth/routes/api/allowed` call the **Workstations** and **Workstation Admin** pages make to decide which actions to offer; neither grants the container job routes that the **Simulations** tab uses. For the templates, the constraint fields and the roles to create, see [Permissions](overview.md#permissions).
 
+On the **Sessions** tab of **Workstation Admin**, **Stop** is offered only for sessions the API would stop. A new launch that EDH lists as `pending` or `placing` and has not placed on an instance cannot be stopped (the API answers 409 "This workstation has not been placed yet. Deactivate it instead."), so its menu offers **Deactivate** alone.
+
 :::info[Administrator roles that require MFA]
 The administrator role for the **Workstation Admin** page is created with **Require Multi-Factor Authentication** selected before the `edh-admin.json` template is imported into it (see [Roles](overview.md#roles)). Such a role applies only in a session signed in with multi-factor authentication through Amazon Cognito, so **Admin - Workstations** appears only after an MFA sign-in. See [MFA-required roles](../../user-guide/permissions.md#mfa-required-roles).
 :::
@@ -185,6 +187,8 @@ A workstation that is active, stopped or being created shows a **Newer image: v1
 
 ## Launching a workstation
 
+![The Launch workstation dialog on its Image step, listing the VAMS Isaac Sim Desktop image with the other VAMS desktops, and the standard images below them](/img/edh_launch_workstation_image_step_20261112_v2.7.webp)
+
 1. On the Workstations page, choose **Launch Workstation**. The **Launch workstation** dialog opens on the **Image** step.
 2. Choose an image. The list holds the desktop images your role may launch, in two groups: **VAMS desktops**, the images built from an AMI recipe, and **Standard images**, every other image; a group with no images is not shown. Each group is sorted by name without regard to case, with numbers in numeric order, so `Ubuntu 9` comes before `Ubuntu 22`. Each card shows the image name, its operating system, its CPU architecture (such as `x86_64` or `arm64`) when the image records one, and its description, and a **VAMS desktops** image also shows the version of the build it comes from, such as `v3`, unless its name already says it, as `Isaac Sim 6.2 v3` does. A **VAMS desktops** image's description is the one its recipe had when the image was built. Simulation images are never offered here.
 3. Choose **Next**, and complete the **Name and size** step. A field's message appears once you leave the field, and **Next** stays disabled until every field on the step is valid.
@@ -220,6 +224,8 @@ A workstation that has run can also show `The workstation's remote display is no
 
 Choosing **Connect** opens a new browser tab at once, requests the connection address, and loads the Amazon DCV desktop in that tab. The address is requested only when you choose **Connect** and is never kept in the page. If the browser blocks the new tab, a **Connect failed** notification asks you to allow pop-ups for the site and try again.
 
+![The desktop of an Isaac Sim workstation: Isaac Sim with a warehouse scene opened from VAMS, and the VAMS Connector window listing the asset's files with the Open Stage, Add USD Reference and Download Only actions](/img/edh_workstation_isaacsim_desktop_20261112_v2.7.webp)
+
 The address is the Amazon DCV connection URL that EDH returns for the desktop. It points at the EDH cluster's DCV entry point, which passes the session on to the desktop instance: in EDH's default high-scale layout, a Network Load Balancer in front of the Amazon DCV Connection Gateway, which relays the session, or, in its standard layout, the EDH Application Load Balancer. VAMS never proxies, frames or stores the desktop traffic. Your browser therefore needs a network path to that entry point: where the cluster's load balancer is internal, connect from the corporate network or over a VPN. Where it is internet-facing, the cluster admits only the address ranges an administrator has put on its client list, so a network that is not on the list cannot open the desktop. See [Architecture](overview.md#architecture).
 
 In EDH's default configuration that entry point presents a self-signed certificate, so the browser warns that the connection is not private before the desktop opens: accept the certificate for that host to continue or, where browser policy does not allow that, ask your administrator (see [Browser access to Amazon DCV](enable.md#browser-access-to-amazon-dcv)).
@@ -245,7 +251,11 @@ From the command line, `vamscli edh workstation connect SESSION_ID --show-sign-i
 
 ### Running Isaac Sim scripts
 
+![Isaac Sim's Script Editor on an Isaac Sim workstation after a Python script ran: the output lines report a scene manifest written, then uploaded with a map to a VAMS asset](/img/edh_workstation_isaacsim_script_editor_20261113_v2.7.webp)
+
 On an Isaac Sim workstation, run Isaac Sim's standalone Python scripts in a terminal with `vams-isaacsim-python` in place of NVIDIA's `./python.sh` or `/opt/isaacsim/python.sh`, for example `vams-isaacsim-python my_script.py --episodes 3`. It runs Isaac Sim's own Python with the script's arguments and keeps the files Isaac Sim writes while it runs (its data, cache and logs) in a folder of yours, `~/.local/share/ov/isaacsim-portable`. A script started with `python.sh` alone tries to write them inside the Isaac Sim install, which you cannot write to, and logs `Permission denied` for `.../kit/cache`; its shader database and Isaac Sim's graph nodes then fail to load, so scripts that render or use graph nodes can fail. A script that rejects arguments it does not know stops with `unrecognized arguments: --portable-root …`; see [Headless scripts](overview.md#headless-scripts) for the one-line change it needs and for the other details. The Isaac Sim window the desktop opens at sign-in is not affected.
+
+Python can also run inside that Isaac Sim window from **Window** > **Script Editor**, as the image shows, where scripts can import the VAMS Isaac Sim connector's [scripting API](../external-integrations/isaacsim-connector.md#scripting-api).
 
 ---
 

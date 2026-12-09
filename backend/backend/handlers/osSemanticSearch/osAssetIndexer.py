@@ -19,6 +19,7 @@ from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.assetLocations import normalize_base_prefix
+from common.assetProvenance import PROVENANCE_ONLY_FLAG
 from common.constants import STANDARD_JSON_RESPONSE
 from common.validators import validate
 from common.batchItemFailures import failed_records_log_line
@@ -602,7 +603,7 @@ def build_asset_document(request: AssetIndexRequest, asset_details: Dict[str, An
         doc.add_metadata_fields(asset_metadata)
 
     # Derive geo_MD_location from metadata (location key takes priority over lat/lon/alt)
-    geo_shape = build_geo_location(asset_metadata)
+    geo_shape = build_geo_location(asset_metadata, f"{normalized_database_id}/{request.assetId}")
     if geo_shape is not None:
         doc.geo_MD_location = geo_shape
 
@@ -911,11 +912,21 @@ def handle_asset_stream(event_record: Dict[str, Any]) -> IndexOperationResponse:
     try:
         event_name = event_record.get('eventName', '')
         dynamodb_data = event_record.get('dynamodb', {})
-        
-        # For REMOVE events with NEW_IMAGE stream type, extract IDs from Keys
+
+        # A MODIFY the stream relay flagged as a compliance provenance stamp only changes no field
+        # of the asset document, so it is not reindexed (the metadata or link change that caused
+        # the stamp was already indexed through its own table's stream).
+        if event_record.get(PROVENANCE_ONLY_FLAG) is True:
+            logger.info("Skipping provenance-only MODIFY event for asset")
+            return IndexOperationResponse(
+                success=True,
+                message="Provenance-only change, skipping",
+                indexName=opensearch_asset_index,
+                operation="skip"
+            )
+
+        # For REMOVE events, extract IDs from Keys (always present)
         if event_name == 'REMOVE':
-            # DynamoDB streams with NEW_IMAGE view type don't include OldImage
-            # But Keys are always available for REMOVE events
             keys = dynamodb_data.get('Keys', {})
             database_id = keys.get('databaseId', {}).get('S')
             asset_id = keys.get('assetId', {}).get('S')

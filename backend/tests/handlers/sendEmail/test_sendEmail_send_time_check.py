@@ -29,7 +29,7 @@ recipients = sys.modules.get("common.notificationRecipients")
 
 ASSET_ID = "turbine-blade"
 DATABASE_ID = "db1"
-TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:AssetTopicdb1-turbine-blade-0123456789abcdef"
+TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:AssetTopicdb1-turbine-blade-0123456789abcdef"  # pragma: allowlist secret - test fixture, an SNS topic ARN with an example account
 SUBSCRIPTION_SORT = f"Asset:{DATABASE_ID}:{ASSET_ID}"
 
 ASSET_TABLE = "assetStorageTable"
@@ -217,7 +217,7 @@ class TestAllowedSubscribersAreNotified:
         assert len(sns.published) == 1
         assert sns.published[0]["TopicArn"] == TOPIC_ARN
         assert sns.unsubscribed == []
-        assert sns.list_calls == [], "nothing to remove, so the topic is not listed"
+        assert len(sns.list_calls) == 1, "the topic is read once, to find endpoints no subscriber resolves to"
 
     def test_check_is_the_asset_get_on_the_stored_row_as_the_subscriber(self, monkeypatch):
         dynamo = FakeDynamo(["alice"], profiles={"alice": "alice@example.com"})
@@ -278,7 +278,8 @@ class TestDeniedSubscribersAreRemovedFromTheTopic:
     def test_every_page_of_the_topic_is_read(self, monkeypatch):
         endpoints = [_subscription(n, f"other{n}@example.com") for n in range(1, 6)]
         endpoints.append(_subscription(9, "BOB@example.com"))
-        dynamo = FakeDynamo(["bob", "carol"], profiles={"bob": "bob@example.com", "carol": "c@example.com"})
+        dynamo = FakeDynamo(["bob", "carol"] + [f"other{n}@example.com" for n in range(1, 6)],
+                            profiles={"bob": "bob@example.com", "carol": "c@example.com"})
         sns = FakeSns(endpoints, page_size=2)
         _install(monkeypatch, dynamo, sns, allowed={"carol"})
 
@@ -535,3 +536,147 @@ class TestSharedAddress:
 
         assert sns.unsubscribed == []
         assert len(sns.published) == 1
+
+
+@pytest.mark.unit
+class TestUnlistedAndNonMailboxRecipients:
+    def test_endpoint_confirmed_after_the_subscriber_left_the_row_is_removed(self, monkeypatch):
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "a@example.com"})
+        sns = FakeSns([_subscription(1, "a@example.com"), _subscription(2, "gone@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert sns.unsubscribed == [_sub_arn(2)]
+        assert len(sns.published) == 1
+
+    def test_value_that_is_not_a_mailbox_is_checked_without_a_user_record(self, monkeypatch):
+        dynamo = FakeDynamo(["service-key-user"])
+        sns = FakeSns([_subscription(1, "service-key-user")])
+        checks = _install(monkeypatch, dynamo, sns, allowed=set())
+
+        _send()
+
+        assert [check[0] for check in checks] == ["service-key-user"]
+        assert sns.unsubscribed == [_sub_arn(1)]
+        assert sns.published == []
+
+
+@pytest.mark.unit
+class TestSweepNeedsEveryAddressKnown:
+    def test_allowed_user_without_a_record_keeps_a_confirmed_cognito_email(self, monkeypatch):
+        dynamo = FakeDynamo(["alice"])
+        sns = FakeSns([_subscription(1, "alice@corp.example")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert sns.unsubscribed == []
+        assert len(sns.published) == 1
+
+    def test_denied_user_is_still_removed_when_another_address_is_unknown(self, monkeypatch):
+        dynamo = FakeDynamo(["alice", "bob"], profiles={"bob": "b@example.com"})
+        sns = FakeSns([_subscription(1, "alice@corp.example"), _subscription(2, "b@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert sns.unsubscribed == [_sub_arn(2)]
+        assert len(sns.published) == 1
+
+    def test_unlisted_endpoint_stays_while_a_subscriber_has_no_known_address(self, monkeypatch):
+        dynamo = FakeDynamo(["alice", "bob"], profiles={"bob": "b@example.com"})
+        sns = FakeSns([_subscription(1, "alice@corp.example"), _subscription(2, "b@example.com"),
+                       _subscription(3, "gone@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice", "bob"})
+
+        _send()
+
+        assert sns.unsubscribed == []
+
+    def test_topic_past_the_page_cap_refuses_the_send_when_a_subscriber_is_denied(self, monkeypatch):
+        monkeypatch.setattr(recipients, "MAX_TOPIC_PAGES", 2)
+        endpoints = [_subscription(n, f"other{n}@example.com") for n in range(1, 7)]
+        dynamo = FakeDynamo(["bob"], profiles={"bob": "bob@example.com"})
+        sns = FakeSns(endpoints, page_size=2)
+        _install(monkeypatch, dynamo, sns, allowed=set())
+
+        response = _send()
+
+        assert response["statusCode"] == 500
+        assert len(sns.list_calls) == 2
+        assert sns.published == []
+
+    def test_topic_past_the_page_cap_still_sends_when_nobody_is_denied(self, monkeypatch):
+        monkeypatch.setattr(recipients, "MAX_TOPIC_PAGES", 2)
+        endpoints = [_subscription(n, f"other{n}@example.com") for n in range(1, 7)]
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "a@example.com"})
+        sns = FakeSns(endpoints, page_size=2)
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        response = _send()
+
+        assert response["statusCode"] == 200
+        assert len(sns.list_calls) == 2
+        assert len(sns.published) == 1
+
+    def test_throttled_listing_refuses_the_send(self, monkeypatch):
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "a@example.com"})
+        throttle = ClientError({"Error": {"Code": "Throttled", "Message": "Rate exceeded"}},
+                               "ListSubscriptionsByTopic")
+        sns = FakeSns([], list_error=throttle)
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        response = _send()
+
+        assert response["statusCode"] == 500
+        assert sns.published == []
+
+
+def _other(n, protocol, endpoint):
+    return {"SubscriptionArn": _sub_arn(n), "Endpoint": endpoint, "Protocol": protocol,
+            "TopicArn": TOPIC_ARN}
+
+
+OTHER_PROTOCOLS = [
+    ("sqs", "arn:aws:sqs:us-east-1:123456789012:asset-events"),  # pragma: allowlist secret - test fixture
+    ("lambda", "arn:aws:lambda:us-east-1:123456789012:function:asset-events"),  # pragma: allowlist secret - test fixture
+    ("https", "https://hooks.example.com/asset"),
+    ("application", "arn:aws:sns:us-east-1:123456789012:app/GCM/asset-events"),  # pragma: allowlist secret - test fixture
+]
+
+
+@pytest.mark.unit
+class TestOnlyEmailEndpointsAreConsidered:
+    def test_endpoints_of_other_protocols_stay_in_the_sweep(self, monkeypatch):
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "a@example.com"})
+        subscriptions = [_subscription(1, "a@example.com")]
+        subscriptions += [_other(n, protocol, endpoint) for n, (protocol, endpoint) in enumerate(OTHER_PROTOCOLS, 2)]
+        sns = FakeSns(subscriptions)
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert sns.unsubscribed == []
+        assert len(sns.published) == 1
+
+    def test_endpoints_of_other_protocols_stay_when_a_subscriber_is_denied(self, monkeypatch):
+        dynamo = FakeDynamo(["alice", "bob"], profiles={"alice": "a@example.com", "bob": "b@example.com"})
+        subscriptions = [_subscription(1, "a@example.com"), _subscription(2, "b@example.com")]
+        subscriptions += [_other(n, protocol, endpoint) for n, (protocol, endpoint) in enumerate(OTHER_PROTOCOLS, 3)]
+        subscriptions.append(_other(9, "https", "b@example.com"))
+        sns = FakeSns(subscriptions)
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert sns.unsubscribed == [_sub_arn(2)]
+
+    def test_unlisted_email_json_endpoint_is_removed(self, monkeypatch):
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "a@example.com"})
+        sns = FakeSns([_subscription(1, "a@example.com"), _other(2, "email-json", "gone@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert sns.unsubscribed == [_sub_arn(2)]

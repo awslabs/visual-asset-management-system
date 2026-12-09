@@ -48,9 +48,9 @@ import legacy_parse as legacy  # noqa: E402
 # (`git rev-parse <commit>:<path>`).
 OLDER_IMAGES = {
     "8cddbe3f6": (os.path.join(_FIXTURES, "pre1415", "thumbnail_objects.py"),
-                  "0f4a1eeb89874f2903e87679297d97becf9af1c5"),
+                  "0f4a1eeb89874f2903e87679297d97becf9af1c5"),  # pragma: allowlist secret - test fixture, a hash or id, not a secret
     "100d3ce68": (os.path.join(_FIXTURES, "pre382", "thumbnail_objects.py"),
-                  "bec294bccd1dfcbcd3d7c9230d99615359e99213"),
+                  "bec294bccd1dfcbcd3d7c9230d99615359e99213"),  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 }
 
 ASSET = {"relativePath": "/scans/pump.glb", "assetRootS3Key": "projects/site-a/", "assetRootBucket": "abkt"}

@@ -18,12 +18,13 @@ caller may GET. Each way an existing caller could break is pinned here:
 
 executionService resolves its table names at import (mirrors test_global_list_index_routing.py)."""
 
-import base64
 import json
 import os
 
 import pytest
 from unittest.mock import MagicMock, patch
+
+from backend.tests.pagingTokenAssertions import cursor_of
 
 os.environ.setdefault("ASSET_STORAGE_TABLE_NAME", "t-assets")
 os.environ.setdefault("WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME", "t-exec-v2")
@@ -284,8 +285,8 @@ class TestPagingThroughASystemDenseWindow:
             token = message.get("NextToken")
             if not token:
                 break
-            assert set(json.loads(base64.b64decode(token))) == set(
-                le.GLOBAL_LIST_INDEXES["date"]["keyAttributes"]), "the token shape changed"
+            assert set(cursor_of(token)) == set(
+                le.GLOBAL_LIST_INDEXES["date"]["keyAttributes"]), "the cursor shape changed"
             assert pages < 50
         assert served == expected
 

@@ -8,8 +8,8 @@
  * and the EU Sovereign Cloud. CI's synth job runs the default configuration, which leaves the pipeline off,
  * so a CDK Nag error in it would otherwise first show at a deployment.
  *
- * The state machine logs errors only, without execution data, because its input carries the workflow's
- * task token. AwsSolutions-SF1 asks for every event, and the construct suppresses it with that reason.
+ * The state machine logs every event (level ALL) without execution data, because its input carries the
+ * workflow's task token. AwsSolutions-SF1 is satisfied, so the construct needs no suppression.
  */
 
 import { synthTemplate, TemplateName } from "../support/templateSynth";
@@ -51,7 +51,7 @@ describe("COG Conversion synth with CDK Nag", () => {
             .filter((r) => /CogConvert/.test(r.logicalId));
         expect(machines).toHaveLength(1);
         expect(machines[0].properties.LoggingConfiguration).toMatchObject({
-            Level: "ERROR",
+            Level: "ALL",
             IncludeExecutionData: false,
         });
     });

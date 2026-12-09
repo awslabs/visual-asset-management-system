@@ -17,6 +17,11 @@ import {
 import { useNavigate, useParams, useLocation } from "react-router";
 import { AssetDetailContext, assetDetailReducer } from "../../context/AssetDetailContext";
 import { ArchivedAssetContext } from "../../context/ArchivedAssetContext";
+import {
+    BucketDisconnectedContext,
+    BUCKET_DISCONNECTED_REASON,
+    isBucketDisconnected,
+} from "../../context/BucketDisconnectedContext";
 import { AssetDetail } from "../../pages/AssetUpload/AssetUpload";
 import { fetchAssetLinks, fetchAssetWithStatus, fetchtagTypes } from "../../services/APIService";
 import { fetchAllAssetVersions } from "../../services/AssetVersionService";
@@ -120,10 +125,20 @@ export default function ViewAsset() {
     // An archived asset is shown read-only: every panel reads with showArchived and offers no
     // writes, downloads or viewers; the page offers Unarchive and Delete permanently instead.
     const isArchived = assetLoaded && asset?.status === "archived";
+    // The asset's storage bucket registration was removed from the configuration: the API answers its
+    // file, workflow, archive and delete actions with 409, so the page offers none of them.
+    const bucketDisconnected = assetLoaded && isBucketDisconnected(asset);
 
     // The role's API route permissions decide which asset actions are offered; the API still
     // authorizes each request.
-    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+    } = useAllowedRoutes({
+        databaseId,
+        assetId,
+    });
     const deleteDisabledReason = routeDisabledReason(
         permissionsLoading,
         permissionsFailed,
@@ -131,7 +146,9 @@ export default function ViewAsset() {
         `Your role does not allow archiving or deleting this ${Synonyms.asset}.`
     );
     // The metadata editor adds with POST and updates with PUT; either grant keeps it editable.
-    const canWriteMetadata = can("POST", ASSET_METADATA_ROUTE) || can("PUT", ASSET_METADATA_ROUTE);
+    const canAddMetadata = can("POST", ASSET_METADATA_ROUTE);
+    const canEditMetadata = can("PUT", ASSET_METADATA_ROUTE);
+    const canWriteMetadata = canAddMetadata || canEditMetadata;
     // Row delete calls DELETE on the same route, which a role may lack while it may add and edit.
     const canDeleteMetadata = can("DELETE", ASSET_METADATA_ROUTE);
     const unarchiveDisabledReason = routeDisabledReason(
@@ -205,6 +222,13 @@ export default function ViewAsset() {
                     // AWS WAF web ACL names the request ID an administrator looks up, and a
                     // request whose response never arrived says the service could not be reached.
                     setApiError(`Failed to load ${Synonyms.asset} data. ${item}`);
+                    setShowApiError(true);
+                    setApiErrorType("error");
+                } else if (typeof status === "number" && status >= 500) {
+                    // A server-side failure says to try again; the body is not what is wrong.
+                    setApiError(
+                        `The service had a problem loading this ${Synonyms.asset}. Try again in a moment.`
+                    );
                     setShowApiError(true);
                     setApiErrorType("error");
                 } else {
@@ -361,158 +385,183 @@ export default function ViewAsset() {
     return (
         <AssetDetailContext.Provider value={{ state, dispatch }}>
             <ArchivedAssetContext.Provider value={isArchived}>
-                <StatusMessageProvider>
-                    <Box padding={{ top: "xs", horizontal: "l" }}>
-                        <SpaceBetween direction="vertical" size="xs">
-                            {/* Breadcrumbs */}
-                            <BreadcrumbGroup
-                                items={[
-                                    { text: Synonyms.Databases, href: "#/databases/" },
-                                    {
-                                        text: "Search",
-                                        href: "#/assets/",
-                                    },
-                                    {
-                                        text: databaseId,
-                                        href: "#/databases/" + databaseId + "/assets/",
-                                    },
-                                    { text: asset?.assetName, href: "" },
-                                ]}
-                                ariaLabel="Breadcrumbs"
-                            />
+                <BucketDisconnectedContext.Provider value={bucketDisconnected}>
+                    <StatusMessageProvider>
+                        <Box padding={{ top: "xs", horizontal: "l" }}>
+                            <SpaceBetween direction="vertical" size="xs">
+                                {/* Breadcrumbs */}
+                                <BreadcrumbGroup
+                                    items={[
+                                        { text: Synonyms.Databases, href: "#/databases/" },
+                                        {
+                                            text: "Search",
+                                            href: "#/assets/",
+                                        },
+                                        {
+                                            text: databaseId,
+                                            href: "#/databases/" + databaseId + "/assets/",
+                                        },
+                                        { text: asset?.assetName, href: "" },
+                                    ]}
+                                    ariaLabel="Breadcrumbs"
+                                />
 
-                            {/* API Error Alert */}
-                            {showApiError && (
-                                <Alert
-                                    type={apiErrorType}
-                                    statusIconAriaLabel="Error"
-                                    header="API Error"
-                                    dismissible
-                                    dismissAriaLabel="Dismiss error"
-                                    onDismiss={() => setShowApiError(false)}
-                                >
-                                    {apiError}
-                                </Alert>
-                            )}
+                                {/* API Error Alert */}
+                                {showApiError && (
+                                    <Alert
+                                        type={apiErrorType}
+                                        statusIconAriaLabel="Error"
+                                        header="API Error"
+                                        dismissible
+                                        dismissAriaLabel="Dismiss error"
+                                        onDismiss={() => setShowApiError(false)}
+                                    >
+                                        {apiError}
+                                    </Alert>
+                                )}
 
-                            {/* Asset Header - only shown on error, otherwise asset name is in the details
+                                {bucketDisconnected && (
+                                    <Alert
+                                        type="warning"
+                                        statusIconAriaLabel="Warning"
+                                        header="Storage bucket disconnected"
+                                        data-testid="bucket-disconnected-alert"
+                                    >
+                                        {BUCKET_DISCONNECTED_REASON}
+                                    </Alert>
+                                )}
+
+                                {/* Asset Header - only shown on error, otherwise asset name is in the details
                                 container. It stays after the alert is dismissed so the page is not left empty. */}
-                            {apiError && (
-                                <Header variant="h1">{`${Synonyms.Asset} Information Unavailable`}</Header>
-                            )}
-                        </SpaceBetween>
+                                {apiError && (
+                                    <Header variant="h1">{`${Synonyms.Asset} Information Unavailable`}</Header>
+                                )}
+                            </SpaceBetween>
 
-                        {/* Content with more spacing between containers */}
-                        <div style={{ marginTop: "12px" }} />
-                        <SpaceBetween direction="vertical" size="xs">
-                            {/* The asset's details, files, metadata and map mount only once the asset
+                            {/* Content with more spacing between containers */}
+                            <div style={{ marginTop: "12px" }} />
+                            <SpaceBetween direction="vertical" size="xs">
+                                {/* The asset's details, files, metadata and map mount only once the asset
                                 has loaded, so a refused or missing asset never starts them and each
                                 panel knows whether to read it as archived */}
-                            {!apiError && !assetLoaded && (
-                                <StatusIndicator type="loading">
-                                    {`Loading ${Synonyms.asset}...`}
-                                </StatusIndicator>
-                            )}
-                            {!showApiError && assetLoaded && (
-                                <>
-                                    {/* Asset Details Pane */}
-                                    <AssetDetailsPane
-                                        asset={asset}
-                                        databaseId={databaseId || ""}
-                                        assetId={assetId || ""}
-                                        onOpenUpdateAsset={handleOpenUpdateAsset}
-                                        onOpenDeleteModal={handleOpenDeleteModal}
-                                        deleteDisabledReason={
-                                            isArchived
-                                                ? permanentDeleteDisabledReason
-                                                : deleteDisabledReason
-                                        }
-                                        isArchived={isArchived}
-                                        onOpenUnarchiveModal={() => setShowUnarchiveModal(true)}
-                                        unarchiveDisabledReason={unarchiveDisabledReason}
-                                        versions={versions}
-                                        versionsLoading={versionsLoading}
-                                        selectedVersionId={selectedVersionId}
-                                        onVersionChange={handleVersionChange}
-                                    />
+                                {!apiError && !assetLoaded && (
+                                    <StatusIndicator type="loading">
+                                        {`Loading ${Synonyms.asset}...`}
+                                    </StatusIndicator>
+                                )}
+                                {!showApiError && assetLoaded && (
+                                    <>
+                                        {/* Asset Details Pane */}
+                                        <AssetDetailsPane
+                                            asset={asset}
+                                            databaseId={databaseId || ""}
+                                            assetId={assetId || ""}
+                                            onOpenUpdateAsset={handleOpenUpdateAsset}
+                                            onOpenDeleteModal={handleOpenDeleteModal}
+                                            deleteDisabledReason={
+                                                (isArchived
+                                                    ? permanentDeleteDisabledReason
+                                                    : deleteDisabledReason) ||
+                                                (bucketDisconnected
+                                                    ? BUCKET_DISCONNECTED_REASON
+                                                    : undefined)
+                                            }
+                                            isArchived={isArchived}
+                                            onOpenUnarchiveModal={() => setShowUnarchiveModal(true)}
+                                            unarchiveDisabledReason={
+                                                unarchiveDisabledReason ||
+                                                (bucketDisconnected
+                                                    ? BUCKET_DISCONNECTED_REASON
+                                                    : undefined)
+                                            }
+                                            versions={versions}
+                                            versionsLoading={versionsLoading}
+                                            selectedVersionId={selectedVersionId}
+                                            onVersionChange={handleVersionChange}
+                                        />
 
-                                    {/* Tabbed Container */}
-                                    <TabbedContainer
-                                        assetName={asset?.assetName || ""}
-                                        assetId={assetId || ""}
-                                        databaseId={databaseId || ""}
-                                        filePathToNavigate={filePathToNavigate}
-                                        assetVersionId={selectedVersionId || undefined}
-                                        onSelectedPathChange={handleSelectedPathChange}
-                                        requestedTabId={requestedTabId}
-                                        onTabChange={handleTabChange}
-                                        onVersionsChanged={handleVersionsChanged}
-                                    />
+                                        {/* Tabbed Container */}
+                                        <TabbedContainer
+                                            assetName={asset?.assetName || ""}
+                                            assetId={assetId || ""}
+                                            databaseId={databaseId || ""}
+                                            filePathToNavigate={filePathToNavigate}
+                                            assetVersionId={selectedVersionId || undefined}
+                                            onSelectedPathChange={handleSelectedPathChange}
+                                            requestedTabId={requestedTabId}
+                                            onTabChange={handleTabChange}
+                                            onVersionsChanged={handleVersionsChanged}
+                                        />
 
-                                    {/* Metadata - New MetadataV2 Component */}
-                                    <ErrorBoundary componentName="Metadata">
-                                        {databaseId && assetId && (
-                                            <MetadataContainer
-                                                entityType="asset"
-                                                entityId={assetId}
-                                                databaseId={databaseId}
-                                                mode="online"
-                                                assetVersionId={selectedVersionId || undefined}
-                                                readOnly={
-                                                    !!selectedVersionId ||
-                                                    !canWriteMetadata ||
-                                                    isArchived
-                                                }
-                                                canDelete={canDeleteMetadata}
-                                            />
-                                        )}
-                                    </ErrorBoundary>
-                                </>
-                            )}
-                        </SpaceBetween>
-                        <div style={{ paddingBottom: "20px" }} />
-                    </Box>
+                                        {/* Metadata - New MetadataV2 Component */}
+                                        <ErrorBoundary componentName="Metadata">
+                                            {databaseId && assetId && (
+                                                <MetadataContainer
+                                                    entityType="asset"
+                                                    entityId={assetId}
+                                                    databaseId={databaseId}
+                                                    mode="online"
+                                                    assetVersionId={selectedVersionId || undefined}
+                                                    readOnly={
+                                                        !!selectedVersionId ||
+                                                        !canWriteMetadata ||
+                                                        isArchived
+                                                    }
+                                                    canDelete={canDeleteMetadata}
+                                                    canAdd={canAddMetadata}
+                                                    canEdit={canEditMetadata}
+                                                />
+                                            )}
+                                        </ErrorBoundary>
+                                    </>
+                                )}
+                            </SpaceBetween>
+                            <div style={{ paddingBottom: "20px" }} />
+                        </Box>
 
-                    {/* Modals */}
-                    {asset && !isArchived && (
-                        <UpdateAsset
-                            asset={asset}
-                            isOpen={openUpdateAsset}
-                            onClose={() => setOpenUpdateAsset(false)}
-                            onComplete={() => {
-                                setOpenUpdateAsset(false);
-                                window.location.reload();
-                            }}
-                        />
-                    )}
+                        {/* Modals */}
+                        {asset && !isArchived && (
+                            <UpdateAsset
+                                asset={asset}
+                                isOpen={openUpdateAsset}
+                                onClose={() => setOpenUpdateAsset(false)}
+                                onComplete={() => {
+                                    setOpenUpdateAsset(false);
+                                    window.location.reload();
+                                }}
+                            />
+                        )}
 
-                    <AssetDeleteModal
-                        visible={showDeleteModal}
-                        onDismiss={() => setShowDeleteModal(false)}
-                        mode="asset"
-                        selectedAssets={asset ? [asset] : []}
-                        databaseId={databaseId}
-                        forceDeleteMode={isArchived}
-                        canPermanentlyDelete={canPermanentlyDelete}
-                        onSuccess={(operation) => {
-                            setShowDeleteModal(false);
-                            // Navigate back to search page after successful deletion / archival
-                            navigate(databaseId ? `/databases/${databaseId}/assets` : "/assets");
-                        }}
-                    />
-                    {isArchived && (
-                        <AssetUnarchiveModal
-                            visible={showUnarchiveModal}
-                            onDismiss={() => setShowUnarchiveModal(false)}
-                            selectedAsset={asset}
+                        <AssetDeleteModal
+                            visible={showDeleteModal}
+                            onDismiss={() => setShowDeleteModal(false)}
+                            mode="asset"
+                            selectedAssets={asset ? [asset] : []}
                             databaseId={databaseId}
-                            onSuccess={() => {
-                                setShowUnarchiveModal(false);
-                                window.location.reload();
+                            forceDeleteMode={isArchived}
+                            canPermanentlyDelete={canPermanentlyDelete}
+                            onSuccess={(operation) => {
+                                setShowDeleteModal(false);
+                                // Navigate back to search page after successful deletion / archival
+                                navigate(
+                                    databaseId ? `/databases/${databaseId}/assets` : "/assets"
+                                );
                             }}
                         />
-                    )}
-                </StatusMessageProvider>
+                        {isArchived && (
+                            <AssetUnarchiveModal
+                                visible={showUnarchiveModal}
+                                onDismiss={() => setShowUnarchiveModal(false)}
+                                selectedAsset={asset}
+                                databaseId={databaseId}
+                                onSuccess={() => {
+                                    setShowUnarchiveModal(false);
+                                    window.location.reload();
+                                }}
+                            />
+                        )}
+                    </StatusMessageProvider>
+                </BucketDisconnectedContext.Provider>
             </ArchivedAssetContext.Provider>
         </AssetDetailContext.Provider>
     );

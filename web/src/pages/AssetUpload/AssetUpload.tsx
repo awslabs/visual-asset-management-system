@@ -514,7 +514,7 @@ export const AssetPrimaryInfo = ({ setValid, showErrors }: AssetPrimaryInfoProps
 
     // Compliance schema binding: the field is shown only when the caller may list schemas and
     // bind one to the new asset.
-    const { can: canCallRoute } = useAllowedRoutes();
+    const { can: canCallRoute } = useAllowedRoutes({ databaseId: assetDetailState?.databaseId });
     const canBindComplianceSchema =
         canCallRoute("GET", COMPLIANCE_SCHEMAS_API_ROUTE) &&
         canCallRoute("PUT", COMPLIANCE_BIND_ASSET_API_ROUTE);
@@ -735,6 +735,7 @@ export const AssetPrimaryInfo = ({ setValid, showErrors }: AssetPrimaryInfoProps
                     errorText={showErrors && validationText.databaseId}
                 >
                     <DatabaseSelector
+                        disableDisconnected
                         onChange={(x: any) => {
                             databaseChosen.current = true;
                             assetDetailDispatch({

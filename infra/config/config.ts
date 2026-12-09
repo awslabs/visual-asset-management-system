@@ -27,6 +27,7 @@ import {
     DEFAULT_CONFIG_FILE_NAME,
     resolveConfigFilePath,
 } from "./configFile";
+import { validateOutboundHttpsEndpoint } from "./outboundEndpoint";
 import embeddingModelTable from "../../backend/backend/common/vectorsearch/embeddingModels.json";
 
 dotenv.config({ quiet: true });
@@ -400,6 +401,19 @@ export const ZIP_DOWNLOADS_DEFAULTS = {
     // Build the zipArchive container image with AWS CodeBuild instead of local Docker.
     useCodeBuild: false,
 };
+
+// The folder layouts of new assets under an asset bucket registration's baseAssetsPrefix (#1979). A
+// registration the deployment creates gets its entry's assetLayout, or ASSET_LAYOUT_DEFAULT when the
+// entry sets none; a registration row that exists keeps its stored layout, and a row without one (every
+// registration from an earlier version) is "{assetId}". The populator custom resource and the backend
+// (common/bucketRegistrations.py) use the same strings.
+export const ASSET_LAYOUT_ASSET_ID = "{assetId}";
+export const ASSET_LAYOUT_DATABASE_ASSET_ID = "{databaseId}/{assetId}";
+export const ASSET_LAYOUTS: readonly string[] = [
+    ASSET_LAYOUT_ASSET_ID,
+    ASSET_LAYOUT_DATABASE_ASSET_ID,
+];
+export const ASSET_LAYOUT_DEFAULT = ASSET_LAYOUT_DATABASE_ASSET_ID;
 
 // External OAuth: the token claims the authorizer compares with lambdaAuthorizorJWTAudience and
 // additionalTokenAudiences when lambdaAuthorizorJWTAudienceClaims is not set. getConfig() assigns
@@ -1001,44 +1015,6 @@ function resolveConfigBool(name: string, ...sources: unknown[]): boolean {
         if (coerceConfigBool(source, name)) return true;
     }
     return false;
-}
-
-/**
- * Requires a configured outbound endpoint to be HTTPS and to point somewhere outside the deployment.
- *
- * `new URL(x)` succeeds for `http://169.254.169.254/` and `http://internal.corp/token` alike, so
- * parseability establishes nothing about either confidentiality or destination. Applied to endpoints a
- * VAMS Lambda sends credentials to.
- */
-function validateOutboundHttpsEndpoint(endpoint: string, configPath: string) {
-    const url = new URL(endpoint);
-    if (url.protocol !== "https:") {
-        throw new Error(
-            `Configuration Error: ${configPath} must use https, or the credentials VAMS sends to it ` +
-                `travel in cleartext. Got: ${endpoint}`
-        );
-    }
-
-    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    const blocked =
-        host === "localhost" ||
-        host.endsWith(".localhost") ||
-        host.endsWith(".local") ||
-        host.endsWith(".internal") ||
-        host === "::1" ||
-        /^127\./.test(host) ||
-        /^169\.254\./.test(host) || // link-local, including the instance metadata endpoint
-        /^10\./.test(host) ||
-        /^192\.168\./.test(host) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-        /^(fc|fd)[0-9a-f]{2}:/.test(host); // IPv6 unique-local
-    if (blocked) {
-        throw new Error(
-            `Configuration Error: ${configPath} resolves to a loopback, link-local, or private ` +
-                `address (${url.hostname}). This endpoint is called by a Lambda that can read the ` +
-                `VAMS asset buckets, so it must name an external service. Got: ${endpoint}`
-        );
-    }
 }
 
 /**
@@ -1687,7 +1663,7 @@ export function validateHuggingFaceTokenSource(
     const hasLiteral =
         typeof cfg.huggingFaceToken === "string" && cfg.huggingFaceToken.trim() !== "";
     const arn =
-        typeof cfg.huggingFaceTokenSecretArn === "string"
+        typeof cfg.huggingFaceTokenSecretArn === "string" // pragma: allowlist secret - constant, a type name, not a value
             ? cfg.huggingFaceTokenSecretArn.trim()
             : "";
     const hasArn = arn !== "";
@@ -1708,6 +1684,19 @@ export function validateHuggingFaceTokenSource(
             `Configuration Error: ${pipelineKey} requires a HuggingFace token for model downloads. ` +
                 "Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn " +
                 "(the ARN of an existing Secrets Manager secret that holds the token as plain text), not both."
+        );
+    }
+    //The literal keeps working; the ARN is the recommended source. The literal is written into the code
+    //asset of the custom resource that fills the secret (populateHuggingFaceTokenSecret.ts), so it is
+    //readable through lambda:GetFunction and stays in the CDK assets bucket after a rotation.
+    if (hasLiteral) {
+        console.warn(
+            `Configuration Warning: ${pipelineKey}.huggingFaceToken holds the HuggingFace token value. ` +
+                "Deployment packages the value into a Lambda function's code to store it in Secrets Manager, so " +
+                "anyone allowed lambda:GetFunction on that function can read it, and it stays in the CDK assets " +
+                "bucket after you rotate it. Create a Secrets Manager secret that holds the token and set " +
+                `${pipelineKey}.huggingFaceTokenSecretArn to its ARN instead (leave huggingFaceToken empty). ` +
+                "The token value is still accepted, for example for a test deployment."
         );
     }
 }
@@ -2362,8 +2351,9 @@ export function getConfig(app: cdk.App): Config {
     }
 
     //Natural-language file search over the embeddings the system GenAI metadata pipeline produces.
-    //Keyed on that pipeline and on the restricted-partition flag: a config.json without the block (or
-    //without its enabled) follows the pipeline outside GovCloud/EU Sovereign, and stays off inside them.
+    //Keyed on that pipeline, the restricted-partition flag and the partition allow-list: a config.json
+    //without the block (or without its enabled) follows the pipeline outside GovCloud/EU Sovereign, and stays
+    //off inside them and in any partition that is not in VECTOR_SEARCH_PARTITIONS (#2364).
     //It turns on only when every setting the vector checks below require is on, as the register flags
     //resolve further down (an absent autoRegisterWithVAMS registers, an absent upload trigger is
     //disarmed); otherwise it resolves to disabled with the warning that names the settings to add,
@@ -2376,7 +2366,8 @@ export function getConfig(app: cdk.App): Config {
         (systemPipelineForVector.autoRegisterWithVAMS == undefined ||
             systemPipelineForVector.autoRegisterWithVAMS === true) &&
         systemPipelineForVector.autoRegisterAutoTriggerOnFileUpload === true &&
-        !(config.app.govCloud.enabled === true);
+        !(config.app.govCloud.enabled === true) &&
+        VECTOR_SEARCH_PARTITIONS.includes(config.env.partition);
     if (config.app.vectorSearch == undefined) {
         config.app.vectorSearch = {
             enabled: vectorSearchDefaultEnabled,
@@ -2959,6 +2950,15 @@ export function getConfig(app: cdk.App): Config {
 
     if (config.app.assetBuckets.tagSyncedObjects == undefined) {
         config.app.assetBuckets.tagSyncedObjects = true;
+    }
+
+    // The created bucket's direct-write settings (#1979). assetLayout gets no default here: an unset
+    // layout is the default for a new row only (assetLayoutOf), and a stored row keeps its own.
+    if (config.app.assetBuckets.autoCreateAssets == undefined) {
+        config.app.assetBuckets.autoCreateAssets = true;
+    }
+    if (config.app.assetBuckets.autoCreateDatabases == undefined) {
+        config.app.assetBuckets.autoCreateDatabases = false;
     }
 
     // Null/omitted restriction lists mean no restrictions (no bucket policy statement).
@@ -4460,6 +4460,7 @@ export function getConfig(app: cdk.App): Config {
     //Validate S3 Transfer Acceleration (#1610)
     validateS3TransferAcceleration(config.app.assetBuckets, config.env.partition);
     validateTagSyncedObjects(config.app.assetBuckets);
+    validateAssetLayouts(config.app.assetBuckets);
 
     if (
         config.app.useGlobalVpc.enabled &&
@@ -4623,6 +4624,33 @@ export function getConfig(app: cdk.App): Config {
         throw new Error(
             "Configuration Error: Cannot use ALB deployment without specifying a valid domain hostname and a ACM Certificate ARN to use for SSL/TLS security!"
         );
+    }
+
+    // The ALB listener takes a certificate from the deployment's own Region and partition. The
+    // GovCloud and EU Sovereign templates ship a placeholder ARN (<REGION>, <ACCOUNTID>,
+    // <CERTIFICATEID>) that passes the empty check above and would otherwise fail only at deploy.
+    if (config.app.useAlb.enabled) {
+        const albCertMatch = ACM_CERTIFICATE_ARN_PATTERN.exec(config.app.useAlb.certificateArn);
+        if (
+            !albCertMatch ||
+            albCertMatch[1] !== config.env.partition ||
+            albCertMatch[2] !== config.env.region
+        ) {
+            throw new Error(
+                "Configuration Error: app.useAlb.certificateArn must be the ARN of an ACM certificate in " +
+                    `the ${config.env.partition} partition and the deployment Region (${config.env.region}); ` +
+                    "replace any <...> placeholder from the configuration template with real values. " +
+                    "Provided ARN: " +
+                    config.app.useAlb.certificateArn
+            );
+        }
+        if (/(^|\.)example\.(com|org|net)$/i.test(config.app.useAlb.domainHost)) {
+            console.warn(
+                "Configuration Warning: app.useAlb.domainHost is still an example domain (" +
+                    config.app.useAlb.domainHost +
+                    "). Set the hostname users will browse to."
+            );
+        }
     }
 
     // The ALB web app bucket is named domainHost and its access-logs bucket domainHost +
@@ -4857,7 +4885,9 @@ export function getConfig(app: cdk.App): Config {
             "Configuration Warning: useGlobalVpc.useForAllLambdas with addVpcEndpoints=false requires " +
                 "an operator-managed SSM interface VPC endpoint (com.amazonaws.{region}.ssm). All VAMS " +
                 "Lambda functions resolve resource names from SSM Parameter Store at cold start and " +
-                "will fail without it."
+                "will fail without it. The API listing functions also read their continuation-token " +
+                "key from AWS Secrets Manager and need a Secrets Manager interface VPC endpoint " +
+                "(com.amazonaws.{region}.secretsmanager) to return a next page."
         );
     }
 
@@ -6532,6 +6562,85 @@ export interface ConfigPublicAssetS3Buckets {
     // Bucket sync writes the VAMS:databaseId and VAMS:assetId object tags on every file version it
     // syncs from this registration. Missing means true.
     tagSyncedObjects?: boolean;
+    // The folder layout of new assets under baseAssetsPrefix (#1979): "{assetId}" or
+    // "{databaseId}/{assetId}". Read only when the deployment creates the registration's row; a row
+    // that exists keeps its stored layout (assetLayoutOf). Missing gives a new row
+    // "{databaseId}/{assetId}", and a new row whose prefix already holds objects needs it set.
+    assetLayout?: string;
+    // Whether a direct write into a folder no asset owns creates an asset. Missing means true.
+    autoCreateAssets?: boolean;
+    // Whether a direct write into a folder named after a database that does not exist creates that
+    // database on this registration. Only with assetLayout "{databaseId}/{assetId}". Missing means false.
+    autoCreateDatabases?: boolean;
+}
+
+/** Whether an assetLayout value is unset: undefined, null, "" or "UNDEFINED", as other optional fields. */
+function assetLayoutUnset(value: unknown): boolean {
+    return value === undefined || value === null || value === "" || value === "UNDEFINED";
+}
+
+/**
+ * The layout an asset bucket entry gives a registration row the deployment creates, and whether the
+ * entry set it (an unset assetLayout takes ASSET_LAYOUT_DEFAULT). The configuration is
+ * not rewritten with the default, so a configuration file written back keeps the difference between a
+ * chosen layout and the default.
+ */
+export function assetLayoutOf(entry: { assetLayout?: string | null } | undefined | null): {
+    layout: string;
+    explicit: boolean;
+} {
+    const value = entry ? entry.assetLayout : undefined;
+    if (assetLayoutUnset(value)) {
+        return { layout: ASSET_LAYOUT_DEFAULT, explicit: false };
+    }
+    return { layout: String(value), explicit: true };
+}
+
+/**
+ * Validates the layout settings of the bucket VAMS creates (app.assetBuckets) and of each external
+ * entry (#1979): assetLayout is one of ASSET_LAYOUTS when set; autoCreateAssets and
+ * autoCreateDatabases are real booleans when set; autoCreateDatabases is true only together with an
+ * assetLayout of "{databaseId}/{assetId}" set on the same entry, because a stored "{assetId}" row
+ * (a registration from an earlier version) would keep its layout and never name a database.
+ */
+export function validateAssetLayouts(assetBuckets: {
+    assetLayout?: string | null;
+    autoCreateAssets?: boolean;
+    autoCreateDatabases?: boolean;
+    externalAssetBuckets?: ConfigPublicAssetS3Buckets[] | null;
+}): void {
+    const entries: Array<{ path: string; entry: any }> = [
+        { path: "app.assetBuckets", entry: assetBuckets },
+        ...(assetBuckets.externalAssetBuckets || []).map((entry, index) => ({
+            path: `app.assetBuckets.externalAssetBuckets[${index}]`,
+            entry,
+        })),
+    ];
+    for (const { path, entry } of entries) {
+        if (!entry) {
+            continue;
+        }
+        const value = entry.assetLayout;
+        if (!assetLayoutUnset(value)) {
+            if (typeof value !== "string" || !ASSET_LAYOUTS.includes(value)) {
+                throw new Error(
+                    `Configuration Error: ${path}.assetLayout must be "${ASSET_LAYOUT_ASSET_ID}" or "${ASSET_LAYOUT_DATABASE_ASSET_ID}". Fixed leading folders belong in baseAssetsPrefix.`
+                );
+            }
+        }
+        for (const flag of ["autoCreateAssets", "autoCreateDatabases"]) {
+            if (entry[flag] !== undefined && typeof entry[flag] !== "boolean") {
+                throw new Error(
+                    `Configuration Error: ${path}.${flag} must be a boolean (true or false, not a string).`
+                );
+            }
+        }
+        if (entry.autoCreateDatabases === true && value !== ASSET_LAYOUT_DATABASE_ASSET_ID) {
+            throw new Error(
+                `Configuration Error: ${path}.autoCreateDatabases is true, which needs ${path}.assetLayout set to "${ASSET_LAYOUT_DATABASE_ASSET_ID}". A registration with the "${ASSET_LAYOUT_ASSET_ID}" layout never names a database in its folders.`
+            );
+        }
+    }
 }
 
 /**
@@ -6661,6 +6770,15 @@ export interface ConfigPublic {
             // Bucket sync tags every file version it syncs from the VAMS-created bucket with
             // VAMS:databaseId and VAMS:assetId. Default true.
             tagSyncedObjects: boolean;
+            // The folder layout of new assets in the VAMS-created bucket (#1979), as on an external
+            // entry. Unset gives a new row "{databaseId}/{assetId}"; a stored row keeps its layout.
+            assetLayout?: string;
+            // Whether a direct write into a folder of the VAMS-created bucket that no asset owns creates
+            // an asset. Default true.
+            autoCreateAssets: boolean;
+            // Whether a direct write into a folder named after a database that does not exist creates
+            // that database. Only with assetLayout "{databaseId}/{assetId}". Default false.
+            autoCreateDatabases: boolean;
             externalAssetBuckets: [ConfigPublicAssetS3Buckets];
         };
         adminUserId: string;

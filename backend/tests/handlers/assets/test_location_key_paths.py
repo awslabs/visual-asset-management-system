@@ -425,7 +425,7 @@ class TestWorkflowOutputWriteBack:
     ])
     def test_the_destination_check_resolves_as_the_upload_does(self, location, relative, expected):
         asset = {"assetId": "A1", "assetLocation": {"Key": location}}
-        assert po._destination_key({"relativeFilePath": relative}, asset, "") == expected
+        assert po._destination_key({"relativeFilePath": relative}, asset, {"baseAssetsPrefix": ""}) == expected
         assert uploadFile.normalize_s3_path(location, po._completion_request_key(relative, "assetFile")) == expected
 
     def test_the_results_are_read_by_the_outputs_paths(self):

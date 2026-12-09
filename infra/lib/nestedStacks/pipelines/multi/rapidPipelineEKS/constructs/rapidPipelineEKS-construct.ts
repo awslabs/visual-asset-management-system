@@ -34,6 +34,7 @@ import {
     buildOpenPipelineEKSFunction,
     buildVamsExecuteRapidPipelineEKSFunction,
 } from "../lambdaBuilder/rapidPipelineEKSFunctions";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface RapidPipelineEKSConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -598,11 +599,12 @@ export class RapidPipelineEKSConstruct extends Construct {
         });
         pipelineJobRoleBinding.node.addDependency(pipelineJobRole);
 
-        consolidatedHandler.role &&
+        if (consolidatedHandler.role) {
             cluster.awsAuth.addRoleMapping(consolidatedHandler.role, {
                 groups: [pipelineKubernetesGroup],
                 username: "pipeline-lambda",
             });
+        }
 
         // Ordering matters on an UPGRADE, where the aws-auth mapping is being narrowed rather than
         // created. If the ConfigMap were patched first, the Lambda would hold a group that grants
@@ -1147,11 +1149,7 @@ export class RapidPipelineEKSConstruct extends Construct {
             // The middle link of the timeout chain in config.ts: the longest run getConfig() accepts
             // fits inside it, and the registered pipeline's taskTimeout outlasts it.
             timeout: Duration.seconds(Config.RAPID_PIPELINE_EKS_STATE_MACHINE_TIMEOUT_SECONDS),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
             stateMachineName: stateMachineName,
             comment: "Enhanced EKS Pipeline with comprehensive error handling and monitoring",

@@ -16,6 +16,7 @@ import time
 import conversion_service
 import expansion_bounds
 import incomplete_result
+import placed_references
 import referenced_files
 import size_check
 import units_axes
@@ -1055,6 +1056,11 @@ def convert_input_output(input_path, output_path, output_filetype, relative_subd
             raise RuntimeError(
                 f"The Trimesh export of {outputFileName} produced no such file "
                 f"(the export directory holds {exported or 'nothing'})")
+
+        # The write-back inserts the run's output path extension before each file's own name, so with a
+        # file-name prefix (/E_) the companions are stored as E_gltf_buffer_0.bin and the model must name
+        # them that way (#1722). A loose USD output already does (usd_io.placed_reference).
+        placed_references.place_companion_references(export_dir, exported, _output_path_extension)
 
         # An export that emitted companion files is placed in a folder of its own, named after the
         # converted model. Companions are referenced by the model RELATIVE to itself and their names

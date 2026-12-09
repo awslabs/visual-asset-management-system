@@ -10,7 +10,12 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import { Duration, Names } from "aws-cdk-lib";
-import { addIamNagSuppressions, suppressCdkNagErrorsByGrantReadWrite } from "../helper/security";
+import {
+    addIamNagSuppressions,
+    suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
+    suppressCdkNagUnscopableResourceWildcard,
+} from "../helper/security";
 import {
     storageResources,
     ASSET_LOCATION_INDEX,
@@ -58,6 +63,11 @@ const BACKEND_GENERATED_NAME_PATTERN = "vams-*";
 // it is waiting on — keeps running. IAM offers no name pattern that covers these, so the abort and
 // log-read scope for sub-executions is account/region-wide on Step Functions executions.
 const PIPELINE_SUB_STATE_MACHINE_PATTERN = "*";
+
+/** Every AWS Batch job of this account and Region (job ids carry no deployment prefix). */
+function batchJobArnPattern(config: Config.Config): string {
+    return `arn:${Partition()}:batch:${config.env.region}:${config.env.account}:job/*`;
+}
 
 // One sentence, shared by the abort and failure paths: cdk-nag stamps a reason onto every resource it
 // applies to, so its length is a template-body cost (see infra/CLAUDE.md, API stack ceilings).
@@ -217,10 +227,10 @@ export const EXECUTION_ROUTE_SET_DYNAMO_CALLS: Record<
     [EXECUTION_SERVICE_ROUTE_SET_SERVICE]: {
         ...EXECUTION_AUTHORIZATION_READS,
         workflowExecutionsStorageTableV2: ["Query", "UpdateItem"],
-        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByWorkflowGSI": ["Query"],
-        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByGroupGSI": ["Query"],
-        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByDateGSI": ["Query"],
-        "workflowExecutionInputsStorageTable/index/WorkflowExecInputsByAssetGSI": ["Query"],
+        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByWorkflowGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
+        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByGroupGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
+        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByDateGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
+        "workflowExecutionInputsStorageTable/index/WorkflowExecInputsByAssetGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
         // pragma: allowlist nextline secret
         "workflowExecutionConfigurationStorageTable/index/WorkflowExecConfigByOutputAssetGSI": [
             "Query",
@@ -617,6 +627,8 @@ export function buildExecutionServiceFunction(
         vpc,
         subnets
     );
+    // The asset-scoped and global execution lists return NextToken.
+    grantPagingTokenSecretRead(fun, storageResources);
     for (const statement of executionRouteSetDynamoStatements(
         storageResources,
         EXECUTION_SERVICE_ROUTE_SET_SERVICE
@@ -640,10 +652,10 @@ export function buildExecutionServiceFunction(
             // for jobs a pipeline submits ITSELF: a job submitted through the Step Functions `.sync`
             // Batch integration is stopped by StopExecution on its state machine (granted above).
             // AWS Batch generates job ids with no deployment-specific prefix to scope on, so the
-            // resource is a wildcard; the abort path only ever passes an id read from a registration
-            // row on the execution being aborted.
+            // resource is every job of this account and Region; the abort path only ever passes an id
+            // read from a registration row on the execution being aborted.
             actions: ["batch:TerminateJob"],
-            resources: ["*"],
+            resources: [batchJobArnPattern(config)],
         })
     );
     // Gated the same way the createJob grant is: with the execution type disabled no pipeline can be
@@ -705,6 +717,11 @@ function addExecutionReadGrants(fun: lambda.Function, config: Config.Config) {
             actions: ["batch:DescribeJobs"],
             resources: ["*"],
         })
+    );
+    suppressCdkNagUnscopableResourceWildcard(
+        fun,
+        "batch:DescribeJobs is read-only and supports no resource-level permissions, so Resource " +
+            "must be '*'."
     );
     addSageMakerSubProcessGrant(fun, config, false);
 }
@@ -833,11 +850,11 @@ export function buildExecutionLogsFunction(
             // trailing '*' is a prefix). IAM resource matching is CASE-SENSITIVE, which is why the
             // defaults list BOTH '/aws/vendedlogs/VAMSStateMachine-*' and
             // '/aws/vendedlogs/VAMSstateMachine-*' (pipeline state machines), the pipeline container
-            // group '/aws/vendedlogs/Pipelines/*' (the ECS pipelines and the seven Fargate Batch
+            // group '/aws/vendedlogs/Pipelines/*' (the ECS pipelines and the eight Fargate Batch
             // pipelines: coordinate transform, Blender renderer, 3D thumbnail, PDAL, Potree, video
-            // SOP/BOM extraction, and the GenAI CAD STEP agent on its `fargate` runtime), AWS Batch's
-            // default container group
-            // '/aws/batch/job' and SageMaker's '/aws/sagemaker/TrainingJobs'. getConfig() rejects
+            // SOP/BOM extraction, the GenAI CAD STEP agent on its `fargate` runtime, and Miris
+            // upload), AWS Batch's default container group '/aws/batch/job' and SageMaker's
+            // '/aws/sagemaker/TrainingJobs'. getConfig() rejects
             // '*', '/' and anything outside '/aws/', so the grant can never widen to the whole
             // vended-log namespace. Each entry is suffixed with ':*' for stream-level reads.
             resources: [
@@ -1149,6 +1166,11 @@ export function buildInterimPipelineTrackingFunction(
             // each next pipeline's manifest.
             ORCHESTRATION_BUS_ARN: storageResources.eventBridge.orchestrationBus.eventBusArn,
             ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
+            // Each next manifest's inputAssets carries the input assets' quarantine state, as step 1's
+            // does (common/compliance/quarantineGuard.py); the asset-state table name resolves from SSM.
+            ...(config.app.compliance.quarantineBlocksDownload && {
+                COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD: "true",
+            }),
         },
     });
     // The main execution row belongs to the launch, interim-status and end-state handlers; this
@@ -1169,6 +1191,19 @@ export function buildInterimPipelineTrackingFunction(
             ],
         })
     );
+    // The next manifest's inputAssets: one asset record by key per distinct input asset, and while the
+    // quarantine block is on, its asset-state row (check_quarantine_block reads one row by key).
+    fun.addToRolePolicy(
+        dynamoStatement(["GetItem"], [storageResources.dynamo.assetStorageTable.tableArn])
+    );
+    if (config.app.compliance.quarantineBlocksDownload) {
+        fun.addToRolePolicy(
+            dynamoStatement(
+                ["GetItem"],
+                [storageResources.dynamo.complianceAssetStateStorageTable.tableArn]
+            )
+        );
+    }
     // The Region-routing S3 client resolves a bucket name's Region through the buckets table.
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     // Reads original input files + output-files folder, and writes the next pipeline's
@@ -1278,10 +1313,11 @@ export function buildHandleExecutionErrorFunction(
             // Terminate a Batch job a pipeline submitted ITSELF and registered: a job submitted
             // through the Step Functions `.sync` Batch integration is stopped by StopExecution on
             // its state machine (granted above). AWS Batch generates job ids with no
-            // deployment-specific prefix to scope on, so the resource is a wildcard; the handler
-            // only ever passes an id read from a registration row on the failing execution.
+            // deployment-specific prefix to scope on, so the resource is every job of this account and
+            // Region; the handler only ever passes an id read from a registration row on the failing
+            // execution.
             actions: ["batch:TerminateJob"],
-            resources: ["*"],
+            resources: [batchJobArnPattern(config)],
         })
     );
     fun.addToRolePolicy(
@@ -2022,6 +2058,8 @@ export function buildWorkflowServiceV2Function(
     // DeleteItem per row and nothing else. Trigger rows are written by the trigger service only.
     storageResources.dynamo.workflowTriggersStorageTable.grant(fun, "dynamodb:DeleteItem");
     storageResources.dynamo.pipelineStorageTableV2.grantReadData(fun);
+    // A save checks each step's defaultTemplateId against the pipeline's templates (one GetItem each).
+    storageResources.dynamo.pipelineTemplatesStorageTable.grantReadData(fun);
     storageResources.dynamo.workflowExecutionsStorageTableV2.grantReadData(fun);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
@@ -2040,15 +2078,21 @@ export function buildWorkflowServiceV2Function(
             ],
         })
     );
+    // Create/UpdateStateMachine pass LAMBDA_ROLE_ARN (the workflow role) and nothing else, so the grant
+    // names that one role and only for Step Functions.
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions: ["iam:PassRole"],
-            resources: [IAMArn("*" + config.name + "*").role],
+            resources: [workflowRole.roleArn],
+            conditions: {
+                StringEquals: { "iam:PassedToService": Service("STATES").PrincipalString },
+            },
         })
     );
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(fun);
@@ -2096,6 +2140,8 @@ export function buildWorkflowTriggerServiceFunction(
     grantReadPermissionsToAllAssetBuckets(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    // The trigger list returns NextToken.
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(fun);

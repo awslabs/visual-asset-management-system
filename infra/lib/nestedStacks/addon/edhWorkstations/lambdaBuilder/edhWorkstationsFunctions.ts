@@ -103,11 +103,6 @@ interface NewEdhFunctionProps {
     environment: Record<string, string>;
     reservedConcurrentExecutions?: number;
     /**
-     * Layers the function carries before the base layer. Lambda extracts layers in order and a later one
-     * overwrites an earlier one's files at the same path, so the base layer, last, keeps every file of its own.
-     */
-    layersBeforeBase?: LayerVersion[];
-    /**
      * Whether the function runs in the VPC. Unset, it follows the add-on's rule: in the VPC whenever the
      * add-on is on, since the handlers reach the EDH ALB over it.
      */
@@ -130,7 +125,7 @@ function newEdhFunction(props: NewEdhFunctionProps): lambda.Function {
         code: lambda.Code.fromAsset(path.join(__dirname, `../../../../../../backend/backend`)),
         handler: `handlers.addon.edh.${name}.lambda_handler`,
         runtime: LAMBDA_PYTHON_RUNTIME,
-        layers: [...(props.layersBeforeBase ?? []), lambdaCommonBaseLayer],
+        layers: [lambdaCommonBaseLayer],
         timeout: timeout,
         memorySize: Config.LAMBDA_MEMORY_SIZE,
         vpc: inVpc ? network.vpc : undefined,
@@ -322,7 +317,9 @@ export function grantMoveStoppedDesktopToOnDemand(
                 id: "AwsSolutions-IAM5",
                 reason: `ec2:ModifyInstanceCapacityReservationAttributes on the instances of this account and Region that carry EDH's desktop tags (${EDH_CLUSTER_TAG_KEY} = the configured edhClusterId and ${EDH_NODE_TYPE_TAG_KEY} = ${EDH_DESKTOP_NODE_TYPE}), which EDH puts on every desktop it launches; a desktop's instance id is known only once EDH has launched it. The worker sets only the open reservation preference, before the start of a stopped desktop whose capacity reservation has ended.`,
                 appliesTo: [
-                    { regex: "/^Resource::arn:<AWS::Partition>:ec2:[^:]+:[^:]+:instance\\/\\*$/g" },
+                    {
+                        regex: "/^Resource::arn:<AWS::Partition>:ec2:[^:]+:(?:[^:]+|<AWS::AccountId>):instance\\/\\*$/g",
+                    },
                 ],
             },
         ],
@@ -610,7 +607,7 @@ export function applySessionBootstrapEnvironmentAndPermissions(
             reason: "Session secrets are created at request time, one per EDH workstation launch, under the deployment's configured name prefix; the wildcard is bounded to that prefix and to the lifecycle actions of those secrets.",
             appliesTo: [
                 {
-                    regex: "/^Resource::arn:[a-z-]+:secretsmanager:[a-z0-9-]+:\\d{12}:secret:.*\\*$/g",
+                    regex: "/^Resource::arn:[a-z-]+:secretsmanager:[a-z0-9-]+:(?:\\d{12})?:secret:.*\\*$/g",
                 },
             ],
         });
@@ -668,15 +665,12 @@ export const EDH_ROOT_KEY_SYNC_MAX_EVENT_AGE = Duration.minutes(15);
  * interface endpoints, the add-on's EC2 endpoint and the DynamoDB gateway endpoint carry its calls (with
  * `addVpcEndpoints`).
  *
- * It generates an RSA key pair for each run with `cryptography`, which the base layer does not carry, so it
- * alone carries the add-on's own layer of `cryptography`, `cffi` and `pycparser`
- * (`EdhRootKeySyncLayerConstruct`), ahead of the base layer. The two layers share no package, so neither
- * replaces a package file or package metadata of the other.
+ * It generates an RSA key pair for each run with `cryptography`, which it takes from the base layer like
+ * every other add-on function: one copy of `cryptography`, `cffi` and `pycparser` on its path.
  */
 export function buildEdhRootKeySyncFunction(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
-    cryptographyLayer: LayerVersion,
     storageResources: storageResources,
     config: Config.Config,
     network: EdhLambdaNetwork,
@@ -687,7 +681,6 @@ export function buildEdhRootKeySyncFunction(
         name: "edhRootKeySync",
         timeout: EDH_ROOT_KEY_SYNC_TIMEOUT,
         lambdaCommonBaseLayer,
-        layersBeforeBase: [cryptographyLayer],
         inVpc: config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas,
         config,
         network,

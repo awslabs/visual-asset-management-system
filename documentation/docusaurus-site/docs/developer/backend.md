@@ -52,7 +52,7 @@ backend/
       logger.py                      # safeLogger wrapper with sensitive data redaction
     custom/                          # FORK EXTENSION POINT: routes, resource names, constants (shipped empty)
     handlers/                        # Lambda handlers (one folder per domain)
-      addon/                         # Add-on handlers (Physna, Garnet)
+      addon/                         # Add-on handlers (Physna, Garnet, Miris)
       assets/assetService.py         # Gold standard handler
       auth/                          # Auth handlers (authorizer, constraints, cognito)
       authz/__init__.py              # Casbin ABAC/RBAC enforcer (CasbinEnforcer)
@@ -63,7 +63,7 @@ backend/
       workflows/                     # Step Functions workflow management
       ...                            # Additional handler domains
     models/                          # Pydantic v1 models
-      addon/                         # Add-on models (physnaViewer.py)
+      addon/                         # Add-on models (physnaViewer.py, miris.py)
       assetsV3.py                    # Gold standard model file
       common.py                      # Response helpers, error functions
       custom/                        # FORK EXTENSION POINT: a fork's models
@@ -292,7 +292,7 @@ class CreateItemRequestModel(BaseModel, extra='ignore'):
     _trim_names = validator('databaseId', 'itemName', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'tags': {
@@ -391,32 +391,35 @@ your_table.update_item(
 
 ### Pagination Pattern
 
-VAMS uses Base64-encoded `NextToken` pagination:
+VAMS listings return an opaque `NextToken` built by `common.pagingToken`, which the asset, database, bucket, metadata schema, pipeline, workflow, workflow trigger, workflow execution, role, user role, subscription, tag, tag type and compliance listings, the compliance sweep and Evaluate All, and the asset export use; the asset comment listing returns no `NextToken` and reads `startingToken` through the same helper, so it refuses any token; other listings, for example asset files, asset versions, asset history, pipeline templates, execution details, Download as Zip jobs, API keys, constraints, metadata, compliance schema bindings, audit log search and Cognito users, keep their own token formats. A new listing uses `common.pagingToken`. The token is sealed (AES-256-GCM, per-deployment key), tied to the caller and the request, and expires after 24 hours:
 
 ```python
-import base64
+from common.pagingToken import bind_request, issue_token, read_token
 
-def get_paginated_items(event, query_params):
+# In lambda_handler, right after request_to_claims:
+#     bind_request(event, claims_and_roles)
+
+def get_paginated_items(query_params):
     max_items = int(query_params.get('maxItems', '100'))
-    next_token = query_params.get('NextToken')
+    starting_token = query_params.get('startingToken')
 
     scan_kwargs = {'Limit': max_items}
 
-    if next_token:
-        decoded = json.loads(base64.b64decode(next_token).decode('utf-8'))
-        scan_kwargs['ExclusiveStartKey'] = decoded
+    if starting_token:
+        # Any token this deployment did not issue for this caller and request is a 400
+        scan_kwargs['ExclusiveStartKey'] = read_token(starting_token)
 
     response = your_table.scan(**scan_kwargs)
     items = response.get('Items', [])
 
     result = {'Items': items}
     if 'LastEvaluatedKey' in response:
-        result['NextToken'] = base64.b64encode(
-            json.dumps(response['LastEvaluatedKey']).encode('utf-8')
-        ).decode('utf-8')
+        result['NextToken'] = issue_token(response['LastEvaluatedKey'])
 
     return success(body=result)
 ```
+
+The Lambda that serves the listing also needs `grantPagingTokenSecretRead(fun, storageResources)` in its CDK builder, which gives it `PAGING_TOKEN_SECRET_ARN` and read access to that one secret.
 
 ## Input Validation
 
@@ -693,7 +696,7 @@ VAMS provides two customization points for organizations to extend authenticatio
 
 The file `customAuthLoginProfile.py` controls how user profile information is updated when a user authenticates. Override the `customAuthProfileLoginWriteOverride()` function to customize profile data.
 
-**Default behavior:** Extracts the `email` claim from the JWT token and writes it to the user's VAMS profile. The login profile is updated via an authenticated POST call to `/api/auth/loginProfile/{userId}` from the web UI on each login.
+**Default behavior:** Extracts the `email` claim from the JWT token and writes it to the user's VAMS profile. The login profile is updated via an authenticated POST call to `/api/auth/loginProfile/{userId}` from the web UI on each login, and from `vamscli auth login` and `vamscli auth set-override` when the stored profile has no email (not for a VAMS API key).
 
 **Common customizations:**
 
@@ -749,7 +752,7 @@ def customAuthClaimsCheckOverride(claims_and_roles, lambdaRequest):
 
 ## Notification Subscriptions
 
-`handlers/subscription/subscriptionService.py` records who is notified when an asset changes. Each entry of `SubscriptionsStorageTableV2` is keyed on the event name and the entity `Asset:<databaseId>:<assetId>` (two databases may hold assets with the same asset ID) and holds a `subscribers` list; the handler resolves each subscriber to an email address and creates an Amazon SNS `email` subscription on the asset's own topic. `common/snsTopicNames.py` names that topic `AssetTopic{databaseId}-{assetId}-{hash}`: characters SNS does not allow in the asset ID become `-`, `{hash}` is the first 16 hex characters of the asset ID's SHA-256, and the name is shortened before the hash to stay within the 256-character SNS limit. An asset change notification carries the asset name and its current version identifier, sent by `handlers/sendEmail/sendEmail.py`; compliance notifications are published to the same topic by `handlers/compliance/complianceNotifications.py`. [What a notification carries](../concepts/subscriptions.md#what-a-notification-carries) lists the fields of each.
+`handlers/subscription/subscriptionService.py` records who is notified when an asset changes. Each entry of `SubscriptionsStorageTableV2` is keyed on the event name and the entity `Asset:<databaseId>:<assetId>` (two databases may hold assets with the same asset ID) and holds a `subscribers` list; the handler resolves each subscriber to an email address and creates an Amazon SNS `email` subscription on the asset's own topic. `common/snsTopicNames.py` names that topic `AssetTopic{databaseId}-{assetId}-{digest}`: characters SNS does not allow become `-`, `{digest}` is the first 20 hex characters of the SHA-256 of the deployment marker (the `VAMS_RESOURCE_PARAM_PREFIX` value), the database ID and the asset ID, each written as its length in bytes, a colon and the value, and the readable part is shortened before the digest to stay within the 256-character SNS limit. A missing marker raises an error instead of producing a name. An asset change notification carries the asset name and its current version identifier, sent by `handlers/sendEmail/sendEmail.py`; compliance notifications are published to the same topic by `handlers/compliance/complianceNotifications.py`. [What a notification carries](../concepts/subscriptions.md#what-a-notification-carries) lists the fields of each.
 
 Every subscription route acts only for the caller, administrators included. `common/subscriptionCaller.py` holds the rule the handlers share: the caller is the user ID of the request's token, and a submitted user ID is compared to it after `normalize_userid()`. `POST /subscriptions` and `DELETE /unsubscribe` accept exactly one subscriber, the caller; more than one returns `400` (`Exactly one subscriber is accepted: your own user ID.`), and one that is not the caller returns `403` (`You can only subscribe or unsubscribe your own user ID.`). `POST /check-subscription` returns `403` (`You can only check your own subscription.`) when `userId` is not the caller. `GET /subscriptions` returns only the rows that list the caller, with `subscribers` reduced to the caller's own ID. `PUT /subscriptions` and `DELETE /subscriptions` return `403` (`Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`) for every caller, in a check that follows route authorization and comes before the request body is read.
 
@@ -757,7 +760,10 @@ How the subscriber value becomes an email address:
 
 1. `subscribers` is validated with the `USERID_ARRAY` validator, so each entry matches `^[\w\-\.\+\@]{3,256}$`, and it must then hold exactly one entry, the caller's own user ID.
 2. `get_userProfile_Email()` reads the entry as a `userId` in the user table. When a record exists with a non-empty `email`, that address is used.
-3. When no record exists, or the record's email is blank, the submitted value itself is checked with the `EMAIL` validator and used verbatim when it is email-shaped. A value that is neither a user with an email nor email-shaped is rejected with `400`.
+3. When no record exists, or the record's email is blank, and the deployment uses Amazon Cognito with the function outside the VPC (the environment variable `USER_POOL_ID` is set), `get_cognito_email()` reads the `email` attribute of the Cognito user of that name (`cognito-idp:AdminGetUser` on the pool; a missing user or a failed read gives no address). The function in the VPC gets neither the variable nor the grant.
+4. When there is still no address, the submitted value itself is checked with the `EMAIL` validator and used verbatim when it is email-shaped. A value that is neither a user with an email nor email-shaped is rejected with `400`.
+
+An asset's Amazon SNS topic is created by `create_sns_subscriptions()` on the asset's first subscription and nowhere else (`snsTopic` is absent on a new asset row), after which the topic ARN is recorded on the asset with a write conditional on the asset still existing; when it is gone the new topic is deleted and the request fails. The subscription row is written after the email subscriptions, so a failed subscribe leaves no row.
 
 :::warning[Each subscription route acts only for the caller]
 Authorization covers the route and the **asset**: the caller must pass the API-route tier for the route and the object tier for a `GET` on the target asset, and the subscriber rule above decides whose entry is written or removed. No role or constraint lets a caller name or remove another user. The `database-user` template grants `POST /subscriptions` and `DELETE /unsubscribe`, so its users subscribe and unsubscribe themselves; the read-only templates and the seeded `basicReadOnly` role grant `DELETE /unsubscribe` only, so their users unsubscribe themselves but cannot subscribe.
@@ -770,7 +776,9 @@ Three properties follow, and all are worth knowing before extending these handle
 
 :::
 
-Before every publish to an asset's topic, the publisher checks the recipients with `clear_recipients()` in `common/notificationRecipients.py`. Two publishers call it: `handlers/sendEmail/sendEmail.py` (asset change) and `_publish()` in `handlers/compliance/complianceNotifications.py` (quarantine, cascade pending, cascade completed). It reads the asset's subscription row and, as each subscriber who has a user record or a role assignment, decides both tiers of the asset `GET` on one enforcer: the API route `GET /database/{databaseId}/assets/{assetId}` (Tier 1) and the asset object on its stored record (Tier 2), with all of the subscriber's assigned roles (roles that require MFA included, since an email reaches no session). For a subscriber either check refuses, it removes the topic subscriptions whose endpoint is the stored value or the profile email, ignoring case, across every page of `ListSubscriptionsByTopic`; a subscription still pending confirmation is left, as it receives nothing, an `Unsubscribe` answered `NotFound` (another send removed it first) counts as removed, and an endpoint subscribed under an earlier profile email is not matched. The subscription row is not changed, so the subscriber is added back to the topic only by unsubscribing and subscribing again. A value with neither a user record nor a role assignment is an address-only recipient and is not checked; the user record is written by the web interface's sign-in (`POST /auth/loginProfile`), so an API-only user whose roles are all removed falls in this case. Any error in the check, including a policy that could not be read or built (`CasbinEnforcer.policy_unavailable()`), means no notification is sent for that event (it is not retried), and nothing is published when no subscriber remains or the asset has no subscription row. A refusal writes one authorization audit record for the subscriber, marked `"recipientCheck": "assetNotification"` (see [Audit logging](./audit-logging.md#notification-recipient-records)).
+Before every publish to an asset's topic, the publisher checks the recipients with `clear_recipients()` in `common/notificationRecipients.py`. Two publishers call it: `handlers/sendEmail/sendEmail.py` (asset change) and `_publish()` in `handlers/compliance/complianceNotifications.py` (quarantine, cascade pending, cascade completed). It reads the asset's subscription row and, as each subscriber who has a user record or a role assignment, decides both tiers of the asset `GET` on one enforcer: the API route `GET /database/{databaseId}/assets/{assetId}` (Tier 1) and the asset object on its stored record (Tier 2), with all of the subscriber's assigned roles (roles that require MFA included, since an email reaches no session). For a subscriber either check refuses, it removes the topic subscriptions whose endpoint is the stored value or the profile email, ignoring case, across every page of `ListSubscriptionsByTopic`; a subscription still pending confirmation is left, as it receives nothing and has no ARN to remove, an `Unsubscribe` answered `NotFound` (another send removed it first) counts as removed, and an endpoint subscribed under an earlier profile email is removed by the sweep below. Only subscriptions of the `email` protocol (the one the subscribe path creates) are removed for a denied subscriber, and the sweep covers the `email` and `email-json` protocols only, so an SQS, Lambda, HTTPS or application subscription on the topic is never touched. The same listing also removes every confirmed email endpoint that no listed subscriber resolves to (the stored value or the profile email; one confirmed after its subscriber unsubscribed, or left from before a profile email change), unless a listed subscriber has no profile email and is not email-only, because `get_userProfile_Email` may have subscribed that subscriber under the email of their Amazon Cognito user, which the function does not read; the sweep is then skipped. At most `MAX_TOPIC_PAGES` pages are read: past the cap the send is refused when a subscriber was denied and goes on otherwise. A listing that fails or is throttled (after the client's adaptive retries) refuses the send, so `sendEmail` answers 500 and a compliance notice is logged and not sent. The subscription row is not changed, so the subscriber is added back to the topic only by unsubscribing and subscribing again. An email-shaped value with neither a user record nor a role assignment is an address-only recipient and is not checked, while a value that is not email-shaped is always checked; the user record is written by the web interface's sign-in (`POST /auth/loginProfile`), so an API-only user whose roles are all removed falls in this case. Any error in the check, including a policy that could not be read or built (`CasbinEnforcer.policy_unavailable()`), means no notification is sent for that event (it is not retried), and nothing is published when no subscriber remains or the asset has no subscription row. A refusal writes one authorization audit record for the subscriber, marked `"recipientCheck": "assetNotification"` (see [Audit logging](./audit-logging.md#notification-recipient-records)).
+
+Both publishers build their Amazon SNS `Subject` with `common/snsSubject.py`: `clean_subject_text()` makes each run of whitespace, line break, control and format characters one ASCII space and keeps every other character, and `cut_subject()` cuts to `SNS_SUBJECT_MAX_LENGTH` (99), counted in UTF-16 code units by `subject_length()`, only between whole characters. A new publisher uses the same helpers rather than its own folding or slicing.
 
 ## Anti-Patterns
 

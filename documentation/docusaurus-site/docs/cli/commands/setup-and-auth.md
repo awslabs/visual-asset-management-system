@@ -163,6 +163,10 @@ echo "$VAMS_TOKEN" | vamscli auth login --user-id john.doe@example.com --token-o
 VamsCLI automatically detects the authentication type based on the Amplify configuration. If `cognitoUserPoolId` is configured, Amazon Cognito authentication is available. If it is not configured, only token override authentication is available.
 :::
 
+:::note[User profile at sign-in]
+`auth login` and `auth set-override` read the user's login profile, which is where VAMS keeps the email address [subscriptions](comments-and-subscriptions.md) send to. When the profile has no email address, the command records it the way the web application does at sign-in: the API takes the email address from the sign-in token (the Amazon Cognito user's `email` attribute, or the identity provider's `email` claim), so a user created through the API can subscribe after their first `vamscli auth login`. The CLI never supplies an email address of its own. When the token carries none, the command warns that no email address is recorded (the warning is not printed with `--json-output`), and the user's subscriptions stay refused unless the user ID is itself an email address. A profile that already has an email address is left as it is. A VAMS API key used as the token reads the profile only.
+:::
+
 :::warning[Federated and external authentication]
 Username/password sign-in works only for users that exist natively in the Amazon Cognito user pool. Use token override in all of these cases:
 
@@ -376,19 +380,23 @@ vamscli auth routes list --json-output
 
 ## auth routes allowed
 
-List the VAMS API routes (and the HTTP methods on each) the current user is authorized to call, based on the user's authorization constraints. Each `{param}` path segment is checked as the placeholder `vams:any`, so constraints that name a concrete value in a parameter position can hide an allowed route or list a refused one; see [List allowed API routes](../../api/auth.md#list-allowed-api-routes).
+List the VAMS API routes (and the HTTP methods on each) the current user is authorized to call, based on the user's authorization constraints. Without options each `{param}` path segment is checked as the placeholder `vams:any`, so constraints that name a concrete value in a parameter position can hide an allowed route or list a refused one. With `--database-id` (and `--asset-id`), every route with a `{databaseId}` segment is decided for that database (and asset); see [List allowed API routes](../../api/auth.md#list-allowed-api-routes).
 
 ```bash
 vamscli auth routes allowed [OPTIONS]
 ```
 
-| Option          | Type | Required | Description              |
-| --------------- | ---- | -------- | ------------------------ |
-| `--json-output` | FLAG | No       | Output raw JSON response |
+| Option              | Type | Required | Description                                                                                        |
+| ------------------- | ---- | -------- | -------------------------------------------------------------------------------------------------- |
+| `-d, --database-id` | TEXT | No       | Decide each route with a `{databaseId}` segment for this database (`GLOBAL` accepted without `-a`) |
+| `-a, --asset-id`    | TEXT | No       | Also decide `{assetId}` segments for this asset; requires `--database-id`                          |
+| `--json-output`     | FLAG | No       | Output raw JSON response (a scoped answer carries `scope`)                                         |
 
 ```bash
 vamscli auth routes allowed
 vamscli auth routes allowed --json-output
+vamscli auth routes allowed -d my-database
+vamscli auth routes allowed -d my-database -a my-asset --json-output
 ```
 
 ---

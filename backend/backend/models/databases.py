@@ -113,6 +113,9 @@ class GetDatabaseResponseModel(BaseModel, extra='ignore'):
     defaultBucketId: Optional[str] = None
     bucketName: Optional[str] = None  # Bucket name from S3 asset buckets table
     baseAssetsPrefix: Optional[str] = None  # Base prefix from S3 asset buckets table
+    # "active", or "disconnected" when the registration of the database's bucket left the configuration.
+    # Absent when the database has no bucket or the row could not be read.
+    bucketStatus: Optional[str] = None
     restrictMetadataOutsideSchemas: Optional[bool] = False
     restrictFileUploadsToExtensions: Optional[str] = ""
     # The database's compliance schema binding (written by the compliance binding service); both
@@ -240,15 +243,25 @@ class BucketModel(BaseModel, extra='ignore'):
     isAccelerated: bool = False
     # Where the registration came from: "static" (the deployment's configuration; also a row written
     # before the field existed) or "runtime" (added at run time), and its state
-    # (common.bucketRegistrations.registration_state): "active", "retired", "pending" or "disabled".
+    # (common.bucketRegistrations.registration_state): "active", "disconnected" (stored as `retired`), "pending" or "disabled".
     source: str = "static"
     status: str = "active"
+    # The folder layout of the registration's new assets (#1979): "{assetId}" or "{databaseId}/{assetId}"; a row
+    # written before the field existed is "{assetId}". And bucket sync's direct-write settings: whether a write
+    # into a folder no asset owns creates an asset (missing means true), and whether a write under a folder
+    # named after a database that does not exist creates that database (missing means false).
+    assetLayout: str = "{assetId}"
+    autoCreateAssets: bool = True
+    autoCreateDatabases: bool = False
 
 class GetBucketsRequestModel(BaseModel, extra='ignore'):
     """Request model for listing buckets"""
     maxItems: Optional[int] = Field(default=30000, ge=1, le=MAX_LIST_MAX_ITEMS)
     pageSize: Optional[int] = Field(default=3000, ge=1, le=MAX_LIST_PAGE_SIZE)
     startingToken: Optional[str] = Field(default=None, max_length=MAX_PAGINATION_TOKEN_LENGTH)
+    # Also list the registrations that left the configuration, with status "disconnected" (each under the
+    # same per-row bucket authorization check). The default listing offers active registrations only.
+    showDisconnected: bool = False
 
 class GetBucketsResponseModel(BaseModel, extra='ignore'):
     """Response model for listing buckets"""

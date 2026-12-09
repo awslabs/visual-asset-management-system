@@ -407,7 +407,11 @@ else:
 
 To read another file of the same asset, join its asset-relative path to the entry's `assetRootS3Key` in
 the bucket `assetRootBucket`, never in the entry's `bucket`: an input an earlier step rewrote is read
-from the run bucket while its asset root stays in the asset bucket.
+from the run bucket while its asset root stays in the asset bucket. `assetRootS3Key` is the asset's
+location as its keys start, with no leading `/`. For a folder asset it ends in `/`, and the path joins
+without its first `/` (`scans/` and `/sub/b.glb` name `scans/sub/b.glb`). For a single-file asset it is
+the object's own key, and the asset's other files are in its companion folder (`scans/model.glb` and
+`/extras/a.txt` name `scans/model.glb/extras/a.txt`).
 
 ## Threading assetId through the pipeline
 
@@ -498,7 +502,7 @@ resolved["inputOutputS3AssetAuxiliaryFilesPath"]    # temporary working files
 resolved["inputVersionId"]                          # S3 version of the first input file ("" for none)
 ```
 
-Four behaviors are worth knowing:
+Seven behaviors are worth knowing:
 
 -   **Read the input at its recorded version.** Each manifest input file carries the S3 `versionId` the
     run reads it at: the version selected at launch, or the one current when the run started.
@@ -520,7 +524,7 @@ Four behaviors are worth knowing:
 -   **Each `inputFiles` entry is self-locating.** It carries the file's asset-relative `relativePath`;
     its S3 location by bucket name (`bucket`, `key`, and `versionId` -- empty on an unversioned
     bucket); its asset identity (`databaseId`, `assetId`, and the asset's root folder,
-    `assetRootS3Key` in the bucket `assetRootBucket`); its auxiliary-bucket
+    `assetRootS3Key` in the bucket `assetRootBucket`, with no leading `/`); its auxiliary-bucket
     preview prefix (`auxPreviewPrefix`); `bucketId`, the asset bucket's registration id; and the
     bucket's placement -- `bucketRegion`, the Region the bucket is in (`""` for the deployment
     Region), and `bucketAccountId`, its owning account when that is not the deployment account
@@ -537,6 +541,33 @@ Four behaviors are worth knowing:
     downstream of the pipeline that must resolve the registered bucket row itself -- the vector
     indexer does, from the embedding event a pipeline publishes -- and is `""` only on an entry no
     asset row produced.
+-   **`assetNestedLocations` lists the assets stored inside each input asset.** VAMS writes it into
+    every step's manifest when the step starts: one record per input asset root in which other assets are
+    stored, `{"bucket", "assetRootS3Key", "locations"}`, matching an entry's `assetRootBucket` and
+    `assetRootS3Key`. A root with no record has none. `locations` is `null` when VAMS cannot list them
+    (the asset location index is not ready or cannot be read, or the manifest would list more than 2,000,
+    in which case the root that passes the bound and every later root are `null`).
+    The field is optional and most pipelines ignore it. A pipeline that reads a file of the run's asset
+    named by a run setting, rather than by an input, uses it to accept only the asset's own files: it
+    refuses a key one of the locations holds, and refuses every such file when the field, the root's
+    record or its `locations` cannot be read. The NVIDIA Cosmos control paths work this way. Read it
+    from the manifest only, never from the run's settings.
+-   **`inputAssets` names each input asset and whether VAMS would hand out its content.** VAMS writes
+    it into every step's manifest when the step starts: one record per distinct input asset,
+    `{"databaseId", "assetId", "assetName", "isDistributable", "quarantineBlocked"}`.
+    `quarantineBlocked` is `true` when `app.compliance.quarantineBlocksDownload` is on and the asset is
+    quarantined without a granted exception, and always `false` while the block is off. A value VAMS
+    could not read is `null`, and an asset that is no longer in VAMS has no record. A pipeline that
+    sends an asset's files out of VAMS refuses the run unless `isDistributable` is `true` and
+    `quarantineBlocked` is `false`, and refuses it when the field or the asset's record is missing. Take
+    the asset's name and state from here rather than from VAMS tables: a pipeline reads no VAMS table.
+-   **`customTemplateOverrideUsed` says whether the step's configuration is the pipeline's saved
+    template.** VAMS writes it into every step's manifest when the step starts: `true` when the run
+    supplied a custom template override for the step, and `false` otherwise (the configuration is the
+    chosen saved template with its tags filled in, or the step has none). The field is optional and most pipelines ignore
+    it. A pipeline that takes a setting only from its saved template, as the NVIDIA Isaac Lab custom
+    environment package settings are, refuses the setting when the field is `true` or missing. Read it
+    from the manifest only, never from the run's settings.
 
 ### The metadata envelope
 
@@ -974,6 +1005,8 @@ environment values itself and needs `events:PutEvents` on the orchestration bus.
 | A nested Step Functions execution         | Aborting the VAMS execution stops it, its state history appears in the execution's logs, and the execution view reports each of its stages with a status derived from that history. |
 | A log group the pipeline writes to        | It is listed as a log source of the step, labelled and tied to its stage, and its events appear under the step's logs without an operator needing to know where the pipeline logs.  |
 | A compute job the pipeline submits itself | Aborting terminates the job rather than leaving it running and billing, and its status and container log stream are resolved from the job itself.                                   |
+
+Pipelines and their state machines built for VAMS should carry the tag `vams:stackname`, with the deployment's core stack name as the value. The state machines VAMS deploys with CDK carry it. The workflow state machines the workflow service creates at run time do not carry it today. A pipeline you deploy yourself, such as an external bridge stack, should add the tag. The abort and stop permissions of the API are account-wide today. A future version may restrict them to tagged state machines, and would first tag the run-time state machines when they are created.
 
 `resourceType` is what keeps this open-ended: the registration path validates and stores whichever locator
 keys are reported (`executionArn`, `jobId`, `jobArn`, `taskArn`, `clusterArn`, `farmId`, `queueId`,
@@ -1896,6 +1929,7 @@ Use this checklist when building a new pipeline:
 -   [ ] Every nested `RequestResponse` invoke checked for `FunctionError`, not only `StatusCode` — a nested function that raised returns 200 with `FunctionError` set, which a status-only check reads as a successful launch
 -   [ ] `states:SendTaskFailure` granted on the **entry-point** Lambda builder specifically, not merely present somewhere in the builder file — see [Every failure route reports the token](#every-failure-route-reports-the-token)
 -   [ ] CDK nested stack created with Lambda builders, AWS Step Functions, and compute resources
+-   [ ] Every state machine takes `logs: stateMachineLogs(logGroup)` (`infra/lib/helper/stateMachineLogging.ts`): level ALL, execution data off, so the workflow task token in the state input never reaches CloudWatch Logs
 -   [ ] All Lambda builders follow the standard security pattern (4 required security calls)
 -   [ ] Configuration flag added to `ConfigPublic` with backward-compatibility defaults in `getConfig()`
 -   [ ] Validation added in `getConfig()` for any required sub-options

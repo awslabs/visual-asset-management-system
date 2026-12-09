@@ -210,7 +210,7 @@ class TestWorkstationList:
         fakes = install_service_fakes(monkeypatch, edh=FakeEdhClient(get_desktop_states=[]))
         fakes.table.query.return_value = {"Items": [
             own_row(state="CREATING", edhState="placing", connectionAvailable=False,
-                    apiKeyId="key-own", secretName="vams/edh-session/own")]}
+                    apiKeyId="key-own", secretName="vams/edh-session/own")]}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
         response = fakes.module.lambda_handler(make_event("GET", WORKSTATIONS_PATH), {})
 

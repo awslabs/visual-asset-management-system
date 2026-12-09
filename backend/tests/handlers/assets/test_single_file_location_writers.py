@@ -113,7 +113,7 @@ class TestWorkflowOutputs:
     ])
     def test_the_destination_check_resolves_as_the_upload_does(self, relative, expected):
         asset = {"assetId": "asset-1", "assetLocation": {"Key": FILE_LOCATION}}
-        assert po._destination_key({"relativeFilePath": relative}, asset, "") == expected
+        assert po._destination_key({"relativeFilePath": relative}, asset, {"baseAssetsPrefix": ""}) == expected
 
 
 def _contents(*keys):

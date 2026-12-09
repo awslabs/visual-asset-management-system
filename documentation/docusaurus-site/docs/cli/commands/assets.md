@@ -35,7 +35,7 @@ vamscli assets create -d my-database --json-input '{"assetName":"test","descript
 vamscli assets create -d my-database --name "Site Scan" --description "Scan files already in S3" --distributable --bucket-key scans/site-7/
 ```
 
-`--bucket-key` (`bucketExistingKey` in `--json-input`) names a folder that already holds the asset's files. A key without the trailing `/` is accepted when nothing is stored at the key itself and objects are stored under it. A key that names a file is refused with `The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files.` and the command exits with status 1.
+`--bucket-key` (`bucketExistingKey` in `--json-input`) names a folder that already holds the asset's files. A key without the trailing `/` is accepted when nothing is stored at the key itself and objects are stored under it. A key that names a file is refused with `The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files.` and the command exits with status 1. On a bucket with the `{databaseId}/{assetId}` layout, the key names a folder inside the database's own folder (for `-d my-database`, `my-database/scans/site-7/`); another key is refused with `The specified bucketExistingKey must name a folder inside this database's own folder (the folder named after the database ID) in the database default S3 bucket location.` and the command exits with status 1.
 
 ---
 
@@ -79,6 +79,12 @@ vamscli assets get <ASSET_ID> [OPTIONS]
 | `-d`, `--database-id` | TEXT | Yes      | Database ID containing the asset  |
 | `--show-archived`     | Flag | No       | Include archived assets           |
 | `--json-output`       | Flag | No       | Output raw JSON response          |
+
+The output prints a `Bucket Status` line when the asset's bucket registration is not `active`; a `disconnected` registration answers `409` to file and workflow actions on the asset. `--json-output` carries `bucketStatus` when the API returns it.
+
+:::note[Two meanings of `assetLocation`]
+In the asset JSON, `assetLocation.Key` (printed as `S3 Location`) is a key counted from the bucket root. In the results of `sync file push` and `sync file pull`, and in the `--asset-location` options of `file upload` and `sync`, `assetLocation` is a folder path inside the asset (`/textures/`). The sync results also carry that path as `assetPath`; use it when a script compares the two.
+:::
 
 ---
 
@@ -175,7 +181,7 @@ vamscli assets delete <ASSET_ID> [OPTIONS]
 | `--json-output`    | Flag | No       | Output raw JSON response         |
 
 :::danger[Permanent Deletion]
-This action permanently removes the asset record, all files and versions from Amazon S3, all links and relationships, comments, version history, metadata, and SNS topics. When Amazon S3 does not delete every version of the asset's files, the delete is refused and the asset is kept (see below). The `--confirm` flag is required. When the command runs in an interactive terminal without `--json-output`, an additional confirmation prompt appears; in a script, pipe or CI job, or with `--json-output`, `--confirm` alone proceeds.
+This action permanently removes the asset record, all files and versions from Amazon S3, all links and relationships, comments, version history, metadata, SNS topics, and every user's zip downloads of the asset (one still being built is stopped). When Amazon S3 does not delete every version of the asset's files, or the asset's zip downloads cannot all be removed, the delete is refused and the asset is kept (see below). The `--confirm` flag is required. When the command runs in an interactive terminal without `--json-output`, an additional confirmation prompt appears; in a script, pipe or CI job, or with `--json-output`, `--confirm` alone proceeds.
 :::
 
 When Amazon S3 does not delete every version of the asset's files, for example because a bucket policy denies the delete or the objects are locked, the API refuses the delete with `400` and keeps the asset and the files Amazon S3 kept. The command prints `✗ Delete Refused:` followed by the API's message and a hint, and exits `1`. With `--json-output` it prints one JSON object whose `error_type` is `InvalidAssetDataError`:
@@ -189,6 +195,8 @@ When Amazon S3 does not delete every version of the asset's files, for example b
 
 Remove the cause and run the delete again.
 
+When the asset's zip downloads cannot all be removed, the API refuses the delete with `400` and keeps the asset. The command reports it as above, and the API's message is `Error permanently deleting asset: the asset's zip downloads could not all be removed. The asset was kept; try again.` Run the delete again.
+
 ---
 
 ## assets download
@@ -201,26 +209,26 @@ To receive a selection as one zip, tar, or tar.gz file instead, use [`zip-downlo
 vamscli assets download [LOCAL_PATH] [OPTIONS]
 ```
 
-| Option                             | Type    | Required    | Description                                                                         |
-| ---------------------------------- | ------- | ----------- | ----------------------------------------------------------------------------------- |
-| `LOCAL_PATH`                       | PATH    | Conditional | Local directory for downloads (optional with `--shareable-links-only`)              |
-| `-d`, `--database`                 | TEXT    | Yes         | Database ID                                                                         |
-| `-a`, `--asset`                    | TEXT    | Yes         | Asset ID                                                                            |
-| `--file-key`                       | TEXT    | No          | Specific file key to download (defaults to `/` when `--recursive` is used)          |
-| `--recursive`                      | Flag    | No          | Download all files from folder tree (defaults `--file-key` to `/` if not specified) |
-| `--flatten-download-tree`          | Flag    | No          | Ignore folder structure, download flat                                              |
-| `--asset-preview`                  | Flag    | No          | Download only the asset preview file                                                |
-| `--file-previews`                  | Flag    | No          | Additionally download file preview files                                            |
-| `--asset-version-id`               | TEXT    | No          | Download files from a specific asset version snapshot (whole set)                   |
-| `--asset-version-alias`            | TEXT    | No          | Download files from a specific asset version by alias (whole set)                   |
-| `--version-id`                     | TEXT    | No          | S3 version ID for a single `--file-key` (per-file version)                          |
-| `--asset-link-children-tree-depth` | INTEGER | No          | Traverse child link tree to specified depth                                         |
-| `--shareable-links-only`           | Flag    | No          | Return presigned URLs without downloading                                           |
-| `--parallel-downloads`             | INTEGER | No          | Max parallel downloads (default: 5)                                                 |
-| `--retry-attempts`                 | INTEGER | No          | Retry attempts per file (default: 3)                                                |
-| `--timeout`                        | INTEGER | No          | Download timeout per file in seconds (default: 300)                                 |
-| `--hide-progress`                  | Flag    | No          | Hide download progress display                                                      |
-| `--json-output`                    | Flag    | No          | Output raw JSON response                                                            |
+| Option                             | Type    | Required    | Description                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------- | ------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LOCAL_PATH`                       | PATH    | Conditional | Local directory for downloads (optional with `--shareable-links-only`)                                                                                                                                                                                                                                                                                                              |
+| `-d`, `--database`                 | TEXT    | Yes         | Database ID                                                                                                                                                                                                                                                                                                                                                                         |
+| `-a`, `--asset`                    | TEXT    | Yes         | Asset ID                                                                                                                                                                                                                                                                                                                                                                            |
+| `--file-key`                       | TEXT    | No          | Specific file key to download (defaults to `/` when `--recursive` is used)                                                                                                                                                                                                                                                                                                          |
+| `--recursive`                      | Flag    | No          | Download all files from folder tree (defaults `--file-key` to `/` if not specified)                                                                                                                                                                                                                                                                                                 |
+| `--flatten-download-tree`          | Flag    | No          | Ignore folder structure, download flat                                                                                                                                                                                                                                                                                                                                              |
+| `--asset-preview`                  | Flag    | No          | Download only the asset preview file                                                                                                                                                                                                                                                                                                                                                |
+| `--file-previews`                  | Flag    | No          | Additionally download the preview file of each downloaded file (`--file-key` only). The preview the server names (`previewFile`) is saved beside its file under its own name, such as `model.glb.previewFile.png`, and never replaces the file. A file with no preview, or a preview that cannot be fetched, is listed under `skipped_previews` in the JSON result and warned about |
+| `--asset-version-id`               | TEXT    | No          | Download files from a specific asset version snapshot (whole set)                                                                                                                                                                                                                                                                                                                   |
+| `--asset-version-alias`            | TEXT    | No          | Download files from a specific asset version by alias (whole set)                                                                                                                                                                                                                                                                                                                   |
+| `--version-id`                     | TEXT    | No          | S3 version ID for a single `--file-key` (per-file version)                                                                                                                                                                                                                                                                                                                          |
+| `--asset-link-children-tree-depth` | INTEGER | No          | Traverse child link tree to specified depth                                                                                                                                                                                                                                                                                                                                         |
+| `--shareable-links-only`           | Flag    | No          | Return presigned URLs without downloading                                                                                                                                                                                                                                                                                                                                           |
+| `--parallel-downloads`             | INTEGER | No          | Max parallel downloads (default: 5)                                                                                                                                                                                                                                                                                                                                                 |
+| `--retry-attempts`                 | INTEGER | No          | Retry attempts per file (default: 3)                                                                                                                                                                                                                                                                                                                                                |
+| `--timeout`                        | INTEGER | No          | Download timeout per file in seconds (default: 300)                                                                                                                                                                                                                                                                                                                                 |
+| `--hide-progress`                  | Flag    | No          | Hide download progress display                                                                                                                                                                                                                                                                                                                                                      |
+| `--json-output`                    | Flag    | No          | Output raw JSON response                                                                                                                                                                                                                                                                                                                                                            |
 
 :::note[Version Selection]
 `--asset-version-id` and `--asset-version-alias` are mutually exclusive and pin the whole download (folder, tree, or entire asset) to that asset version snapshot — the file list itself reflects the files as they existed in that version. `--version-id` selects a specific S3 version of a single `--file-key` and cannot be combined with the asset-version flags. With no version option, the latest version of each file is downloaded.
@@ -252,9 +260,9 @@ vamscli assets download /local/path -d my-db -a my-asset --file-key "/a.txt"
 vamscli assets download /local/path -d my-db -a my-asset --file-key "/a.txt/" --recursive
 ```
 
-A name or asset id that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line. In an `--asset-link-children-tree-depth` download the commands download the linked asset alone, into the folder the tree gives it (`<local path>/<asset id>`), because a tree download takes no `--file-key`. A local path that starts with `-` is printed with `./` in front, so the command does not read it as an option. A tree download stops at a linked asset whose id holds a C0 control character or DEL: the CLI refuses that asset's file listing with `A request path may not contain a control character` and sends no request.
+A name or asset id that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line. A refusal of an `--asset-link-children-tree-depth` download names every linked asset that holds such a pair. In that download the commands download the linked asset alone, into the folder the tree gives it (`<local path>/<asset id>`), because a tree download takes no `--file-key`. A local path that starts with `-` is printed with `./` in front, so the command does not read it as an option. A tree download stops at a linked asset whose id holds a C0 control character or DEL: the CLI refuses that asset's file listing with `A request path may not contain a control character` and sends no request for that asset.
 
-An asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder (`/model.glb` and `/model.glb/...`). With `--flatten-download-tree` every file goes into one folder, so this check does not apply.
+An asset converted from a single file by the upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder (`/model.glb` and `/model.glb/...`). With `--flatten-download-tree` every file goes into one folder, so this check does not apply.
 
 With `--json-output`, `total_size` is the number of bytes written to disk by the downloads that completed, and `total_size_formatted` is the same figure for display. It is not the planned total: a file that failed adds nothing, so a partial transfer reports less than the sum of the file sizes, and a single `--file-key` or preview download reports its own size. Compare it with the expected size only after `overall_success` is `true`.
 
@@ -314,7 +322,7 @@ The two organization flags require `--download-files`, are mutually exclusive, a
 -   `--organize-by-asset` — files are written flat into `LOCAL_PATH/ASSET_ID/`.
 -   `--flatten-downloads` — files from every exported asset are written flat into `LOCAL_PATH/`.
 
-    In the default layout an asset that holds a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder), is refused before any file is written, because no local folder can hold both. The error names both paths, and every asset of the export that holds such a pair. It offers `--flatten-downloads` or `--organize-by-asset` only when that layout gives every file of the export a local path of its own, and the `assets download --file-key` commands that download the file and the folder separately. Those commands download into the folder the export gives that asset (`<local path>/<asset id>`, or `./<asset id>` under `industry spatial glbassetcombine`), and an asset whose id names no folder inside the local path gets no command. A name or asset id that holds a control character is printed in `$'...'` form, as for `assets download`. For an asset whose id holds a C0 control character or DEL, which no CLI request can carry, the error offers no command, only the layout options that apply.
+    In the default layout an asset that holds a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder), is refused before any file is written, because no local folder can hold both. The error names both paths, and every asset of the export that holds such a pair. It offers `--flatten-downloads` or `--organize-by-asset` only when that layout gives every file of the export a local path of its own; when neither does, the error says so and says how to download the rest (the other assets with `assets download`, and the asset's other folders with `--file-key <folder>/ --recursive`). It also gives the `assets download --file-key` commands that download the file and the folder separately. Those commands download into the folder the export gives that asset (`<local path>/<asset id>`, or `./<asset id>` under `industry spatial glbassetcombine`), and an asset whose id names no folder inside the local path gets no command. A name or asset id that holds a control character is printed in `$'...'` form, as for `assets download`. For an asset whose id holds a C0 control character or DEL, which no CLI request can carry, the error offers no command, only the layout options that apply.
     :::
 
 :::note[Exporting an asset with more files than one page carries]
@@ -368,11 +376,14 @@ vamscli asset-version create [OPTIONS]
 | -------------------- | ---- | -------- | ------------------------------------------------------- |
 | `-d`, `--database`   | TEXT | Yes      | Database ID                                             |
 | `-a`, `--asset`      | TEXT | Yes      | Asset ID                                                |
-| `--comment`          | TEXT | Yes      | Comment for the new version                             |
+| `--comment`          | TEXT | Yes\*    | Comment for the new version                             |
 | `--alias`            | TEXT | No       | Version alias (e.g., RC1, GA, Beta; max 64 characters)  |
 | `--use-latest-files` | Flag | No       | Use latest files in Amazon S3 (default: true)           |
 | `--files`            | TEXT | No       | JSON string or file path with specific files to version |
+| `--json-input`       | TEXT | No       | JSON string or file path with the complete request body |
 | `--json-output`      | Flag | No       | Output raw JSON response                                |
+
+\*Not needed with `--json-input`, whose body carries `comment` instead. A request with no comment, or an empty one, is refused as a usage error before anything is sent.
 
 ```bash
 vamscli asset-version create -d my-db -a my-asset --comment "Release candidate" --alias "RC1"
@@ -441,18 +452,23 @@ Revert an asset to a previous version, optionally including metadata.
 vamscli asset-version revert [OPTIONS]
 ```
 
-| Option                                       | Type | Required | Description                                     |
-| -------------------------------------------- | ---- | -------- | ----------------------------------------------- |
-| `-d`, `--database`                           | TEXT | Yes      | Database ID                                     |
-| `-a`, `--asset`                              | TEXT | Yes      | Asset ID                                        |
-| `-v`, `--version`                            | TEXT | Yes      | Version ID to revert to                         |
-| `--comment`                                  | TEXT | No       | Comment for the new version created by revert   |
-| `--revert-metadata` / `--no-revert-metadata` | Flag | No       | Revert metadata and attributes (default: false) |
-| `--json-output`                              | Flag | No       | Output raw JSON response                        |
+| Option                                       | Type | Required | Description                                                                               |
+| -------------------------------------------- | ---- | -------- | ----------------------------------------------------------------------------------------- |
+| `-d`, `--database`                           | TEXT | Yes      | Database ID                                                                               |
+| `-a`, `--asset`                              | TEXT | Yes      | Asset ID                                                                                  |
+| `-v`, `--version`                            | TEXT | Yes      | Version ID to revert to                                                                   |
+| `--comment`                                  | TEXT | Yes\*    | Comment for the new version created by revert                                             |
+| `--revert-metadata` / `--no-revert-metadata` | Flag | No       | Revert metadata and attributes (default: false); needs the metadata delete permission\*\* |
+| `--json-input`                               | TEXT | No       | JSON string or file path with the request body                                            |
+| `--json-output`                              | Flag | No       | Output raw JSON response                                                                  |
+
+\*Not needed with `--json-input`, whose body carries `comment` instead. A request with no comment, or an empty one, is refused as a usage error before anything is sent.
+
+\*\*`--revert-metadata` (or `revertMetadata` in `--json-input`) needs `DELETE` on the asset metadata route (`/database/{databaseId}/assets/{assetId}/metadata`), and on the file metadata route (`/database/{databaseId}/assets/{assetId}/metadata/file`) when the version holds files, together with delete access to the asset. Without it the revert is refused with `Permission Denied` and nothing changes.
 
 ```bash
 vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Reverting to stable"
-vamscli asset-version revert -d my-db -a my-asset -v 1 --revert-metadata
+vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Restore metadata" --revert-metadata
 ```
 
 ---

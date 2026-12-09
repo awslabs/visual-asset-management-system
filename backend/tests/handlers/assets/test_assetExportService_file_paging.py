@@ -25,12 +25,12 @@ fake that only served the versions listing would make the old code fail inside i
 fully intact -- the assertion would pass for the wrong reason.
 """
 
-import base64
 import datetime
 import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+from backend.tests.pagingTokenAssertions import assert_token_reveals_nothing, cursor_of
 
 # Reuse the loader from the fail-closed suite: assetExportService cannot be imported normally
 # because the root conftest registers a mock `handlers` package that shadows the real one.
@@ -525,7 +525,8 @@ class TestAnAssetLargerThanThePageIsPagedWithin:
         assert len(pages) == 3, [len(page['assets']) for page in pages]
         assert [file['relativePath'] for file in pages[1]['assets'][0]['files']] == [
             '/file002.glb', '/file003.glb'], pages[1]['assets'][0]['files']
-        resumed = json.loads(base64.b64decode(pages[0]['NextToken'].encode('utf-8')))
+        assert_token_reveals_nothing(pages[0]['NextToken'], 'file001.glb')
+        resumed = cursor_of(pages[0]['NextToken'], purpose='assetExport')
         assert resumed['fileResumeAfterKey'] == f"{_PREFIX}file001.glb", resumed
 
     def test_every_file_is_exported_exactly_once_across_the_pages(self):

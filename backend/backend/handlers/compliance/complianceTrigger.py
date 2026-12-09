@@ -31,7 +31,8 @@ auto-evaluation says, so when evaluation is enabled later the row already record
 The stamp carries the change's own instant (the stream record's `ApproximateCreationDateTime`,
 `indexed_change_time`) and is conditional, so a late event never moves it backwards. A record that
 only stamps evaluates nothing itself: the stamp's asset-table MODIFY is the one input the coverage
-decision reads. A row a workflow execution's metadata write-back wrote (or deleted) carries the
+decision reads. The stream relay flags that MODIFY (`vamsProvenanceOnly`) so the search and Garnet
+asset indexers skip it; this trigger still receives and acts on it. A row a workflow execution's metadata write-back wrote (or deleted) carries the
 execution's id (`METADATA_ROW_WORKFLOW_EXECUTION_ATTRIBUTE`, `METADATA_ROW_DELETED_BY_WORKFLOW_ATTRIBUTE`)
 and is stamped `workflowExecution`, which starts no evaluation. In an unbound database a stamp costs
 one conditional UpdateItem (a link's metadata one GetItem more, for the link's two ends).
@@ -112,10 +113,12 @@ from botocore.exceptions import BotoCoreError, ClientError
 from common.assetProvenance import (
     ASSET_CHANGE_SOURCE_LINK_CHANGE,
     ASSET_CHANGE_SOURCE_METADATA_EDIT,
+    ASSET_VERSION_REVERT_STARTED_ATTRIBUTE,
     ASYNC_STAMPED_SOURCES,
     METADATA_ROW_DELETED_BY_WORKFLOW_ATTRIBUTE,
     METADATA_ROW_WORKFLOW_EXECUTION_ATTRIBUTE,
     record_indexed_change,
+    revert_in_progress,
 )
 from common.compliance import databaseRetirement
 from common.compliance import evaluationEngine as engine
@@ -624,6 +627,12 @@ def _process_stream_record(message, batch, message_id=""):
         batch.add_candidate(message_id, _refresh_state_name, database_id, asset_id, asset_name)
 
     is_modify = message.get("eventName") == "MODIFY"
+    if is_modify and revert_in_progress(
+            parse_event_time(_image_string(new_image, ASSET_VERSION_REVERT_STARTED_ATTRIBUTE)),
+            parse_event_time(_image_string(new_image, LAST_ASSET_VERSION_AT_ATTRIBUTE)), _now()):
+        logger.info(f"Asset {database_id}:{asset_id} is being reverted to an earlier version; the "
+                    "evaluation is left to the revert's closing stamp")
+        return
     if is_modify and _image_change_source(new_image) == VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION:
         logger.info(f"Asset {database_id}:{asset_id} row was last changed by a workflow execution; "
                     "skipping compliance evaluation")
@@ -1107,6 +1116,12 @@ def _evaluate_file_record(s3_record, message, decided, batch=None):
         return
 
     decided.add((database_id, asset_id))
+    if _revert_in_progress_on_row(asset_row):
+        # An asset-version revert is still copying: its closing `lastAssetVersionAt` stamp evaluates
+        # the asset once with every file in place, so no object event judges a partial file set.
+        logger.info(f"Asset {asset_id} is being reverted to an earlier version; the evaluation is "
+                    "left to the revert's closing stamp")
+        return
     # The object is not a workflow execution's (those were skipped above), so it belongs to a
     # user upload's completion, to an asset-version revert's stamp, or to a direct write.
     stamp_attribute, completion_time = file_event_completion_stamp(asset_row)
@@ -1123,12 +1138,22 @@ def _evaluate_file_record(s3_record, message, decided, batch=None):
         stamp_attribute=stamp_attribute, batch=batch)
 
 
+def _revert_in_progress_on_row(asset_row):
+    """Whether the asset row records an asset-version revert that is still copying
+    (`revert_in_progress`)."""
+    if not isinstance(asset_row, dict):
+        return False
+    return revert_in_progress(parse_event_time(asset_row.get(ASSET_VERSION_REVERT_STARTED_ATTRIBUTE)),
+                              parse_event_time(asset_row.get(LAST_ASSET_VERSION_AT_ATTRIBUTE)), _now())
+
+
 def upload_object_awaits_its_completion(change_source, change_time, completion_time):
     """Whether a file event's object defers to the completion stamp of the upload that wrote it
     instead of starting an evaluation itself: the object carries `vams-changesource: upload` (the
     upload API wrote it — a completion copies the files and stamps the row only after the last
     copy, and an asset-version revert copies an uploaded version's metadata with it and stamps
-    `lastAssetVersionAt` after its copies) and the row records no completion at or after the
+    `lastAssetVersionAt` after its copies; the revert's other copies are held back by the start
+    mark, see `_evaluate_file_record`) and the row records no completion at or after the
     object's `eventTime` yet. That completion's stream MODIFY evaluates the asset once with every
     file in place, so an N-file upload yields one evaluation, not one over a partial file set per
     early file event. An object written at or before the latest completion stamp is judged by

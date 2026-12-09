@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import sys
 import types
 from unittest.mock import MagicMock, patch
@@ -29,6 +30,7 @@ VIEWER_CONFIG = os.path.join(REPO_ROOT, "web", "src", "visualizerPlugin", "confi
 # The add-on viewers (Physna, the licensed viewers) register after the core ones; the registry serves both.
 ADDON_VIEWER_CONFIG = os.path.join(REPO_ROOT, "web", "src", "visualizerPlugin", "config", "addonViewerConfig.json")
 VIEWER_CONFIGS = (VIEWER_CONFIG, ADDON_VIEWER_CONFIG)
+BACKEND_CONSTANTS = os.path.join(REPO_ROOT, "backend", "backend", "common", "constants.py")
 BACKEND_METADATA_MODEL = os.path.join(REPO_ROOT, "backend", "backend", "models", "metadata.py")
 BACKEND_EXECUTION_RECORDS = os.path.join(REPO_ROOT, "backend", "backend", "common", "workflows",
                                          "executionRecords.py")
@@ -207,11 +209,30 @@ def load_backend_metadata_validators():
 def load_backend_execution_records():
     """``backend/backend/common/workflows/executionRecords.py`` loaded by path: the builders of the input
     metadata envelope executeWorkflow writes, so a test builds the envelope the backend sends rather than a
-    copy of its shape. The module imports only the standard library, so it loads unchanged here."""
+    copy of its shape. Its one backend import, common.constants, is stubbed with the real SYSTEM_USER_ID value."""
     assert os.path.isfile(BACKEND_EXECUTION_RECORDS), BACKEND_EXECUTION_RECORDS
-    spec = importlib.util.spec_from_file_location("sysgenai_backend_execution_records", BACKEND_EXECUTION_RECORDS)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    # The module reads SYSTEM_USER_ID from common.constants, which imports the backend's whole common package.
+    # A stub holding only the real constant value stands in for it while the module loads.
+    with open(BACKEND_CONSTANTS, encoding="utf-8") as handle:
+        system_user = re.search(r'^SYSTEM_USER_ID\s*=\s*"([^"]+)"', handle.read(), re.M).group(1)
+    constants_stub = types.ModuleType("common.constants")
+    constants_stub.SYSTEM_USER_ID = system_user
+    common_stub = types.ModuleType("common")
+    common_stub.__path__ = []
+    common_stub.constants = constants_stub
+    stubs = {"common": common_stub, "common.constants": constants_stub}
+    saved = {name: sys.modules.get(name) for name in stubs}
+    sys.modules.update(stubs)
+    try:
+        spec = importlib.util.spec_from_file_location("sysgenai_backend_execution_records", BACKEND_EXECUTION_RECORDS)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        for name, previous in saved.items():
+            if previous is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = previous
     return mod
 
 

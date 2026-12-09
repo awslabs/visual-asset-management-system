@@ -33,6 +33,7 @@ from common.validators import validate
 from common.resourceNames import get_table_name, get_bucket_name, ResourceKeys
 from common.auth.apiEvent import normalize_event
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import bind_request, issue_token, read_optional_token
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
@@ -458,7 +459,36 @@ def _carry_over_provisioned_lambda(execution_config, prior_execution_config):
     return config
 
 
-def _provision_lambda_for_pipeline(execution_config, pipeline_id):
+# Tag keys the function VAMS creates for a pipeline carries, so an administrator can find it after the
+# pipeline is archived or the deployment is removed (#1685). VAMS never deletes the function: a re-create
+# of the pipeline reuses it and customers edit its code in the console.
+PIPELINE_FUNCTION_TAG_PIPELINE_ID = "VAMS:pipelineId"
+PIPELINE_FUNCTION_TAG_DATABASE_ID = "VAMS:databaseId"
+PIPELINE_FUNCTION_TAG_CREATED_BY = "VAMS:createdBy"
+PIPELINE_FUNCTION_TAG_STACK = "VAMS:stack"
+PIPELINE_FUNCTION_CREATED_BY = "VAMS pipeline"
+vams_stack_name = os.environ.get("VAMS_STACK_NAME", "")
+
+
+def _tag_value(value):
+    """A value a Lambda tag accepts: letters, digits, spaces and `_ . : / = + - @`, at most 256 characters."""
+    return "".join(c for c in str(value or "") if c.isalnum() or c in " _.:/=+-@")[:256]
+
+
+def pipeline_function_tags(pipeline_id, database_id=None):
+    """The tags of a Lambda function VAMS creates for a pipeline; the stack tag is left out when unknown."""
+    tags = {
+        PIPELINE_FUNCTION_TAG_PIPELINE_ID: _tag_value(pipeline_id),
+        PIPELINE_FUNCTION_TAG_CREATED_BY: PIPELINE_FUNCTION_CREATED_BY,
+    }
+    if database_id:
+        tags[PIPELINE_FUNCTION_TAG_DATABASE_ID] = _tag_value(database_id)
+    if vams_stack_name:
+        tags[PIPELINE_FUNCTION_TAG_STACK] = _tag_value(vams_stack_name)
+    return tags
+
+
+def _provision_lambda_for_pipeline(execution_config, pipeline_id, database_id=None):
     """For an API-created Lambda-type pipeline that does not already reference a function, provision a
     new Lambda (seeded from the sample pipeline package) and return the executionConfig with its
     `lambda.resourceId` set. Built-in pipelines inject their function name at import via
@@ -498,6 +528,7 @@ def _provision_lambda_for_pipeline(execution_config, pipeline_id):
         },
         "Handler": "lambda_function.lambda_handler",
         "Runtime": lambda_python_version,
+        "Tags": pipeline_function_tags(pipeline_id, database_id),
     }
     if subnet_ids and security_group_ids:
         create_params["VpcConfig"] = {
@@ -523,13 +554,16 @@ def _pagination_config(query_params):
     PageSize is DynamoDB's per-REQUEST size, which the paginator keeps issuing until MaxItems is
     reached — so PageSize alone bounds nothing. MaxItems is the total the paginator accumulates into
     one response, and it is the value that has to be capped (backend Rule 15: stay under the 6 MB
-    Lambda response limit)."""
+    Lambda response limit).
+
+    The caller's startingToken is an opaque token (common.pagingToken); the paginator gets the
+    cursor it carries."""
     max_items = min(int(query_params["maxItems"]), MAX_LIST_PAGE_ITEMS)
     page_size = min(int(query_params["pageSize"]), max_items)
     return {
         "MaxItems": max_items,
         "PageSize": page_size,
-        "StartingToken": query_params["startingToken"],
+        "StartingToken": read_optional_token(query_params["startingToken"]),
     }
 
 
@@ -557,8 +591,9 @@ def _list_resume_key(item, on_by_date_gsi):
 
 
 def _resume_token(item, on_by_date_gsi):
-    """A paginator-compatible NextToken resuming after `item`, or None. Encoded exactly as the boto3
-    paginator encodes its own, so the caller passes it straight back as startingToken."""
+    """A paginator-compatible cursor resuming after `item`, or None. Encoded exactly as the boto3
+    paginator encodes its own, so the paginator takes it back as StartingToken once the opaque
+    NextToken that carries it is read."""
     key = _list_resume_key(item, on_by_date_gsi)
     if not key:
         return None
@@ -598,13 +633,14 @@ def _filtered_page(page_iterator, include_archived, claims_and_roles, on_by_date
         # The page stopped short of what it read, so the continuation resumes from the last row it
         # kept rather than from the query's own end — otherwise the untrimmed rows would be
         # unreachable instead of deferred. A row that cannot produce a key yields no token, and the
-        # paginator's own token (if any) still applies.
+        # paginator's own token (if any) still applies. Either cursor reaches the caller as an
+        # opaque token (common.pagingToken).
         token = _resume_token(budget_stopped_after, on_by_date_gsi)
         if token:
-            result.NextToken = token
+            result.NextToken = issue_token(token)
             return result
     if "NextToken" in page_iterator:
-        result.NextToken = page_iterator["NextToken"]
+        result.NextToken = issue_token(page_iterator["NextToken"])
     return result
 
 
@@ -763,7 +799,7 @@ def create_pipeline(database_id, request, username, claims_and_roles, event=None
     # (after auth + duplicate check so a rejected request never creates a function). Built-ins arrive
     # with their function name already injected and are left untouched.
     record["executionConfig"] = _provision_lambda_for_pipeline(
-        record.get("executionConfig"), pipeline_id)
+        record.get("executionConfig"), pipeline_id, database_id)
 
     table.put_item(Item=record)
     # A create that restored an archived row in place may have changed what the workflows still
@@ -860,7 +896,7 @@ def update_pipeline(database_id, pipeline_id, request, username, claims_and_role
     # auto-create one, so the row is never saved pointing at an empty invoke target.
     if request.executionConfig is not None:
         item["executionConfig"] = _provision_lambda_for_pipeline(
-            item.get("executionConfig"), pipeline_id)
+            item.get("executionConfig"), pipeline_id, database_id)
 
     execution_config_changed = (request.executionConfig is not None
                                 and item.get("executionConfig") != stored_execution_config)
@@ -975,6 +1011,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 
         # Tier-1: API-level authorization.
         claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
         allowed = False
         if len(claims_and_roles["tokens"]) > 0:
             if CasbinEnforcer(claims_and_roles).enforceAPI(event):
@@ -1013,6 +1050,15 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     item, templates=templates,
                     template_count=_template_count(database_id, pipeline_id)).dict()})
             if database_id:
+                # A listing scoped to one database answers only a caller who may read that database. It
+                # is decided on the id alone, before any read, so an unknown id gets the same refusal.
+                # GLOBAL names the global pipelines, not a database.
+                if database_id != GLOBAL_DATABASE:
+                    if len(claims_and_roles["tokens"]) == 0:
+                        return authorization_error()
+                    if not CasbinEnforcer(claims_and_roles).enforce(
+                            {"object__type": "database", "databaseId": database_id}, "GET"):
+                        return authorization_error()
                 result = get_database_pipelines(database_id, query_parameters, include_archived, claims_and_roles)
             else:
                 result = get_all_pipelines(query_parameters, include_archived, claims_and_roles)

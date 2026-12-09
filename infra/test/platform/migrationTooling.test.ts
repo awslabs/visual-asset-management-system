@@ -344,7 +344,7 @@ describe("ssm_resource_lookup.py mirrors resourceParamKeys.ts", () => {
 describe("the v2.6 to v2.7 migration's terminal statuses mirror the backend's", () => {
     const BACKEND_WORKFLOWS = path.join(__dirname, "..", "../../backend/backend/common/workflows");
 
-    /** The quoted strings of a Python tuple assignment, with `er.NAME` resolved from executionRecords.py. */
+    /** The quoted strings of a Python tuple assignment, with `er.NAME` or a bare NAME resolved from executionRecords.py. */
     function tupleValues(source: string, name: string): string[] {
         const body = new RegExp(`^${name}\\s*=\\s*\\(([^)]*)\\)`, "m").exec(source)?.[1] ?? "";
         const records = fs.readFileSync(
@@ -358,7 +358,7 @@ describe("the v2.6 to v2.7 migration's terminal statuses mirror the backend's", 
             .map((item) => {
                 const quoted = /^["']([^"']+)["']$/.exec(item);
                 if (quoted) return quoted[1];
-                const constant = /^er\.([A-Z0-9_]+)$/.exec(item)?.[1];
+                const constant = /^(?:er\.)?([A-Z0-9_]+)$/.exec(item)?.[1];
                 const value = constant
                     ? new RegExp(`^${constant}\\s*=\\s*["']([^"']+)["']`, "m").exec(records)?.[1]
                     : undefined;
@@ -368,8 +368,8 @@ describe("the v2.6 to v2.7 migration's terminal statuses mirror the backend's", 
 
     it("lists every status the backend treats as finished, SKIPPED included", () => {
         const backend = tupleValues(
-            fs.readFileSync(path.join(BACKEND_WORKFLOWS, "executionOutputs.py"), "utf8"),
-            "TERMINAL_STATUSES"
+            fs.readFileSync(path.join(BACKEND_WORKFLOWS, "executionRecords.py"), "utf8"),
+            "TERMINAL_EXECUTION_STATUSES"
         );
         const release = MIGRATIONS.find((m) => m.dir === "v2.6_to_v2.7");
         if (!release) throw new Error("the v2.6_to_v2.7 migration is not listed");
@@ -460,9 +460,11 @@ describe("the v2.6 to v2.7 vectorBackfill grant names the function the script re
             [].concat(s.Action).includes("lambda:InvokeFunction" as never)
         );
         expect(invoke).toHaveLength(1);
-        expect(invoke[0].Resource).toBe(
-            "arn:*:lambda:*:*:function:<VECTOR_REINDEXER_FUNCTION_NAME>"
-        );
+        // The vector reindexer (vectorBackfill) and the OpenSearch reindexer (searchValueCopies), by name
+        expect(invoke[0].Resource).toEqual([
+            "arn:*:lambda:*:*:function:<VECTOR_REINDEXER_FUNCTION_NAME>",
+            "arn:*:lambda:*:*:function:<CR_OS_REINDEXER_FUNCTION_NAME>",
+        ]);
         expect(policyBlock).not.toContain("*vectorReindexer*");
     });
 
@@ -1180,7 +1182,19 @@ describe("the v2.6 to v2.7 assetLocationIndex step writes what the backend reads
         const steps = Array.from(
             (/^STEP_CHOICES\s*=\s*\(([^)]*)\)/m.exec(script)?.[1] ?? "").matchAll(/'([A-Za-z]+)'/g)
         ).map((m) => m[1]);
-        expect(steps.indexOf("assetLocationIndex")).toBe(steps.indexOf("all") - 1);
+        // #2388: the index is built before the steps that enumerate files, which a real run refuses without its marker
+        expect(steps.indexOf("assetLocationIndex")).toBeGreaterThan(
+            steps.indexOf("fileVersionHistoryBackfill")
+        );
+        for (const enumerating of ["searchValueCopies", "vectorBackfill", "metadataBackfill"]) {
+            expect(steps.indexOf("assetLocationIndex")).toBeLessThan(steps.indexOf(enumerating));
+            expect(body.indexOf("run_asset_location_index_step(")).toBeLessThan(
+                body.indexOf(
+                    `run_${enumerating.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())}_step(`
+                )
+            );
+        }
+        expect(body).toContain("asset_location_index_problem(");
         expect(steps.slice(0, 2)).toEqual(["commentSubscriptionKeys", "assetLocationFolderKeys"]);
         expect(body).toMatch(/if run_asset_location_index and location_keys_unfinished:/);
         // A key the folder-keys step fixes after the index ran keeps its indexed key in step.
@@ -1647,8 +1661,8 @@ describe("the v2.6 to v2.7 fileVersionHistoryBackfill step", () => {
             path.join(DOCS_ROOT, "deployment/update-the-solution.md"),
             "utf8"
         );
-        expect(page).toContain(
-            "| File version history backfill     | `fileVersionHistoryBackfill` |"
+        expect(page).toMatch(
+            /\| File version history backfill\s+\| `fileVersionHistoryBackfill`\s+\|/
         );
     });
 });

@@ -84,7 +84,7 @@ except Exception:
 # Header and secret contract with EDH.
 EDH_USER_HEADER = "X-EDH-USER"
 EDH_TOKEN_HEADER = "X-EDH-TOKEN"
-EDH_ROOT_KEY_SECRET_FIELD = "rootKey"
+EDH_ROOT_KEY_SECRET_FIELD = "rootKey"  # pragma: allowlist secret - field name, the EDH field the value goes in
 # EDH answers every route as {"success": bool, "message": <payload or text>}.
 EDH_RESPONSE_SUCCESS_KEY = "success"
 EDH_RESPONSE_PAYLOAD_KEY = "message"
@@ -246,7 +246,7 @@ EDH_PROJECT_OPTIONAL_FIELDS = ("aws_budget", "hardware_profile_id")
 
 # Directory user create: user, password, sudoers (int), email, shell, uid, gid; there is no display name.
 EDH_LDAP_USER_FIELD = "user"
-EDH_LDAP_PASSWORD_FIELD = "password"
+EDH_LDAP_PASSWORD_FIELD = "password"  # pragma: allowlist secret - field name, the EDH field the value goes in
 EDH_LDAP_EMAIL_FIELD = "email"
 EDH_LDAP_USER_STATIC_FIELDS = {"sudoers": 0, "shell": "/bin/bash"}
 EDH_LDAP_EMAIL_DOMAIN = "vams.invalid"

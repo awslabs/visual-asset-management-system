@@ -42,7 +42,14 @@ ASSET_CHANGE_SOURCE_ASSET_VERSION = "assetVersion"
 
 # The asset-row fields `stamp_asset_version_provenance` sets, which the version operation writes to
 # the row with its new current version.
-ASSET_VERSION_STAMPED_FIELDS = ("lastChangeSource", "lastChangeAt", "lastAssetVersionAt")
+ASSET_VERSION_STAMPED_FIELDS = ("lastChangeSource", "lastChangeAt", "lastAssetVersionAt",
+                                "lastAssetVersionRevertEndedAt")
+
+# Written by a revert's closing stamp only, with the same instant as `lastAssetVersionAt`. While the
+# two are equal the latest asset version stamp is a revert's, so the revert's window (start mark to
+# closing stamp) is the one the compliance trigger's stamp condition reads; a later version create
+# moves `lastAssetVersionAt` and so ends it.
+ASSET_VERSION_REVERT_ENDED_ATTRIBUTE = "lastAssetVersionRevertEndedAt"
 
 # `lastChangeSource` of an asset row whose latest change is an edit of its name, description or tags
 # through the asset API. An asset-row value only, like `assetVersion`.
@@ -75,6 +82,36 @@ ASYNC_STAMPED_SOURCES = (ASSET_CHANGE_SOURCE_METADATA_EDIT, ASSET_CHANGE_SOURCE_
 METADATA_ROW_WORKFLOW_EXECUTION_ATTRIBUTE = "lastChangeWorkflowExecutionId"
 METADATA_ROW_DELETED_BY_WORKFLOW_ATTRIBUTE = "deletedByWorkflowExecutionId"
 
+# The attributes `record_indexed_change` writes or removes on the asset row. A stream MODIFY of the
+# asset table whose changed attributes are all in this set, on a row stamped with one of
+# `ASYNC_STAMPED_SOURCES`, is a provenance stamp only: it changes nothing an indexer stores, so the
+# stream relay flags it (`PROVENANCE_ONLY_FLAG`) and the search and Garnet indexers skip it. The
+# compliance trigger still reads it, because the stamp's MODIFY is what starts an evaluation.
+PROVENANCE_STAMP_ATTRIBUTES = frozenset({
+    "lastChangeSource", "lastChangeAt", "lastChangeRecordedAt", "lastChangeWorkflowExecutionId",
+})
+
+# Top-level key the stream relay adds to a published asset-table record that is a provenance-only
+# MODIFY. Consumers that do not know the key ignore it.
+PROVENANCE_ONLY_FLAG = "vamsProvenanceOnly"
+
+
+def is_provenance_only_change(old_image, new_image):
+    """True only when a stream MODIFY of the asset table changed nothing but the provenance stamp:
+    both images are present, the new image's `lastChangeSource` is in `ASYNC_STAMPED_SOURCES`, and
+    every attribute whose typed value differs between the two images is in
+    `PROVENANCE_STAMP_ATTRIBUTES`. Any doubtful input (a missing or malformed image, another source,
+    an unchanged row) returns False, which costs one extra reindex and never loses one."""
+    if not isinstance(old_image, dict) or not isinstance(new_image, dict) or not old_image \
+            or not new_image:
+        return False
+    source = new_image.get("lastChangeSource")
+    if not isinstance(source, dict) or source.get("S") not in ASYNC_STAMPED_SOURCES:
+        return False
+    changed = {name for name in set(old_image) | set(new_image)
+               if old_image.get(name) != new_image.get(name)}
+    return bool(changed) and changed <= PROVENANCE_STAMP_ATTRIBUTES
+
 
 def record_indexed_change(table, database_id, asset_id, source, change_at,
                           workflow_execution_id=None):
@@ -90,24 +127,40 @@ def record_indexed_change(table, database_id, asset_id, source, change_at,
     only while it exists under `databaseId` (an archived or deleted asset is not stamped) and its
     `lastChangeAt` is absent or not later than `change_at`. A user change also overwrites a later
     `workflowExecution` stamp, since that stamp's MODIFY starts no evaluation and the user change
-    would otherwise never be evaluated. `lastUploadAt` and `lastAssetVersionAt` are left as they are.
+    would otherwise never be evaluated. `lastUploadAt` and `lastAssetVersionAt` are left as they are. A change made before a finished asset-version
+    revert's closing stamp (its stream second ends at or before it) is not stamped either: the closing
+    stamp's evaluation covers it. A change in the closing stamp's own second is stamped.
 
     Returns True when the row was stamped and False when the condition did not hold. Any other error
     is raised: the caller retries the event rather than lose the change."""
     names = {"#src": "lastChangeSource", "#at": "lastChangeAt", "#rec": "lastChangeRecordedAt",
-             "#wf": "lastChangeWorkflowExecutionId", "#asset": "assetId"}
+             "#wf": "lastChangeWorkflowExecutionId", "#asset": "assetId",
+             "#rs": ASSET_VERSION_REVERT_STARTED_ATTRIBUTE, "#ver": "lastAssetVersionAt"}
     values = {":at": change_at, ":rec": datetime.now(timezone.utc).isoformat(timespec="microseconds")}
+    # A change whose stream second ended at or before a finished revert's closing stamp was made
+    # before that stamp, so the evaluation the stamp starts reads it and the change is not stamped
+    # (which would start another). `change_at` is the stream's second rounded up, so a change in the
+    # closing stamp's own second has `change_at` after the stamp and is stamped; the coverage check
+    # decides whether it needs an evaluation. The window is the revert's own: it exists only while
+    # the latest asset version stamp is a revert's (`lastAssetVersionRevertEndedAt` equals
+    # `lastAssetVersionAt`), so a later version create ends it.
+    names["#rend"] = ASSET_VERSION_REVERT_ENDED_ATTRIBUTE
+    outside_revert_window = ("(attribute_not_exists(#rs) OR attribute_not_exists(#rend) "
+                             "OR attribute_not_exists(#ver) OR #rend <> #ver OR #ver < #rs "
+                             "OR #rs > :at OR #ver < :at)")
     if workflow_execution_id:
         values[":src"] = VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION
         values[":wf"] = workflow_execution_id
         expression = "SET #src = :src, #at = :at, #rec = :rec, #wf = :wf"
-        condition = "attribute_exists(#asset) AND (attribute_not_exists(#at) OR #at <= :at)"
+        condition = ("attribute_exists(#asset) AND (attribute_not_exists(#at) OR #at <= :at) "
+                     f"AND {outside_revert_window}")
     else:
         values[":src"] = source
         values[":wfsrc"] = VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION
         expression = "SET #src = :src, #at = :at, #rec = :rec REMOVE #wf"
         condition = ("attribute_exists(#asset) AND "
-                     "(attribute_not_exists(#at) OR #at <= :at OR #src = :wfsrc)")
+                     "(attribute_not_exists(#at) OR #at <= :at OR #src = :wfsrc) "
+                     f"AND {outside_revert_window}")
     try:
         table.update_item(
             Key={"databaseId": database_id, "assetId": asset_id},
@@ -150,7 +203,7 @@ def asset_change_provenance(workflow_execution_id=None):
     return attributes
 
 
-def stamp_asset_version_provenance(asset):
+def stamp_asset_version_provenance(asset, revert=False):
     """Record a new asset version as the asset row's latest change, in place on the row dict whose
     stamped fields (ASSET_VERSION_STAMPED_FIELDS) the caller writes to the row: `lastChangeSource`
     `assetVersion`, `lastChangeAt` now,
@@ -164,8 +217,77 @@ def stamp_asset_version_provenance(asset):
     asset['lastChangeSource'] = ASSET_CHANGE_SOURCE_ASSET_VERSION
     asset['lastChangeAt'] = now
     asset['lastAssetVersionAt'] = now
+    if revert:
+        # A revert's closing stamp also records that the stamp is a revert's (ASSET_VERSION_REVERT_ENDED_ATTRIBUTE)
+        asset[ASSET_VERSION_REVERT_ENDED_ATTRIBUTE] = now
     asset.pop('lastChangeWorkflowExecutionId', None)
     return asset
+
+
+# The asset-row attribute a revert writes before it copies the first object: the instant the revert
+# began. While it is later than `lastAssetVersionAt` (the revert's closing stamp, which is later than
+# every copy) and recent, the revert is in progress and the compliance trigger leaves the evaluation
+# to that closing stamp (written by the revert, or by `close_failed_asset_version_revert` when it fails).
+ASSET_VERSION_REVERT_STARTED_ATTRIBUTE = "lastAssetVersionStartedAt"
+
+# How long a revert counts as in progress. It is longer than the longest API Lambda run, so a revert
+# that never wrote its closing stamp stops holding back evaluations after that.
+ASSET_VERSION_REVERT_MAX_SECONDS = 1200
+
+
+def mark_asset_version_revert_started(table, database_id, asset_id):
+    """Record on the asset row that an asset-version revert is about to copy objects
+    (`ASSET_VERSION_REVERT_STARTED_ATTRIBUTE`, now), as a targeted conditional update that touches no
+    other attribute. Best effort: a failed write only means the revert's copies are judged as they
+    were before the mark existed. Returns True when the mark was written."""
+    try:
+        table.update_item(
+            Key={"databaseId": database_id, "assetId": asset_id},
+            UpdateExpression="SET #s = :now",
+            ConditionExpression="attribute_exists(assetId)",
+            ExpressionAttributeNames={"#s": ASSET_VERSION_REVERT_STARTED_ATTRIBUTE},
+            ExpressionAttributeValues={":now": datetime.now(timezone.utc).isoformat()},
+        )
+        return True
+    except Exception:
+        return False
+
+
+def close_failed_asset_version_revert(table, database_id, asset_id):
+    """Close a revert that failed after `mark_asset_version_revert_started`: one targeted conditional
+    update that records the instant (`lastChangeSource` `assetVersion`, `lastChangeAt` and
+    `lastAssetVersionAt`, no `lastChangeWorkflowExecutionId`) and removes the start mark. It makes
+    no version current and sets no `currentVersionId`: it only ends the hold-back, and its stream
+    MODIFY evaluates the asset once over the files the revert copied before it failed. Best effort:
+    returns False when the write fails (the caller re-raises the revert's own error either way)."""
+    try:
+        now = datetime.now(timezone.utc).isoformat()
+        table.update_item(
+            Key={"databaseId": database_id, "assetId": asset_id},
+            UpdateExpression=("SET #src = :src, #at = :now, #ver = :now "
+                              "REMOVE #wf, #started"),
+            ConditionExpression="attribute_exists(assetId)",
+            ExpressionAttributeNames={
+                "#src": "lastChangeSource", "#at": "lastChangeAt", "#ver": "lastAssetVersionAt",
+                "#wf": "lastChangeWorkflowExecutionId",
+                "#started": ASSET_VERSION_REVERT_STARTED_ATTRIBUTE},
+            ExpressionAttributeValues={":src": ASSET_CHANGE_SOURCE_ASSET_VERSION, ":now": now},
+        )
+        return True
+    except Exception:
+        return False
+
+
+def revert_in_progress(started_at, closed_at, now):
+    """Whether an asset-version revert that began at `started_at` is still copying: it has not been
+    closed by a `lastAssetVersionAt` at or after its start and began less than
+    ASSET_VERSION_REVERT_MAX_SECONDS before `now`. All three are datetimes; `started_at` None (no
+    revert recorded) or `closed_at` at or after it reads as not in progress."""
+    if started_at is None:
+        return False
+    if closed_at is not None and closed_at >= started_at:
+        return False
+    return (now - started_at).total_seconds() < ASSET_VERSION_REVERT_MAX_SECONDS
 
 
 def asset_edit_provenance(stored_asset, edited_attributes):

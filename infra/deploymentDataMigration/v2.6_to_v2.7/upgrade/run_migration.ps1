@@ -1,8 +1,8 @@
 # PowerShell script to run the VAMS v2.6 to v2.7 migration (asset location folder keys, asset location file
 # to folder, orphaned trigger cleanup, vector index backfill, system-pipeline retirement report, asset
 # location index backfill)
-# Usage: .\run_migration.ps1 [-ConfigFile <path>] [-Execute] [-Resume] [-ClearVectors] [-Async]
-#                            [-GenerateMetadataForExistingFiles]
+# Usage: .\run_migration.ps1 [-ConfigFile <path>] [-Execute] [-Resume] [-ClearVectors] [-ReanalyzeAll] [-Async]
+#                            [-GenerateMetadataForExistingFiles] [-ReportOrphanFolders]
 #                            [-Steps <step>] [-Limit <n>] [-Profile <name>] [-Region <name>]
 #                            [-LogLevel <level>] [-ConfirmAccount <id>]
 #
@@ -18,9 +18,11 @@ param(
     [switch]$Execute,
     [switch]$Resume,
     [switch]$ClearVectors,
+    [switch]$ReanalyzeAll,
     [switch]$Async,
     [switch]$GenerateMetadataForExistingFiles,
-    [ValidateSet("all", "assetLocationFolderKeys", "assetLocationFileToFolder", "fileVersionHistoryBackfill", "orphanedTriggers", "vectorBackfill", "metadataBackfill", "systemPipelineRetirement", "commentSubscriptionKeys", "assetLocationIndex", "bucketReadConstraints")]
+    [switch]$ReportOrphanFolders,
+    [ValidateSet("all", "assetLocationFolderKeys", "assetLocationFileToFolder", "fileVersionHistoryBackfill", "orphanedTriggers", "searchValueCopies", "vectorBackfill", "metadataBackfill", "systemPipelineRetirement", "commentSubscriptionKeys", "assetLocationIndex", "bucketRegistrationLayouts", "bucketReadConstraints", "archiveRouteConstraints", "workflowStateMachineLogging", "bucketsAndAssetLifecycleReport", "auxBaseCollisionsReport")]
     [string]$Steps,
     [int]$Limit,
     [string]$Profile,
@@ -87,6 +89,8 @@ if ($Resume)       { $ExtraArgs += "--resume";        Write-Host "Mode: RESUME (
 if ($ClearVectors) { $ExtraArgs += "--clear-vectors"; Write-Host "Mode: CLEAR VECTORS (every stored vector is deleted before re-embedding)" -ForegroundColor Yellow }
 if ($Async)        { $ExtraArgs += "--async";         Write-Host "Mode: ASYNCHRONOUS (reindexer results in CloudWatch Logs)" -ForegroundColor Yellow }
 if ($GenerateMetadataForExistingFiles) { $ExtraArgs += "--generate-metadata-for-existing-files"; Write-Host "Mode: GENERATE METADATA FOR EXISTING FILES (metadataBackfill, vector search off)" -ForegroundColor Yellow }
+if ($ReanalyzeAll) { $ExtraArgs += "--reanalyze-all"; Write-Host "Mode: REANALYZE ALL (vectorBackfill analyzes every file again, Bedrock-billed)" -ForegroundColor Yellow }
+if ($ReportOrphanFolders) { $ExtraArgs += "--report-orphan-folders" }
 # Valued parameters. PSBoundParameters rather than a truthiness test, so -Limit 0 is passed through
 # instead of being dropped as if it had not been given.
 if ($PSBoundParameters.ContainsKey("Steps"))          { $ExtraArgs += @("--steps", $Steps) }
@@ -136,6 +140,13 @@ try {
             Write-Host "  7. Read the bucketReadConstraints report: add a bucket constraint by hand for each role listed 'unreadable'"
             Write-Host "     that lists buckets or creates or updates databases, and for each user listed 'userGrantNotChanged'"
             Write-Host "     that needs one"
+            Write-Host "  8. Read the bucketRegistrationLayouts report: each registration is listed with its layout; a row listed"
+            Write-Host "     'unknownLayout' stores a value this release does not write and is read as {assetId}"
+            Write-Host "  9. Read the workflowStateMachineLogging report: a workflow listed 'failed' or 'deferred' needs the step run again"
+            Write-Host "  10. Read the auxBaseCollisionsReport report: each pair lists two assets of one database in different buckets"
+            Write-Host "     that share preview and viewer data; archive one or give it a location the other does not overlap"
+            Write-Host "  11. Read the archiveRouteConstraints report: for each item listed 'reviewByHand' or 'unreadable', edit the"
+            Write-Host "     constraint by hand so that it matches routes by whole path segments; re-run the step after a 'failed' line"
         } else {
             Write-Host "This was a dry run: no rows were deleted and no executions were launched." -ForegroundColor Yellow
             Write-Host "Review the summaries above, then set `"dry_run`": false in the config and re-run with -Execute to apply them."

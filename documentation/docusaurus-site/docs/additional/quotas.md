@@ -80,6 +80,10 @@ On-demand mode has no provisioned throughput to configure. Amazon DynamoDB autom
 
 VAMS stages each upload at `{baseAssetsPrefix}temp-uploads/{upload tag}/{file key}`, with a 12-character tag per upload, before it copies the file to its key. That staging key must also fit the 1,024-byte limit, so a file key, including its asset location, may be at most 998 bytes of UTF-8 in a bucket registered at its root, and the length of the bucket's base prefix less than that otherwise. Upload initialization refuses a longer key with a `400` and the message `VAMS General Error: File key is too long to upload: a file key, including its asset location, may be at most N bytes`, where N is the bound for the asset's bucket.
 
+### Amazon SNS
+
+An asset's email-notification topic is created when someone first subscribes to the asset, so the number of `AssetTopic…` topics follows the number of assets with subscribers, not the number of assets. Amazon SNS limits the topics per account and Region; see the Amazon SNS service quotas.
+
 ### Amazon OpenSearch
 
 | Parameter                 | Serverless         | Provisioned                                                                                         |
@@ -94,7 +98,7 @@ VAMS stages each upload at `{baseAssetsPrefix}temp-uploads/{upload tag}/{file ke
 
 ### Amazon CloudWatch Logs Resource Policies
 
-An account holds at most 10 account-level CloudWatch Logs resource policies per Region (not adjustable). A deployment with OpenSearch Serverless adds none. A deployment with a provisioned OpenSearch domain adds one for the domain's logs, so at most 10 such deployments, fewer if other workloads in the account use these policies, fit in one Region. The orchestration bus audit log group uses a resource policy of its own, which does not count against this limit. List the account-level policies in a Region with `aws logs describe-resource-policies`.
+An account holds at most 10 account-level CloudWatch Logs resource policies per Region (not adjustable). A VAMS deployment adds none, with OpenSearch Serverless, a provisioned OpenSearch domain or no OpenSearch: the orchestration bus audit log group and the three log groups of a provisioned domain (slow search, slow index and application logs) each carry a resource policy of their own, which does not count against this limit. An older deployment with a provisioned domain keeps one account-level policy until it updates, and the update removes it. If an update left it behind, delete the policy whose name starts with `ESLogPolicy` as described in the update guide. List the account-level policies in a Region with `aws logs describe-resource-policies`.
 
 ---
 

@@ -10,11 +10,13 @@ import { storageResources } from "../../storage/storageBuilder-nestedStack";
 import {
     AwsCustomResource,
     AwsSdkCall,
-    AwsCustomResourcePolicy,
     PhysicalResourceId,
     PhysicalResourceIdReference,
 } from "aws-cdk-lib/custom-resources";
-import { SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT } from "../../../helper/seedCustomResource";
+import {
+    SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT,
+    AUTH_DEFAULTS_SEED_TIMESTAMP,
+} from "../../../helper/seedCustomResource";
 import { Construct } from "constructs";
 import { Config } from "../../../../config/config";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
@@ -23,10 +25,12 @@ import { kmsKeyPolicyStatementGenerator } from "../../../helper/security";
 import { Service } from "../../../../lib/helper/service-helper";
 import * as ServiceHelper from "../../../../lib/helper/service-helper";
 import {
+    addonReadOnlyApiPostRouteCriteria,
     addonReadOnlyApiRouteCriteria,
     addonReadOnlyWebRouteCriteria,
 } from "../../addon/addonDefaultRoutes";
 import { addonReadOnlyDefaultConstraints } from "../../addon/addonDefaultConstraints";
+import { SYSTEM_USER_ID } from "../../../../common/systemIdentity";
 
 export interface DynamoDbAuthDefaultsROConstructStackProps extends cdk.StackProps {
     customResourceRole: iam.Role;
@@ -90,16 +94,16 @@ function convertConstraintToNewFormat(constraint: any): any[] {
             ),
         },
         dateCreated: {
-            S: new Date().toISOString(),
+            S: AUTH_DEFAULTS_SEED_TIMESTAMP,
         },
         dateModified: {
-            S: new Date().toISOString(),
+            S: AUTH_DEFAULTS_SEED_TIMESTAMP,
         },
         createdBy: {
-            S: "SYSTEM_USER",
+            S: SYSTEM_USER_ID,
         },
         modifiedBy: {
-            S: "SYSTEM_USER",
+            S: SYSTEM_USER_ID,
         },
     };
 
@@ -179,7 +183,7 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                         S: "INTERNAL_SYSTEM",
                     },
                     createdOn: {
-                        S: new Date().toISOString(),
+                        S: AUTH_DEFAULTS_SEED_TIMESTAMP,
                     },
                     mfaRequired: {
                         BOOL: false,
@@ -852,6 +856,7 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                                 },
                             },
                         },
+                        ...addonReadOnlyApiPostRouteCriteria(props.config, roleNameIDClean),
                     ],
                 },
                 description: {

@@ -3,8 +3,9 @@
 import json
 from customConfigCommon.customAuthClaimsCheck import customAuthClaimsCheckOverride
 from common.auth.apiEvent import normalize_event
-from common.validators import normalize_userid, normalize_userid_array
+from common.validators import normalize_userid, normalize_userid_array, is_reserved_system_identity
 from customLogging.logger import safeLogger
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger()
 
@@ -12,7 +13,7 @@ logger = safeLogger()
 #'apiKey'; everything else -- a JWT (Cognito or external IDP), which sets nothing, and a Lambda
 #cross-call, which has no authorizer -- reads as 'jwt'.
 AUTH_METHOD_JWT = "jwt"
-AUTH_METHOD_API_KEY = "apiKey"
+AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist secret - constant, an auth method name, not a key
 
 #Set to True on the claims when customAuthClaimsCheckOverride raised. CasbinEnforcer refuses every
 #check for claims that carry it (handlers/authz), so the request is denied.
@@ -30,7 +31,7 @@ def request_to_claims(request):
         cross_call = request["lambdaCrossCall"]
         mfa_value = cross_call.get("mfaEnabled", True)
         return {
-            "tokens": [normalize_userid(cross_call.get("userName", "SYSTEM_USER"))],
+            "tokens": [normalize_userid(cross_call.get("userName", SYSTEM_USER_ID))],
             "roles": [],
             "externalAttributes": [],
             "mfaEnabled": bool(mfa_value),
@@ -123,6 +124,19 @@ def request_to_claims(request):
         claims_and_roles = customAuthClaimsCheckOverride(claims_and_roles, request)
     except Exception as e:
         logger.exception(f"customAuthClaimsCheckOverride failed; denying the request: {e}")
+        claims_and_roles["roles"] = []
+        claims_and_roles[CLAIMS_CHECK_FAILED] = True
+
+    #The reserved system identity is only ever the identity of an internal Lambda cross-call (handled
+    #above, which returns before this point). A request that arrives through the API with it, or a
+    #spelling that reads as it, is refused here as well as in the authorizer: the claims are marked
+    #like a failed claims check, so every authorization check denies and the denial is recorded
+    #against the caller's tokens.
+    #The final token list is checked, after the customer hook above: a hook may rewrite the tokens.
+    if any(is_reserved_system_identity(token) for token in claims_and_roles.get("tokens") or []):
+        request_id = (request.get("requestContext") or {}).get("requestId", "unknown")
+        logger.warning("Refusing a request that names the reserved system identity outside an internal "
+                       f"cross-call (requestId={request_id}, reason=normalized match of a token to the reserved identity)")
         claims_and_roles["roles"] = []
         claims_and_roles[CLAIMS_CHECK_FAILED] = True
 

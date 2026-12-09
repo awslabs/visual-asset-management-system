@@ -118,7 +118,7 @@ def _external_request(*keys):
     return CompleteExternalUploadRequestModel(
         assetId="asset-1", databaseId="db-1", uploadType="assetFile",
         files=[{"relativeKey": k, "tempKey": TEMP_PREFIX + k.lstrip("/")} for k in keys],
-        workflowId="wf1", workflowExecutionId="0123456789abcdef0123456789abcdef",
+        workflowId="wf1", workflowExecutionId="0123456789abcdef0123456789abcdef",  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         changeUserId="user1")
 
 

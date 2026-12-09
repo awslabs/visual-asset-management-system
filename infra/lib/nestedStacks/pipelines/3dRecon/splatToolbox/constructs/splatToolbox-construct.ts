@@ -45,6 +45,7 @@ import { assertRecordedPinPosture, disableColmapOnnxFetch } from "./dockerfilePi
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface SplatToolboxConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -385,11 +386,7 @@ export class SplatToolboxConstruct extends Construct {
                 // its own failure path — and the container's task-token callback — rather than being
                 // cut short by the state machine.
                 timeout: Duration.hours(73),
-                logs: {
-                    destination: stateMachineLogGroup,
-                    includeExecutionData: true,
-                    level: sfn.LogLevel.ALL,
-                },
+                logs: stateMachineLogs(stateMachineLogGroup),
                 tracingEnabled: true,
             }
         );
@@ -478,7 +475,6 @@ export class SplatToolboxConstruct extends Construct {
             value: SplatToolboxPipelineVamsExecuteFunction.functionName,
             description:
                 "The Splat Toolbox Pipeline Lambda Function Name to use in a VAMS Pipeline",
-            exportName: "SplatToolboxLambdaExecutionFunctionName",
         });
         this.pipelineVamsLambdaFunctionName = SplatToolboxPipelineVamsExecuteFunction.functionName;
 

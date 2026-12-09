@@ -314,11 +314,11 @@ The request body is a permission template with a `variableValues` object added. 
 
 #### Error responses
 
-| Status | Description                                                                                                                                                                                         |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid template: missing `ROLE_NAME`, a required variable without a value, an unknown object type or criteria field, an object type of an add-on the deployment has not enabled, or no constraints |
-| `403`  | Not authorized                                                                                                                                                                                      |
-| `500`  | Internal server error                                                                                                                                                                               |
+| Status | Description                                                                                                                                                                                                                                                                                                                      |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid template: missing `ROLE_NAME`, a `ROLE_NAME` that is not an existing role (the message names the value sent and nothing is written; create the role first), a required variable without a value, an unknown object type or criteria field, an object type of an add-on the deployment has not enabled, or no constraints |
+| `403`  | Not authorized                                                                                                                                                                                                                                                                                                                   |
+| `500`  | Internal server error, including a roles lookup that could not be completed (nothing is written)                                                                                                                                                                                                                                 |
 
 ---
 
@@ -375,7 +375,7 @@ These endpoints expose the deployment's API route surface from the master route 
 
 ### List all API routes
 
-Retrieves the full list of VAMS API endpoint routes with their HTTP methods and categories. An add-on route is listed only when the deployment enables the add-on, or the optional add-on feature that registers the route.
+Retrieves the full list of VAMS API endpoint routes with their HTTP methods and categories. An add-on route is listed only when the deployment enables the add-on, or the optional add-on feature that registers the route. The same holds for the routes of the core features a deployment can turn off: the `/audit` routes only while audit log search is on (`app.auditLogging.search.enabled`), and `POST /search/nlp` only while natural-language search is on (`app.vectorSearch.enabled`).
 
 ```
 GET /auth/routes/api
@@ -407,13 +407,24 @@ GET /auth/routes/api
 
 ### List allowed API routes
 
-Retrieves the API routes (and the HTTP methods on each) that the requesting user is authorized to call, evaluated against the user's authorization constraints. Routes with no allowed methods are omitted. The routes of an add-on the deployment has not enabled are not evaluated, so they are neither listed nor recorded as denials.
+Retrieves the API routes (and the HTTP methods on each) that the requesting user is authorized to call, evaluated against the user's authorization constraints. Routes with no allowed methods are omitted. The routes of an add-on the deployment has not enabled, and of a core feature it has turned off (audit log search, natural-language search), are not evaluated, so they are neither listed nor recorded as denials.
 
 The route is itself authorized at the API tier. The web interface calls it to decide which actions to enable on pages such as Pipelines, Workflows, and Executions, and on the pages an add-on contributes, and treats a refused call as no allowed routes. A web-interface user therefore needs `GET` on it through one of their roles, for example through a `starts_with /auth/routes` criterion as in the `database-user.json` template.
 
 ```
 GET /auth/routes/api/allowed
+GET /auth/routes/api/allowed?databaseId=<databaseId>
+GET /auth/routes/api/allowed?databaseId=<databaseId>&assetId=<assetId>
 ```
+
+#### Query parameters
+
+| Parameter    | Required | Description                                                                                                                                          |
+| ------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId` | No       | Decide each route with a `{databaseId}` segment for this database. A database id (`^[-_a-zA-Z0-9]{3,63}$`), or `GLOBAL` when `assetId` is not given. |
+| `assetId`    | No       | Also decide `{assetId}` segments for this asset of the database. An asset id as the asset routes accept it. Requires `databaseId`.                   |
+
+Without a parameter the listing is the unscoped one described below, unchanged. The web interface asks with the database or asset its page acts on (the asset page and its tabs, a database's assets list, the database compliance page, the pipeline, template, workflow and trigger pages), and once per database for the rows of the Databases, Pipelines, Workflows and quarantine lists.
 
 :::note[Templated path segments]
 Each `{param}` segment of a route is evaluated with the placeholder value `vams:any`. A `route__path` criterion whose value names a concrete value in a parameter position, for example `starts_with` `/database/projA/`, therefore never matches a templated route on this check. The same holds for a pattern in that position that cannot match `vams:any`, such as `[a-z0-9-]+`. On the check, such a criterion is false for `equals`, `contains`, `starts_with`, `ends_with` and `is_one_of`, and true for `does_not_contain` and `is_not_one_of`. Assuming no other constraint decides the route:
@@ -422,6 +433,19 @@ Each `{param}` segment of a route is evaluated with the placeholder value `vams:
 -   The route stays in the listing, although calls on those concrete paths are refused with 403, when the constraint is a deny with a positive operator, or an allow with `does_not_contain` or `is_not_one_of`.
 
 Constraints whose values name only literal segments, such as `starts_with` `/database/` or `contains` `/workflows`, are reflected exactly.
+:::
+
+:::note[Scoped listing]
+With `databaseId`, every route whose path has a `{databaseId}` segment is decided for that database, and with `assetId` also for that asset. Every other route is decided as without the parameters.
+
+-   The route's path is checked with `{databaseId}` (and `{assetId}`) filled in; other segments stay `vams:any`. An asset id is filled in as the web interface sends it: on the comment routes and the download stream, auxiliary preview stream and zip download routes as `encodeURIComponent` encodes it, and on every other route as a browser encodes a path, which leaves `! $ & ' ( ) * + , ; = @ [ ]` as they are and encodes a space, `^`, `#` or `%`. The CLI sends the asset id in the browser's path form on every route, so on the comment, stream and zip routes an asset id with a character such as `,` reaches the API in a different form from the CLI than from the web interface.
+-   The route is listed only when the authorization checks its handler runs on that database or asset also allow it, built from the ids alone: no database or asset record is read, so the answer is the same for an id that does not exist. For example, the `database-user` template allows `POST /database/{databaseId}/pipelines` at the API level but not creating pipeline objects, so the scoped listing leaves that route out.
+-   When such a check depends on more than the database id (a rule on an asset's name, type or tags, or a check on a record the request does not name, such as the schema bound to a database), the route keeps its unscoped answer unless the path check for the scope refuses it.
+-   `{workflowDatabaseId}` and `{pipelineDatabaseId}` are not filled in. They name the workflow's or pipeline's own database, which is not the page's database: an asset in one database can run a `GLOBAL` workflow. The execute route therefore keeps its unscoped answer.
+-   An archived asset is decided on its archived record form (`<databaseId>#deleted`), as the API decides it: unarchiving needs a grant that covers that form, and permanent deletion one that covers both forms.
+-   A check that the request body chooses is decided when the request is made. A metadata `PUT` is listed on the `UPDATE` form's check (`PUT` on the asset or database); a save with `updateType` `REPLACE_ALL`, which the web interface's bulk edit sends, also needs `POST` and `DELETE` on it and can be refused for a role that holds `PUT` alone.
+
+The listing is advisory: every call is still authorized when it is made.
 :::
 
 #### Response
@@ -439,12 +463,15 @@ Constraints whose values name only literal segments, such as `starts_with` `/dat
 }
 ```
 
+A scoped request also returns the scope it was decided for, for example `"scope": {"databaseId": "projA", "assetId": "asset1"}`.
+
 #### Error responses
 
-| Status | Description           |
-| ------ | --------------------- |
-| `403`  | Not authorized        |
-| `500`  | Internal server error |
+| Status | Description                                                          |
+| ------ | -------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId` or `assetId`, or `assetId` without `databaseId` |
+| `403`  | Not authorized                                                       |
+| `500`  | Internal server error                                                |
 
 ---
 
@@ -575,13 +602,23 @@ User-role assignments link users to roles. A user can have multiple roles, and e
 
 ### List user-role assignments
 
-Retrieves all user-role assignments.
+Retrieves all user-role assignments, grouped by user, ordered by `createdOn` and then `userId`.
 
 ```
 GET /user-roles
 ```
 
+#### Query parameters
+
+| Parameter       | Type   | Required | Default | Description                                                                 |
+| --------------- | ------ | -------- | ------- | --------------------------------------------------------------------------- |
+| `maxItems`      | number | No       | `30000` | Users returned in one response (1-30000).                                   |
+| `pageSize`      | number | No       | `3000`  | Accepted for consistency with the other listings; it has no effect here.    |
+| `startingToken` | string | No       | `null`  | The previous response's `NextToken`, unmodified, to get the users after it. |
+
 #### Response
+
+`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
 
 ```json
 {
@@ -592,10 +629,19 @@ GET /user-roles
                 "roleName": ["admin", "viewer"],
                 "createdOn": "2026-03-15T10:30:00"
             }
-        ]
+        ],
+        "NextToken": "v1...."
     }
 }
 ```
+
+#### Error responses
+
+| Status | Description                                                                                                                                                                              |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours |
+| `403`  | Not authorized                                                                                                                                                                           |
+| `500`  | Internal server error                                                                                                                                                                    |
 
 ---
 

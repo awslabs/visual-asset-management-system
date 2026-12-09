@@ -1485,7 +1485,13 @@ def file_info(ctx: click.Context, database_id: str, asset_id: str, file_path: st
                     if version.get('changeAssetFilePathFrom'):
                         src_db = version.get('changeDatabaseIdFrom', '')
                         src_asset = version.get('changeAssetIdFrom', '')
-                        lines.append(f"    Changed From: {src_db}/{src_asset}/{version.get('changeAssetFilePathFrom')}")
+                        # The path already starts with "/", so the join adds no second separator.
+                        # Only that one leading character is removed: a path that really starts with
+                        # an empty segment ("//x") keeps it.
+                        src_path = version.get('changeAssetFilePathFrom', '')
+                        if src_path.startswith('/'):
+                            src_path = src_path[1:]
+                        lines.append(f"    Changed From: {src_db}/{src_asset}/{src_path}")
                     if version.get('changeAssetFileVersionFrom'):
                         lines.append(f"    Changed From Version: {version.get('changeAssetFileVersionFrom')}")
 

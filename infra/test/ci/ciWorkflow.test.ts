@@ -11,6 +11,8 @@
  * line, so the checks hold when steps move between jobs.
  */
 
+import { createHash } from "crypto";
+
 import { exists, read } from "../docs/support/docsText";
 
 const CI = ".github/workflows/ci.yml";
@@ -606,13 +608,16 @@ describe("CI workflow", () => {
 
             // A suppression pinned to a line matches nothing once the file gains lines above it,
             // and the finding is reported again. Each pinned range must still hold a value of the
-            // kind its rule detects.
+            // kind its rule detects, and a detect-secrets entry must still hold the value that was
+            // reviewed: `value_sha1_prefix` records the first 8 characters of the SHA-1
+            // detect-secrets reports for it (`hashed_secret`), never the value.
             describe("line-pinned suppressions", () => {
                 type Suppression = {
                     rule_id: string;
                     path?: string;
                     line_start?: number;
                     line_end?: number;
+                    value_sha1_prefix?: string;
                     reason?: string;
                 };
                 const block = config.slice(config.indexOf("\n    suppressions:\n"));
@@ -629,6 +634,7 @@ describe("CI workflow", () => {
                             path: field("path"),
                             line_start: start === undefined ? undefined : Number(start),
                             line_end: end === undefined ? undefined : Number(end),
+                            value_sha1_prefix: field("value_sha1_prefix")?.replace(/^"|"$/g, ""),
                             reason: field("reason"),
                         };
                     });
@@ -674,6 +680,95 @@ describe("CI workflow", () => {
                                 `${where}: no matching value; lines read ${JSON.stringify(text)}`
                             );
                         }
+                    });
+                    expect(failures).toEqual([]);
+                });
+
+                // The strings on a line that detect-secrets can report as the secret of a rule. It
+                // hashes the secret as UTF-8 with SHA-1, so the reviewed value is on the line when
+                // one of these has the recorded hash. Hex and base64 findings are a whole run of
+                // the rule's character set, a basic-auth finding is the password of the URL, and a
+                // keyword finding is the value after the keyword, which is a quoted string, a run
+                // without separators, the rest of the line after `=` or `:`, or the text between
+                // two quote characters.
+                const candidates = (rule: string, lines: string[]): string[] => {
+                    const found = new Set<string>();
+                    lines.forEach((raw) => {
+                        const line = raw.replace(/\r$/, "");
+                        const add = (pattern: RegExp, group = 0) => {
+                            for (const m of line.matchAll(pattern)) {
+                                if (m[group]) {
+                                    found.add(m[group]);
+                                }
+                            }
+                        };
+                        if (rule === "SECRET-HEX-HIGH-ENTROPY-STRING") {
+                            add(/[0-9a-fA-F]+/g);
+                        } else if (rule === "SECRET-BASE64-HIGH-ENTROPY-STRING") {
+                            add(/[A-Za-z0-9+/=_-]+/g);
+                        } else if (rule === "SECRET-BASIC-AUTH-CREDENTIALS") {
+                            add(/:\/\/[^\s:@/]+:([^\s:@/]+)@/g, 1);
+                        } else {
+                            add(/[^\s"'`,;()<>[\]{}]+/g);
+                            add(/[=:]\s*(\S.*?)\s*$/g, 1);
+                            const quotes = [...line.matchAll(/["'`]/g)].map(
+                                (m) => m.index as number
+                            );
+                            quotes.forEach((from, i) =>
+                                quotes.slice(i + 1).forEach((to) => {
+                                    if (to > from + 1) {
+                                        found.add(line.slice(from + 1, to));
+                                    }
+                                })
+                            );
+                        }
+                    });
+                    return [...found];
+                };
+                const sha1Prefix = (value: string) =>
+                    createHash("sha1").update(value, "utf8").digest("hex").slice(0, 8);
+                const hashed = pinned.filter((s) => s.rule_id in tokens);
+
+                test("the value hash is the SHA-1 detect-secrets reports (control)", () => {
+                    // SHA-1 of the UTF-8 string, as PotentialSecret.hash_secret computes it.
+                    expect(sha1Prefix("abc")).toBe("a9993e36");
+                    expect(
+                        candidates("SECRET-HEX-HIGH-ENTROPY-STRING", ['"id": "0123abcd"'])
+                    ).toContain("0123abcd");
+                    expect(hashed.length).toBeGreaterThan(0);
+                });
+
+                test("each pinned detect-secrets entry records the hash of its reviewed value", () => {
+                    const malformed = hashed
+                        .filter(
+                            (s) => !/^[0-9a-f]{8}( [0-9a-f]{8})*$/.test(s.value_sha1_prefix ?? "")
+                        )
+                        .map((s) => `${s.path}:${s.line_start} (${s.rule_id})`);
+                    expect(malformed).toEqual([]);
+                });
+
+                test("each pinned range still holds the value that was reviewed", () => {
+                    const failures: string[] = [];
+                    hashed.forEach((s) => {
+                        const start = s.line_start as number;
+                        const end = s.line_end ?? start;
+                        if (!exists(s.path as string) || !s.value_sha1_prefix) {
+                            return; // reported by the tests above
+                        }
+                        const text = read(s.path as string)
+                            .split("\n")
+                            .slice(start - 1, end);
+                        const present = new Set(candidates(s.rule_id, text).map(sha1Prefix));
+                        s.value_sha1_prefix
+                            .split(" ")
+                            .filter((prefix) => !present.has(prefix))
+                            .forEach((prefix) =>
+                                failures.push(
+                                    `${s.path}:${start}-${end} (${s.rule_id}): no value with SHA-1 ` +
+                                        `${prefix}... on the pinned range; review the value there and ` +
+                                        `record its hash`
+                                )
+                            );
                     });
                     expect(failures).toEqual([]);
                 });

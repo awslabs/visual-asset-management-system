@@ -78,7 +78,12 @@ export default function FileMetadata({
     onSaveSuccess,
     onSaveError,
 }: FileMetadataProps) {
-    const { can } = useAllowedRoutes();
+    const { can } = useAllowedRoutes({ databaseId, assetId });
+    // The editor adds with POST and updates with PUT, so either grant keeps it editable. While the
+    // route check loads or after it failed can() is false, so the panel stays read-only.
+    const canAdd = can("POST", FILE_METADATA_ROUTE);
+    const canEdit = can("PUT", FILE_METADATA_ROUTE);
+    const canWrite = canAdd || canEdit;
     const commonProps = {
         "data-testid": "file-metadata",
         role: "region",
@@ -96,8 +101,10 @@ export default function FileMetadata({
             fileType="metadata"
             mode="online"
             assetVersionId={assetVersionId}
-            readOnly={readOnly}
+            readOnly={readOnly || !canWrite}
             canDelete={can("DELETE", FILE_METADATA_ROUTE)}
+            canAdd={canAdd}
+            canEdit={canEdit}
         />
     );
 

@@ -49,6 +49,8 @@ from backend.tests.handlers.addon.edh.edhRootKeySyncTestSupport import (
 
 INSTANCE_ID = "i-0123456789abcdef0"
 COMMAND_ID = "6f1f3c0a-1b2c-4d5e-8f90-0a1b2c3d4e5f"
+# The base layer's lock: the sync takes cryptography from that layer.
+BASE_LAYER_LOCK = Path(__file__).resolve().parents[4] / "lambdaLayers" / "base" / "uv.lock"
 # Sentinel keys: neither may appear in any log record, metric line, return value or exception text.
 # Made-up values in the form the sync accepts (32 characters of [A-Za-z0-9]), spelled as words so
 # they cannot be mistaken for a real root key.
@@ -1263,10 +1265,10 @@ class TestTheOutcomeIsLoggedBeforeTheBookkeeping:
 class TestLoggingAndMetric:
     SCENARIOS = [
         ({}, "updated", 0),
-        ({"secrets": "same"}, "unchanged", 1),
+        ({"secrets": "same"}, "unchanged", 1),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         ({"ssm": "bad key file"}, "invalid", 1),
         ({"ssm": "failed"}, "commandFailed", 1),
-        ({"secrets": "write refused"}, "secretWriteFailed", 1),
+        ({"secrets": "write refused"}, "secretWriteFailed", 1),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         ({"table": "held"}, "rateLimited", 0),
     ]
 
@@ -1450,3 +1452,25 @@ class TestTheControllerIdIsReadThroughTheSharedLookup:
                   if record[0] == "EDH controller instance id could not be read"]
         assert unread == [{"error": error_class}]
         assert INSTANCE_ID not in json.dumps(fakes.log.records, default=str)
+
+
+
+@pytest.mark.unit
+class TestCryptographyFromTheBaseLayer:
+    """The sync carries the base layer alone and takes ``cryptography`` from it. The suite runs the version that
+    layer locks, and the primitives the handler imports generate, encode and open the run's key as the sync does."""
+
+    def test_the_suite_runs_the_cryptography_the_base_layer_locks(self):
+        import cryptography
+        locked = re.search(r'^name = "cryptography"\nversion = "([^"]+)"', BASE_LAYER_LOCK.read_text(), re.M)
+        assert locked, f"no cryptography entry in {BASE_LAYER_LOCK}"
+        assert cryptography.__version__ == locked.group(1) == "50.0.2"
+
+    def test_the_runs_key_pair_round_trips_with_oaep_sha_256(self):
+        private_key, public_key = sync._new_key_pair()
+        assert private_key.key_size == sync.RSA_KEY_SIZE == 3072
+        public = serialization.load_der_public_key(base64.b64decode(public_key))
+        assert isinstance(public, rsa.RSAPublicKey)
+        ciphertext = public.encrypt(b"made-up-root-key", sync.OAEP_SHA_256)
+        assert len(ciphertext) == sync.RSA_KEY_SIZE // 8
+        assert private_key.decrypt(ciphertext, sync.OAEP_SHA_256) == b"made-up-root-key"

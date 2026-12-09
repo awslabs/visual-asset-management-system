@@ -61,7 +61,7 @@ const TEMPLATE_EUSOVEREIGN = path.join(CONFIG_DIR, "config.template.eusovereign.
 
 // The hand-maintained mirror (docs site). These modules import only pure-TS
 // local helpers (types.ts, pathUtils.ts) — safe to import in a Node test.
-// eslint-disable-next-line @typescript-eslint/no-var-requires -- resolved relative to this test file
+
 import { makeDefaultConfig } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
 import { FIELDS } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/schema";
 import { ADDON_JSON_ONLY_PATHS } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/addon";
@@ -91,6 +91,9 @@ const CORE_NON_FORM_PATHS: readonly string[] = [
     "app.assetBuckets.externalAssetBuckets.bucketKmsKeyArn",
     "app.assetBuckets.externalAssetBuckets.useS3TransferAcceleration",
     "app.assetBuckets.externalAssetBuckets.tagSyncedObjects",
+    "app.assetBuckets.externalAssetBuckets.assetLayout",
+    "app.assetBuckets.externalAssetBuckets.autoCreateAssets",
+    "app.assetBuckets.externalAssetBuckets.autoCreateDatabases",
     // Component: fields/ExternalBridgesField.tsx
     "app.pipelines.externalPipelineBridges.accountId",
     "app.pipelines.externalPipelineBridges.roleArnPattern",

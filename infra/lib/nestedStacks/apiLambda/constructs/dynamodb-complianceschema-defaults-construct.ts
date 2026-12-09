@@ -19,6 +19,7 @@ import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     suppressCdkNagLambda,
 } from "../../../helper/security";
+import { SYSTEM_USER_ID } from "../../../../common/systemIdentity";
 
 export interface DynamoDbComplianceSchemaDefaultsConstructProps extends cdk.StackProps {
     storageResources: storageResources;
@@ -72,7 +73,7 @@ const DEFAULT_COMPLIANCE_SCHEMA_ITEM = {
         S: "Default compliance schema: validates bound assets against the default asset metadata schema. Written once at deployment by app.compliance.autoLoadDefaultSchema; later deployments do not change or remove it.",
     },
     schemaBody: { S: JSON.stringify(DEFAULT_COMPLIANCE_SCHEMA) },
-    registeredBy: { S: "SYSTEM_USER" },
+    registeredBy: { S: SYSTEM_USER_ID },
     isSystem: { BOOL: true },
     // The latest-version marker the schema listing reads (LatestVersionIndex): version 1 is the
     // latest until a save replaces it.

@@ -999,6 +999,27 @@ class TestDatabaseListBucketsCommand:
             assert lines == ['Source: static', 'Status: active', 'Source: runtime', 'Status: disabled',
                              'Source: static', 'Status: active']
 
+    def test_list_buckets_shows_the_layout_and_direct_write_settings(self, cli_runner, generic_command_mocks):
+        """Asset Layout and the two direct-write settings (#1979); a row from an earlier API reads as {assetId},
+        creating assets and not databases."""
+        with generic_command_mocks('database') as mocks:
+            mocks['api_client'].list_buckets.return_value = {
+                'Items': [
+                    {'bucketId': 'b1', 'bucketName': 'a', 'baseAssetsPrefix': 'team1/',
+                     'assetLayout': '{databaseId}/{assetId}', 'autoCreateAssets': False,
+                     'autoCreateDatabases': True},
+                    {'bucketId': 'b2', 'bucketName': 'b', 'baseAssetsPrefix': '/'},
+                ]
+            }
+
+            result = cli_runner.invoke(database, ['list-buckets'])
+
+            assert result.exit_code == 0
+            lines = [l for l in result.output.splitlines() if l.startswith(('Asset Layout:', 'Create '))]
+            assert lines == ['Asset Layout: {databaseId}/{assetId}', 'Create Assets For Direct Writes: No',
+                             'Create Databases For Direct Writes: Yes', 'Asset Layout: {assetId}',
+                             'Create Assets For Direct Writes: Yes', 'Create Databases For Direct Writes: No']
+
     def test_list_buckets_json_output_carries_the_source_and_status(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('database') as mocks:
             mocks['api_client'].list_buckets.return_value = {

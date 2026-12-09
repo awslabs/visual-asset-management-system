@@ -37,8 +37,8 @@ ROOT_KEY_VALUE = "edh-root-key-s3cr3t-value"
 DCV_TOKEN_VALUE = "dcv-auth-t0ken-value"
 SESSION_TOKEN_VALUE = "dcv-session-t0ken-value"
 BROKER_SESSION_VALUE = "dcv-br0ker-sess1on-value"
-LOCAL_ADMIN_PASSWORD = "l0cal-adm1n-passw0rd"
-DIRECTORY_PASSWORD = "d1rect0ry-passw0rd-value"
+LOCAL_ADMIN_PASSWORD = "l0cal-adm1n-passw0rd"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+DIRECTORY_PASSWORD = "d1rect0ry-passw0rd-value"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 @pytest.mark.unit

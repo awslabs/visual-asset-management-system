@@ -372,6 +372,38 @@ const CORE_FIELDS: FieldMeta[] = [
         help: "Bucket sync writes the VAMS:databaseId and VAMS:assetId object tags on every file version it syncs from the VAMS-created bucket, keeping the object's own tags. The tags are a marker for your own tools; VAMS never reads them. Imported buckets set the same key on their entry. Default on.",
     },
     {
+        path: "app.assetBuckets.assetLayout",
+        label: "Asset layout (VAMS-created bucket)",
+        input: "select",
+        section: "essentials",
+        advanced: true,
+        options: [
+            { value: "", label: "Not set: {databaseId}/{assetId} for a new registration" },
+            { value: "{assetId}", label: "{assetId}" },
+            { value: "{databaseId}/{assetId}", label: "{databaseId}/{assetId}" },
+        ],
+        help: "The folder of a new asset in the VAMS-created bucket: {assetId}/ or {databaseId}/{assetId}/. Read only when the deployment creates the bucket's registration; a deployment upgraded from an earlier version keeps the stored layout ({assetId}), and a different value set here only prints the AssetBucketLayoutWarnings output. Imported buckets set the same key on their entry.",
+        visibleWhen: (c) => !!getByPath(c, "app.assetBuckets.createNewBucket"),
+    },
+    {
+        path: "app.assetBuckets.autoCreateAssets",
+        label: "Create assets for direct writes (VAMS-created bucket)",
+        input: "boolean",
+        section: "essentials",
+        advanced: true,
+        help: "A file written straight to the VAMS-created bucket into a folder no asset owns creates an asset. When off, such a write is logged and counted, and nothing is created. Imported buckets set the same key on their entry. Default on.",
+        visibleWhen: (c) => !!getByPath(c, "app.assetBuckets.createNewBucket"),
+    },
+    {
+        path: "app.assetBuckets.autoCreateDatabases",
+        label: "Create databases for direct writes (VAMS-created bucket)",
+        input: "boolean",
+        section: "essentials",
+        advanced: true,
+        help: "With the {databaseId}/{assetId} layout set above, a file written straight to the bucket under a folder named after a database that does not exist creates that database (with an audit record). Anyone who can write to the bucket can then create databases. Default off.",
+        visibleWhen: (c) => !!getByPath(c, "app.assetBuckets.createNewBucket"),
+    },
+    {
         path: "app.assetBuckets.presignedUrlNetworkRestrictions",
         label: "Presigned URL network restrictions",
         input: "presigned-url-restrictions",
@@ -2061,7 +2093,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Set this or the secret ARN (exactly one). Stored in Secrets Manager at deploy.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS}.enabled`),
     },
     {
@@ -2070,7 +2102,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS}.enabled`),
     },
     {
@@ -2118,7 +2150,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Set this or the secret ARN (exactly one). Must have access to nvidia/GR00T-N1.5-3B.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. Must have access to nvidia/GR00T-N1.5-3B.",
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     {
@@ -2127,7 +2159,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     {
@@ -2177,7 +2209,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Set this or the secret ARN (exactly one). Stored in Secrets Manager at deploy.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS3}.enabled`),
     },
     {
@@ -2186,7 +2218,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS3}.enabled`),
     },
     {
@@ -2235,7 +2267,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Set this or the secret ARN (exactly one), unless only the Blender agent is enabled. Stored in Secrets Manager at deploy.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both, unless only the Blender agent is enabled.",
         visibleWhen: (c) => !!getByPath(c, `${IMAGETO3D}.enabled`),
     },
     {
@@ -2244,7 +2276,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${IMAGETO3D}.enabled`),
     },
     {

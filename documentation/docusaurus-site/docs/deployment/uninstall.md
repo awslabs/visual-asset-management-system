@@ -68,7 +68,7 @@ aws s3 sync s3://<AUXILIARY_BUCKET> s3://<BACKUP_BUCKET>/vams-backup/auxiliary-b
 ```
 
 :::note[External S3 buckets]
-External S3 buckets configured via `externalAssetBuckets` in `config.json` are not deleted by VAMS uninstall. Only the VAMS-managed bucket policies and event notifications are removed. Your data in external buckets remains intact.
+External S3 buckets configured via `externalAssetBuckets` in `config.json` are not deleted by VAMS uninstall. Only the VAMS-managed bucket policies and event notifications are removed. Your data in external buckets remains intact. Deleting the stack does not read the external buckets, so a revoked bucket grant or an unreadable versioning setting does not block the deletion.
 :::
 
 :::note[Transfer Acceleration on retained buckets]
@@ -109,7 +109,7 @@ aws bedrock-agentcore-control list-agent-runtimes \
 
 ## Pre-uninstall: add-ons
 
-An add-on can create objects outside the VAMS stack, in an external system or at run time, that `cdk destroy` does not remove. When the deployment enables an add-on whose pages describe removal steps, complete them while the deployment is still running, before [Step 1](#step-1-destroy-the-cdk-stack). The [Add-ons Overview](../developer/addons-overview.md) lists each add-on with a link to its pages.
+An add-on can create objects outside the VAMS stack, in an external system or at run time, that `cdk destroy` does not remove. When the deployment enables an add-on whose pages describe removal steps, complete them while the deployment is still running, before [Step 1](#step-1-destroy-the-cdk-stack). The [Add-ons Overview](../developer/addons-overview.md) lists each add-on with a link to its pages; for the Miris Spatial Streaming add-on, see [Uninstall the Miris Add-on](../developer/addon/miris-spatial-streaming/uninstall.md).
 
 ## Pre-uninstall: Lambda functions created for pipelines
 
@@ -134,6 +134,8 @@ while read -r FN; do
     aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" || true
 done < vams-pipeline-functions.txt
 ```
+
+Functions VAMS creates from v2.7.0 also carry the tags `VAMS:pipelineId`, `VAMS:databaseId`, `VAMS:createdBy` (`VAMS pipeline`) and `VAMS:stack` (the core stack name), so they can be found by tag after the stack is gone, for example with `aws resourcegroupstaggingapi get-resources --resource-type-filters lambda:function --tag-filters Key=VAMS:createdBy,Values="VAMS pipeline"`. Functions that predate the tags have none; the `bucketsAndAssetLifecycleReport` step of the migration lists every function VAMS created for a pipeline, archived pipelines included, and whether it still exists. VAMS never deletes such a function itself: archiving a pipeline keeps it, so a pipeline created again with the same ID reuses it.
 
 ## Step 1: Destroy the CDK stack
 
@@ -371,7 +373,7 @@ The REST API stage's execution logging writes to `API-Gateway-Execution-Logs_<RE
 
 The GenAI CAD STEP agent on its `agentcore` runtime leaves log groups that the stack never owned as well: Amazon Bedrock AgentCore creates `/aws/bedrock-agentcore/runtimes/<runtime id>-DEFAULT` for each runtime the deployment had, so stack deletion does not remove them. The runtime ID begins with the runtime name, `vams_cad_step_agent_<hash>`, which a redeploy with the same configuration reuses under a new runtime ID.
 
-The orchestration bus audit log group's resource policy belongs to the log group and is deleted with it, so deleting one deployment does not affect another deployment's audit logging. A deployment with a provisioned Amazon OpenSearch Service domain also has one account-level CloudWatch Logs resource policy for the domain's logs (its name contains `ESLogGroupPolicy`), which stack deletion removes. To confirm that none is left behind, list the account-level policies in the Region:
+The orchestration bus audit log group's resource policy belongs to the log group and is deleted with it, so deleting one deployment does not affect another deployment's audit logging. The log groups of a provisioned Amazon OpenSearch Service domain carry their own policies the same way. An older deployment with a provisioned domain has one account-level CloudWatch Logs resource policy for the domain's logs (its name starts with `ESLogPolicy`) until it is updated to v2.7.0 or later, which removes it, and deleting that stack removes it too. If an update left it behind, delete it with `aws logs delete-resource-policy --policy-name <name>` after checking that no deployment still on an earlier release uses it. To confirm that none is left behind, list the account-level policies in the Region:
 
 ```bash
 aws logs describe-resource-policies --query 'resourcePolicies[].policyName' --output text
@@ -550,7 +552,7 @@ aws ecr describe-repositories \
 
 ## Step 6: Delete AWS Systems Manager parameters
 
-VAMS creates explicitly named SSM parameters under the deployment prefix `/<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>/` (resource-name parameters under `.../resourceNames/`, plus OpenSearch, web URL, and Location Service parameters). They are deleted with the stack, but if a stack deletion fails partway, orphaned parameters conflict with the same-named parameters on a subsequent redeploy using the same configuration name, so delete any remaining ones before redeploying. One parameter is never part of the stack: `.../resourceNames/dataMigrations/assetLocationIndex`, the completion marker the v2.6 to v2.7 migration's `assetLocationIndex` step writes. It always remains after the stack is deleted; the loop below removes it with the rest.
+VAMS creates explicitly named SSM parameters under the deployment prefix `/<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>/` (resource-name parameters under `.../resourceNames/`, plus OpenSearch, web URL, and Location Service parameters). They are deleted with the stack, but if a stack deletion fails partway, orphaned parameters conflict with the same-named parameters on a subsequent redeploy using the same configuration name, so delete any remaining ones before redeploying. One parameter is never part of the stack: `.../resourceNames/dataMigrations/assetLocationIndex`, the completion marker the migration's `assetLocationIndex` step writes. It always remains after the stack is deleted; the loop below removes it with the rest.
 
 ```bash
 # List remaining VAMS parameters for the deployment
@@ -568,6 +570,10 @@ for P in $(aws ssm get-parameters-by-path \
     aws ssm delete-parameter --name "${P}"
 done
 ```
+
+:::note[Turning OpenSearch off removes its parameters]
+When you turn Amazon OpenSearch Service off (`app.openSearch.useServerless.enabled` and `app.openSearch.useProvisioned.enabled` both `false`) and redeploy, VAMS deletes the OpenSearch endpoint and index-name parameters (`.../aos/endPoint`, `.../aos/assetIndexName` and `.../aos/fileIndexName`) as part of removing the schema-deploy resource. Parameters left by an earlier version that did not delete them stay until you delete them with the commands above, and so do the three parameters when you go from a pre-2.7.0 build straight to OpenSearch off in one deploy: deploy 2.7.0 first, then turn OpenSearch off in a later deploy.
+:::
 
 :::note[A leftover Amazon Location Service API key]
 When Amazon Location Service is enabled, VAMS creates an API key named

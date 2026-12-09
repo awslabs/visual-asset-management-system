@@ -68,9 +68,10 @@ class TestPayloadContract:
         assert reindexer.vector_store.calls == []
         reindexer.lambda_client.invoke.assert_not_called()
 
-    def test_the_public_keys_are_exactly_the_five_of_the_spec_plus_the_continuation(self, reindexer):
+    def test_the_public_keys_are_exactly_the_spec_keys_plus_the_continuation(self, reindexer):
         assert reindexer.ALLOWED_KEYS == frozenset(
-            {"operation", "dryRun", "limit", "databaseId", "startAfter", "continuation"})
+            {"operation", "dryRun", "limit", "databaseId", "startAfter", "continuation", "skipIndexed",
+             "refreshLocationIndex"})
 
 
 @pytest.mark.unit
@@ -104,12 +105,12 @@ class TestClear:
         assert payload["continuation"]["phase"] == "clear" and payload["continuation"]["deleted"] == 2
 
     def test_a_continuation_resumes_from_its_cursor_and_finishes(self, reindexer):
-        continuation = {"runId": "abc123def456", "phase": "clear", "clearStartKey": CURSOR,
+        continuation = {"runId": "abc123def456", "phase": "clear", "clearStartKey": CURSOR,  # pragma: allowlist secret - test fixture, a hash or id, not a secret
                         "startAfter": None, "chunk": 0, "enqueued": 0, "deleted": 2, "invocations": 1}
         body = _body(reindexer.lambda_handler({"operation": "clear", "continuation": continuation}, _context()))
         assert reindexer.vector_store.names() == ["scan_keys", "delete_keys"]
         assert reindexer.vector_store.calls[0] == ("scan_keys", CURSOR, reindexer.SCAN_PAGE_SIZE, None)
-        assert (body["deleted"], body["reindexRunId"], body["invocations"], body["continued"]) == (3, "abc123def456", 2, False)
+        assert (body["deleted"], body["reindexRunId"], body["invocations"], body["continued"]) == (3, "abc123def456", 2, False)  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
     def test_a_store_failure_is_a_500_that_names_the_run(self, reindexer):
         reindexer.vector_store.delete_keys = MagicMock(side_effect=RuntimeError("throttled"))
@@ -122,7 +123,7 @@ class TestClear:
         """The page was deleted, then the hand-off failed: the failure reaches the dead-letter queue (it is
         raised, not returned) carrying the cursor after that page, so a resume deletes only what remains."""
         reindexer.lambda_client.invoke.side_effect = RuntimeError("Rate exceeded")
-        continuation = {"runId": "abc123def456", "phase": "clear", "clearStartKey": None,
+        continuation = {"runId": "abc123def456", "phase": "clear", "clearStartKey": None,  # pragma: allowlist secret - test fixture, a hash or id, not a secret
                         "startAfter": None, "chunk": 0, "enqueued": 0, "deleted": 0, "invocations": 1}
         with pytest.raises(reindexer.ReindexContinuationFailed) as excinfo:
             reindexer.lambda_handler({"operation": "clear", "continuation": continuation},
@@ -134,7 +135,7 @@ class TestClear:
 
     def test_a_continuation_whose_store_fails_raises_instead_of_returning_a_500(self, reindexer):
         reindexer.vector_store.delete_keys = MagicMock(side_effect=RuntimeError("throttled"))
-        continuation = {"runId": "abc123def456", "phase": "clear", "clearStartKey": CURSOR,
+        continuation = {"runId": "abc123def456", "phase": "clear", "clearStartKey": CURSOR,  # pragma: allowlist secret - test fixture, a hash or id, not a secret
                         "startAfter": None, "chunk": 0, "enqueued": 0, "deleted": 2, "invocations": 1}
         with pytest.raises(reindexer.ReindexContinuationFailed) as excinfo:
             reindexer.lambda_handler({"operation": "clear", "continuation": continuation}, _context())

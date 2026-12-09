@@ -21,22 +21,26 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    isCognitoMfaCheckEnabled,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 import * as Service from "../../lib/helper/service-helper";
 import * as Config from "../../config/config";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
+import { authResources } from "../nestedStacks/auth/authBuilder-nestedStack";
 
 export function buildSubscriptionService(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
     storageResources: storageResources,
+    authResources: authResources,
     config: Config.Config,
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[],
     kmsKey?: kms.IKey
 ): lambda.Function {
     const name = "subscriptionService";
-    // Per-asset subscription topics are named AssetTopic<assetId> and created at runtime, so the
+    // Per-asset subscription topics are named AssetTopic<databaseId>-<assetId>-<digest> and created at runtime, so the
     // exact ARN is not known at synthesis. The account and Region ARE known, and wildcarding them
     // made this a publish grant against any account's topics of that name.
     const assetTopicWildcardArn = cdk.Fn.sub(
@@ -75,12 +79,28 @@ export function buildSubscriptionService(
         })
     );
 
+    // A subscriber who has signed in to neither the web app nor VamsCLI has no user profile, so the function
+    // reads that user's email from the Amazon Cognito user pool (AdminGetUser on this pool only). Only where
+    // Cognito is the identity provider and the function runs outside the VPC: VAMS creates no Cognito
+    // interface endpoint, so in the VPC the call could only time out (the placement rule of the
+    // authorizer's MFA check). There, a user is subscribed after their first sign-in.
+    if (isCognitoMfaCheckEnabled(config) && authResources?.cognito?.userPool) {
+        fun.addEnvironment("USER_POOL_ID", authResources.cognito.userPoolId);
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["cognito-idp:AdminGetUser"],
+                resources: [authResources.cognito.userPool.userPoolArn],
+            })
+        );
+    }
+
     storageResources.dynamo.subscriptionsStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.authEntitiesStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.userStorageTable.grantReadWriteData(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     return fun;

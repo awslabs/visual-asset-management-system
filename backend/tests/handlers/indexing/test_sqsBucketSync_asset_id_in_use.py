@@ -202,6 +202,15 @@ class TestAnIdTheTargetDatabaseHolds:
         assert (body["reason"], body["candidateAssets"]) == ("assetIdInUse", [_held("db1")])
         assert _history_rows(m) == [] and _sns_records(m) == []
 
+    def test_a_create_that_finds_the_asset_of_its_own_folder_looks_it_up_again(self):
+        m = _load()
+        _wire_rows(m, [])
+        own_folder = asset_row("db1", ID, "bucket-1", f"{ID}/", BUCKET)
+        m.create_new_asset = MagicMock(side_effect=m.AssetIdInUseError(ID, [own_folder]))
+        response = _handle(m, f"{ID}/late.txt")
+        assert response["batchItemFailures"] == [{"itemIdentifier": "msg-1"}]
+        assert _rejections(m) == []
+
     def test_an_id_lookup_that_fails_returns_the_record_to_its_queue(self):
         m = _load()
         table = _wire_rows(m, [])
@@ -427,3 +436,43 @@ class TestANewAssetIdWhoseLastCharacterIsNotAdmitted:
         m.get_or_create_database_for_bucket.assert_not_called()
         logger.error.assert_not_called()
         logger.exception.assert_not_called()
+
+
+@pytest.mark.unit
+class TestANewAssetIdWithTwoDotsInARow:
+    """A folder whose name holds '..' is refused like any other name the new-id rule refuses: no asset is
+    created, the folder is skipped at INFO and the record still reaches the indexers. An asset an earlier
+    release created with such an id keeps its files."""
+
+    @pytest.mark.parametrize("asset_id", ["..vp2089", "a..b", "a\n..b"],
+                             ids=["leading-dots", "inner-dots", "line-break-before-dots"])
+    def test_no_asset_is_created(self, asset_id, monkeypatch):
+        m = _load()
+        monkeypatch.setattr(m, "database_asset_id_rows", MagicMock(side_effect=AssertionError("must not read")))
+        monkeypatch.setattr(m, "create_asset", MagicMock(side_effect=AssertionError("must not create")))
+
+        assert m.create_new_asset("bucket-1", "db1", asset_id) is None
+        m.create_asset.assert_not_called()
+
+    @pytest.mark.parametrize("asset_id", ["..vp2089", "a..b", "a\n..b"],
+                             ids=["leading-dots", "inner-dots", "line-break-before-dots"])
+    def test_its_folder_is_skipped_at_info_like_an_invalid_name(self, asset_id, monkeypatch):
+        m = _load()
+        _wire_rows(m, [OUTER])
+        logger = MagicMock()
+        monkeypatch.setattr(m, "logger", logger)
+
+        assert m.process_s3_record(_record(f"{asset_id}/model.glb")) == (
+            False, True, f"Asset ID {asset_id} is not valid")
+        m.create_new_asset.assert_not_called()
+        m.get_or_create_database_for_bucket.assert_not_called()
+        logger.error.assert_not_called()
+        logger.exception.assert_not_called()
+
+    def test_control_an_existing_asset_with_such_an_id_keeps_its_folder(self):
+        m = _load()
+        stored = asset_row("db1", "..vp2089", "bucket-1", "..vp2089/", BUCKET)
+        _wire_rows(m, [stored], first_folder=stored, ready=True)
+        _handle(m, "..vp2089/a.txt")
+        assert [r["databaseId:assetId:filePath"] for r in _history_rows(m)] == ["db1:..vp2089:/a.txt"]
+        assert _rejections(m) == [] and not m.create_new_asset.called

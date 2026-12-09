@@ -68,6 +68,10 @@ API_ASSET_VERSION_UNARCHIVE = "/database/{databaseId}/assets/{assetId}/assetvers
 API_DATABASE = "/database"
 API_DATABASE_BY_ID = "/database/{databaseId}"
 API_BUCKETS = "/buckets"
+# GET /buckets query parameter that also lists registrations that left the configuration
+BUCKET_QUERY_SHOW_DISCONNECTED = "showDisconnected"
+# bucketStatus / status value of a registration that is in the configuration
+BUCKET_STATUS_ACTIVE = "active"
 
 # Tag Management API Endpoints
 API_TAGS = "/tags"
@@ -414,6 +418,10 @@ FEATURE_AUTHPROVIDER_COGNITO_OIDC = "AUTHPROVIDER_COGNITO_OIDC"
 FEATURE_AUTHPROVIDER_EXTERNALOAUTHIDP = "AUTHPROVIDER_EXTERNALOAUTHIDP"
 FEATURE_DEADLINECLOUD_PIPELINES = "DEADLINECLOUD_PIPELINES"
 FEATURE_VECTORSEARCH = "VECTORSEARCH"
+# Natural-language search (POST /search/nlp); present unless app.vectorSearch.enabled is false (off
+# in the GovCloud and EU Sovereign templates). `search nlp` and the MCP search_nlp tool answer this.
+VECTOR_SEARCH_DISABLED_MESSAGE = (
+    "Natural-language search is not enabled for this environment (the VECTORSEARCH feature switch is off).")
 FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
 # Audit Log Search (the /audit API); present in the deployment's feature list unless
 # app.auditLogging.search.enabled is false (off in the EU Sovereign template).

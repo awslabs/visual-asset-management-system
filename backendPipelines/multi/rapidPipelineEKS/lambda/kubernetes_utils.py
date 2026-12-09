@@ -688,18 +688,18 @@ def get_k8s_client():
                     import json
 
                     # Create temporary kubeconfig
-                    with tempfile.NamedTemporaryFile(delete=False) as kube_config: # nosemgrep: tempfile-without-flush
-                        kube_config_path = kube_config.name # nosemgrep: tempfile-without-flush
+                    with tempfile.NamedTemporaryFile(delete=False) as kube_config: # nosemgrep: tempfile-without-flush -- only the file name is used; nothing is written through this handle
+                        kube_config_path = kube_config.name # nosemgrep: tempfile-without-flush -- only the file name is used; nothing is written through this handle
 
                     # Try to get aws-auth ConfigMap using AWS CLI
                     logger.error("⚠️ Attempting to check aws-auth ConfigMap...")
                     cmd = f"AWS_STS_REGIONAL_ENDPOINTS=regional aws eks update-kubeconfig --name {cluster_name} --kubeconfig {kube_config_path}"
-                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit
-                    subprocess.run(cmd, shell=True, check=False)  # nosemgrep: subprocess-shell-true  # nosec B602
+                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit -- no user or asset input: cmd holds only the deployment's EKS_CLUSTER_NAME and a tempfile path
+                    subprocess.run(cmd, shell=True, check=False)  # nosec B602 - no user or asset input: cmd holds only the deployment's EKS_CLUSTER_NAME and a tempfile path
 
                     cmd = f"kubectl --kubeconfig={kube_config_path} get configmap -n kube-system aws-auth -o json"
-                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit
-                    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)  # nosemgrep: subprocess-shell-true  # nosec B602
+                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit -- no user or asset input: cmd holds only a tempfile path and constants
+                    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)  # nosec B602 - no user or asset input: cmd holds only a tempfile path and constants
 
                     if result.returncode == 0:
                         aws_auth = json.loads(result.stdout)
@@ -724,6 +724,7 @@ def get_k8s_client():
                     import base64
                     import datetime
                     import json
+                    from botocore.model import ServiceId
                     from botocore.signers import RequestSigner
                     from botocore.awsrequest import AWSRequest
 
@@ -738,7 +739,7 @@ def get_k8s_client():
 
                     # Get STS token (official method)
                     signer = RequestSigner(
-                        'sts',
+                        ServiceId('sts'),
                         region,
                         'sts',
                         'v4',
@@ -835,27 +836,22 @@ def get_k8s_client():
 
                         # Method 1: Use STS client to generate proper presigned URL
                         try:
+                            from botocore.model import ServiceId
                             from botocore.signers import RequestSigner
 
-                            # Create request signer
+                            # Create request signer. RequestSigner needs a ServiceId, not a plain string.
                             signer = RequestSigner(
-                                'sts', region, 'sts', 'v4',
+                                ServiceId('sts'), region, 'sts', 'v4',
                                 credentials, session.events
                             )
 
-                            # Create request parameters
-                            params = {
-                                'Action': 'GetCallerIdentity',
-                                'Version': '2011-06-15'
-                            }
-
-                            # Create request dictionary for presigning
+                            # Create request dictionary for presigning. generate_presigned_url reads
+                            # 'url', so the Regional STS host (partition-aware) goes in the URL.
                             request_dict = {
-                                'url_path': '/',
-                                'query_string': urllib.parse.urlencode(params),
                                 'method': 'GET',
+                                'url': 'https://{}/?Action=GetCallerIdentity&Version=2011-06-15'.format(sts_host),
                                 'headers': {'x-k8s-aws-id': cluster_name},
-                                'body': b'',
+                                'body': {},
                                 'context': {}
                             }
 
@@ -1759,7 +1755,7 @@ def cleanup_completed_job(job_name, namespace="default", force=False):
 
         # Optionally wait a moment and verify deletion
         import time
-        time.sleep(2) # nosemgrep: arbitrary-sleep
+        time.sleep(2) # nosemgrep: arbitrary-sleep -- one short pause before a single status read that only picks the log message
 
         try:
             # Try to get the job to see if it's really deleted

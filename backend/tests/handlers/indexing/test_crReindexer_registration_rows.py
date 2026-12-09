@@ -54,7 +54,8 @@ class TestReindexWalksActiveRegistrations:
         m = crReindexer
         walked = []
 
-        def _process(self, bucket_name, base_prefix, dry_run, limit=None, bucket_id=None, member_bucket_ids=None):
+        def _process(self, bucket_name, base_prefix, dry_run, limit=None, bucket_id=None, member_bucket_ids=None,
+                     asset_layout=None):
             walked.append((bucket_name, bucket_id, member_bucket_ids))
             return {"success": 0, "failed": 0, "total": 0, "objects_scanned": 0, "errors": []}
 

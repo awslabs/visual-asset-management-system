@@ -48,13 +48,13 @@ Assets can also be linked across databases using [asset relationships](assets.md
 
 VAMS data maps directly to underlying AWS services, giving administrators full visibility into how content is stored and managed.
 
-| VAMS Concept   | AWS Resource                                    | Key Details                                                                                                                                    |
-| -------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Database       | Amazon S3 bucket + Amazon DynamoDB record       | One Amazon S3 bucket per database (or a shared bucket with a unique prefix). Database metadata stored in Amazon DynamoDB.                      |
-| Asset          | Amazon S3 prefix + Amazon DynamoDB record       | Assets are stored under `{baseAssetsPrefix}{assetId}/` in the database's bucket. Asset metadata and version history stored in Amazon DynamoDB. |
-| File           | Amazon S3 object                                | Individual objects within the asset prefix. Amazon S3 versioning provides file-level version history.                                          |
-| Metadata       | Amazon DynamoDB records                         | Stored in dedicated Amazon DynamoDB tables keyed by database, asset, and file path.                                                            |
-| Asset Versions | Amazon DynamoDB records + Amazon S3 version IDs | Each asset version is a snapshot recording which Amazon S3 version ID of each file was current at the time the version was created.            |
+| VAMS Concept   | AWS Resource                                    | Key Details                                                                                                                                                                                                              |
+| -------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Database       | Amazon S3 bucket + Amazon DynamoDB record       | One Amazon S3 bucket per database (or a shared bucket with a unique prefix). Database metadata stored in Amazon DynamoDB.                                                                                                |
+| Asset          | Amazon S3 prefix + Amazon DynamoDB record       | Assets are stored under `{baseAssetsPrefix}{assetId}/` (or `{baseAssetsPrefix}{databaseId}/{assetId}/`, per the bucket's layout) in the database's bucket. Asset metadata and version history stored in Amazon DynamoDB. |
+| File           | Amazon S3 object                                | Individual objects within the asset prefix. Amazon S3 versioning provides file-level version history.                                                                                                                    |
+| Metadata       | Amazon DynamoDB records                         | Stored in dedicated Amazon DynamoDB tables keyed by database, asset, and file path.                                                                                                                                      |
+| Asset Versions | Amazon DynamoDB records + Amazon S3 version IDs | Each asset version is a snapshot recording which Amazon S3 version ID of each file was current at the time the version was created.                                                                                      |
 
 ## Operations available at each level
 

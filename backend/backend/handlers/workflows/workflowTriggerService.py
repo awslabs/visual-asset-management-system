@@ -30,6 +30,7 @@ from aws_lambda_powertools.utilities.parser import ValidationError
 from common.validators import validate
 from common.resourceNames import get_table_name, ResourceKeys
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import bind_request, issue_token, read_optional_token
 from common.auth.apiEvent import normalize_event
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
@@ -55,7 +56,8 @@ from models.workflows import (
 from common.workflows import workflowRecords as wr
 from common.workflows import pipelineRecords as pr
 from common.workflows import templateBodyStorage as tbs
-from common.workflows.defaultBucket import resolve_default_bucket, default_bucket_key
+from common.workflows.defaultBucket import (
+    DefaultBucketNotFoundError, resolve_default_bucket, default_bucket_key)
 from common.s3 import region_routing_s3_client
 from common.workflows.triggerTemplateValidation import (
     validate_trigger_default_templates,
@@ -151,7 +153,9 @@ def _load_template_tag_schema_fields(pipeline_database_id, pipeline_id, template
 
     Best-effort: returns None on any read/parse failure so the headless-template validation can never
     turn a trigger save (including the trusted deploy-time built-in registration) into a 500 — a
-    load failure simply skips the check for that template."""
+    load failure simply skips the check for that template. The one exception is an unresolvable default
+    bucket (DefaultBucketNotFoundError), which is raised so set_trigger can tell the caller which
+    template's check was skipped (#1926)."""
     try:
         owner = pr.template_owner_key(pipeline_database_id, pipeline_id, template_id)
         rows = _tag_schema_table().query(
@@ -168,11 +172,45 @@ def _load_template_tag_schema_fields(pipeline_database_id, pipeline_id, template
             return json.loads(text) if text else []
         fields = row.get("fields") or ""
         return json.loads(fields) if fields else []
+    except DefaultBucketNotFoundError:
+        raise
     except Exception as e:
         logger.warning(
             f"Could not load tag schema for {pipeline_database_id}:{pipeline_id}:{template_id} "
             f"(skipping headless-template check): {e}")
         return None
+
+
+def _template_exists(pipeline_database_id, pipeline_id, template_id):
+    return bool(_templates_table().get_item(Key={
+        "pipelineDatabaseId:pipelineId": pr.pipeline_composite_key(pipeline_database_id, pipeline_id),
+        "templateId": template_id}).get("Item"))
+
+
+def _check_default_templates_exist(default_template_ids, stored_template_ids, event=None):
+    """Check each default template a trigger names against the pipeline's templates (#1411, trigger half).
+
+    Runs AFTER _authorize_referenced_templates, so every pipeline named here is one the parent workflow
+    specifies and the caller may read: a caller without that access got the same scope answer whether or
+    not the template exists, and naming the id here discloses nothing beyond the pipeline's template list.
+    Returns (error_response_or_None, warnings). An entry that is new or changed is refused with a 400; an
+    entry identical to the stored trigger's that has gone stale (the template was deleted) only warns, so
+    re-saving the trigger for another reason still works."""
+    warnings = []
+    for composite, template_id in (default_template_ids or {}).items():
+        if not template_id:
+            continue
+        pipeline_db, _, pipeline_id = (composite or "").partition(":")
+        if not pipeline_db or not pipeline_id or _template_exists(pipeline_db, pipeline_id, template_id):
+            continue
+        message = f"template '{template_id}' was not found for pipeline '{composite}'."
+        if (stored_template_ids or {}).get(composite) == template_id:
+            logger.info(f"Stored trigger default template {composite}:{template_id} no longer exists")
+            warnings.append(f"The trigger's default {message}")
+            continue
+        logger.info(f"Rejected trigger save: unknown default template {composite}:{template_id}")
+        return validation_error(body={"message": f"The default {message}"}, event=event), warnings
+    return None, warnings
 
 
 def _pipeline_default_template_id(pipeline_database_id, pipeline_id):
@@ -404,14 +442,16 @@ def _pagination_config(query_params):
     """Boto3 paginator config from the validated query params (validate_pagination_info fills
     maxItems/pageSize/startingToken). Both sizes are clamped to MAX_LIST_PAGE_ITEMS so a caller
     cannot ask one request to accumulate the whole partition; the remainder is reachable through
-    NextToken. Mirrors workflowService._pagination_config, so a token minted here is the same
-    opaque encoding every other workflow-domain listing produces."""
+    NextToken. Mirrors workflowService._pagination_config.
+
+    The caller's startingToken is an opaque token (common.pagingToken); the paginator gets the
+    cursor it carries."""
     max_items = min(int(query_params["maxItems"]), MAX_LIST_PAGE_ITEMS)
     page_size = min(int(query_params["pageSize"]), max_items)
     return {
         "MaxItems": max_items,
         "PageSize": page_size,
-        "StartingToken": query_params["startingToken"],
+        "StartingToken": read_optional_token(query_params["startingToken"]),
     }
 
 
@@ -421,8 +461,8 @@ def list_triggers(database_id, workflow_id, query_params):
     A workflow may carry several triggers of one base type, each with its own inputFileFilters and
     defaultTemplateIds, so the row set can outgrow both a single query page and a synchronous
     response. The page is served through the botocore paginator, which reads past DynamoDB's own
-    1 MB boundary to fill it and encodes the resume position as the opaque string the
-    startingToken parameter accepts.
+    1 MB boundary to fill it. Its resume position reaches the caller sealed in an opaque NextToken
+    (common.pagingToken), which the startingToken parameter accepts.
 
     ``query_params`` has already been through validate_pagination_info, which is where the
     maxItems/pageSize/startingToken defaults come from."""
@@ -438,7 +478,7 @@ def list_triggers(database_id, workflow_id, query_params):
     result = GetTriggersResponseModel(
         Items=[_row_to_response(row) for row in page.get("Items", [])])
     if "NextToken" in page:
-        result.NextToken = page["NextToken"]
+        result.NextToken = issue_token(page["NextToken"])
     return result
 
 
@@ -486,8 +526,27 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
     # user-supplied tags: reject the save if a chosen default template has a required tag with no
     # default value. (A trigger never REQUIRES a template — defaultTemplateIds is optional; this only
     # validates the templates it DID choose.)
+    existing = get_trigger(database_id, workflow_id, trigger_type)
+    stored_template_ids = ((existing or {}).get("triggerConfig") or {}).get("defaultTemplateIds") or {}
+    missing_error, stale_warnings = _check_default_templates_exist(
+        request.defaultTemplateIds or {}, stored_template_ids, event)
+    if missing_error:
+        return missing_error
+    skipped_checks = []
+
+    def _load_fields(pipeline_database_id, pipeline_id, template_id):
+        try:
+            return _load_template_tag_schema_fields(pipeline_database_id, pipeline_id, template_id)
+        except DefaultBucketNotFoundError as e:
+            # The template's body is in S3 and the default bucket cannot be resolved: the check cannot
+            # run. The save goes on (it must not become a 500) and says so in the response.
+            logger.warning(f"Headless-template check skipped for {pipeline_database_id}:{pipeline_id}:"
+                           f"{template_id}: default bucket not resolved: {e}")
+            skipped_checks.append(f"{pipeline_database_id}:{pipeline_id}:{template_id}")
+            return None
+
     template_errors = validate_trigger_default_templates(
-        request.defaultTemplateIds or {}, _load_template_tag_schema_fields)
+        request.defaultTemplateIds or {}, _load_fields)
     if template_errors:
         return validation_error(body={"message": {"triggerTemplateErrors": template_errors}})
 
@@ -542,7 +601,6 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
         config = builder(request)
     # Preserve the original creation timestamp when replacing an existing trigger (PUT is both the
     # create and the edit path), so a re-set updates only dateModified — matching update_workflow.
-    existing = get_trigger(database_id, workflow_id, trigger_type)
     date_created = existing.get("dateCreated", "") if existing else ""
     record = wr.build_trigger_record(
         workflow_database_id=database_id, workflow_id=workflow_id,
@@ -560,7 +618,16 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
         "enabled": bool(record.get("enabled")),
         "operation": "set",
     })
-    return success(body={"message": _row_to_response(record).dict()})
+    response_body = _row_to_response(record).dict()
+    notices = list(stale_warnings)
+    if skipped_checks:
+        notices += [
+            f"The headless check of template '{template}' was skipped because the default bucket could "
+            f"not be resolved. The trigger was saved; check that the template has no required tag "
+            f"without a default value." for template in skipped_checks]
+    if notices:
+        response_body["warnings"] = notices
+    return success(body={"message": response_body})
 
 
 def delete_trigger(database_id, workflow_id, trigger_type, event=None):
@@ -612,6 +679,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         method = event["requestContext"]["http"]["method"]
 
         claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
         allowed = False
         if len(claims_and_roles["tokens"]) > 0:
             if CasbinEnforcer(claims_and_roles).enforceAPI(event):

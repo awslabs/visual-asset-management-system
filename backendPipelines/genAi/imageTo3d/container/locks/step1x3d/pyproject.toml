@@ -103,6 +103,7 @@ required-version = "==0.13.8"
 # Every package is held to the baseline version by the constraints below, so no new release can enter the lock;
 # the cutoff is the start of the baseline build (a relative "7 days" would reject baseline versions that were
 # younger than that when it was built).
+# nosemgrep: package_managers.uv.uv-missing-dependency-cooldown.uv-missing-dependency-cooldown -- frozen lock (#1726): every package is held to frozen-set.txt by == constraints, and locks/tools/relock.md step 5 keeps the cutoff an absolute date
 exclude-newer = "2026-11-23T17:25:00Z"
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # The Dockerfile reasserts the shared requirements after Step1X-3D's own, which moves two of upstream's exact pins:
@@ -177,7 +178,7 @@ constraint-dependencies = [
     "fastjsonschema==2.22.3",
     "fastrlock==0.8.4",
     "ffmpy==1.0.0",
-    "filelock==4.2.4",
+    "filelock==4.3.0",
     "Flask==3.1.3",
     "flatbuffers==25.12.19",
     "fonttools==4.68.0",

@@ -8,6 +8,7 @@ import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as s3deployment from "aws-cdk-lib/aws-s3-deployment";
 import * as sns from "aws-cdk-lib/aws-sns";
 import * as kms from "aws-cdk-lib/aws-kms";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as s3not from "aws-cdk-lib/aws-s3-notifications";
 import * as logs from "aws-cdk-lib/aws-logs";
@@ -105,6 +106,8 @@ export const WORKFLOW_EXECUTION_LOCKS_HOLDER_INDEX = "WorkflowExecutionLocksByHo
 export const ASSET_LOCATION_INDEX = "AssetLocationGSI";
 // Asset rows by bucket registration (bucketId, assetId).
 export const ASSET_BUCKET_ID_INDEX = "BucketIdGSI";
+// Construct id of the custom resource that writes the S3 asset buckets table (bucket registrations).
+const ASSET_BUCKETS_TABLE_POPULATOR_ID = "PopulateS3AssetBucketsTable";
 
 /**
  * Index of LargeObjectCopyJobsStorageTable on workflowExecutionId: the copy jobs of one workflow
@@ -153,6 +156,10 @@ export const METADATA_SCHEMA_DATABASE_ENTITY_TYPE_INDEX = "DatabaseIdMetadataEnt
 export interface storageResources {
     encryption: {
         kmsKey?: kms.IKey;
+        // The per-deployment secret the API listings derive their continuation-token key from
+        // (backend common/pagingToken.py). Read only by the listing Lambdas
+        // (helper/security.ts grantPagingTokenSecretRead).
+        pagingTokenSecret: secretsmanager.ISecret;
     };
     s3: {
         //Asset buckets are now tracked in s3AssetBuckets.ts global utility for ease of permissioning
@@ -260,6 +267,10 @@ export interface storageResources {
 
 export class StorageResourcesBuilderNestedStack extends NestedStack {
     public storageResources: storageResources;
+    // The asset bucket registrations whose layout set in the configuration differs from the stored one
+    // (the table populator's LayoutWarnings, "none" when every one matches). The core stack publishes it
+    // as the AssetBucketLayoutWarnings output, which cdk deploy prints.
+    public assetBucketLayoutWarnings: string;
 
     constructor(
         parent: Construct,
@@ -282,6 +293,10 @@ export class StorageResourcesBuilderNestedStack extends NestedStack {
             resourceNameRegistry,
             crossRegionBucketTopics
         );
+        const bucketTablePopulator = this.node.findChild(
+            ASSET_BUCKETS_TABLE_POPULATOR_ID
+        ) as cdk.CustomResource;
+        this.assetBucketLayoutWarnings = bucketTablePopulator.getAttString("LayoutWarnings");
 
         // Nag suppressions. Delegated to the shared helper, which carries one individually justified
         // entry per wildcard SHAPE that a CDK grant produces — an S3 object ARN, a DynamoDB index ARN, a
@@ -502,7 +517,12 @@ export function storageResourcesBuilder(
             !anyExternalIsDefault,
             undefined,
             Config.createdBucketAccelerated(config.app.assetBuckets),
-            config.app.assetBuckets.tagSyncedObjects !== false
+            config.app.assetBuckets.tagSyncedObjects !== false,
+            {
+                assetLayout: config.app.assetBuckets.assetLayout,
+                autoCreateAssets: config.app.assetBuckets.autoCreateAssets,
+                autoCreateDatabases: config.app.assetBuckets.autoCreateDatabases,
+            }
         );
         // The registration row records the key that encrypts the bucket. It is the deployment's own
         // key, which the roles already use, so it is not added as kmsKeyArn (that drives the grants of
@@ -510,6 +530,7 @@ export function storageResourcesBuilder(
         if (config.app.useKmsCmkEncryption.enabled && kmsEncryptionKey) {
             createdBucketRecord.registrationKmsKeyArn = kmsEncryptionKey.keyArn;
         }
+        createdBucketRecord.createdBucket = true;
     }
 
     //Load external buckets based on configuration
@@ -605,7 +626,12 @@ export function storageResourcesBuilder(
                 !!bucketConfig.isDefault,
                 bucketRegion && bucketRegion != config.env.region ? bucketRegion : undefined,
                 bucketConfig.useS3TransferAcceleration === true,
-                bucketConfig.tagSyncedObjects !== false
+                bucketConfig.tagSyncedObjects !== false,
+                {
+                    assetLayout: bucketConfig.assetLayout,
+                    autoCreateAssets: bucketConfig.autoCreateAssets,
+                    autoCreateDatabases: bucketConfig.autoCreateDatabases,
+                }
             );
         }
     }
@@ -1337,7 +1363,9 @@ export function storageResourcesBuilder(
             name: "assetId",
             type: dynamodb.AttributeType.STRING,
         },
-        stream: dynamodb.StreamViewType.NEW_IMAGE,
+        // Both images: the stream relay (handlers/indexing/snsQueuing.py) flags a MODIFY that changed only the
+        // compliance provenance stamp so the asset indexers skip it (common/assetProvenance.py).
+        stream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES,
     });
 
     assetStorageTable.addGlobalSecondaryIndex({
@@ -1362,7 +1390,7 @@ export function storageResourcesBuilder(
         : undefined;
     createPopulateS3AssetBucketsTableCustomResource(
         scope,
-        "PopulateS3AssetBucketsTable",
+        ASSET_BUCKETS_TABLE_POPULATOR_ID,
         s3AssetBucketsStorageTable,
         newlyCreatedBucket,
         { table: assetStorageTable, bucketIdIndexName: ASSET_BUCKET_ID_INDEX }
@@ -3030,12 +3058,41 @@ export function storageResourcesBuilder(
         projectionType: dynamodb.ProjectionType.ALL,
     });
 
+    // The secret the API listings derive their continuation-token key from (backend
+    // common/pagingToken.py: HKDF-SHA256 of this value, AES-256-GCM). Generated by Secrets Manager at
+    // create, never in the template or a Lambda environment; encrypted with the deployment's CMK when
+    // there is one. Auto-named and removed with the stack: nothing depends on it once the stack is
+    // gone, and a token issued under an earlier value is refused, so the client restarts its listing.
+    // The CMK is passed by ARN, not as the key object: with the object, CDK adds a key-policy statement
+    // conditioned on a `secretsmanager.<region>.amazonaws.com` kms:ViaService value, which is not the
+    // service's name in every partition. The key policy's account statement already lets IAM decide,
+    // and the reading Lambdas hold kms:Decrypt on the key (kmsKeyLambdaPermissionAddToResourcePolicy).
+    const pagingTokenSecret = new secretsmanager.Secret(scope, "PagingTokenSecret", {
+        description: "Key material for the continuation tokens of the VAMS API listings",
+        encryptionKey:
+            config.app.useKmsCmkEncryption.enabled && kmsEncryptionKey
+                ? kms.Key.fromKeyArn(scope, "PagingTokenSecretKmsKeyRef", kmsEncryptionKey.keyArn)
+                : undefined,
+        generateSecretString: {
+            excludePunctuation: true,
+            passwordLength: 64,
+        },
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    NagSuppressions.addResourceSuppressions(pagingTokenSecret, [
+        {
+            id: "AwsSolutions-SMG4",
+            reason: "Key material for short-lived listing continuation tokens (each expires 24 hours after it is issued). No rotation schedule: a new value only makes outstanding tokens invalid, so clients restart the listing; an operator can write a new value at any time.",
+        },
+    ]);
+
     ///DEPRECATED TABLES
 
     //Build storage resources object
     const storageResources = {
         encryption: {
             kmsKey: kmsEncryptionKey,
+            pagingTokenSecret: pagingTokenSecret,
         },
         s3: {
             assetAuxiliaryBucket: assetAuxiliaryBucket,

@@ -13,7 +13,8 @@ once and every key is matched in memory (longest match), so files in any stored 
 deepest stored location that holds a key owns it, live or archived, and the key is kept only when that
 owner is live: a file of an archived asset nested in a live asset's location is enumerated for nobody,
 never for the containing asset. Before that, the asset id is the first key segment beneath the bucket's
-base prefix and the live database id comes from the asset table's ``BucketIdGSI``. Either way a row in a
+base prefix and the live database id comes from the asset table's ``BucketIdGSI``; on a
+``{databaseId}/{assetId}`` registration the first two segments name the asset, which is read by its key. Either way a row in a
 ``{databaseId}#deleted`` partition does not count, so files of archived assets are excluded.
 
 The OpenSearch reindexer and the vector reindexer both walk the buckets this way; these helpers are
@@ -31,6 +32,8 @@ from common.assetLocations import (
     BucketLocations,
     index_ready,
     load_bucket_locations,
+    names_database,
+    parse_layout,
     relative_path_in,
 )
 from common.assetLocations import normalize_base_prefix as _normalize_registration_prefix
@@ -103,7 +106,14 @@ def is_valid_asset_id(asset_id: str) -> bool:
 
 
 def relative_file_key(s3_key: str, base_prefix: str, asset_id: str) -> str:
-    """The asset-relative file path with a leading slash: the key minus the base prefix and ``{assetId}/``."""
+    """The asset-relative file path with a leading slash: the key minus the base prefix and ``{assetId}/``.
+
+    The path comes from the key alone: this function does not read the asset's stored location. It is
+    used by the ``{assetId}``-layout fallback that runs before the location index is ready (here and in
+    the reindexer's matching branch), where the first key segment is taken as the asset id and the
+    asset is looked up by that id in the registration. A ``{databaseId}/{assetId}`` registration
+    (``_ref_by_layout``) and the ready index (``relative_path_in``) take the path from the asset's
+    stored location instead."""
     relative_path = s3_key
     if base_prefix and relative_path.startswith(base_prefix):
         relative_path = relative_path[len(base_prefix):].lstrip("/")
@@ -145,6 +155,36 @@ def _resolve_in_location(asset_table, bucket_ids: List[str], asset_id: str) -> O
         if database_id:
             return bucket_id, database_id
     return None
+
+
+def _ref_by_layout(asset_table, bucket: Dict, member_ids: List[str], s3_key: str,
+                   rows: Dict[Tuple[str, str], Optional[Dict]]) -> Optional[FileRef]:
+    """Before the location index is ready, on a `{databaseId}/{assetId}` registration: the file the key's first
+    two folders name, when that live asset (read by its key, cached in `rows`) is one of this location's rows
+    and its stored location holds the key; else None."""
+    parsed = parse_layout(bucket, s3_key)
+    if parsed is None or not is_valid_asset_id(parsed.asset_id):
+        return None
+    cache_key = (parsed.database_id, parsed.asset_id)
+    if cache_key not in rows:
+        item = asset_table.get_item(Key={"databaseId": parsed.database_id, "assetId": parsed.asset_id}).get("Item")
+        rows[cache_key] = item if item and item.get("status") != "archived" else None
+    row = rows[cache_key]
+    if not row or str(row.get("bucketId") or "") not in member_ids:
+        return None
+    location = (row.get("assetLocation") or {}).get("Key") if isinstance(row.get("assetLocation"), dict) else None
+    relative = relative_path_in(location, s3_key) if location else None
+    if relative is None:
+        return None
+    return FileRef(
+        database_id=parsed.database_id,
+        asset_id=parsed.asset_id,
+        relative_file_key=relative,
+        bucket_name=bucket["bucketName"],
+        base_assets_prefix=normalize_base_prefix(bucket.get("baseAssetsPrefix")),
+        s3_key=s3_key,
+        bucket_id=str(row.get("bucketId") or ""),
+    )
 
 
 def scan_bucket_registrations(buckets_table) -> List[Dict]:
@@ -213,6 +253,7 @@ def enumerate_latest_live_files(
         # A token names the registration it stopped in; a row that duplicates another resumes there.
         token_bucket_id = location_of.get(token_bucket_id, token_bucket_id)
     resolved: Dict[Tuple[str, str], Optional[Tuple[str, str]]] = {}
+    by_key: Dict[Tuple[str, str], Optional[Dict]] = {}
     refs: List[FileRef] = []
     by_index = index_ready(getattr(asset_table, "name", "") or "")
     locations_by_bucket: Dict[str, BucketLocations] = {}
@@ -276,6 +317,17 @@ def enumerate_latest_live_files(
                         bucket_id=entry.bucket_id or bucket_id or "",
                     ))
                     continue
+                if names_database(bucket):
+                    # A {databaseId}/{assetId} registration names the asset by its key (#1979); two databases may
+                    # each hold an asset with one id there, so the id alone is never looked up.
+                    ref = _ref_by_layout(asset_table, bucket, member_ids, s3_key, by_key)
+                    if ref is not None and (database_id is None or ref.database_id == database_id):
+                        refs.append(ref)
+                    continue
+                # Fallback for an ``{assetId}``-layout registration until the location index is
+                # ready: the asset id is the key's first segment under the base prefix, the asset is
+                # looked up by that id, and the key is not compared with its stored location. Once
+                # the index is ready, the branch above resolves the owner by stored location.
                 asset_id = extract_asset_id_from_key(s3_key, base_prefix)
                 if not asset_id or not is_valid_asset_id(asset_id):
                     continue

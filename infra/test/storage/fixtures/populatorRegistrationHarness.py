@@ -7,6 +7,7 @@
 # rows that left the configuration and handles two rows for one registration. boto3 and botocore are
 # replaced by small fakes so the harness needs only the Python standard library.
 import json
+import re
 import sys
 import types
 
@@ -79,8 +80,15 @@ def apply_update(item, expression, names, values):
     set_part, _, remove_part = expression.partition(" REMOVE ")
     if not set_part.startswith("SET "):
         raise AssertionError(f"unexpected update expression: {expression}")
-    for assignment in set_part[len("SET "):].split(", "):
+    # Split on the commas between assignments, not the one inside if_not_exists(...).
+    for assignment in re.split(r", (?![^()]*\))", set_part[len("SET "):]):
         name, value = assignment.split(" = ")
+        if value.startswith("if_not_exists("):
+            # `#a = if_not_exists(#a, :a)`: the stored value wins.
+            placeholder = value[len("if_not_exists("):-1].split(" ")[-1]
+            if names[name] not in item:
+                item[names[name]] = values[placeholder]
+            continue
         item[names[name]] = values[value]
     for name in remove_part.split(", ") if remove_part else []:
         item.pop(names[name], None)
@@ -137,11 +145,39 @@ class Config:
 
 
 class FakeS3:
+    """`listing` maps a bucket name to the keys of its stored object versions and delete markers
+    ({"versions": [...], "deleteMarkers": [...]}); `list_errors` maps a bucket name to the error code
+    ListObjectVersions raises for it. `calls` records every ListObjectVersions call, shared by every
+    client the harness hands out."""
+
+    def __init__(self, listing=None, list_errors=None, calls=None, versioning_error=None):
+        self.versioning_error = versioning_error
+        self.listing = listing or {}
+        self.list_errors = list_errors or {}
+        self.calls = calls if calls is not None else []
+
     def get_bucket_versioning(self, Bucket):
+        if self.versioning_error:
+            raise ClientError({"Error": {"Code": self.versioning_error}}, "GetBucketVersioning")
         return {"Status": "Enabled"}
 
     def get_bucket_accelerate_configuration(self, Bucket):
         return {"Status": "Enabled"}
+
+    def list_object_versions(self, **kwargs):
+        self.calls.append(dict(kwargs))
+        bucket_name = kwargs["Bucket"]
+        if bucket_name in self.list_errors:
+            raise ClientError({"Error": {"Code": self.list_errors[bucket_name]}}, "ListObjectVersions")
+        prefix = kwargs.get("Prefix", "")
+        stored = self.listing.get(bucket_name, {})
+        versions = [{"Key": key} for key in stored.get("versions", []) if key.startswith(prefix)]
+        markers = [{"Key": key} for key in stored.get("deleteMarkers", []) if key.startswith(prefix)]
+        limit = kwargs.get("MaxKeys", 1000)
+        response = {"Versions": versions[:limit]} if versions else {}
+        if markers and len(versions) < limit:
+            response["DeleteMarkers"] = markers[:limit - len(versions)]
+        return response
 
 
 def row(bucket_id, name, prefix, sort_prefix=None, **extra):
@@ -166,20 +202,23 @@ def bucket(name, prefix, default=False, **extra):
 def run_case(source, stored, buckets, request_type="Update", referenced=(), asset_fail=False,
              page_size=100, with_asset_table=True, timestamp=None, old_timestamp=None,
              stack_status="UPDATE_IN_PROGRESS", parent_status="UPDATE_IN_PROGRESS", stack_error=None,
-             nested=True, with_stack_id=True):
-    """`timestamp` / `old_timestamp`: the synth timestamps of ResourceProperties and OldResourceProperties.
+             nested=True, with_stack_id=True, listing=None, list_errors=None,
+             deployment_account="111111111111", versioning_error=None):
+    """`versioning_error`: the error code GetBucketVersioning raises. `timestamp` / `old_timestamp`: the synth timestamps of ResourceProperties and OldResourceProperties.
     `stack_status` / `parent_status`: what DescribeStacks answers for the stack holding the resource and
-    for its parent; `stack_error`: the error code every DescribeStacks call raises instead."""
+    for its parent; `stack_error`: the error code every DescribeStacks call raises instead. `listing` and
+    `list_errors`: what ListObjectVersions answers per bucket (FakeS3)."""
     buckets_table = FakeBucketsTable(stored, page_size)
     asset_table = FakeAssetTable(referenced, asset_fail)
     cloudformation = FakeCloudFormation({STACK_ID: stack_status, PARENT_ID: parent_status}, stack_error, nested)
     client_configs = []
+    list_calls = []
 
     def make_client(service, region_name=None, config=None, **kwargs):
         if service == "cloudformation":
             client_configs.append({"service": service, "config": config.options if config else None})
             return cloudformation
-        return FakeS3()
+        return FakeS3(listing, list_errors, list_calls, versioning_error)
 
     class FakeResource:
         def Table(self, name):
@@ -210,6 +249,8 @@ def run_case(source, stored, buckets, request_type="Update", referenced=(), asse
     namespace = {}
     exec(compile(source, "populator_inline.py", "exec"), namespace)
     properties = {"tableName": "buckets", "buckets": json.dumps(buckets)}
+    if deployment_account:
+        properties["deploymentAccountId"] = deployment_account
     if with_asset_table:
         properties.update({"assetTableName": "assets", "assetTableBucketIdIndex": "BucketIdGSI"})
     if timestamp:
@@ -238,6 +279,10 @@ def run_case(source, stored, buckets, request_type="Update", referenced=(), asse
                 "defaultSyncDatabaseId": item.get("defaultSyncDatabaseId"),
                 "bucketKmsKeyArn": item.get("bucketKmsKeyArn"),
                 "isAccelerated": item.get("isAccelerated"),
+                "assetLayout": item.get("assetLayout"),
+                "layoutExplicit": item.get("layoutExplicit"),
+                "autoCreateAssets": item.get("autoCreateAssets"),
+                "autoCreateDatabases": item.get("autoCreateDatabases"),
             }
             for item in buckets_table.items.values()
         ),
@@ -250,11 +295,141 @@ def run_case(source, stored, buckets, request_type="Update", referenced=(), asse
     outcome["assetCalls"] = asset_table.calls
     outcome["describeStacks"] = cloudformation.calls
     outcome["cloudformationClients"] = client_configs
+    outcome["listCalls"] = list_calls
     return outcome
+
+
+def layout_cases(source):
+    """#1979: the layout of a registration row, the warnings and the non-empty prefix check."""
+    data = {"versions": ["team1/x/a.glb"]}
+    archived_only = {"deleteMarkers": ["team1/x/a.glb"]}
+    return {
+        # FRESH: a new external entry on an empty prefix with no assetLayout takes the default.
+        "freshEmptyDefault": run_case(
+            source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            request_type="Create", listing={"b": {"versions": ["other/x.glb"]}}),
+        # The same entry on a prefix that holds a file: refused, nothing written (G10).
+        "freshNonEmptyRefused": run_case(
+            source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False),
+                         bucket("c", "/", defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            request_type="Create", listing={"b": data, "c": {"versions": ["x/y.glb"]}}),
+        # Only delete markers and noncurrent versions under the prefix: refused the same way (G17, D19).
+        "freshArchivedOnlyRefused": run_case(
+            source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            request_type="Create", listing={"b": archived_only}),
+        # An explicit layout skips the check (G11, G12).
+        "freshNonEmptyExplicitAssetId": run_case(
+            source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{assetId}", layoutExplicit=True)],
+            request_type="Create", listing={"b": data}),
+        "freshNonEmptyExplicitDatabase": run_case(
+            source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=True)],
+            request_type="Create", listing={"b": data}),
+        # A prefix that cannot be listed fails closed, naming the permission (G16).
+        "listDeniedFailsClosed": run_case(
+            source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            request_type="Create", list_errors={"b": "AccessDenied"}),
+        # The bucket the deployment creates names app.assetBuckets in a refusal; an external entry names its
+        # app.assetBuckets.externalAssetBuckets entry (D5).
+        "createdNonEmptyRefused": run_case(
+            source, [], [bucket("vams-created", "/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False, createdBucket=True)],
+            request_type="Create", listing={"vams-created": data}),
+        "createdListDeniedFailsClosed": run_case(
+            source, [], [bucket("vams-created", "/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False, createdBucket=True)],
+            request_type="Create", list_errors={"vams-created": "AccessDenied"}),
+        # A cross-account bucket lists with its own account as the expected owner.
+        "crossAccountOwner": run_case(
+            source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                                bucketAccountId="222222222222", assetLayout="{databaseId}/{assetId}",
+                                layoutExplicit=False)],
+            request_type="Create"),
+        # UPGRADE: rows from an earlier version are stamped {assetId}; no list call, no warning (G0).
+        "upgradeStampsAssetId": run_case(
+            source,
+            [row("id-a", "b", "team1/", isDefault=True), row("id-c", "c", "/")],
+            [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=False),
+             bucket("c", "/", defaultSyncDatabaseId="db1",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            listing={"b": data, "c": {"versions": ["x/y.glb"]}}),
+        # UPGRADE: a new entry on an empty prefix next to stored rows (G13) ...
+        "upgradeNewEmpty": run_case(
+            source,
+            [row("id-a", "b", "team1/", isDefault=True)],
+            [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=False),
+             bucket("b", "team2/", defaultSyncDatabaseId="db2",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            listing={"b": data}),
+        # ... and on a prefix that holds objects: the update is refused before any row is written (G14).
+        "upgradeNewNonEmptyRefused": run_case(
+            source,
+            [row("id-a", "b", "team1/", isDefault=True, assetLayout="{assetId}")],
+            [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=False),
+             bucket("b", "team2/", defaultSyncDatabaseId="db2",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            listing={"b": {"versions": ["team2/old/f.glb"]}}),
+        # The rollback of that update finds the table as it was and sends the previous properties.
+        "upgradeRollbackAfterRefusal": run_case(
+            source,
+            [row("id-a", "b", "team1/", isDefault=True, assetLayout="{assetId}")],
+            [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            listing={"b": {"versions": ["team2/old/f.glb"]}},
+            stack_status="UPDATE_ROLLBACK_IN_PROGRESS"),
+        # A retired registration on a prefix that holds objects returns with no assetLayout: its stored
+        # layout is kept and nothing is listed (G15).
+        "retiredReturnsKeepsLayout": run_case(
+            source,
+            [row("id-r", "b", "team1/", retired=True, retiredAt="2026-01-01T00:00:00Z"),
+             row("id-c", "c", "/", isDefault=True, assetLayout="{assetId}")],
+            [bucket("c", "/", default=True, defaultSyncDatabaseId="db1",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=False),
+             bucket("b", "team1/", defaultSyncDatabaseId="db1",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            listing={"b": data}),
+        # An explicit layout that differs from the stored one keeps the stored one and warns (G4) ...
+        "explicitDifferentWarns": run_case(
+            source,
+            [row("id-a", "b", "team1/", isDefault=True, assetLayout="{assetId}")],
+            [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=True)]),
+        # ... and an explicit layout equal to the stored one does not.
+        "explicitSameQuiet": run_case(
+            source,
+            [row("id-a", "b", "team1/", isDefault=True)],
+            [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                    assetLayout="{assetId}", layoutExplicit=True)]),
+        # The direct-write settings follow the configuration on each deploy.
+        "autoCreateSettingsFollowConfig": run_case(
+            source,
+            [row("id-a", "b", "team1/", isDefault=True, assetLayout="{databaseId}/{assetId}",
+                 autoCreateAssets=True, autoCreateDatabases=False)],
+            [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                    assetLayout="{databaseId}/{assetId}", layoutExplicit=True,
+                    autoCreateAssets=False, autoCreateDatabases=True)]),
+        # Delete never lists.
+        "deleteNeverLists": run_case(
+            source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
+            request_type="Delete", listing={"b": data}),
+    }
 
 
 def main():
     source = open(sys.argv[1]).read()
+    if len(sys.argv) > 2 and sys.argv[2] == "layout":
+        print(json.dumps(layout_cases(source)))
+        return
     default_a = row("id-a", "b", "assets/", sort_prefix="assets", isDefault=True)
     default_b = row("id-b", "b", "assets/", isDefault=True)
     results = {
@@ -290,6 +465,13 @@ def main():
             [bucket("b", "a/", default=True)],
             request_type="Delete",
         ),
+        # #1927: an unreadable versioning setting never blocks a Delete, and a Delete reads and writes nothing.
+        "deleteVersioningDenied": run_case(
+            source, [row("id-a", "b", "a/", isDefault=True)], [bucket("b", "a/", default=True)],
+            request_type="Delete", versioning_error="AccessDenied"),
+        "updateVersioningDenied": run_case(
+            source, [row("id-a", "b", "a/", isDefault=True)], [bucket("b", "a/", default=True)],
+            request_type="Update", versioning_error="AccessDenied"),
         "emptyListRetiresNothing": run_case(source, [row("id-x", "c", "x/")], []),
         # Two rows for one registration (an earlier release minted id-b after the spelling change).
         "duplicatesOneReferenced": run_case(

@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Database User",
-        "description": "Standard user access for a specific database. Can view all data, create/update assets, archive (soft delete) assets, add, edit and remove the database's metadata, and execute workflows (execute, list, details, paged detail metadata, abort, re-run). Can create and execute workflows in the scoped database \u2014 the workflow POST action covers both. Cannot view, unarchive or permanently delete archived assets, permanently delete assets, view detailed execution logs, permanently delete executions, create/update/delete pipelines, delete workflows or schemas, create the database, edit its details, delete (archive) it, list the registered asset buckets, or use asset ingestion. Can view and execute global pipelines and workflows. Read-only compliance for the database: its and GLOBAL schemas, compliance state, evaluation history, quarantine list, cascades and audit; no binding, evaluation or quarantine actions.",
+        "description": "Standard user access for a specific database. Can view all data, create/update assets, archive (soft delete) assets, add, edit and remove the database's metadata, and execute workflows (execute, list, details, paged detail metadata, abort, re-run). Cannot view, unarchive or permanently delete archived assets, permanently delete assets, view detailed execution logs, permanently delete executions, create/update/delete pipelines, create or delete workflows, delete schemas, create the database, edit its details, delete (archive) it, list the registered asset buckets, or use asset ingestion. Can view and execute global pipelines and workflows. Read-only compliance for the database: its and GLOBAL schemas, compliance state, evaluation history, quarantine list, cascades and audit; no binding, evaluation or quarantine actions.",
         "version": "1.0"
     },
     "variables": [
@@ -205,6 +205,11 @@
                 },
                 {
                     "field": "route__path",
+                    "operator": "equals",
+                    "value": "/addon/miris/asset-status"
+                },
+                {
+                    "field": "route__path",
                     "operator": "starts_with",
                     "value": "/compliance"
                 }
@@ -276,6 +281,11 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/workflows"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/addon/miris/viewer-key"
                 }
             ],
             "groupPermissions": [
@@ -321,20 +331,10 @@
         },
         {
             "name": "{{ROLE_NAME}}-api-routes-delete",
-            "description": "Allow DELETE API access for archive operations, database metadata removal, and workflow-execution abort for {{ROLE_NAME}}",
+            "description": "Allow DELETE API access for database metadata removal, subscriptions, asset links, comments and workflow-execution abort for {{ROLE_NAME}}. Archiving an asset or a file is granted by {{ROLE_NAME}}-api-routes-delete-archive.",
             "objectType": "api",
             "criteriaAnd": [],
             "criteriaOr": [
-                {
-                    "field": "route__path",
-                    "operator": "contains",
-                    "value": "archiveAsset"
-                },
-                {
-                    "field": "route__path",
-                    "operator": "contains",
-                    "value": "archiveFile"
-                },
                 {
                     "field": "route__path",
                     "operator": "equals",
@@ -364,6 +364,41 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/workflows/executions"
+                }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "DELETE",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-api-routes-delete-archive",
+            "description": "Allow archiving (soft delete) an asset and its files for {{ROLE_NAME}}: DELETE on /database/{databaseId}/assets/{assetId}/archiveAsset and /archiveFile. The suffix criteria match the route's own last segment, so the rule names only these two routes.",
+            "objectType": "api",
+            "criteriaAnd": [
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/database/"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "contains",
+                    "value": "/assets/"
+                }
+            ],
+            "criteriaOr": [
+                {
+                    "field": "route__path",
+                    "operator": "ends_with",
+                    "value": "/archiveAsset"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "ends_with",
+                    "value": "/archiveFile"
                 }
             ],
             "groupPermissions": [

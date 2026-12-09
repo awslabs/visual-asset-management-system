@@ -64,21 +64,20 @@ jest.mock("../../visualizerPlugin/core/useViewerRegistryReady", () => ({
 
 const mockMounts: string[] = [];
 jest.mock("../../visualizerPlugin/components/DynamicViewer", () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const ReactInMock = require("react");
     const MockDynamicViewer = (props: { files: { key: string }[] }) => {
         const firstKey = props.files[0]?.key;
         ReactInMock.useEffect(() => {
             mockMounts.push(firstKey);
             // Mount-only: the effect records which file each viewer instance was mounted for
-            // eslint-disable-next-line react-hooks/exhaustive-deps
         }, []);
         return <div data-testid="viewer">{firstKey}</div>;
     };
     return { __esModule: true, default: MockDynamicViewer };
 });
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const ViewFile = require("./ViewFile").default;
 
 const fileState = (key: string, versionId: string, assetVersionId?: string) => ({
@@ -99,7 +98,7 @@ beforeEach(() => {
 
 /** Renders the page and waits for the asset fetch to settle the view type, so later mounts are the file's. */
 const renderSettled = async () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { fetchAssetWithStatus } = require("../../services/APIService");
     const view = render(<ViewFile />);
     await waitFor(() => expect(fetchAssetWithStatus).toHaveBeenCalled());
@@ -109,6 +108,37 @@ const renderSettled = async () => {
     await waitFor(() => expect(screen.getByTestId("viewer")).toBeInTheDocument());
     return { ...view, mountsBefore: mockMounts.length };
 };
+
+describe("ViewFile first mount", () => {
+    it("mounts the viewer once, only after the asset lookup has answered", async () => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { fetchAssetWithStatus } = require("../../services/APIService");
+        let answer!: (value: unknown) => void;
+        fetchAssetWithStatus.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        at(fileState("/models/a.glb", "s3-a", "3"));
+        render(<ViewFile />);
+        await act(async () => {
+            await Promise.resolve();
+        });
+        // The lookup is still pending: no viewer yet, so nothing started downloading.
+        expect(screen.queryByTestId("viewer")).not.toBeInTheDocument();
+        expect(mockMounts).toEqual([]);
+
+        await act(async () => {
+            answer([
+                true,
+                { assetId: "asset1", databaseId: "db1", assetName: "A", isDistributable: true },
+            ]);
+        });
+        await waitFor(() => expect(screen.getByTestId("viewer")).toBeInTheDocument());
+        expect(mockMounts).toEqual(["/models/a.glb"]);
+    });
+});
 
 describe("ViewFile viewer key", () => {
     it("mounts a new viewer for another file of the same asset version", async () => {

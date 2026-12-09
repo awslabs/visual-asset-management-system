@@ -1095,8 +1095,54 @@ class TestFileInfoCommand:
             assert 'Changed By: SYSTEM' in result.output
             assert 'Change Source: copy' in result.output
             assert 'Changed By: alice' in result.output
-            assert 'Changed From: db-source/asset-source//source/file.gltf' in result.output
+            # The path already starts with "/", so only the asset id is followed by a separator.
+            assert 'Changed From: db-source/asset-source/source/file.gltf' in result.output
             assert 'Changed From Version: srcver-9' in result.output
+
+    @pytest.mark.parametrize('path, expected', [
+        ('/source/file.gltf', 'db-source/asset-source/source/file.gltf'),
+        # A path that really starts with an empty segment keeps it: only the separator
+        # that the join adds is removed, so "///x" is never printed and "//x" is not lost.
+        ('//x', 'db-source/asset-source//x'),
+        # A path with no leading separator is joined as it is.
+        ('source/file.gltf', 'db-source/asset-source/source/file.gltf'),
+    ])
+    def test_info_changed_from_joins_path_once(
+        self, path, expected, cli_runner, file_command_mocks
+    ):
+        """Test file info prints the Changed From path with a single join separator."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].get_file_info.return_value = {
+                'fileName': 'model.gltf',
+                'relativePath': '/model.gltf',
+                'isFolder': False,
+                'size': 1024,
+                'versions': [
+                    {
+                        'versionId': 'v2',
+                        'isLatest': True,
+                        'lastModified': '2022-12-31T00:00:00Z',
+                        'size': 1000,
+                        'changeSource': 'copy',
+                        'changeUserId': 'alice',
+                        'changeAssetFilePathFrom': path,
+                        'changeDatabaseIdFrom': 'db-source',
+                        'changeAssetIdFrom': 'asset-source',
+                        'changeAssetFileVersionFrom': 'srcver-9'
+                    }
+                ]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'file', 'info',
+                '-d', 'test-db',
+                '-a', 'test-asset',
+                '-p', '/model.gltf',
+                '--include-versions'
+            ])
+
+            assert result.exit_code == 0
+            assert f'Changed From: {expected}' in result.output
 
     def test_info_shows_relocation_mark(self, cli_runner, file_command_mocks):
         """Test file info prints the relocation mark next to the original change source."""

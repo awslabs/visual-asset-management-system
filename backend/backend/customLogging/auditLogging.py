@@ -57,6 +57,7 @@ from common.auditLogGroups import (
     groups_without_type_segment as audit_log_groups_without_type_segment,
     resource_keys as audit_log_group_resource_keys,
 )
+from common.constants import SYSTEM_USER_ID
 
 # Initialize logger for audit logging module
 logger = safeLogger()
@@ -1528,10 +1529,10 @@ AUDIT_OUTCOMES = frozenset({OUTCOME_SUCCESS, OUTCOME_FAILED, OUTCOME_DENIED})
 AUTH_METHOD_COGNITO = "cognito"
 AUTH_METHOD_EXTERNAL_IDP = "externalIdp"
 AUTH_METHOD_JWT_UNKNOWN_ISSUER = "jwt"
-AUTH_METHOD_API_KEY_RECORD = "apiKey"
+AUTH_METHOD_API_KEY_RECORD = "apiKey"  # pragma: allowlist secret - constant, an auth method name, not a key
 AUTH_METHOD_SYSTEM = "system"
 
-SYSTEM_USER = "SYSTEM_USER"
+SYSTEM_USER = SYSTEM_USER_ID
 
 # Inside an audit context a legacy record's payload gains the contract keys; a legacy key of the
 # same name with a different value is moved under this key.
@@ -1555,7 +1556,7 @@ _ENTITY_ID_FIELDS = {
     "pipelineTemplate": "templateId", "workflow": "workflowId", "workflowTrigger": "triggerType",
     "execution": "executionId", "executionGroup": "executionGroupId", "role": "roleName",
     "userRole": "targetUserId", "constraint": "constraintId", "user": "targetUserId",
-    "apiKey": "apiKeyId", "workstation": "sessionId",
+    "apiKey": "apiKeyId", "workstation": "sessionId",  # pragma: allowlist secret - constant, an auth method name, not a key
     "complianceSchema": "schemaName", "complianceBinding": "databaseId",
     "complianceEvaluation": "evaluationId", "complianceState": "assetId",
     "complianceCascade": "cascadeId",

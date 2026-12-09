@@ -241,7 +241,9 @@ export function buildSystemWorkflowLauncherFunction(
  * search on the vector embeddings table. Its own IAM statements name exact resources: the vector
  * table and its one index for SearchVectors, the one embedding model for InvokeModel (through the
  * shared Bedrock statement, exact for a plain id and for an inference profile alike), and, only when
- * an OpenSearch mode is on, the three aos/* parameters the lazily imported /search code reads.
+ * an OpenSearch mode is on, the three aos/* parameters the lazily imported /search code reads, and, only
+ * when none is on, one Query on the metadata table's DatabaseIdAssetIdFilePathIndex for the hits'
+ * locations (#1738).
  */
 export function buildVectorSearchFunction(
     scope: Construct,
@@ -305,6 +307,20 @@ export function buildVectorSearchFunction(
                     config.openSearchAssetIndexNameSSMParam,
                     config.openSearchFileIndexNameSSMParam,
                 ].map((param) => Service("SSM").ARN("parameter", param.replace(/^\//, ""))),
+            })
+        );
+    }
+    if (!openSearchEnabled) {
+        // Without OpenSearch the hits' locations come from the metadata table (#1738): one Query on the
+        // table's index of an asset's or file's own records, after the per-hit authorization and for the
+        // location keys only. The statement names that one index; the table's key is on the shared CMK,
+        // which applyVectorLambdaSecurity grants below.
+        const metadataTable = storageResources.dynamo.assetFileMetadataStorageTable;
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["dynamodb:Query"],
+                resources: [`${metadataTable.tableArn}/index/DatabaseIdAssetIdFilePathIndex`],
             })
         );
     }

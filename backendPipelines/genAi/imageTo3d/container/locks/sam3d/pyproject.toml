@@ -88,7 +88,7 @@ dependencies = [
     "scikit-image==0.23.1",
     "sentence-transformers==2.6.1",
     "simplejson==3.19.2",
-    "smplx==0.1.28",
+    # smplx==0.1.28: left out (see override-dependencies)
     "spconv-cu121==2.3.8",
     "tensorboard==2.16.2",
     "timm==0.9.16",
@@ -217,10 +217,13 @@ build = [
 package = false
 required-version = "==0.13.8"
 # This image has no shipped baseline: on 2026-11-24 development's build failed in pip's resolver (ResolutionTooDeep)
-# after upstream releases of 2026-11-22. The set is a fresh resolution with this cutoff, the start of the day after
-# #1667 last changed this image's recipe (merged 2026-11-20 23:40Z) and before those releases; the constraints
-# below hold every package to it.
-exclude-newer = "2026-11-21T00:00:00Z"
+# after upstream releases of 2026-11-22. The set is a fresh resolution with the cutoff 2026-11-21T00:00Z, the start of
+# the day after #1667 last changed this image's recipe (merged 2026-11-20 23:40Z) and before those releases; the
+# constraints below hold every package to it. The cutoff moved to 2026-11-22T03:00Z only to admit filelock 4.3.0
+# (uploaded 02:15Z); every other package is still the 2026-11-21T00:00Z resolution (with the overrides below), held
+# by the == constraints. A re-resolution with the constraints emptied at this cutoff picks up the 2026-11-22 releases.
+# nosemgrep: package_managers.uv.uv-missing-dependency-cooldown.uv-missing-dependency-cooldown -- frozen lock (#1726): every package is held to frozen-set.txt by == constraints, and locks/tools/relock.md step 5 keeps the cutoff an absolute date
+exclude-newer = "2026-11-22T03:00:00Z"
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # Upstream lines that the image has never installed as written:
 #   xatlas: upstream pins 0.0.9; the shared pipeline pin 0.0.11 was installed over it, and texturing.py's layout
@@ -228,9 +231,16 @@ environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 #   nvidia-pyindex: its only effect is to add pypi.ngc.nvidia.com to pip's configuration when it installs. This
 #   build does not use that index (it does not resolve from the build subnet) and installs nothing by resolution,
 #   so the package is left out; the build allows its one unmet line in pip check.
+#   smplx: the Max Planck SMPL-X body model library, under a non-commercial research licence that binds on
+#   installing. No SAM 3D code at SAM3D_COMMIT imports it, and the build imports upstream's inference module without
+#   it, so it is left out; the build allows its one unmet line in pip check. It needs only numpy and torch, which stay.
+#   OpenEXR: upstream pins 3.3.3, which has High advisories fixed in 3.3.9 (#1909). No SAM 3D code at SAM3D_COMMIT
+#   imports it; 3.3.9 is the same 3.3 series with the same numpy-only requirement and the same wheel tags.
 override-dependencies = [
     "xatlas==0.0.11",
+    "openexr==3.3.9",
     "nvidia-pyindex ; sys_platform == 'never'",
+    "smplx ; sys_platform == 'never'",
 ]
 
 # The resolved set, one line per installed package. Kept equal to frozen-set.txt by locks/tools/sync_constraints.py.
@@ -330,7 +340,7 @@ constraint-dependencies = [
     "fasteners==0.19",
     "fastjsonschema==2.22.3",
     "ffmpy==1.0.0",
-    "filelock==4.2.12",
+    "filelock==4.3.0",
     "findpydeps==0.2.8",
     "fire==0.7.1",
     "flake8==7.0.0",
@@ -484,7 +494,7 @@ constraint-dependencies = [
     "open3d==0.18.0",
     "opencv-python==4.9.0.80",
     "opencv-python-headless==4.11.0.86",
-    "openexr==3.3.3",
+    "openexr==3.3.9",
     "opentelemetry-api==1.45.2",
     "optimum==1.18.1",
     "optree==0.14.1",
@@ -606,7 +616,6 @@ constraint-dependencies = [
     "six==1.17.0",
     "smdebug-rulesconfig==1.0.1",
     "smmap==5.0.3",
-    "smplx==0.1.28",
     "soundfile==0.14.0",
     "soupsieve==2.10",
     "soxr==1.1.0",

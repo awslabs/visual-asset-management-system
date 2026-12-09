@@ -26,6 +26,7 @@ import {
     suppressCdkNagErrorsByGrantReadWrite,
     grantReadWritePermissionsToAllAssetBuckets,
     grantReadPermissionsToAllAssetBuckets,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
@@ -52,6 +53,7 @@ import {
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
+import { stateMachineLogs } from "../helper/stateMachineLogging";
 
 export function buildCreateAssetFunction(
     scope: Construct,
@@ -61,12 +63,6 @@ export function buildCreateAssetFunction(
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[]
 ): lambda.Function {
-    // Per-asset subscription topics are named AssetTopic<assetId> and created at runtime, so the
-    // exact ARN is not known at synthesis. The account and Region ARE known, and wildcarding them
-    // made this a publish grant against any account's topics of that name.
-    const assetTopicWildcardArn = cdk.Fn.sub(
-        `arn:${Service.Partition()}:sns:${config.env.region}:${config.env.account}:AssetTopic*`
-    );
     const name = "createAsset";
     const fun = new lambda.Function(scope, name, {
         code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
@@ -101,12 +97,8 @@ export function buildCreateAssetFunction(
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
 
-    fun.addToRolePolicy(
-        new iam.PolicyStatement({
-            actions: ["sns:CreateTopic"],
-            resources: [assetTopicWildcardArn],
-        })
-    );
+    // No SNS grant: asset create makes no topic. An asset gets its email-notification topic on its first
+    // subscription (subscriptionService), so creating assets does not count against the SNS topic quota.
 
     // An asset created on a bucketExistingKey asks bucket sync to import the files already there: one
     // message to the created-events queue of the asset's own registration. One statement naming the
@@ -192,19 +184,65 @@ export function buildAssetService(
 
     fun.addToRolePolicy(
         new iam.PolicyStatement({
-            actions: ["sns:CreateTopic", "sns:DeleteTopic"],
+            // The topic is created by subscriptionService; a permanent delete only removes it
+            actions: ["sns:DeleteTopic"],
             resources: [assetTopicWildcardArn],
         })
     );
 
+    grantZipDownloadCleanupOnAssetDelete(fun, storageResources, config);
+
     grantReadWritePermissionsToAllAssetBuckets(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
 
     return fun;
+}
+
+/**
+ * The asset service's permanent delete removes every user's zip download jobs of the asset
+ * (backend common/zipDownloads.delete_asset_downloads): it reads them from the job table's asset
+ * index, reads an unfinished job's row (consistent) and deletes each row; with
+ * app.pipelines.useZipDownloads on it also starts each unfinished job's delayed sweep, on the sweep
+ * state machine's exact ARN. The jobs' objects and open uploads under vams.preparedDownloads/ are
+ * removed through the role's auxiliary-bucket read/write grant. The table deploys whatever `enabled`
+ * says, so its grant does too: jobs left from a time the feature was on go with their asset.
+ */
+function grantZipDownloadCleanupOnAssetDelete(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    config: Config.Config
+): void {
+    const zipTable = storageResources.dynamo.zipDownloadRequestsStorageTable;
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:Query"],
+            resources: [`${zipTable.tableArn}/index/${ZIP_DOWNLOAD_ASSET_INDEX}`],
+        })
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:GetItem", "dynamodb:DeleteItem"],
+            resources: [zipTable.tableArn],
+        })
+    );
+    if (config.app.pipelines.useZipDownloads.enabled) {
+        const arn = zipDownloadSweepStateMachineArn(config);
+        fun.addEnvironment("ZIP_DOWNLOAD_SWEEP_STATE_MACHINE_ARN", arn);
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["states:StartExecution"],
+                resources: [arn],
+            })
+        );
+    }
 }
 
 export function buildAssetFiles(
@@ -731,6 +769,7 @@ export function buildAssetExportService(
     // Apply security helpers
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -1543,17 +1582,15 @@ function buildCopyPartsStateMachine(
         stateMachineName: largeObjectCopyPartsStateMachineName(config),
         stateMachineType: sfn.StateMachineType.STANDARD,
         definitionBody: sfn.DefinitionBody.fromChainable(copyBatches),
-        logs: {
-            destination: stateMachineLogGroup(
+        logs: stateMachineLogs(
+            stateMachineLogGroup(
                 scope,
                 "LargeObjectCopyPartsStateMachineLogGroup",
-                "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopyParts",
+                "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopyParts", // pragma: allowlist secret - constant, a log group name, not a secret
                 storage,
                 config
-            ),
-            includeExecutionData: false,
-            level: sfn.LogLevel.ALL,
-        },
+            )
+        ),
         tracingEnabled: true,
     });
     addIamNagSuppressions(machine, [
@@ -1755,7 +1792,7 @@ function buildCopyStateMachine(
     const logGroup = stateMachineLogGroup(
         scope,
         "LargeObjectCopyStateMachineLogGroup",
-        "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopy",
+        "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopy", // pragma: allowlist secret - constant, a log group name, not a secret
         storage,
         config
     );
@@ -1764,12 +1801,7 @@ function buildCopyStateMachine(
         stateMachineName: largeObjectCopyStateMachineName(config),
         stateMachineType: sfn.StateMachineType.STANDARD,
         definitionBody: sfn.DefinitionBody.fromChainable(start),
-        logs: {
-            destination: logGroup,
-            // Execution data carries bucket and key names only; level ALL satisfies AwsSolutions-SF1.
-            includeExecutionData: false,
-            level: sfn.LogLevel.ALL,
-        },
+        logs: stateMachineLogs(logGroup),
         tracingEnabled: true,
     });
     addIamNagSuppressions(stateMachine, [
@@ -2167,12 +2199,7 @@ export function buildZipDownloadSweep(
             firstWait.next(first).next(secondWait).next(final).next(swept)
         ),
         timeout: Duration.hours(2),
-        logs: {
-            destination: logGroup,
-            // The input carries ids and an object key only; level ALL satisfies AwsSolutions-SF1.
-            includeExecutionData: false,
-            level: sfn.LogLevel.ALL,
-        },
+        logs: stateMachineLogs(logGroup),
         tracingEnabled: true,
     });
     addIamNagSuppressions(stateMachine, [

@@ -20,6 +20,8 @@ The finished archive must fit in one Amazon S3 object (5 TiB). The headers, padd
 
 ## Architecture
 
+![Download as Zip flow: zip download service, job table, Zip Archive workflow and prepared downloads](/img/zipDownloads_flow.png)
+
 ```mermaid
 flowchart LR
     subgraph Workflow["AWS Step Functions Workflow"]
@@ -52,6 +54,7 @@ The container decides its mode from the run manifest:
 
 -   **Zip download** -- A run that VAMS launched for a Download as Zip job (system trigger `System-ZipDownload`) carries a server-only context naming the job and its request manifest under `vams.preparedDownloads/` in the auxiliary bucket. The request manifest, written by the API when the job was created, is the authority for what is archived. The archive is written to the job's key under `vams.preparedDownloads/`, the container records the job's progress and outcome in `ZipDownloadRequestsStorageTable`, and nothing is written to the asset.
 -   **Zip Archive run** -- Any other run archives the run's input files and writes the archive to the run's outputs, so the output step ingests it into the asset as a new file version. Outputs over 1 GiB are copied into the asset by the large object copy engine, so the archive size is not capped below 5 TiB. This mode never reads or writes the zip download table.
+    A run over a single-file asset archives that file and nothing beside it. A run that selects the file together with folders or files of its companion folder archives them in one archive, each under the name it has when selected alone: the file by its name, a companion by its path below the companion folder. Run as a later step of a workflow, it archives the asset's own files only: where an earlier step wrote a file at the same path as an input, the archive holds the asset's original (its current version), and files an earlier step added are left out and listed in the job log. A run left with no asset file is refused with `The run has no input files from the asset`.
 
 ### Processing Flow
 

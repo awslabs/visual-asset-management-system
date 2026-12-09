@@ -58,7 +58,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from aws_lambda_powertools.utilities.typing import LambdaContext
-# cryptography comes from the add-on's own layer (backendAddons/edh/rootKeySync/lambdaLayer), on this function only.
+# cryptography comes from the base layer (backend/lambdaLayers/base), as for every VAMS function.
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -107,7 +107,7 @@ INSTANCE_ID_PATTERN = re.compile(r"^i-[0-9a-f]{8,17}$")
 CONTROLLER_TAGS = {"edh:NodeType": "controller", "aws:cloudformation:stack-name": EDH_CLUSTER_ID}
 # The key EDH generates: 32 characters of [A-Za-z0-9] (edhwebui.sh, `tr -dc 'a-zA-Z0-9' | head -c 32`).
 ROOT_KEY_PATTERN = re.compile(r"^[A-Za-z0-9]{32}$")
-ROOT_KEY_SECRET_FIELD = "rootKey"
+ROOT_KEY_SECRET_FIELD = "rootKey"  # pragma: allowlist secret - field name or outcome code, not a value
 # The run's own RSA key: generated for each run, held only in this invocation's memory. Its DER public half is 422
 # bytes, 564 base64 characters, inside the publicKey parameter's 1000-character limit.
 RSA_KEY_SIZE = 3072
@@ -164,8 +164,8 @@ OUTCOME_DOCUMENT_NOT_VERIFIED = "documentNotVerified"
 # The run could not generate its RSA key pair, or its public half does not fit the document's parameter.
 OUTCOME_KEY_UNAVAILABLE = "keyUnavailable"
 OUTCOME_DECRYPT_FAILED = "decryptFailed"
-OUTCOME_SECRET_READ_FAILED = "secretReadFailed"
-OUTCOME_SECRET_WRITE_FAILED = "secretWriteFailed"
+OUTCOME_SECRET_READ_FAILED = "secretReadFailed"  # pragma: allowlist secret - field name or outcome code, not a value
+OUTCOME_SECRET_WRITE_FAILED = "secretWriteFailed"  # pragma: allowlist secret - field name or outcome code, not a value
 OUTCOME_RATE_LIMITED = "rateLimited"
 OUTCOME_BACKED_OFF = "backedOff"
 OUTCOME_OUT_OF_TIME = "outOfTime"

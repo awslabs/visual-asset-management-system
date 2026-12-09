@@ -232,6 +232,15 @@ describe("inputFiles draft", () => {
         expect(validateInputFiles({ mode: "explicit", filter: [], keys: ["/"] }).keys).toBeTruthy();
     });
 
+    it("refuses a path made only of slashes and keeps a repeated leading slash", () => {
+        for (const key of ["//", "///"]) {
+            expect(validateInputFiles({ mode: "explicit", filter: [], keys: [key] }).keys).toBe(
+                "Each path must begin with / and name a file, e.g. /models/part.stl"
+            );
+        }
+        expect(validateInputFiles({ mode: "explicit", filter: [], keys: ["//x.glb"] })).toEqual({});
+    });
+
     it("enforces the list limits", () => {
         const tooManyGlobs = Array.from({ length: INPUT_FILES_MAX_FILTERS + 1 }, () => "*.glb");
         expect(

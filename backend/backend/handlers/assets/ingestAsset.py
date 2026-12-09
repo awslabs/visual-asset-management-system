@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import os
+from typing import Dict, List, Tuple
 import boto3
 from common.s3 import region_routing_s3_client, validateUnallowedFileExtensionAndContentType
 import json
@@ -14,9 +15,10 @@ from customLogging.auditLogging import (
 )
 from common.apiRoutes import API_ASSETS, API_UPLOADS, API_UPLOAD_COMPLETE
 from common.assetUploads import UPLOAD_RECORD_NOT_FOUND, completion_refusal, validate_file_extension_against_database
-from common.s3PathPatterns import ALLOWED_PREVIEW_FILE_EXTENSIONS, PREVIEW_FILE_PATTERN
+from common.s3PathPatterns import PREVIEW_FILE_PATTERN, preview_file_has_allowed_extension
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
+from models.common import BucketNotConnectedError, bucket_not_connected_error
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2, internal_error, success, 
@@ -156,11 +158,46 @@ def verify_files_can_initialize(database, files):
         if not validateUnallowedFileExtensionAndContentType(file.relativeKey, ""):
             raise VAMSGeneralErrorResponse("Error initializing upload: Files contain an unsupported file extension")
         if PREVIEW_FILE_PATTERN in file.relativeKey:
-            extension = '.' + file.relativeKey.split(PREVIEW_FILE_PATTERN)[1].lower()
-            if extension not in ALLOWED_PREVIEW_FILE_EXTENSIONS:
+            if not preview_file_has_allowed_extension(file.relativeKey):
                 raise VAMSGeneralErrorResponse(
                     "Error initializing upload: Preview files must have one of the allowed extensions: "
                     ".png, .jpg, .jpeg, .svg, .gif, .webp, .bmp")
+
+
+def path_in_asset_of_ingest_key(asset_id: str, relative_key: str) -> str:
+    """The path in the asset ('/' + the rest) of an /ingest-asset relativeKey that starts with '{assetId}/',
+    the form the route's request model requires; any other key is returned unchanged.
+
+    The upload step reads a key without a leading '/' as a full key only when the asset's location holds it,
+    so '{assetId}/x' names '{assetId}/x' only for an asset at the root of an '{assetId}' registration. Under a
+    base prefix or on the '{databaseId}/{assetId}' layout the location is 'team1/{assetId}/' or
+    '{databaseId}/{assetId}/', and the file would land in a folder named after the asset inside it (#2087).
+    The path in the asset lands at '{location}x' on every layout."""
+    head = f"{asset_id}/"
+    return "/" + relative_key[len(head):] if relative_key.startswith(head) else relative_key
+
+
+def files_with_paths_in_asset(asset_id: str, files) -> Tuple[List[Dict], Dict[str, str]]:
+    """The request files for the upload step, each relativeKey as its path in the asset, and the caller's
+    relativeKey of each path, to give the caller back its own keys in the response."""
+    sent, callers = [], {}
+    for file in files:
+        entry = file.dict()
+        path = path_in_asset_of_ingest_key(asset_id, entry["relativeKey"])
+        callers[path] = entry["relativeKey"]
+        entry["relativeKey"] = path
+        sent.append(entry)
+    return sent, callers
+
+
+def with_callers_keys(rows, callers: Dict[str, str]):
+    """Response rows of the upload step with each relativeKey back in the form the caller sent."""
+    out = []
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("relativeKey") in callers:
+            row = {**row, "relativeKey": callers[row["relativeKey"]]}
+        out.append(row)
+    return out
 
 
 def invoke_lambda(function_name, payload, invocation_type="RequestResponse"):
@@ -238,13 +275,15 @@ def initialize_ingest(request_model: IngestAssetInitializeRequestModel, claims_a
         
         logger.info("Asset created successfully")
     
-    # Prepare payload for fileUpload lambda (initialize upload)
+    # Prepare payload for fileUpload lambda (initialize upload). Each file is named by its path in the asset,
+    # so it lands in the asset's folder whatever the registration's prefix and layout.
+    upload_files, callers_keys = files_with_paths_in_asset(asset_id, request_model.files)
     initialize_upload_payload = {
         "body": {
             "assetId": asset_id,
             "databaseId": database_id,
             "uploadType": INGEST_UPLOAD_TYPE,
-            "files": [file.dict() for file in request_model.files]
+            "files": upload_files
         },
         "requestContext": {
             "http": {
@@ -275,7 +314,7 @@ def initialize_ingest(request_model: IngestAssetInitializeRequestModel, claims_a
     return IngestAssetInitializeResponseModel(
         message="Upload initialized successfully",
         uploadId=response_body.get("uploadId"),
-        files=response_body.get("files", [])
+        files=with_callers_keys(response_body.get("files", []), callers_keys)
     )
 
 def complete_ingest(request_model: IngestAssetCompleteRequestModel, claims_and_roles, event_auth, event):
@@ -337,13 +376,14 @@ def complete_ingest(request_model: IngestAssetCompleteRequestModel, claims_and_r
         
         logger.info("Asset created successfully")
     
-    # Prepare payload for fileUpload lambda (complete upload)
+    # Prepare payload for fileUpload lambda (complete upload), each file by its path in the asset as initialized
+    upload_files, callers_keys = files_with_paths_in_asset(asset_id, request_model.files)
     complete_upload_payload = {
         "body": {
             "assetId": asset_id,
             "databaseId": database_id,
             "uploadType": INGEST_UPLOAD_TYPE,
-            "files": [file.dict() for file in request_model.files]
+            "files": upload_files
         },
         "pathParameters": {
             "uploadId": upload_id
@@ -378,7 +418,7 @@ def complete_ingest(request_model: IngestAssetCompleteRequestModel, claims_and_r
         message="Multipart upload and asset ingestion completed successfully.",
         uploadId=upload_id,
         assetId=asset_id,
-        fileResults=response_body.get("fileResults", []),
+        fileResults=with_callers_keys(response_body.get("fileResults", []), callers_keys),
         overallSuccess=response_body.get("overallSuccess", True)
     )
 
@@ -479,6 +519,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValueError as v:
         logger.exception(f"Value error: {v}")
         return validation_error(body={'message': str(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

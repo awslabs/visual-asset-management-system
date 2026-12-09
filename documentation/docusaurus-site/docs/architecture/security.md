@@ -1,6 +1,6 @@
 # Security Architecture
 
-![Security Architecture](/img/security.jpeg)
+![Authentication and authorization: the identity provider, the custom Lambda authorizer and the two Casbin tiers](/img/security_authFlow.png)
 
 VAMS implements a defense-in-depth security architecture with multiple layers of protection for authentication, authorization, encryption, network isolation, and audit logging. This page describes each security control and how they work together.
 
@@ -184,7 +184,7 @@ elif 'lambdaCrossCall' in event:
 | External OAuth IDP | `sub`, `preferred_username`, `email`, `upn`, `username`              |
 | VAMS custom        | `vams:tokens`, `vams:roles`, `vams:externalAttributes`               |
 
-The authorizer sets the `vams:` values itself and ignores any claim a token carries under that prefix. `vams:tokens` holds the token's username claim, the first present of `cognito:username`, `username` and `sub`; a verified token with none of them is refused. Only those three claims identify the caller: `preferred_username`, `email` and `upn` still reach handlers in the authorizer context, but VAMS user role assignments, user-level constraints and per-user records are keyed by the username claim, so map VAMS users by that value.
+The authorizer sets the `vams:` values itself and ignores any claim a token carries under that prefix. `vams:tokens` holds the token's username claim, the first of `cognito:username`, `username` and `sub` that is a non-empty string; a verified token with none of them is refused. Only those three claims identify the caller: `preferred_username`, `email` and `upn` still reach handlers in the authorizer context, but VAMS user role assignments, user-level constraints and per-user records are keyed by the username claim, so map VAMS users by that value.
 
 #### Role Resolution
 
@@ -194,7 +194,7 @@ Authorization decisions do not depend on this context value: `CasbinEnforcer` in
 
 For the full request path from the identity provider through the authorizer to both Casbin tiers, see [Authentication and Authorization Flow](../developer/security.md#authentication-and-authorization-flow) in the developer guide.
 
-The Lambda cross-call format is used for internal Lambda-to-Lambda invocations that carry no API Gateway request context (for example, workflow execution processing and bucket-sync ingestion). The `lambdaCrossCall` object supplies a `userName` claim identifying the acting user; when no user context applies, the reserved system user ID `SYSTEM_USER` is used. Because cross-call events bypass JWT verification, access to direct Lambda invocation is controlled through AWS IAM permissions.
+The Lambda cross-call format is used for internal Lambda-to-Lambda invocations that carry no API Gateway request context (for example, workflow execution processing and bucket-sync ingestion). The `lambdaCrossCall` object supplies a `userName` claim identifying the acting user; when no user context applies, the reserved system user ID `SYSTEM_USER` is used. Because cross-call events bypass JWT verification, access to direct Lambda invocation is controlled through AWS IAM permissions. A request that arrives through the API with `SYSTEM_USER` as its user id is refused at the authorizer.
 
 :::note[GovCloud Token Limitation]
 AWS GovCloud deployments with the GovCloud configuration enabled only support v1 of the Amazon Cognito Lambda triggers. This means only Access tokens (not ID tokens) can be used for VAMS API authentication in GovCloud.
@@ -313,6 +313,14 @@ Audit log search authorizes twice: the `/audit` route, then the `auditLog` objec
 
 The free-text terms an auditor types into a search are restricted-charset text (letters, digits and a few punctuation marks, at most 128 characters each). The search must apply them again to every page, so they are stored in the search's handle row in the KMS-encrypted `AuditLogQueriesStorageTable`, readable only by the search function. The row expires `app.auditLogging.search.handleRetentionMinutes` (default 60) after its last use, a row past its expiry is treated as not found before DynamoDB deletes it, and the terms are removed as soon as the search is stopped, fails, times out or its export is complete. Audit records and function logs of the search hold only the term count, total length and a SHA-256 digest. Do not put secrets in search terms; the terms are not redacted in the handle row.
 
+### Workflow state machine logging
+
+Every AWS Step Functions state machine VAMS creates, in a stack or at run time for a saved workflow, writes every state transition to Amazon CloudWatch Logs and never the state input and output (`includeExecutionData` is `false`). The state input carries values such as the workflow's task token, which must not be stored in a log group. There is no setting that turns it back on. The execution view in the web app, `vamscli workflow execution logs` and the MCP execution log tool keep working: the status, error and cause come from Step Functions, the state timeline from the execution history, and the container and Lambda logs are unchanged.
+
+To see the full input and output of one run, read the execution in the Step Functions console or with `aws stepfunctions get-execution-history`. That needs `states:GetExecutionHistory`, a separate permission, and Step Functions keeps the history of a Standard state machine for 90 days.
+
+Log events written by VAMS 2.6.x keep their content until the log group's retention (one year by default) removes them. To remove them earlier, shorten the log group's retention or delete its log streams. A workflow saved by VAMS 2.6.x is updated by the `workflowStateMachineLogging` step of the migration (see [Update the solution](../deployment/update-the-solution.md)).
+
 ### MFA-Aware Roles
 
 Roles can require MFA verification. When a role has `mfaRequired=True`, it is only active when the user's authentication claims include `mfaEnabled=True`. This provides an additional security layer for privileged operations.
@@ -335,11 +343,16 @@ A role that is inactive for a session is dropped whole: its `deny` constraints g
 
 The Casbin enforcer caches compiled user policies per user for `CASBIN_REFRESH_POLICY_SECONDS` (60 seconds). This reduces Amazon DynamoDB reads while ensuring policy changes propagate within one minute. Because a user's MFA state changes which of their roles are active, the cache is also keyed on that state and is invalidated when it changes.
 
-### Pipeline Lambda invocation scope
+### Role passing by the pipeline and workflow services
 
-Pipelines can invoke customer-registered AWS Lambda functions, so the pipeline-management Lambda holds an `iam:PassRole` grant scoped by role-name pattern rather than to a single fixed role ARN. This is intentional: it lets an operator register pipelines that run under different roles without a CDK change for each one. Two controls bound this openness — the Casbin API-tier authorization gates who may create or update a pipeline (`pipeline` object type), and `iam:PassRole` can only pass roles within the same account.
+In core VAMS, two Lambda functions hold `iam:PassRole`, and each may pass exactly one role that the deployment creates:
 
-To narrow the scope in a hardened deployment, give the roles VAMS pipelines are allowed to assume a common, dedicated name prefix (for example `{config.name}-pipeline-*`) and tighten the `iam:PassRole` resource in the pipeline Lambda builder to that prefix and to the deployment account, rather than an account-wildcard name-substring pattern. Keeping a prefix pattern (rather than a single ARN) preserves the ability to register multiple pipeline roles while removing the account wildcard.
+-   **Pipeline service.** When it creates the AWS Lambda function for an auto-provisioned Lambda pipeline, the pipeline service passes the pipeline Lambda execution role to that function. Its grant names that role's ARN.
+-   **Workflow service.** When it creates or updates a workflow's AWS Step Functions state machine, the workflow service passes the workflow role, the role every VAMS workflow state machine runs as. Its grant names that role's ARN, with an `iam:PassedToService` condition that allows passing it to Step Functions only.
+
+Neither grant uses a role-name pattern, so neither service can pass another role in the account, including the roles of another VAMS deployment there. The role each service passes is set at deployment and is not taken from the API request. The Casbin API-tier authorization still gates who may create or update a pipeline (`pipeline` object type) or a workflow (`workflow` object type).
+
+An enabled add-on can hold `iam:PassRole` grants of its own. Each add-on's pages, linked from the [Add-ons Overview](../developer/addons-overview.md), describe its grants.
 
 ## Encryption
 
@@ -393,14 +406,16 @@ VAMS applies this key policy to keys it creates. When an external key is supplie
 
 ### Third-Party Credentials Supplied in Configuration
 
-Three third-party credentials can be supplied as configuration values: the HuggingFace access token used by the NVIDIA pipelines (`useNvidiaCosmos.huggingFaceToken`, `useNvidiaCosmos3.huggingFaceToken`, `useNvidiaGr00t.huggingFaceToken`, `useImageTo3d.huggingFaceToken`) and the Physna OAuth2 client secret (`usePhysnaSync.clientSecret`). For each, VAMS creates an empty AWS Secrets Manager secret and populates it at deployment time through a custom resource whose Lambda carries the value in its code asset, which keeps the value out of the synthesized CloudFormation template, its resource properties, and every environment variable. The code asset still holds the value in cleartext and the CDK assets bucket keeps it, so a deployment that needs the HuggingFace token reachable only through Secrets Manager sets `huggingFaceTokenSecretArn` (the complete ARN of a secret you manage) instead of the literal on each of these pipelines: VAMS then creates no secret and no populate resource, the value never enters the config file or an asset, and the pipeline's container execution role is granted read on that one secret only.
+Two third-party credentials can be supplied as configuration values: the HuggingFace access token used by the NVIDIA pipelines and the Image to 3D pipeline (`useNvidiaCosmos.huggingFaceToken`, `useNvidiaCosmos3.huggingFaceToken`, `useNvidiaGr00t.huggingFaceToken`, `useImageTo3d.huggingFaceToken`) and the Physna OAuth2 client secret (`usePhysnaSync.clientSecret`). For each, VAMS creates an empty AWS Secrets Manager secret and populates it at deployment time through a custom resource whose Lambda carries the value in its code asset, which keeps the value out of the synthesized CloudFormation template, its resource properties, and every environment variable. The code asset still holds the value in cleartext and the CDK assets bucket keeps it.
+
+The recommended way to give these pipelines the HuggingFace token is `huggingFaceTokenSecretArn`, the complete ARN of a Secrets Manager secret you create and manage: VAMS then creates no secret and no populate resource, the value never enters the config file or an asset, and the pipeline's container execution role is granted read on that one secret only. The token value in `huggingFaceToken` is still accepted, for example for a test deployment, and `cdk synth` prints a warning for each enabled pipeline that uses it. Switching an existing deployment from the token value to the ARN leaves the old value in the CDK assets bucket, so rotate the token on the HuggingFace side when you switch.
 
 The value is still present in that Lambda's deployment package. Two consequences follow, and both are properties of passing a credential through synthesis rather than of the Secrets Manager secret:
 
 -   **`lambda:GetFunction` is sufficient to read it.** That action is part of the AWS managed `ReadOnlyAccess` and `ViewOnlyAccess` policies, and it returns a download URL for the deployment package. A principal holding it does not need `secretsmanager:GetSecretValue` or `kms:Decrypt` on the secret.
 -   **A rotated credential remains readable in the CDK assets bucket.** CDK assets are content-addressed and are not garbage collected, so changing the value in configuration uploads a new asset and leaves the previous one in `cdk-hnb659fds-assets-<account>-<region>`.
 
-Where a credential must be reachable only through Secrets Manager, create the secret out of band and have VAMS reference it. The Physna add-on supports this with `app.addons.usePhysnaSync.credentialsSecretArn`; on that path no credential passes through synthesis and the populate custom resource is not created. The NVIDIA pipelines accept the token value only, so their credential does pass through synthesis — scope `lambda:GetFunction` and access to the CDK assets bucket accordingly, and rotate the HuggingFace token on the HuggingFace side when a principal's access is revoked.
+Where a credential must be reachable only through Secrets Manager, create the secret out of band and have VAMS reference it. The Physna add-on supports this with `app.addons.usePhysnaSync.credentialsSecretArn`; on that path no credential passes through synthesis and the populate custom resource is not created. The NVIDIA Cosmos (Predict, Reason and Transfer), Cosmos 3 and Gr00t pipelines and the Image to 3D pipeline support this with `huggingFaceTokenSecretArn`, described above. A HuggingFace token given as the literal `huggingFaceToken` does pass through synthesis: scope `lambda:GetFunction` and access to the CDK assets bucket accordingly, and rotate the token on the HuggingFace side when a principal's access is revoked.
 
 The temporary directory that carries a credential into a code asset is removed as soon as CDK has staged it, so a build or CI host does not accumulate cleartext copies across synthesis runs.
 
@@ -550,15 +565,16 @@ when `app.webUi.allowUnsafeEvalFeatures` is enabled.
 
 ### Conditional CSP Sources
 
-| Condition                        | Added Sources                                                                                                                         |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Amazon Cognito enabled           | Cognito IDP and Identity endpoints in `connect-src`                                                                                   |
-| SAML enabled                     | Cognito auth domain in `connect-src`                                                                                                  |
-| External OAuth IDP               | IDP auth provider URL in `connect-src`                                                                                                |
-| `allowUnsafeEvalFeatures = true` | `'unsafe-eval'` in `script-src` (required for certain 3D viewer plugins)                                                              |
-| Amazon Location Service enabled  | Maps endpoint in `connect-src`                                                                                                        |
-| API custom domain enabled        | `https://{domainHost}` of `app.api.apiGatewayRest.customDomain` in `connect-src`, beside the API Gateway URL                          |
-| Physna Sync add-on enabled       | Physna viewer origin in `connect-src` and `frame-src`. The add-on adds no `script-src` source, and in particular no `'unsafe-inline'` |
+| Condition                        | Added Sources                                                                                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Amazon Cognito enabled           | Cognito IDP and Identity endpoints in `connect-src`                                                                                              |
+| SAML enabled                     | Cognito auth domain in `connect-src`                                                                                                             |
+| External OAuth IDP               | IDP auth provider URL in `connect-src`                                                                                                           |
+| `allowUnsafeEvalFeatures = true` | `'unsafe-eval'` in `script-src` (required for certain 3D viewer plugins)                                                                         |
+| Amazon Location Service enabled  | Maps endpoint in `connect-src`                                                                                                                   |
+| API custom domain enabled        | `https://{domainHost}` of `app.api.apiGatewayRest.customDomain` in `connect-src`, beside the API Gateway URL                                     |
+| Physna Sync add-on enabled       | Physna viewer origin in `connect-src` and `frame-src`. The add-on adds no `script-src` source, and in particular no `'unsafe-inline'`            |
+| Miris Streaming add-on enabled   | `https://*.miris.com`, `wss://*.miris.com` and `https://*.miris-content.com` in `connect-src`, and `blob:` in `script-src` for the Miris web SDK |
 
 :::note[The Physna add-on does not relax inline-script protection]
 The Physna viewer embeds Physna's hosted viewer URL directly as the `src` of an `<iframe>`, so the framed
@@ -571,6 +587,8 @@ page's policy; a cross-origin `src` does not. Adding `'unsafe-inline'` for the a
 effect inside the iframe, and none on a VAMS page either, since the hash sources make browsers ignore the
 keyword. The hash-based protection is identical whether or not the add-on is enabled.
 :::
+
+An add-on's own pages describe what each of its sources permits and why it needs them; see the [Add-ons Overview](../developer/addons-overview.md).
 
 ### Extensible CSP
 
@@ -700,14 +718,16 @@ Every CDK Nag suppression must include a detailed justification explaining why t
 
 ### Common Suppressed Rules
 
-| Rule ID             | Reason                                                                                              |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| `AwsSolutions-IAM5` | Amazon S3 `grantReadWrite` generates wildcard actions; scoped to VAMS buckets                       |
-| `AwsSolutions-IAM4` | Managed policies (`AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`) used for Lambda |
-| `AwsSolutions-L1`   | Lambda runtimes are explicitly managed (Python 3.12, Node.js 22.x)                                  |
-| `AwsSolutions-COG3` | Amazon Cognito AdvancedSecurityMode not available in AWS GovCloud                                   |
-| `AwsSolutions-S1`   | Access logs bucket cannot log to itself                                                             |
-| `AwsSolutions-SQS3` | A dead-letter queue terminates its source queue's redrive chain, so it takes no redrive policy      |
+| Rule ID             | Reason                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `AwsSolutions-IAM5` | Amazon S3 `grantReadWrite` generates wildcard actions; scoped to VAMS buckets                                       |
+| `AwsSolutions-IAM4` | Managed policies (`AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`) used for Lambda                 |
+| `AwsSolutions-L1`   | Lambda runtimes are explicitly managed (Python 3.12, Node.js 22.x)                                                  |
+| `AwsSolutions-COG3` | Amazon Cognito AdvancedSecurityMode not available in AWS GovCloud                                                   |
+| `AwsSolutions-COG2` | Amazon Cognito MFA is optional so each deployment chooses its own MFA policy                                        |
+| `AwsSolutions-CFR1` | CloudFront geo restriction is a deployment policy; VAMS sets none, a deployment adds it with its own web ACL policy |
+| `AwsSolutions-S1`   | Access logs bucket cannot log to itself                                                                             |
+| `AwsSolutions-SQS3` | A dead-letter queue terminates its source queue's redrive chain, so it takes no redrive policy                      |
 
 ## VPC Isolation
 
@@ -728,6 +748,8 @@ When `useFips = true` (the shipped GovCloud template's setting), VAMS creates th
 Each partition entry carries both a standard and a FIPS hostname, so `useFips` resolves within whichever partition the deployment targets. The shipped configuration templates set `useFips` to `true` for GovCloud and `false` for the commercial and AWS European Sovereign Cloud partitions. The AWS European Sovereign Cloud offers FIPS endpoints for only four services (AWS KMS, Amazon EFS, Amazon ElastiCache and AWS WAF), so configuration validation warns when `useFips` is `true` there.
 
 ## Blocked File Types
+
+The blocked type lists, the asset `isDistributable` flag and the quarantine block apply to the VAMS download, stream, export and Download as Zip paths. They do not apply to the Physna add-on's sync or viewer, which are outside these download controls by design (see [Physna Integration](../developer/physna-integration.md#download-controls-do-not-apply-to-the-sync)).
 
 VAMS checks the file name of every upload, and the destination file name of a move, rename or copy, against the blocked extension list. The blocked MIME type list is checked against the content type Amazon S3 reports for a stored object: when an upload completes, when a workflow output is ingested, when the large object copy engine copies a workflow output over 1 GiB or an upload over 5 GiB into its asset, and when a file is downloaded, streamed, exported or added to a zip download. When an upload completes, the object checked is the staged upload, which VAMS creates with the content type `application/octet-stream`. That type is not on the list, so the MIME type check never refuses an upload by itself; the extension list is what refuses one. A workflow output is checked against the content type its pipeline wrote it with. A fork that adds `application/octet-stream` to the list refuses every upload (see [Upload deny lists](../developer/customizing-vams.md#upload-deny-lists)). A file written to an asset bucket outside VAMS with a blocked content type is not handed out: a download, stream or zip download of it is refused, and an export withholds its download URL. The comparison is case-insensitive on the file extension and on the media-type part of the reported content type (any parameter such as `; charset=binary` is ignored), so `.EXE` and `Application/X-Msdownload` are blocked exactly like their lower-case forms. The extension is everything from the last dot of the file name, read from the key's last non-empty path segment after any trailing dots and whitespace are removed, so `payload.exe.`, `payload.exe `, `.exe`, `..exe` and `payload.exe/` are blocked like `payload.exe`; dotfiles such as `.gitignore` are not affected, and a folder whose own name ends in a blocked extension (`builds.exe/`) cannot be downloaded as a prefix. Every colon-separated piece of the file name is checked against the list, because a Windows client writes whichever piece survives: a `:` opens an NTFS alternate data stream that is not part of the file written to disk, so `payload.exe::$DATA` and `payload.exe:evil` are blocked like `payload.exe`, and a browser that cannot write `:` substitutes it and keeps the rest of the name, so `a:b.exe` is blocked like `b.exe`. A file path that creates a new object (upload, move or copy destination) is also rejected when its final name ends in a dot or whitespace, because Windows drops that character when the file is written to disk, and an upload path is rejected when it ends in a slash, because a file is never a folder. A path that creates a new object (upload, create folder, move or copy destination) is rejected when it contains a `:` anywhere, because Windows forbids that character in a file or folder name.
 

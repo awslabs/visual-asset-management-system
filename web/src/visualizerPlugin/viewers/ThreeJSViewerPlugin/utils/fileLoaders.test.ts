@@ -17,6 +17,7 @@ import {
     convertFloat64Attributes,
     isCadSupportError,
     isSupportedThreeFormat,
+    loaderErrorReason,
     loadFile,
     loadPLY,
     PLY_DEFAULT_COLOR,
@@ -321,6 +322,225 @@ describe("loadFile 3MF", () => {
             /cannot check the 3MF package's size/
         );
         expect(parse).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * #924: a glTF whose meshes use KHR_draco_mesh_compression needs a DRACOLoader on the GLTFLoader,
+ * or three.js fails with "No DRACOLoader instance provided". The decoder is served from the
+ * viewer's own folder on the web origin, never a CDN.
+ */
+describe("loadFile glTF Draco decoding (#924)", () => {
+    const DECODER_PATH = "/viewers/threejs/draco/";
+
+    let gltfLoaders: any[];
+    let dracoLoaders: any[];
+    let parse: jest.Mock;
+
+    beforeEach(() => {
+        gltfLoaders = [];
+        dracoLoaders = [];
+        parse = jest.fn((_buffer, _path, onLoad) => onLoad({ scene: { name: "gltf" } }));
+        class FakeGLTFLoader {
+            manager: any;
+            dracoLoader: any = null;
+            parse = parse;
+            constructor(manager: any) {
+                this.manager = manager;
+                gltfLoaders.push(this);
+            }
+            setDRACOLoader(dracoLoader: any) {
+                this.dracoLoader = dracoLoader;
+                return this;
+            }
+        }
+        class FakeDRACOLoader {
+            managerArgs: any[];
+            decoderPath: any = null;
+            dispose = jest.fn();
+            constructor(...args: any[]) {
+                this.managerArgs = args;
+                dracoLoaders.push(this);
+            }
+            setDecoderPath(decoderPath: any) {
+                this.decoderPath = decoderPath;
+                return this;
+            }
+        }
+        (window as any).THREEBundle = {
+            THREE: {
+                LoadingManager: class {
+                    setURLModifier() {
+                        return this;
+                    }
+                },
+            },
+            GLTFLoader: FakeGLTFLoader,
+            DRACOLoader: FakeDRACOLoader,
+        };
+    });
+
+    afterEach(() => {
+        delete (window as any).THREEBundle;
+    });
+
+    it.each(["glb", "gltf"])(
+        "gives the .%s GLTFLoader a DRACOLoader with the same-origin decoder files",
+        async (ext) => {
+            const result = await loadFile(new ArrayBuffer(8), ext, `duck.${ext}`);
+
+            expect(result.object.name).toBe("gltf");
+            expect(gltfLoaders).toHaveLength(1);
+            expect(dracoLoaders).toHaveLength(1);
+            expect(gltfLoaders[0].dracoLoader).toBe(dracoLoaders[0]);
+            // Both files named explicitly, so DRACOLoader has no JavaScript fallback to request.
+            expect(dracoLoaders[0].decoderPath).toEqual({
+                js: `${DECODER_PATH}draco_wasm_wrapper.js`,
+                wasm: `${DECODER_PATH}draco_decoder.wasm`,
+            });
+        }
+    );
+
+    it("does not give the DRACOLoader the file's isolating manager", async () => {
+        await loadFile(new ArrayBuffer(8), "glb", "duck.glb");
+
+        // The file's manager answers every non-blob URL with a placeholder, so the decoder fetch
+        // would get an image instead of the decoder. The GLTFLoader still gets that manager.
+        expect(dracoLoaders[0].managerArgs).toEqual([]);
+        expect(gltfLoaders[0].manager).toBeDefined();
+    });
+
+    it("disposes the DRACOLoader once the file has loaded", async () => {
+        await loadFile(new ArrayBuffer(8), "glb", "duck.glb");
+
+        expect(dracoLoaders[0].dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("disposes the DRACOLoader when the file fails to load", async () => {
+        parse.mockImplementation((_b, _p, _onLoad, onError) => onError(new Error("bad mesh")));
+
+        await expect(loadFile(new ArrayBuffer(8), "glb", "duck.glb")).rejects.toThrow(
+            "Failed to load GLTF: bad mesh"
+        );
+        expect(dracoLoaders[0].dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("names the decoder's reason when DRACOLoader rejects with its worker message", async () => {
+        // DRACOLoader rejects with the worker's message object, not an Error.
+        parse.mockImplementation((_b, _p, _onLoad, onError) =>
+            onError({
+                type: "error",
+                id: 1,
+                error: "THREE.DRACOLoader: Decoding failed: Failed to decode geometry data.",
+            })
+        );
+
+        const failure = loadFile(new ArrayBuffer(8), "glb", "corrupt.glb");
+
+        await expect(failure).rejects.toThrow(
+            "Failed to load GLTF: THREE.DRACOLoader: Decoding failed: Failed to decode geometry data."
+        );
+        await expect(failure).rejects.not.toThrow("[object Object]");
+        expect(dracoLoaders[0].dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("names the message of a non-Error object without an error field", async () => {
+        parse.mockImplementation((_b, _p, _onLoad, onError) =>
+            onError({ message: "Unsupported geometry type." })
+        );
+
+        await expect(loadFile(new ArrayBuffer(8), "glb", "corrupt.glb")).rejects.toThrow(
+            "Failed to load GLTF: Unsupported geometry type."
+        );
+    });
+
+    it("names any other rejection value as text", async () => {
+        parse.mockImplementation((_b, _p, _onLoad, onError) => onError("truncated buffer"));
+
+        await expect(loadFile(new ArrayBuffer(8), "glb", "corrupt.glb")).rejects.toThrow(
+            "Failed to load GLTF: truncated buffer"
+        );
+    });
+
+    it("settles when a later error callback gets a value with no text form", async () => {
+        // Three calls the error callback from a later task, where a throw would escape the
+        // promise and leave the viewer loading.
+        parse.mockImplementation((_b, _p, _onLoad, onError) =>
+            setTimeout(() => onError(Object.create(null)), 0)
+        );
+
+        await expect(loadFile(new ArrayBuffer(8), "glb", "corrupt.glb")).rejects.toThrow(
+            "Failed to load GLTF: unknown error"
+        );
+        expect(dracoLoaders[0].dispose).toHaveBeenCalledTimes(1);
+    });
+
+    it("[control] still loads a glTF when the bundle has no DRACOLoader", async () => {
+        delete (window as any).THREEBundle.DRACOLoader;
+
+        const result = await loadFile(new ArrayBuffer(8), "glb", "plain.glb");
+
+        expect(result.object.name).toBe("gltf");
+        expect(gltfLoaders[0].dracoLoader).toBeNull();
+    });
+});
+
+describe("loaderErrorReason", () => {
+    it.each([
+        ["an Error", new Error("boom"), "boom"],
+        ["the worker message", { type: "error", id: 1, error: "decoder reason" }, "decoder reason"],
+        [
+            "an object with a message",
+            { message: "Unsupported geometry type." },
+            "Unsupported geometry type.",
+        ],
+        ["a string", "truncated buffer", "truncated buffer"],
+        ["null", null, "null"],
+        ["undefined", undefined, "undefined"],
+        ["a number", 42, "42"],
+        ["an object with neither field", { type: "error", id: 1 }, '{"type":"error","id":1}'],
+        [
+            "a nested error object",
+            { type: "error", id: 1, error: { message: "nested reason" } },
+            "nested reason",
+        ],
+        ["a numeric message", { message: 42 }, '{"message":42}'],
+        ["an empty Error", new Error(""), "Error"],
+    ])("names %s as text", (_name, value, expected) => {
+        expect(loaderErrorReason(value)).toBe(expected);
+    });
+
+    it("never returns an object for an Error whose message is not text", () => {
+        const error = new Error("x");
+        (error as any).message = { not: "text" };
+
+        expect(typeof loaderErrorReason(error)).toBe("string");
+    });
+
+    it.each([
+        ["a null-prototype object", () => Object.create(null)],
+        [
+            "an object whose toString throws",
+            () => ({
+                toString() {
+                    throw new Error("no text");
+                },
+            }),
+        ],
+        [
+            "an object whose error getter throws",
+            () =>
+                Object.defineProperty({}, "error", {
+                    enumerable: true,
+                    get() {
+                        throw new Error("getter");
+                    },
+                }),
+        ],
+    ])("does not throw for %s", (_name, make) => {
+        const value = make();
+        expect(() => loaderErrorReason(value)).not.toThrow();
+        expect(loaderErrorReason(value)).toBe("unknown error");
     });
 });
 

@@ -11,7 +11,7 @@
  */
 
 import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { appCache } from "../../services/appCache";
@@ -137,7 +137,7 @@ describe("ApiKeys mode resolution", () => {
 describe("ApiKeys server-side paging", () => {
     const key = (id: string) => ({
         apiKeyId: id,
-        apiKeyName: `name-${id}`, // pragma: allowlist secret
+        apiKeyName: `name-${id}`, // pragma: allowlist secret - key name fixture, not a key
         userId: "u1",
         isActive: "true",
     });
@@ -286,8 +286,8 @@ describe("ApiKeys status column", () => {
         mockFetchApiKeys.mockResolvedValue({
             Items: [
                 {
-                    apiKeyId: "k1", // pragma: allowlist secret
-                    apiKeyName: "old-key", // pragma: allowlist secret
+                    apiKeyId: "k1", // pragma: allowlist secret - key id fixture, not a key
+                    apiKeyName: "old-key", // pragma: allowlist secret - key name fixture, not a key
                     userId: "u1",
                     isActive: "true",
                     expiresAt: "2020-01-01T00:00:00Z",
@@ -299,6 +299,51 @@ describe("ApiKeys status column", () => {
 
         expect(await screen.findByText("old-key")).toBeInTheDocument();
         expect(screen.getByText("Expired")).toBeInTheDocument();
+    });
+});
+
+describe("ApiKeys column sorting", () => {
+    const keys = [
+        { apiKeyId: "k1", apiKeyName: "charlie", userId: "u1", isActive: "true" }, // pragma: allowlist secret - key name fixture, not a key
+        { apiKeyId: "k2", apiKeyName: "alpha", userId: "u1", isActive: "true" }, // pragma: allowlist secret - key name fixture, not a key
+        { apiKeyId: "k3", apiKeyName: "bravo", userId: "u1", isActive: "true" }, // pragma: allowlist secret - key name fixture, not a key
+    ];
+
+    const rowNames = () =>
+        screen
+            .getAllByRole("row")
+            .slice(1)
+            .map((row) => row.textContent || "")
+            .map((text) => ["charlie", "alpha", "bravo"].find((name) => text.includes(name)));
+
+    it("orders the rows by a column in both directions and reports aria-sort", async () => {
+        const user = userEvent.setup();
+        localStorage.clear();
+        cacheRoutes("/auth/api-keys");
+        mockFetchUserApiKeys.mockResolvedValue({ Items: [] });
+        mockFetchApiKeys.mockResolvedValue({ Items: keys });
+
+        renderApiKeys();
+        await screen.findByText("charlie");
+        // As the API returned them, before any sort.
+        expect(rowNames()).toEqual(["charlie", "alpha", "bravo"]);
+
+        const nameHeader = screen.getByRole("columnheader", { name: /^Name/ });
+        await user.click(within(nameHeader).getByRole("button"));
+        expect(rowNames()).toEqual(["alpha", "bravo", "charlie"]);
+        expect(screen.getByRole("columnheader", { name: /^Name/ })).toHaveAttribute(
+            "aria-sort",
+            "ascending"
+        );
+
+        await user.click(
+            within(screen.getByRole("columnheader", { name: /^Name/ })).getByRole("button")
+        );
+        expect(rowNames()).toEqual(["charlie", "bravo", "alpha"]);
+        expect(screen.getByRole("columnheader", { name: /^Name/ })).toHaveAttribute(
+            "aria-sort",
+            "descending"
+        );
     });
 });
 
@@ -520,7 +565,7 @@ describe("ApiKeys actions by role", () => {
     const CREATE_REASON = "Your role does not allow creating API keys.";
     const EDIT_REASON = "Your role does not allow editing API keys.";
     const DELETE_REASON = "Your role does not allow deleting API keys.";
-    const ownKey = { apiKeyId: "k1", apiKeyName: "own-key", userId: "u1", isActive: "true" }; // pragma: allowlist secret
+    const ownKey = { apiKeyId: "k1", apiKeyName: "own-key", userId: "u1", isActive: "true" }; // pragma: allowlist secret - key name fixture, not a key
 
     const cacheListing = (routes: { path: string; methods: string[] }[]) =>
         appCache.setItemWithExpiry(
@@ -605,7 +650,7 @@ describe("ApiKeys listing after a mode switch", () => {
         let answerAdmin!: (value: unknown) => void;
         mockFetchApiKeys.mockReturnValue(new Promise((resolve) => (answerAdmin = resolve)));
         mockFetchUserApiKeys.mockResolvedValue({
-            Items: [{ apiKeyId: "u1k", apiKeyName: "my-key", userId: "u1", isActive: "true" }], // pragma: allowlist secret
+            Items: [{ apiKeyId: "u1k", apiKeyName: "my-key", userId: "u1", isActive: "true" }], // pragma: allowlist secret - key name fixture, not a key
         });
 
         renderApiKeys();
@@ -617,8 +662,8 @@ describe("ApiKeys listing after a mode switch", () => {
         await act(async () => {
             answerAdmin({
                 Items: [
-                    { apiKeyId: "a1k", apiKeyName: "tenant-key", userId: "u2", isActive: "true" },
-                ], // pragma: allowlist secret
+                    { apiKeyId: "a1k", apiKeyName: "tenant-key", userId: "u2", isActive: "true" }, // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+                ], // pragma: allowlist secret - test fixture, not a credential
                 NextToken: "admin-token",
             });
         });

@@ -21,9 +21,9 @@
  *   * A12: the sync role's grants, action by action, are exactly the scoped ones, with no `*` resource
  *     but the two reads that accept none; only the triggering roles may invoke the sync;
  *   * S-10: no AWS KMS key, no KMS decrypt path on any role and no KMS endpoint for the sync;
- *   * R3-1, R3-2: the sync carries the base layer and the add-on's own `cryptography` layer, which no other
- *     function carries, which is absent with the sync off, which is bundled as the core layers are, and whose
- *     uv project pins exactly `cryptography`, `cffi` and `pycparser`, none of them a base-layer package;
+ *   * R3-1, R3-2: the sync takes `cryptography` from the base layer and carries that layer alone, as every
+ *     other add-on function does, so one copy of `cryptography`, `cffi` and `pycparser` is on its path; the
+ *     add-on builds no layer of its own;
  *   * the sync function runs one at a time without retries and pins the document version;
  *   * no CloudWatch alarm, with the sync on or off (owner decision 2026-11-03): the function's outcome log line
  *     and `RootKeySyncFailures` metric are the backend suite's;
@@ -71,20 +71,9 @@ const BACKEND_SYNC = path.join(
 const SYNC_ENV = "EDH_ROOT_KEY_SYNC_FUNCTION_NAME";
 const LOCK_KEY = "SETTINGS#rootKeySync";
 /** The resource types the sync adds to the add-on's nested template. */
-const SYNC_TYPES = [
-    "AWS::SSM::Document",
-    "AWS::Lambda::EventInvokeConfig",
-    "AWS::Lambda::LayerVersion",
-];
-/** The sync's own layer project and the base layer's. */
-const SYNC_LAYER_PROJECT = path.join(REPO, "backendAddons", "edh", "rootKeySync", "lambdaLayer");
+const SYNC_TYPES = ["AWS::SSM::Document", "AWS::Lambda::EventInvokeConfig"];
+/** The base layer's uv project, which carries the sync's `cryptography`. */
 const BASE_LAYER_PROJECT = path.join(REPO, "backend", "lambdaLayers", "base");
-/** The requirements the sync layer exports: the authorizer layer's pins and markers for these three. */
-const SYNC_LAYER_REQUIREMENTS = [
-    "cffi==2.0.0 ; platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
-    "cryptography==50.0.2 ; sys_platform == 'linux'",
-    "pycparser==2.22 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
-];
 
 const synthWith = (name: TemplateName, value: boolean | undefined, key: string): SynthResult =>
     synthTemplate(name, {
@@ -395,7 +384,7 @@ describe("A11: the Run Command document", () => {
         const pattern = new RegExp(
             theDocument(onSynth()).properties.Content.parameters.publicKey.allowedPattern
         );
-        expect(pattern.test("MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0+/xyz==")).toBe(true);
+        expect(pattern.test("MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0+/xyz==")).toBe(true); // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
         // The public half of an RSA_3072 key, as KMS GetPublicKey returns it (DER SubjectPublicKeyInfo).
         const { publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 3072 });
         const spki = publicKey.export({ type: "spki", format: "der" }).toString("base64");
@@ -510,8 +499,9 @@ describe("S-10: the run's own key, no KMS key", () => {
     });
 });
 
-/** The add-on's own layer: the one AWS::Lambda::LayerVersion of the add-on's nested template. */
-const syncLayers = (s: SynthResult): Resource[] => s.where("AWS::Lambda::LayerVersion", inEdhStack);
+/** Every AWS::Lambda::LayerVersion of the add-on's nested template. */
+const addonLayers = (s: SynthResult): Resource[] =>
+    s.where("AWS::Lambda::LayerVersion", inEdhStack);
 const layerRefsOf = (fn: Resource): string[] =>
     (fn.properties.Layers ?? []).map((l: unknown) => JSON.stringify(l));
 /** `[[package]]` names and versions of a uv.lock. The lock lists the project itself, which is dropped. */
@@ -523,127 +513,51 @@ const lockedPackages = (lockFile: string): Array<[string, string]> =>
                 /^\[\[package\]\]\nname = "([^"]+)"\nversion = "([^"]+)"\nsource = \{ (?!virtual)/gm
             ),
     ].map((m) => [m[1].toLowerCase().replace(/[-_.]+/g, "-"), m[2]]);
-/** The `bundling: { ... }` block of a layer construct's source, whitespace collapsed. */
-const bundlingBlock = (file: string): string => {
-    const text = fs.readFileSync(file, "utf8");
-    const start = text.indexOf("bundling: {");
-    expect(start).toBeGreaterThan(-1);
-    const end = text.indexOf("platform:", start);
-    return text.slice(start, text.indexOf("\n", end)).replace(/\s+/g, " ").trim();
-};
 
-describe("R3-1, R3-2: the sync's own cryptography layer", () => {
-    test("the sync carries exactly its own layer and the base layer, base last", () => {
+describe("R3-1, R3-2: the sync's cryptography is the base layer's, one copy on its path", () => {
+    test("the sync carries the base layer alone, as every other add-on function does", () => {
         const s = onSynth();
-        const layer = only(syncLayers(s));
-        expect(layer.logicalId).toMatch(/^EdhRootKeySyncLayerCryptographyLayer[0-9A-F]{8}$/);
         const refs = layerRefsOf(theSync(s));
-        expect(refs).toEqual([
-            JSON.stringify({ Ref: layer.logicalId }),
-            expect.stringMatching(/VAMSLayerBase/),
-        ]);
-        // Neither the authorizer layer nor any layer but these two.
-        expect(refs.filter((l) => /VAMSLayerAuthorizer/.test(l))).toEqual([]);
-    });
-
-    test("no other function of the deployment carries the sync's layer", () => {
-        const s = onSynth();
-        const layer = only(syncLayers(s));
-        const carriers = s
-            .ofType("AWS::Lambda::Function")
-            .filter((fn) => JSON.stringify(fn.properties.Layers ?? []).includes(layer.logicalId))
-            .map(handlerOf);
-        expect(carriers).toEqual([SYNC_HANDLER]);
-        // Every other add-on function carries the base layer alone.
-        const base = layerRefsOf(theSync(s))[1];
+        expect(refs).toEqual([expect.stringMatching(/VAMSLayerBase/)]);
         for (const fn of edhCallers(s)) {
-            expect([handlerOf(fn), layerRefsOf(fn)]).toEqual([handlerOf(fn), [base]]);
+            expect([handlerOf(fn), layerRefsOf(fn)]).toEqual([handlerOf(fn), refs]);
         }
     });
 
-    test("with the sync off the layer does not exist", () => {
-        expectAbsent("the sync's layer with the sync off", syncLayers(offSynth()), {
-            description: "the sync's layer with the sync on",
-            count: syncLayers(onSynth()).length,
-        });
-    });
-
-    test("it is built for the sync function's runtime and architecture, and bundled as the core layers are", () => {
-        const s = onSynth();
-        const layer = only(syncLayers(s));
-        expect(layer.properties.CompatibleRuntimes).toEqual([theSync(s).properties.Runtime]);
-        // Both default to x86_64; the layer is bundled for linux/amd64, as the core layers are.
-        expect(theSync(s).properties.Architectures ?? ["x86_64"]).toEqual(["x86_64"]);
-        expect(layer.properties.CompatibleArchitectures ?? ["x86_64"]).toEqual(["x86_64"]);
-        const authorizer = only(
-            s.where(
+    test("the add-on builds no layer of its own, with the sync on or off", () => {
+        const on = onSynth();
+        // Control: the deployment's own layers are in the synth the query reads.
+        expect(
+            on.where(
                 "AWS::Lambda::LayerVersion",
-                (r) => r.properties.LayerName === "vams_layer_authorizer"
+                (r) => r.properties.LayerName === "vams_layer_base"
             )
-        );
-        expect(layer.properties.CompatibleRuntimes).toEqual(
-            authorizer.properties.CompatibleRuntimes
-        );
-        // The same build image, user, command and platform as the core layer builder.
-        const layerSources = path.join(REPO, "infra", "lib", "nestedStacks");
-        expect(
-            bundlingBlock(
-                path.join(
-                    layerSources,
-                    "addon",
-                    "edhWorkstations",
-                    "constructs",
-                    "edhRootKeySyncLayer-construct.ts"
-                )
-            )
-        ).toBe(
-            bundlingBlock(
-                path.join(layerSources, "apiLambda", "lambdaLayersBuilder-nestedStack.ts")
-            )
-        );
+        ).toHaveLength(1);
+        expect(addonLayers(on).map((r) => r.logicalId)).toEqual([]);
+        expect(addonLayers(offSynth()).map((r) => r.logicalId)).toEqual([]);
     });
 
-    test("its uv project pins exactly cryptography, cffi and pycparser at the authorizer layer's versions", () => {
-        const requirements = fs
-            .readFileSync(path.join(SYNC_LAYER_PROJECT, "requirements.txt"), "utf8")
-            .split("\n")
-            .filter((line) => line.trim() !== "" && !line.startsWith("#"));
-        expect(requirements).toEqual(SYNC_LAYER_REQUIREMENTS);
-        expect(lockedPackages(path.join(SYNC_LAYER_PROJECT, "uv.lock")).sort()).toEqual([
-            ["cffi", "2.0.0"],
-            ["cryptography", "50.0.2"],
-            ["pycparser", "2.22"],
-        ]);
-        const pyproject = fs.readFileSync(path.join(SYNC_LAYER_PROJECT, "pyproject.toml"), "utf8");
-        const deps = pyproject.slice(
-            pyproject.indexOf("dependencies = ["),
-            pyproject.indexOf("]", pyproject.indexOf("dependencies = ["))
-        );
-        expect(
-            deps
-                .split("\n")
-                .map((line) => /^\s*"([A-Za-z0-9._-]+)==/.exec(line))
-                .filter((m): m is RegExpExecArray => m !== null)
-                .map((m) => m[1])
-                .sort()
-        ).toEqual(["cffi", "cryptography", "pycparser"]);
-        // The layer directory is the uv project and nothing else: the bundling copies all of it.
-        expect(fs.readdirSync(SYNC_LAYER_PROJECT).sort()).toEqual([
-            "pyproject.toml",
-            "requirements.txt",
-            "uv.lock",
-        ]);
-    });
-
-    test("none of its packages is a base-layer package, so neither layer replaces the other's package files or metadata", () => {
+    test("the base layer locks the cryptography the sync imports, with cffi and pycparser, once each", () => {
         const base = lockedPackages(path.join(BASE_LAYER_PROJECT, "uv.lock"));
         // Control: the parser reads the base lock.
         expect(base.length).toBeGreaterThan(10);
-        const baseNames = new Set(base.map(([name]) => name));
-        const shared = lockedPackages(path.join(SYNC_LAYER_PROJECT, "uv.lock")).filter(([name]) =>
-            baseNames.has(name)
+        const crypto = base.filter(([name]) =>
+            ["cryptography", "cffi", "pycparser"].includes(name)
         );
-        expect(shared).toEqual([]);
+        expect(crypto.sort()).toEqual([
+            ["cffi", "2.0.0"],
+            ["cryptography", "50.0.2"],
+            ["pycparser", "2.23"],
+        ]);
+        // The handler takes only these modules of cryptography.
+        const imports = fs
+            .readFileSync(BACKEND_SYNC, "utf8")
+            .split("\n")
+            .filter((line) => /^\s*(from|import) cryptography/.test(line));
+        expect(imports).toEqual([
+            "from cryptography.hazmat.primitives import hashes, serialization",
+            "from cryptography.hazmat.primitives.asymmetric import padding, rsa",
+        ]);
     });
 });
 

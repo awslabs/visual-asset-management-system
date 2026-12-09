@@ -76,6 +76,41 @@ class TestEnvironment:
 
 
 @pytest.mark.unit
+class TestRefreshLocationIndex:
+    """#2388: the migration writes the location index's marker and invokes the reindexer seconds later; a warm
+    container holds a cached "not ready", so the payload can ask for an uncached read."""
+
+    def test_the_flag_clears_the_readiness_cache_before_the_walk_and_reports_what_it_used(self, reindexer):
+        order = []
+        reindexer.reset_index_ready_cache = MagicMock(side_effect=lambda: order.append("reset"))
+        reindexer.index_ready = MagicMock(return_value=True)
+        reindexer.enumerate_latest_live_files.side_effect = lambda **kw: (order.append("walk"), ([], None))[1]
+        body = json.loads(reindexer.lambda_handler(
+            {"operation": "enqueue", "refreshLocationIndex": True}, _context())["body"])
+        assert order == ["reset", "walk"]
+        assert body["locationIndexUsed"] is True
+
+    def test_a_walk_without_the_index_is_reported(self, reindexer):
+        reindexer.reset_index_ready_cache = MagicMock()
+        reindexer.index_ready = MagicMock(return_value=False)
+        body = json.loads(reindexer.lambda_handler(
+            {"operation": "enqueue", "refreshLocationIndex": True}, _context())["body"])
+        assert body["locationIndexUsed"] is False
+
+    def test_a_normal_payload_keeps_the_cache_and_adds_nothing(self, reindexer):
+        reindexer.reset_index_ready_cache = MagicMock()
+        body = json.loads(reindexer.lambda_handler({"operation": "enqueue"}, _context())["body"])
+        reindexer.reset_index_ready_cache.assert_not_called()
+        assert "locationIndexUsed" not in body
+
+    def test_the_flag_must_be_a_boolean_and_survives_a_continuation(self, reindexer):
+        assert reindexer.lambda_handler({"operation": "enqueue", "refreshLocationIndex": "yes"}, _context())[
+            "statusCode"] == 400
+        params, _ = reindexer.validate_payload({"operation": "enqueue", "refreshLocationIndex": True})
+        assert reindexer.continuation_payload(params, {"runId": "r"})["refreshLocationIndex"] is True
+
+
+@pytest.mark.unit
 class TestEnqueue:
     def test_enumerates_with_the_shared_helper_and_the_time_guard(self, reindexer):
         reindexer.lambda_handler({"operation": "enqueue", "databaseId": "db1", "startAfter": "prefix-a/a0/z"}, _context())
@@ -167,7 +202,7 @@ class TestEnqueue:
 
 
 def _continuation(**overrides):
-    state = {"runId": "abc123def456", "phase": "enqueue", "clearStartKey": None, "startAfter": None,
+    state = {"runId": "abc123def456", "phase": "enqueue", "clearStartKey": None, "startAfter": None,  # pragma: allowlist secret - test fixture, a hash or id, not a secret
              "chunk": 0, "enqueued": 0, "deleted": 0, "invocations": 1}
     state.update(overrides)
     return {"operation": "enqueue", "continuation": state}
@@ -190,7 +225,7 @@ class TestFailedContinuation:
         with pytest.raises(reindexer.ReindexContinuationFailed) as excinfo:
             reindexer.lambda_handler(payload, _context())
         failure = _failure(excinfo)
-        assert failure["reindexRunId"] == "abc123def456" and failure["phase"] == "enqueue"
+        assert failure["reindexRunId"] == "abc123def456" and failure["phase"] == "enqueue"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         assert failure["error"].startswith("SystemWorkflowNotFound: ")
         assert failure["resumePayload"] == {"operation": "enqueue", "dryRun": False, "continuation": {
             **payload["continuation"], "invocations": 2}}
@@ -225,7 +260,7 @@ class TestFailedContinuation:
         second = _bodies(reindexer.sqs_client)
         sent = [m["assetId"] for m in first[:20] + second]
         assert sent == [f"a{i:02d}" for i in range(30)], "every file once"
-        assert body["enqueued"] == 30 and body["phase"] == "done" and body["reindexRunId"] == "abc123def456"
+        assert body["enqueued"] == 30 and body["phase"] == "done" and body["reindexRunId"] == "abc123def456"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
     def test_a_partly_refused_batch_resumes_at_its_first_unsent_entry(self, reindexer):
         """Entry 4 of the third batch fails twice: the files before it count as sent and the cursor stops at

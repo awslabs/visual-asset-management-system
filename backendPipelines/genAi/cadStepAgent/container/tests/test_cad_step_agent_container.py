@@ -5,12 +5,14 @@
 replaced at their boundaries."""
 
 import importlib.util
+import errno
 import json
 import logging
 import os
 import queue
 import resource
 import signal
+import socket
 import subprocess  # nosec B404 - the test spawns the interpreter by absolute path with a fixed argv
 import sys
 import threading
@@ -316,6 +318,205 @@ class TestSandbox:
         assert report["before"] == "READ True", report
         # The fix: once non-dumpable, the same read is refused.
         assert report["after"] == "DENIED", report
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux") or os.uname().machine not in ("x86_64", "aarch64"),
+                        reason="the network filter is Linux x86_64 and aarch64")
+    def test_a_script_gets_no_network_socket_and_the_agent_keeps_its_own(self, tmp_path, monkeypatch):
+        filtered = sandbox.run_script(_SOCKET_PROBE, str(tmp_path / "n1"), timeout_seconds=60)
+        assert filtered.succeeded, filtered.output_tail
+        found = json.loads(filtered.output_tail.splitlines()[0])
+        eperm = f"errno {errno.EPERM}"
+        for name in ("inet", "inet_udp", "inet6", "netlink", "packet", "vsock", "unix", "io_uring",
+                     "unix_dgram_pair", "unix_seqpacket_pair", "bind_pair_end", "ptrace", "process_vm_readv",
+                     "pidfd_getfd"):
+            assert found[name] == eperm, (name, found)
+        assert found["grandchild_inet"] == eperm, found
+        for name in ("unix_pair", "unix_pair_cloexec_nonblock", "asyncio_loop", "multiprocessing_pipe"):
+            assert found[name] == "created", (name, found)
+        if os.uname().machine == "x86_64":
+            assert found["x32_inet"] == eperm, found
+        # The agent is not filtered.
+        socket.socket(socket.AF_INET, socket.SOCK_STREAM).close()
+        # Positive control: the same script without the filter creates the sockets, and the
+        # process-access calls get past the filter to the kernel's own answer for a pid or fd that
+        # does not exist.
+        monkeypatch.setattr(sandbox, "script_network_filter", lambda: None)
+        control = sandbox.run_script(_SOCKET_PROBE, str(tmp_path / "n2"), timeout_seconds=60)
+        found = json.loads(control.output_tail.splitlines()[0])
+        for name in ("inet", "inet_udp", "unix", "unix_pair", "unix_dgram_pair", "unix_seqpacket_pair",
+                     "bind_pair_end", "grandchild_inet"):
+            assert found[name] == "created", (name, found)
+        assert found["ptrace"] == f"errno {errno.ESRCH}", found
+        assert found["process_vm_readv"] == f"errno {errno.ESRCH}", found
+        assert found["pidfd_getfd"] == f"errno {errno.EBADF}", found
+
+    def test_a_script_reads_its_standard_input_from_dev_null(self, tmp_path):
+        """The agent's own standard input (a pipe on one runtime) is a pipe here too, holding data the
+        script must not see."""
+        code = ("import os\n"
+                "same = os.fstat(0).st_rdev == os.stat('/dev/null').st_rdev\n"
+                "print('STDIN', 'devnull' if same else 'other', repr(os.read(0, 16)))\n"
+                "open(os.environ['CAD_OUTPUT_STEP'], 'w').write('x')\n")
+        read_end, write_end = os.pipe()
+        os.write(write_end, b"agent-stdin")
+        os.close(write_end)
+        saved = os.dup(0)
+        os.dup2(read_end, 0)
+        try:
+            result = sandbox.run_script(code, str(tmp_path / "s1"), timeout_seconds=30)
+        finally:
+            os.dup2(saved, 0)
+            os.close(saved)
+            os.close(read_end)
+        assert result.succeeded, result.output_tail
+        assert result.output_tail.splitlines()[0] == "STDIN devnull b''", result.output_tail
+
+    @pytest.mark.parametrize("failing_call", ["no_new_privs", "install"])
+    def test_a_network_filter_that_cannot_be_installed_stops_the_script(self, tmp_path, monkeypatch, failing_call):
+        # The fake prctl runs in the child. "install": no_new_privs is set (0) and the filter install
+        # then fails (-1), the case where ignoring the second return would run the script unfiltered.
+        def prctl(call):
+            return -1 if call == failing_call else 0
+        monkeypatch.setattr(sandbox, "script_network_filter",
+                            lambda: (prctl, ("no_new_privs",), ("install",), None))
+        marker = tmp_path / "ran"
+        with pytest.raises(subprocess.SubprocessError):
+            sandbox.run_script(f"open({json.dumps(str(marker))}, 'w').write('x')\n", str(tmp_path / "n3"),
+                               timeout_seconds=30)
+        assert not marker.exists()
+
+    @pytest.mark.parametrize("machine, arch, foreign_arch, socket_nr, socketpair_nr, read_nr, denied_nrs", [
+        # denied_nrs: bind, ptrace, process_vm_readv, process_vm_writev, pidfd_getfd
+        ("x86_64", 0xC000003E, 0x40000003, 41, 53, 0, (49, 101, 310, 311, 438)),
+        ("aarch64", 0xC00000B7, 0x40000028, 198, 199, 63, (200, 117, 270, 271, 438)),
+    ])
+    def test_network_filter_program_decisions(self, machine, arch, foreign_arch, socket_nr, socketpair_nr,
+                                              read_nr, denied_nrs):
+        """Each machine's program, evaluated as the kernel does: the aarch64 one is the AgentCore
+        runtime's, which a CI runner cannot load."""
+        # Linux address family numbers, whatever the host running the test.
+        program = sandbox.network_filter_program(machine)
+        allow, eperm, kill = 0x7FFF0000, 0x00050000 | errno.EPERM, 0x80000000
+        assert _run_seccomp_program(program, socket_nr, arch, 2) == eperm  # AF_INET
+        assert _run_seccomp_program(program, socket_nr, arch, 10) == eperm  # AF_INET6
+        assert _run_seccomp_program(program, socket_nr, arch, 16) == eperm  # AF_NETLINK
+        assert _run_seccomp_program(program, socket_nr, arch, 40) == eperm  # AF_VSOCK
+        assert _run_seccomp_program(program, socket_nr, arch, 1) == eperm  # AF_UNIX
+        # socketpair: AF_UNIX with SOCK_STREAM (1) only; SOCK_CLOEXEC (0x80000) and SOCK_NONBLOCK (0x800)
+        # may be set; SOCK_DGRAM (2) and SOCK_SEQPACKET (5) are refused.
+        assert _run_seccomp_program(program, socketpair_nr, arch, 1, 1) == allow
+        assert _run_seccomp_program(program, socketpair_nr, arch, 1, 1 | 0x80000 | 0x800) == allow
+        assert _run_seccomp_program(program, socketpair_nr, arch, 1, 2) == eperm
+        assert _run_seccomp_program(program, socketpair_nr, arch, 1, 5) == eperm
+        assert _run_seccomp_program(program, socketpair_nr, arch, 1, 2 | 0x80000) == eperm
+        assert _run_seccomp_program(program, socketpair_nr, arch, 2) == eperm  # AF_INET
+        for denied_nr in (425, 426, 427) + denied_nrs:
+            assert _run_seccomp_program(program, denied_nr, arch) == eperm, denied_nr
+        assert _run_seccomp_program(program, read_nr, arch) == allow
+        assert _run_seccomp_program(program, read_nr, foreign_arch) == kill
+        if machine == "x86_64":
+            assert _run_seccomp_program(program, socket_nr | 0x40000000, arch, 2) == eperm  # AF_INET
+
+    def test_network_filter_program_refuses_an_unknown_machine(self):
+        with pytest.raises(ValueError):
+            sandbox.network_filter_program("riscv64")
+
+
+# A script that tries each socket the network filter refuses or keeps, and one from a child process.
+# The keys name the attempt; each value is 'created' or the errno.
+_SOCKET_PROBE = (
+    "import ctypes, json, os, socket, subprocess, sys\n"
+    "def attempt(make):\n"
+    "    try:\n"
+    "        make()\n"
+    "        return 'created'\n"
+    "    except OSError as exc:\n"
+    "        return f'errno {exc.errno}'\n"
+    "def syscall(nr, *args):\n"
+    "    libc = ctypes.CDLL(None, use_errno=True)\n"
+    "    fd = libc.syscall(ctypes.c_long(nr), *[ctypes.c_long(a) for a in args])\n"
+    "    if fd < 0:\n"
+    "        raise OSError(ctypes.get_errno(), 'refused')\n"
+    "    os.close(fd)\n"
+    "def call(nr, *args):\n"
+    "    libc = ctypes.CDLL(None, use_errno=True)\n"
+    "    if libc.syscall(ctypes.c_long(nr), *[ctypes.c_long(a) for a in args]) < 0:\n"
+    "        raise OSError(ctypes.get_errno(), 'refused')\n"
+    "class IoVec(ctypes.Structure):\n"
+    "    _fields_ = [('base', ctypes.c_void_p), ('len', ctypes.c_size_t)]\n"
+    "# ptrace, process_vm_readv, pidfd_getfd\n"
+    "nr = {'x86_64': (101, 310, 438), 'aarch64': (117, 270, 438)}[os.uname().machine]\n"
+    "buffer = ctypes.create_string_buffer(8)\n"
+    "local, remote = IoVec(ctypes.addressof(buffer), 8), IoVec(0x10000, 8)\n"
+    "absent_pid = 0x3FFFFFFF  # above any pid_max\n"
+    "def bind_pair_end():\n"
+    "    a, b = socket.socketpair()\n"
+    "    try:\n"
+    "        a.bind(f'\\0cad-sandbox-test-{os.getpid()}')\n"
+    "    finally:\n"
+    "        a.close(); b.close()\n"
+    "def asyncio_loop():\n"
+    "    import asyncio\n"
+    "    asyncio.run(asyncio.sleep(0))\n"
+    "def multiprocessing_pipe():\n"
+    "    import multiprocessing\n"
+    "    [c.close() for c in multiprocessing.Pipe()]\n"
+    "params = ctypes.create_string_buffer(256)\n"
+    "found = {\n"
+    "    'inet': attempt(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM).close()),\n"
+    "    'inet_udp': attempt(lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close()),\n"
+    "    'inet6': attempt(lambda: socket.socket(socket.AF_INET6, socket.SOCK_STREAM).close()),\n"
+    "    'netlink': attempt(lambda: socket.socket(socket.AF_NETLINK, socket.SOCK_RAW).close()),\n"
+    "    'packet': attempt(lambda: socket.socket(17, socket.SOCK_DGRAM).close()),\n"
+    "    'vsock': attempt(lambda: socket.socket(40, socket.SOCK_STREAM).close()),\n"
+    "    'unix': attempt(lambda: socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).close()),\n"
+    "    'unix_pair': attempt(lambda: [s.close() for s in socket.socketpair()]),\n"
+    "    'unix_pair_cloexec_nonblock': attempt(lambda: [s.close() for s in socket.socketpair(\n"
+    "        socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC | socket.SOCK_NONBLOCK)]),\n"
+    "    'unix_dgram_pair': attempt(lambda: [s.close() for s in socket.socketpair(socket.AF_UNIX,\n"
+    "                                                                            socket.SOCK_DGRAM)]),\n"
+    "    'unix_seqpacket_pair': attempt(lambda: [s.close() for s in socket.socketpair(socket.AF_UNIX,\n"
+    "                                                                                socket.SOCK_SEQPACKET)]),\n"
+    "    'bind_pair_end': attempt(bind_pair_end),\n"
+    "    'asyncio_loop': attempt(asyncio_loop),\n"
+    "    'multiprocessing_pipe': attempt(multiprocessing_pipe),\n"
+    "    'io_uring': attempt(lambda: syscall(425, 4, ctypes.addressof(params))),\n"
+    "    'ptrace': attempt(lambda: call(nr[0], 16, absent_pid, 0, 0)),  # PTRACE_ATTACH\n"
+    "    'process_vm_readv': attempt(lambda: call(nr[1], absent_pid, ctypes.addressof(local), 1,\n"
+    "                                                ctypes.addressof(remote), 1, 0)),\n"
+    "    'pidfd_getfd': attempt(lambda: call(nr[2], -1, 0, 0)),\n"
+    "}\n"
+    "if os.uname().machine == 'x86_64':\n"
+    "    found['x32_inet'] = attempt(lambda: syscall(41 | 0x40000000, 2, 1, 0))\n"
+    "child = subprocess.run([sys.executable, '-c', 'import socket; socket.socket().close()'],\n"
+    "                       capture_output=True, text=True)\n"
+    "found['grandchild_inet'] = 'created' if child.returncode == 0 else ('errno 1' if 'Errno 1]' in child.stderr\n"
+    "                                                                    else child.stderr[-200:])\n"
+    "print(json.dumps(found))\n"
+    "open(os.environ['CAD_OUTPUT_STEP'], 'w').write('x')\n"
+)
+
+
+def _run_seccomp_program(program, nr, arch, arg0=0, arg1=1):
+    """The action a seccomp program returns for one system call, evaluated the way the kernel runs
+    classic BPF, for the instructions the sandbox's filter uses (absolute word loads, an AND with a
+    constant, equal and greater-or-equal jumps on a constant, return of a constant). ``arg1``
+    defaults to SOCK_STREAM."""
+    words = {0: nr, 4: arch, 16: arg0, 24: arg1}
+    accumulator, pc = 0, 0
+    while True:
+        code, jt, jf, k = program[pc]
+        if code == 0x20:
+            accumulator, pc = words[k], pc + 1
+        elif code == 0x54:
+            accumulator, pc = accumulator & k, pc + 1
+        elif code in (0x15, 0x35):
+            taken = accumulator == k if code == 0x15 else accumulator >= k
+            pc += 1 + (jt if taken else jf)
+        elif code == 0x06:
+            return k
+        else:
+            raise AssertionError(f"unexpected BPF instruction {code:#x}")
 
 
 def _alive(pid):
@@ -1657,7 +1858,7 @@ class TestRunJob:
         fake_openai.OpenAIModel = OpenAIModel
         with patch.dict(sys.modules, {"strands.models": fake_models, "strands.models.openai": fake_openai}):
             agent_module.build_model("bedrock", "global.model", region="us-east-1", guardrail=_FakeGuardrail())
-            agent_module.build_model("openai", "gpt-model", api_key="test-key")
+            agent_module.build_model("openai", "gpt-model", api_key="test-key")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert "temperature" not in captured["bedrock"]
         assert captured["bedrock"]["max_tokens"] == agent_module.MAX_TOKENS
         assert captured["openai"]["params"] == {"max_tokens": agent_module.MAX_TOKENS}
@@ -2303,8 +2504,9 @@ class TestGuardrail:
 # agentcore_app
 # ---------------------------------------------------------------------------------------------------
 @pytest.fixture
-def agentcore_app(monkeypatch):
-    """The AgentCore entrypoint module with the runtime SDK replaced by pass-through decorators."""
+def agentcore_app(monkeypatch, request):
+    """The AgentCore entrypoint module with the runtime SDK replaced by pass-through decorators.
+    Imported with hardening that succeeds, or with the value an indirect parameter names."""
     fake_sdk = types.ModuleType("bedrock_agentcore")
     fake_runtime = types.ModuleType("bedrock_agentcore.runtime")
 
@@ -2324,7 +2526,8 @@ def agentcore_app(monkeypatch):
     fake_sdk.runtime = fake_runtime
     monkeypatch.setitem(sys.modules, "bedrock_agentcore", fake_sdk)
     monkeypatch.setitem(sys.modules, "bedrock_agentcore.runtime", fake_runtime)
-    monkeypatch.setattr(sandbox, "harden_agent_process", lambda: True)
+    hardened = getattr(request, "param", True)
+    monkeypatch.setattr(sandbox, "harden_agent_process", lambda: hardened)
     sys.modules.pop("cad_step_agent.agentcore_app", None)
     import importlib
     module = importlib.import_module("cad_step_agent.agentcore_app")
@@ -2474,6 +2677,31 @@ class TestAgentCoreApp:
         assert agentcore_app.active_job() is None
         assert agentcore_app.test_sweeps == []
 
+    @pytest.mark.parametrize("agentcore_app", [False], indirect=True)
+    def test_a_server_that_could_not_be_hardened_refuses_every_run(self, agentcore_app, caplog):
+        import asyncio
+        run_job = MagicMock()
+
+        async def scenario():
+            with patch.object(agentcore_app.run, "run_job", run_job):
+                first = await agentcore_app.invoke(self._payload("job-1"))
+                second = await agentcore_app.invoke(self._payload("job-2"))
+                await asyncio.sleep(0.05)
+            return first, second
+
+        with caplog.at_level(logging.INFO, logger="cad_step_agent.agentcore"):
+            replies = asyncio.run(scenario())
+        refusal = {"accepted": False,
+                   "error": "The agent could not make its process non-dumpable, so it runs no generated script"}
+        assert replies == (refusal, refusal)
+        # Not a "busy" reply: the run state retries only that one, and this refusal does not pass.
+        assert not refusal["error"].startswith("busy")
+        run_job.assert_not_called()
+        assert agentcore_app.active_job() is None
+        assert agentcore_app.test_sweeps == []
+        errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+        assert errors == ["rejected invocation: " + refusal["error"]] * 2
+
     @pytest.mark.parametrize("outcome", ["done", "failed", "fault"])
     def test_leftover_processes_are_ended_before_a_run_starts_and_before_its_slot_frees(self, agentcore_app, outcome):
         import asyncio
@@ -2560,6 +2788,45 @@ class TestBatchMain:
             rc = batch_main.main({"CAD_AGENT_DEFINITION": '{"mode": "modify"}', "TASK_TOKEN": "inner"})
         assert rc == 0
         assert calls == ["harden", "signals", ("run", '{"mode": "modify"}', "inner")]
+
+    @pytest.mark.parametrize("environ", [
+        {"CAD_AGENT_DEFINITION": '{"mode": "modify"}', "TASK_TOKEN": "inner"},
+        {"CAD_AGENT_DEFINITION": '{"mode": "modify"}'},
+        {"TASK_TOKEN": "inner"},
+    ])
+    def test_a_process_that_could_not_be_hardened_runs_nothing_and_fails_its_token(self, environ, caplog):
+        from cad_step_agent import batch_main
+        sfn = MagicMock()
+        reason = "The agent could not make its process non-dumpable, so it runs no generated script"
+        with patch.object(batch_main.sandbox, "harden_agent_process", lambda: False), \
+                patch.object(batch_main.cancellation, "install_signal_handlers", lambda: None), \
+                patch.object(batch_main.run, "_clients", lambda: (None, sfn)), \
+                patch.object(batch_main.run, "run_job", MagicMock()) as run_job, \
+                caplog.at_level(logging.INFO, logger="cad_step_agent.batch"):
+            rc = batch_main.main(environ)
+        run_job.assert_not_called()
+        # The code the init ends with when it cannot harden itself.
+        assert rc == 3
+        if "TASK_TOKEN" in environ:
+            sfn.send_task_failure.assert_called_once_with(taskToken="inner", error=run.FAILURE_ERROR_CODE,
+                                                          cause=reason)
+        else:
+            sfn.send_task_failure.assert_not_called()
+        errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+        assert errors == [reason + "; the job ends without a run"]
+
+    def test_a_token_failure_that_cannot_be_sent_does_not_mask_the_refusal(self, caplog):
+        from cad_step_agent import batch_main
+        sfn = MagicMock()
+        sfn.send_task_failure.side_effect = RuntimeError("endpoint unreachable")
+        with patch.object(batch_main.sandbox, "harden_agent_process", lambda: False), \
+                patch.object(batch_main.cancellation, "install_signal_handlers", lambda: None), \
+                patch.object(batch_main.run, "_clients", lambda: (None, sfn)), \
+                patch.object(batch_main.run, "run_job", MagicMock()) as run_job, caplog.at_level(logging.INFO):
+            rc = batch_main.main({"CAD_AGENT_DEFINITION": "{}", "TASK_TOKEN": "inner"})
+        run_job.assert_not_called()
+        assert rc == 3
+        assert any("send_task_failure failed: endpoint unreachable" in r.getMessage() for r in caplog.records)
 
     def test_a_missing_definition_is_a_usage_error_without_a_run(self):
         from cad_step_agent import batch_main

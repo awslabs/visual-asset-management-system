@@ -31,7 +31,7 @@ class TestRedactLogText:
         assert redact_log_text(text) == text
 
     def test_credential_field_names_redacted_in_free_text(self):
-        text = '{"clientSecret": "s3cr3t-value", "password": "hunter2", "status": "ok"}'
+        text = '{"clientSecret": "s3cr3t-value", "password": "hunter2", "status": "ok"}'  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         out = redact_log_text(text)
         assert "s3cr3t-value" not in out
         assert "hunter2" not in out

@@ -81,6 +81,11 @@ class _StubConnector:
         self.reads = []
         self.executed = []
         self.execute_error = None
+        # The asset record `assets get` returns, or an error to raise; its assetLocation.Key places the asset.
+        self.asset = {"assetLocation": {"Key": "a1/"}}
+
+    def get_asset(self, database_id, asset_id):
+        return self._answer(self.asset)
 
     def get_pipeline(self, database_id, pipeline_id):
         self.reads.append(("pipeline", database_id, pipeline_id))
@@ -620,12 +625,14 @@ def test_the_chosen_template_reaches_the_cli_as_pipeline_parameters(chain_panel,
 
 
 class TestExecutionHistoryRows:
-    """An execution's inputAssetFileKey is ``/<assetId>/<path>``. A row shows the path within the
-    asset, and its labels are bounded, so a long key or date cannot widen the window."""
+    """An execution's inputAssetFileKey is the file's full stored bucket key. A row shows the path within the
+    asset, read against the asset's stored location (not assumed to start with the asset id), and its labels
+    are bounded, so a long key or date cannot widen the window."""
 
     START = "2026-09-28T06:31:12.482913+00:00"
 
-    def _row(self, panel, key):
+    def _row(self, panel, key, location="a1/"):
+        panel._connector.asset = {"assetLocation": {"Key": location}} if location is not None else {}
         panel._connector.executions = [WorkflowExecution(
             execution_id="e1", workflow_id="conversion-3d-basic", execution_status="SUCCEEDED",
             start_date=self.START, input_file_key=key)]
@@ -636,14 +643,43 @@ class TestExecutionHistoryRows:
         labels = self._row(panel, "/a1/models/robot.stl")
         assert "/a1/models/robot.stl" not in labels
         shown = labels["/models/robot.stl"]
-        assert (shown.get("elided_text"), shown.get("tooltip")) == (True, "/a1/models/robot.stl")
+        assert (shown.get("elided_text"), shown.get("tooltip")) == (True, "Stored key: /a1/models/robot.stl")
+
+    @pytest.mark.parametrize("location,key", [
+        ("team1/a1/", "/team1/a1/models/robot.stl"),
+        ("db/a1/", "/db/a1/models/robot.stl"),
+        ("existing/folder/", "existing/folder/models/robot.stl"),
+    ])
+    def test_every_bucket_layout_shows_the_path_in_the_asset(self, panel, location, key):
+        """Old code only stripped a leading /<assetId>, so these showed the whole bucket key."""
+        assert "/models/robot.stl" in self._row(panel, key, location)
+
+    def test_a_single_file_asset_shows_its_file_name(self, panel):
+        assert "/robot.stl" in self._row(panel, "/in/robot.stl", "in/robot.stl")
 
     @pytest.mark.parametrize("key", ["/a10/x.stl", "/other/a1/x.stl"])
-    def test_a_key_outside_the_asset_is_shown_as_it_is(self, panel, key):
+    def test_a_key_outside_the_asset_is_shown_as_stored(self, panel, key):
         labels = self._row(panel, key)
         assert labels[key].get("elided_text") is True
+        assert "Stored key" in labels[key]["tooltip"]
 
-    @pytest.mark.parametrize("key", ["", "/", "/a1", "/a1/"])
+    def test_without_the_asset_location_the_key_is_shown_as_stored(self, panel):
+        labels = self._row(panel, "/a1/models/robot.stl", location=None)
+        assert "/a1/models/robot.stl" in labels
+        assert "path in the asset unavailable" in labels["/a1/models/robot.stl"]["tooltip"]
+
+    def test_an_asset_lookup_error_does_not_hide_the_row(self, panel):
+        panel._connector.asset = VamsCliError("boom")
+        panel._connector.executions = [WorkflowExecution(
+            execution_id="e1", workflow_id="wf", execution_status="SUCCEEDED", input_file_key="/a1/x.stl")]
+        panel._refresh_wf_panel()
+        assert "/a1/x.stl" in dict(panel.recorder.label_args)
+
+    def test_the_folder_name_without_its_slash_is_shown_as_stored(self, panel):
+        """The backend does not hold it in the location, so the raw key shows (not a dash)."""
+        assert "/a1" in self._row(panel, "/a1")
+
+    @pytest.mark.parametrize("key", ["", "/", "/a1/"])
     def test_a_whole_asset_execution_shows_a_dash(self, panel, key):
         assert "-" in self._row(panel, key)
 

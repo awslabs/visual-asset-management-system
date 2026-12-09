@@ -20,9 +20,11 @@ import {
     g,
     isAbsent,
     isBlank,
+    isLocalHostname,
     isValidUrl,
     partitionForRegionName,
     SECRETSMANAGER_ARN_PATTERN,
+    urlHostname,
 } from "../ruleHelpers";
 import type { VpcRequiringFeature } from "../ruleHelpers";
 
@@ -127,7 +129,7 @@ export const EDH_DEFAULTS: ConfigShape = {
         sessionBootstrap: {
             enabled: false,
             sessionKeyTtlMinutes: 480,
-            secretNamePrefix: "vams/edh-session/",
+            secretNamePrefix: "vams/edh-session/", // pragma: allowlist secret - secret-name prefix, not a secret
             workstationInstanceRoleArns: [],
             launchManifest: false,
         },
@@ -172,7 +174,7 @@ export const EDH_FIELDS: FieldMeta[] = [
         section: "addons",
         advanced: true,
         placeholder: "https://internal-edh-alb.us-east-1.elb.amazonaws.com",
-        help: "Scheme and host of the EDH management load balancer (https, no path). A path is not caught before deployment: it makes every add-on function fail at initialization, and the deployment rolls back. Private addresses and .internal names are accepted; loopback and link-local are not.",
+        help: "Scheme and host of the EDH management load balancer (https, no path). A path is not caught before deployment: it makes every add-on function fail at initialization, and the deployment rolls back. Private addresses and .internal names are accepted; loopback, link-local and unspecified addresses are not.",
         visibleWhen: edhEnabled,
     },
     {
@@ -529,10 +531,11 @@ export const EDH_RULES: Rule[] = [
             if (!edhEnabled(c)) return false;
             const endpoint = g(c, "app.addons.useEdhWorkstations.edhApiEndpoint");
             if (isBlank(endpoint) || !isValidUrl(endpoint)) return false;
-            return edhEndpointHostBlocked(endpoint);
+            const host = urlHostname(endpoint);
+            return host !== undefined && isLocalHostname(host);
         },
         message:
-            "useEdhWorkstations.edhApiEndpoint resolves to a loopback or link-local address. It is called by a Lambda that holds the EDH root key, so it must name the EDH management load balancer. Private addresses and .internal names are accepted.",
+            "useEdhWorkstations.edhApiEndpoint must name the EDH management load balancer. Its host is a loopback, link-local or unspecified address or a localhost name. Private addresses and .internal names are accepted.",
     },
     {
         id: "edh-adminkey-secretarn-required",
@@ -1107,23 +1110,6 @@ function edhArnPartitionMismatch(cfg: ConfigShape, arn: unknown): boolean {
     const partition = partitionForRegionName(g(cfg, "env.region"));
     if (partition === undefined || typeof arn !== "string") return false;
     return arn.split(":")[1] !== partition;
-}
-
-/** The loopback / link-local hosts `validateInternalHttpsEndpoint` blocks (edhWorkstationsConfig.ts). */
-function edhEndpointHostBlocked(value: unknown): boolean {
-    let host: string;
-    try {
-        host = new URL(String(value)).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    } catch {
-        return false;
-    }
-    return (
-        host === "localhost" ||
-        host.endsWith(".localhost") ||
-        host === "::1" ||
-        /^127\./.test(host) ||
-        /^169\.254\./.test(host)
-    );
 }
 
 function edhIsNonEmptyString(value: unknown): boolean {

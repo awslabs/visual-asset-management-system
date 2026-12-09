@@ -9,7 +9,12 @@ import {
     isRequestBlocked,
     NETWORK_FAILURE_MESSAGE,
 } from "./apiClient";
-import { markUnanswered, requestFailureMessage } from "./networkFailure";
+import {
+    markUnanswered,
+    requestFailureMessage,
+    WRITE_OUTCOME_UNKNOWN_MESSAGE,
+    writeFailureMessage,
+} from "./networkFailure";
 import { default as vamsConfig } from "../config";
 import { ensureApiStage } from "../utils/apiEndpoint";
 import type { NlpSearchRequest, NlpSearchResponse } from "../components/search/types";
@@ -52,7 +57,9 @@ export const getAmplifyConfig = async () => {
             console.error("getAmplifyConfig: HTTP error", response.status, response.statusText);
             return {
                 _configError: true,
-                _errorMessage: `Unable to reach the API configuration endpoint. The server returned HTTP ${response.status} (${response.statusText}).`,
+                _errorMessage: `Unable to reach the API configuration endpoint. The server returned HTTP ${
+                    response.status
+                }${response.statusText ? ` (${response.statusText})` : ""}.`,
                 _attemptedUrl: amplifyConfigUrl.href,
             };
         }
@@ -181,11 +188,22 @@ export const fetchConstraintPermissionObjects = async () => {
  * On failure a third element carries the HTTP status when the request reached the
  * backend, so a caller can tell an absent endpoint (404) from a call that failed and
  * gate accordingly instead of treating both as "unknown".
+ * @param {Object} [scope] - Optional scope: with `databaseId` (and optionally `assetId`) the API
+ *   decides each route with a `{databaseId}` segment for those ids. Only the unscoped listing is
+ *   cached by the auth flow.
  * @returns {Promise<[boolean, any, number|undefined]>}
  */
-export const fetchAllowedApiRoutes = async () => {
+export const fetchAllowedApiRoutes = async (scope?: { databaseId?: string; assetId?: string }) => {
     try {
-        const response: any = await apiClient.get(`auth/routes/api/allowed`, {});
+        const queryStringParameters: Record<string, string> = {};
+        if (scope?.databaseId) {
+            queryStringParameters.databaseId = scope.databaseId;
+            if (scope.assetId) queryStringParameters.assetId = scope.assetId;
+        }
+        const response: any = await apiClient.get(
+            `auth/routes/api/allowed`,
+            Object.keys(queryStringParameters).length ? { queryStringParameters } : {}
+        );
         if (response.message) {
             return [true, response.message];
         }
@@ -201,7 +219,8 @@ export const fetchAllowedApiRoutes = async () => {
  * @param {Object} params - Parameters object
  * @param {string} params.databaseId - Database ID
  * @param {string} params.assetId - Asset ID
- * @param {string} [params.key] - Optional key path for the file
+ * @param {string} [params.key] - The file's path in the asset with its leading "/" (an `assetFile`
+ *   download). Never sent for an `assetPreview` download, which serves the preview the asset stores.
  * @param {string} [params.versionId] - Optional version ID
  * @param {string} [params.assetVersionId] - Optional asset version ID
  * @param {string} [params.downloadType="assetFile"] - Download type: "assetFile" (default) or "assetPreview"
@@ -220,10 +239,11 @@ export const downloadAsset = async ({
     try {
         // Build request body with new model structure
         // Only include one version parameter — assetVersionId takes priority over versionId
-        const body: any = {
-            downloadType: downloadType,
-            key: key,
-        };
+        const body: any = { downloadType: downloadType };
+        // An asset preview names no file: the API serves the preview the asset record stores
+        if (downloadType !== "assetPreview") {
+            body.key = key;
+        }
         if (assetVersionId) {
             body.assetVersionId = assetVersionId;
         } else if (versionId) {
@@ -409,7 +429,6 @@ export const createUpdateElements = async ({ pluralName, config }: any) => {
 export const fetchAllDatabases = async () => {
     try {
         let response = await apiClient.get("database", {});
-        console.log("Raw databases response:", response);
 
         // If response is directly an array, return it
         if (Array.isArray(response)) {
@@ -510,6 +529,21 @@ export const fetchAssetWithStatus = async ({
         if (isNetworkFailure(error)) {
             return [false, NETWORK_FAILURE_MESSAGE, undefined];
         }
+        return [false, error?.message, isRequestBlocked(error) ? undefined : error?.status];
+    }
+};
+/**
+ * Reads one database and answers with the HTTP status of a refusal, so a page can tell a database
+ * the role cannot read (403) or that is not there (404) from a failure that may pass.
+ * @returns `[true, database]`, or `[false, message, status?]`
+ */
+export const fetchDatabaseWithStatus = async ({
+    databaseId,
+}: any): Promise<[boolean, any, number?]> => {
+    try {
+        const response = await apiClient.get(`database/${encodeURIComponent(databaseId)}`, {});
+        return [true, response?.message ?? response];
+    } catch (error: any) {
         return [false, error?.message, isRequestBlocked(error) ? undefined : error?.status];
     }
 };
@@ -1163,14 +1197,15 @@ export const deleteComment = async ({ databaseId, assetId, commentId }: any) => 
 };
 
 /**
- * Returns array of all assets the current user can access for a given database, or empty array if error.
+ * Returns array of all assets the current user can access for a given database, or the error
+ * message string if the request fails.
  * @param {Object} params - Parameters object
  * @param {string} params.databaseId - Database ID
  * @param {boolean} params.showArchived - Whether to include archived assets (optional)
  * @param {number} params.maxItems - Maximum items to retrieve per request (optional, default 1000, max 1000)
  * @param {number} params.pageSize - Page size for pagination (optional, default 1000)
  * @param {string} params.startingToken - Pagination token (optional)
- * @returns {Promise<Array>} Array of assets or empty array on error
+ * @returns {Promise<Array|string>} Array of assets, or the error message string on error
  */
 export const fetchDatabaseAssets = async ({
     databaseId,
@@ -1236,7 +1271,9 @@ export const fetchDatabaseAssets = async ({
         return [];
     } catch (error: any) {
         console.log("Error fetching database assets:", error);
-        return [];
+        // The error message string, so ListPage shows the refusal (a 403 "Not Authorized")
+        // instead of an empty list.
+        return requestFailureMessage(error, "Failed to load assets.");
     }
 };
 
@@ -1630,7 +1667,8 @@ export const revertFileVersion = async ({ databaseId, assetId, filePath, version
  * @param {string} params.databaseId - Database ID
  * @param {string} params.assetId - Asset ID
  * @param {Object} params.updateData - Data to update (assetName, description, isDistributable, tags)
- * @returns {Promise<boolean|{message}|any>}
+ * @returns `[true, message]`, or `[false, message, status?]` with the HTTP status of a refusal (none for
+ * a request the AWS WAF web ACL blocked)
  */
 export const updateAsset = async ({ databaseId, assetId, updateData }: any) => {
     try {
@@ -1658,7 +1696,11 @@ export const updateAsset = async ({ databaseId, assetId, updateData }: any) => {
         }
     } catch (error: any) {
         console.log("Error updating asset:", error);
-        return [false, error?.message || "Failed to update asset"];
+        return [
+            false,
+            error?.message || "Failed to update asset",
+            isRequestBlocked(error) ? undefined : error?.status,
+        ];
     }
 };
 
@@ -1777,7 +1819,6 @@ export const deleteAssetPermanent = async ({
 export const fetchBuckets = async () => {
     try {
         const response = await apiClient.get("buckets", {});
-        console.log("Raw buckets response:", response);
 
         // Direct return of the response which should contain Items array
         return response;
@@ -3440,7 +3481,7 @@ export const archiveFile = async ({ databaseId, assetId, body }: any) => {
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, error?.message];
+        return [false, writeFailureMessage(error, "Failed to archive file.")];
     }
 };
 
@@ -3463,7 +3504,7 @@ export const deleteFilePermanent = async ({ databaseId, assetId, body }: any) =>
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, error?.message];
+        return [false, writeFailureMessage(error, "Failed to delete file.")];
     }
 };
 
@@ -3535,8 +3576,9 @@ export const ingestAsset = async (body: any) => {
         return [true, response];
     } catch (error: any) {
         console.log(error);
+        // An ingest request that got no reply may have been carried out.
         if (isNetworkFailure(error)) {
-            return [false, NETWORK_FAILURE_MESSAGE];
+            return [false, WRITE_OUTCOME_UNKNOWN_MESSAGE];
         }
         return [false, error?.message];
     }
@@ -3564,11 +3606,16 @@ export const fetchLoginProfile = async ({ username }: any) => {
 const zipAssetPath = (databaseId: string, assetId: string) =>
     `database/${encodeURIComponent(databaseId)}/assets/${encodeURIComponent(assetId)}/download/zip`;
 
-const zipFailure = (error: any, fallback: string): [false, string, number | undefined] => {
+// `write` is for the cancel and delete: one that got no reply may have been carried out.
+const zipFailure = (
+    error: any,
+    fallback: string,
+    write = false
+): [false, string, number | undefined] => {
     console.log(error);
     return [
         false,
-        requestFailureMessage(error, fallback),
+        write ? writeFailureMessage(error, fallback) : requestFailureMessage(error, fallback),
         isRequestBlocked(error) ? undefined : error?.status,
     ];
 };
@@ -3733,7 +3780,7 @@ export const deleteZipDownload = async ({ databaseId, assetId, requestId, intent
         }
         return [true, response];
     } catch (error: any) {
-        return zipFailure(error, "Failed to remove the zip download");
+        return zipFailure(error, "Failed to remove the zip download", true);
     }
 };
 

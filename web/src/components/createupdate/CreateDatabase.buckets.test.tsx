@@ -351,3 +351,27 @@ describe("CreateDatabase edit form, current bucket", () => {
         expect(screen.queryByTestId("database-bucket-current")).not.toBeInTheDocument();
     });
 });
+
+describe("CreateDatabase bucket list logging", () => {
+    const bucket = (id: string) => ({
+        bucketId: id,
+        bucketName: `bucket-${id}`,
+        baseAssetsPrefix: `prefix-${id}/`,
+    });
+
+    it.each([
+        ["several buckets", [bucket("b1"), bucket("b2")]],
+        ["one bucket, which the form selects", [bucket("b1")]],
+    ])("does not write the loaded buckets to the console (%s)", async (_label, items) => {
+        const log = jest.spyOn(console, "log").mockImplementation(() => {});
+        try {
+            fetchBuckets.mockResolvedValue({ Items: items });
+            render(form(true));
+            await waitFor(() => expect(fetchBuckets).toHaveBeenCalledTimes(1));
+            await new Promise((r) => setTimeout(r, 0));
+            expect(log).not.toHaveBeenCalled();
+        } finally {
+            log.mockRestore();
+        }
+    });
+});

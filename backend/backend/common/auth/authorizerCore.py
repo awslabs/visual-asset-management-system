@@ -38,7 +38,7 @@ import base64
 from common.auth.apiEvent import strip_custom_domain_base_path
 from common.auth.clientIp import resolve_client_ip, is_ip_authorized
 from common.resourceNames import ResourceKeys, get_table_name
-from common.validators import normalize_userid
+from common.validators import normalize_userid, is_reserved_system_identity
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -703,6 +703,12 @@ def verify_api_key(raw_key: str) -> Optional[Dict[str, Any]]:
             return {'denied': True, 'reason': 'API key has no userId configured',
                     'failure': FAILURE_UNAUTHENTICATED}
 
+        # A key tied to the reserved system identity is refused like a key with no user.
+        if is_reserved_system_identity(user_id):
+            logger.warning(f"API key names the reserved system identity: {api_key_record.get('apiKeyId')}")
+            return {'denied': True, 'reason': 'API key has no userId configured',
+                    'failure': FAILURE_UNAUTHENTICATED}
+
         # Roles come from the same per-user helper the JWT path uses, so the two cannot
         # drift. It pages the query to exhaustion -- one query returns at most 1 MB, and a
         # machine identity holding more role assignments than that would otherwise carry a
@@ -989,21 +995,21 @@ def resolve_user_id(claims: Dict[str, Any]) -> Optional[str]:
     """The VAMS user id for verified claims: roles, the authorizer context, audit and the MFA hook.
 
     External mode with JWT_USER_ID_CLAIM set uses that claim only. Otherwise (Cognito mode, or the
-    setting not provided) the first of cognito:username, username, sub.
+    setting not provided) the first of cognito:username, username, sub that is a non-empty string;
+    a claim of any other type is skipped. A whitespace-only string is taken, and the callers' blank
+    check refuses it.
 
     Keep this in step with resolveExternalUserId in web/src/utils/authTokenUtils.ts, which applies
     the same rule to the access token in the browser: the web application's user id must be the one
-    this function returns, or its login profile request is refused. String claims give the same
-    result on both sides; for a non-string value this chain takes the first truthy claim and the web
-    application the first non-empty string.
+    this function returns, or its login profile request is refused.
     """
     if AUTH_MODE == 'external' and JWT_USER_ID_CLAIM:
         return _external_user_id_claim_value(claims)
-    return (
-        claims.get('cognito:username')
-        or claims.get('username')
-        or claims.get('sub')
-    )
+    for claim in ('cognito:username', 'username', 'sub'):
+        value = claims.get(claim)
+        if isinstance(value, str) and value != '':
+            return value
+    return None
 
 def external_user_id_claim_configured() -> bool:
     """Whether lambdaAuthorizorJWTUserIdClaim is in force: external mode with the claim set."""
@@ -1497,6 +1503,13 @@ def authenticate_request(event: dict, *, fronted: str = None) -> dict:
     username = resolve_user_id(claims)
     if not _non_blank(username):
         logger.info("Verified token carries no username claim")
+        return _denied("Token names no user", FAILURE_UNAUTHENTICATED)
+
+    # The reserved system identity belongs to internal cross-calls only. A token that names it,
+    # or a spelling that reads as it, is refused the way a token with no username is, so the
+    # answer reveals nothing about which identities exist.
+    if is_reserved_system_identity(username):
+        logger.warning("Verified token names the reserved system identity; refusing")
         return _denied("Token names no user", FAILURE_UNAUTHENTICATED)
 
     logger.info(f"Token verified successfully for user: {username}")

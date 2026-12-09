@@ -53,7 +53,7 @@ jest.mock("../services/FileOperationsService", () => ({
     generateBulkDownloadUrlMap: jest.fn(async () => new Map()),
 }));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const AssetDownloadsPage = require("./AssetDownload").default;
 
 const file = (relativePath: string) => {
@@ -221,10 +221,11 @@ describe("AssetDownloadsPage writes one file per local path in Keep-paths mode (
             const { generateBulkDownloadUrlMap } = jest.requireMock(
                 "../services/FileOperationsService"
             );
-            expect(generateBulkDownloadUrlMap.mock.calls[0][2]).toEqual(["asset1/x", "asset1/y"]);
+            // Each file is named by its path in the asset, never its full key
+            expect(generateBulkDownloadUrlMap.mock.calls[0][2]).toEqual(["/x", "/y"]);
             expect(downloadAsset.mock.calls.map((call: any[]) => call[0].key).sort()).toEqual([
-                "asset1/x",
-                "asset1/y",
+                "/x",
+                "/y",
             ]);
             expect(summaryType(container)).toBe("warning");
         }

@@ -86,3 +86,29 @@ class TestTheAssetRootTravels:
             controlPath="signals/control.mp4", inputAssetRootS3Key="vams/xidM/", inputAssetRootBucket="abkt"))
         assert (definition["controlPath"], definition["inputAssetRootS3Key"], definition["inputAssetRootBucket"]) == (
             "signals/control.mp4", "vams/xidM/", "abkt")
+
+
+@pytest.mark.unit
+class TestNoControlPathWithoutAnAssetRoot:
+    def test_an_entry_without_a_root_fails_the_run_before_it_is_opened(self):
+        manifest = refactor.TestVamsExecute()._manifest()
+        manifest["inputFiles"][0].pop("assetRootS3Key", None)
+        resp, invoke, failure = _handle("signals/control.mp4", manifest)
+        assert resp["statusCode"] == 500
+        invoke.assert_not_called()
+        failure.assert_called_once()
+        assert "earlier step produced" in failure.call_args.kwargs["cause"]
+
+    def test_the_same_path_runs_when_the_entry_names_a_root(self):
+        manifest = refactor.TestVamsExecute()._manifest()
+        manifest["inputFiles"][0]["assetRootS3Key"] = "vams/xidM/"
+        resp, invoke, _ = _handle("signals/control.mp4", manifest)
+        assert resp["statusCode"] == 200
+        invoke.assert_called_once()
+
+    def test_a_run_with_no_control_path_needs_no_root(self):
+        manifest = refactor.TestVamsExecute()._manifest()
+        manifest["inputFiles"][0].pop("assetRootS3Key", None)
+        resp, invoke, _ = _handle("", manifest)
+        assert resp["statusCode"] == 200
+        invoke.assert_called_once()

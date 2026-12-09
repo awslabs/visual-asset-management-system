@@ -23,6 +23,7 @@ from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action, log_actions
 from common.auditSearchText import search_text_parameters
 from common.dynamodb import validate_pagination_info, batch_get_items, asset_authorization_object
+from common.pagingToken import bind_request, issue_token, read_token
 from common.logRedaction import redact_log_text, redact_log_events
 from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
@@ -69,6 +70,7 @@ from models.executions import (
     PermanentDeleteRequestModel,
     TRIGGER_TYPE_TO_STORED,
 )
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service="ExecutionService")
 
@@ -473,7 +475,7 @@ NON_SUCCESS_TERMINAL_STATUSES = ("FAILED", "ABORTED", "TIMED_OUT")
 # All Step Functions / VAMS terminal statuses. A pipeline or workflow row already in one
 # of these is finished and is left untouched by an abort (only in-flight rows are aborted). SKIPPED is
 # a refused trigger launch's record (er.EXECUTION_STATUS_SKIPPED), terminal from its first write.
-TERMINAL_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", er.EXECUTION_STATUS_SKIPPED)
+TERMINAL_STATUSES = er.TERMINAL_EXECUTION_STATUSES
 
 # Status written to the main row and to each still-running pipeline row by an abort.
 ABORTED_STATUS = "ABORTED"
@@ -1068,8 +1070,10 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
         served_through_id = ''
         starting_token = query_params.get('startingToken') if query_params else None
         if starting_token:
-            decoded = _decode_starting_token(starting_token)
-            if decoded is None:
+            # An opaque token (common.pagingToken): one not issued for this caller and request is
+            # refused with 400 "Invalid pagination token" before either query runs.
+            decoded = read_token(starting_token)
+            if not isinstance(decoded, dict) or not decoded:
                 return validation_error(
                     body={'message': "startingToken is invalid."}, event=event)
             (resume_inputs_key, resume_output_key, inputs_drained,
@@ -1557,8 +1561,7 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
             if output_last_evaluated_key:
                 token_payload['outputKey'] = output_last_evaluated_key
             if 'inputsKey' in token_payload or 'outputKey' in token_payload:
-                result["NextToken"] = base64.b64encode(
-                    json.dumps(token_payload).encode('utf-8')).decode('utf-8')
+                result["NextToken"] = issue_token(token_payload)
             # Named so a capped page reads as a stated bound rather than the end of the asset's
             # history. The advice matches what the response offers: a token is present whenever the
             # walk can continue, and its absence means this really is the end.
@@ -3122,6 +3125,10 @@ def _scrub_output_file(row):
         out["contentType"] = row.get('contentType')
     if row.get('s3VersionId'):
         out["s3VersionId"] = row.get('s3VersionId')
+    # The version of the asset file the output became, recorded when the write-back landed it (#1929);
+    # s3VersionId is the staging copy's. Absent on rows without it (see _enrich_output_files_with_asset_versions).
+    if row.get('assetFileVersionId'):
+        out["assetFileVersionId"] = row.get('assetFileVersionId')
     # Set only for a file a large object copy job ingested: its outcome and the asset file version
     # the copy created.
     if row.get('ingestionStatus'):
@@ -3239,7 +3246,8 @@ def _enrich_output_files_with_asset_versions(output_files, execution_id, config_
         # relativeFilePath has no leading slash, so normalize before matching.
         normalized = er.normalize_file_key(f.get('relativeFilePath', ''))
         file_version_id = produced.get((output_database_id, output_asset_id, normalized))
-        if file_version_id:
+        # The version recorded on the row at write-back wins; history fills only a row that has none.
+        if file_version_id and not f.get('assetFileVersionId'):
             f['assetFileVersionId'] = file_version_id
     return output_files
 
@@ -6315,8 +6323,10 @@ def get_global_executions(event, query_params):
     # are hidden can depend on the scoped workflow, which is read through that enforcer's memo.
     starting_token = query_params.get("startingToken") or query_params.get("NextToken")
     if starting_token:
-        decoded = _decode_starting_token(starting_token)
-        if decoded is None:
+        # An opaque token (common.pagingToken): one not issued for this caller and request is
+        # refused with 400 "Invalid pagination token" before anything is read.
+        decoded = read_token(starting_token)
+        if not isinstance(decoded, dict) or not decoded:
             return validation_error(body={"message": "startingToken is invalid."}, event=event)
         query_kwargs["ExclusiveStartKey"] = decoded
 
@@ -6480,8 +6490,7 @@ def get_global_executions(event, query_params):
     else:
         next_key = (last_resp or {}).get("LastEvaluatedKey")
     if next_key is not None:
-        result["NextToken"] = base64.b64encode(
-            json.dumps(next_key).encode("utf-8")).decode("utf-8")
+        result["NextToken"] = issue_token(next_key)
     # Every reason this page may be shorter than pageSize, APPENDED in order — the entity bound first,
     # because it is the pre-existing message and callers index it. Overwriting instead of appending would
     # silently drop one bound's explanation.
@@ -6723,7 +6732,7 @@ def rerun_execution(event, execution_id, request_model):
 
     # Invoke the V2 execute handler as the CALLING user (propagate identity so its two-tier auth runs
     # against the caller, not a system principal). Build the execute handler's event shape.
-    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else "SYSTEM_USER"
+    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else SYSTEM_USER_ID
     invoke_event = {
         "requestContext": {
             "http": {"method": "POST", "path": execute_path},
@@ -7132,6 +7141,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     if not _route_served_here(event):
         return validation_error(status_code=404, body={"message": "Not Found"}, event=event)
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     # Fresh per-request asset and decision caches: a warm container reuses module globals across
     # invocations, and every authorization path reads asset attributes through the asset memo, so a
     # carried-over row would decide the next request's ABAC check on stale attributes. The decision memo

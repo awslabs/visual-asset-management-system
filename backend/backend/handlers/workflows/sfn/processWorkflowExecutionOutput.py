@@ -14,9 +14,10 @@ from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Key
 from common.validators import validate, normalize_userid
 from common.assetLocations import (
-    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, normalize_base_prefix,
-    normalize_location, object_key_for_request,
+    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, derive_asset_preview_prefix,
+    derive_location, layout_fields, normalize_base_prefix, normalize_location, object_key_for_request,
 )
+from common.fileAttribution import live_database_id
 from common.resourceNames import get_resource_name, get_table_name, ResourceKeys, ResourceNameUnavailableError
 from common.ssmParameters import read_parameter_value
 from common.s3MetadataKeys import (
@@ -31,7 +32,6 @@ from common.s3PathPatterns import (
     ALLOWED_PREVIEW_FILE_EXTENSIONS,
     EXECUTION_STATUS_RESULTS_FILENAME,
     PREVIEW_FILE_PATTERN,
-    PREVIEW_PREFIX,
 )
 from common.apiRoutes import (
     API_ASSET_METADATA,
@@ -43,7 +43,8 @@ from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action
-from models.common import success, validation_error, VAMSGeneralErrorResponse
+from models.common import success, validation_error, VAMSGeneralErrorResponse, BucketNotConnectedError
+from common.bucketRegistrations import require_connected
 from common.s3 import validateUnallowedFileExtensionAndContentType, list_all_objects, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
 from models.assetsV3 import AssetUploadTableModel, MAX_FILES_PER_UPLOAD_REQUEST
 from common.workflows import executionRecords as er
@@ -52,6 +53,7 @@ from common.workflows import outputPathExtension as ope
 from common.workflows import executionLogCapture as elc
 from common.workflows import executionLocks as el
 from common import largeObjectCopy as loc
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service_name="ProcessWorkflowExecutionOutput")
 
@@ -312,10 +314,21 @@ def _raise_if_refused_at_start(response, answer, callee):
         f"Store was throttled")
 
 
+class CrossCallThrottled(ResourceNameUnavailableError):
+    """A synchronous cross-call was still throttled by Lambda after its in-invocation attempts. The
+    callee never ran, so nothing moved: like a refused start, the step releases its ledger claims and
+    ends the attempt with this error, and the workflow retries it with the throttle retrier
+    (workflowAslBuilder THROTTLE_RETRIER, listed by its class name). It subclasses
+    ResourceNameUnavailableError only so that every 'callee did not start' arm of this module handles
+    it; Step Functions matches the error type by this class's own name."""
+
+
 def _invoke_request_response(function_name, payload):
     """Invoke a function synchronously, once. Lambda refuses a throttled invoke before the function
-    runs (TooManyRequestsException), so that one is retried with a short backoff; any other error,
-    including a read timeout, is raised and never repeated, since the call may have done its work."""
+    runs (TooManyRequestsException), so that one is retried with a short backoff and, when still
+    throttled after the last attempt, raised as CrossCallThrottled for the workflow to retry; any
+    other error, including a read timeout, is raised and never repeated, since the call may have done
+    its work."""
     body = json.dumps(payload).encode('utf-8')
     for attempt in range(CROSS_CALL_THROTTLE_ATTEMPTS):
         try:
@@ -323,8 +336,11 @@ def _invoke_request_response(function_name, payload):
                 FunctionName=function_name, InvocationType='RequestResponse', Payload=body)
         except ClientError as e:
             throttled = e.response.get('Error', {}).get('Code') == 'TooManyRequestsException'
-            if not throttled or attempt == CROSS_CALL_THROTTLE_ATTEMPTS - 1:
+            if not throttled:
                 raise
+            if attempt == CROSS_CALL_THROTTLE_ATTEMPTS - 1:
+                raise CrossCallThrottled(
+                    f"Invoke of {function_name} was throttled on every attempt; nothing ran") from e
             logger.warning(f"Invoke of {function_name} throttled; retrying (attempt {attempt + 2})")
             time.sleep(CROSS_CALL_THROTTLE_BACKOFF_SECONDS * (2 ** attempt))
 
@@ -362,6 +378,8 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        # A run that started before its asset's registration was disconnected fails here with the clear message
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -376,8 +394,11 @@ def get_default_bucket_details(bucketId):
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise Exception(f"Error getting bucket details.")
@@ -555,6 +576,18 @@ def _ingestion_outcome(result):
     ingested = {_result_relative_key(entry) for entry in file_results
                 if isinstance(entry, dict) and entry.get('success')}
     return all_succeeded, ingested
+
+
+def _landed_asset_versions(result):
+    """{relativeKey: VersionId} of the asset files a file-ingestion response wrote (#1929). A file
+    whose version the completion did not know (unversioned bucket, a copy job) is not listed."""
+    file_results = (result or {}).get('fileResults')
+    if not isinstance(file_results, list):
+        return {}
+    return {_result_relative_key(entry): entry['versionId']
+            for entry in file_results
+            if isinstance(entry, dict) and entry.get('success') and entry.get('versionId')
+            and not entry.get('ingestionJobId')}
 
 
 def _pending_ingestion_jobs(result):
@@ -744,15 +777,17 @@ def _drop_ingest_ledger_rows(workflow_execution_id, descriptors, holder=None):
         logger.warning(f"Could not update the run's ingest ledger (non-critical): {e}")
 
 
-def _destination_key(descriptor, asset, base_assets_prefix):
+def _destination_key(descriptor, asset, registration):
     """Where the upload handler writes an output in the asset (mirrors uploadFile.complete_external_upload):
     a file under the asset's location at its path in the asset (the completion is sent the path with a
-    leading '/', _completion_request_key), a preview under the previews prefix by basename."""
+    leading '/', _completion_request_key), a preview under the asset's previews folder by basename. The
+    registration (the bucket details) gives the prefix and the layout those folders follow."""
     asset_id = asset.get('assetId', '')
+    database_id = live_database_id(asset.get('databaseId'))
     relative = descriptor.get("relativeFilePath") or ""
     if descriptor.get("fileType") == "preview":
-        return f"{base_assets_prefix}{PREVIEW_PREFIX}{asset_id}/{os.path.basename(relative)}"
-    base = (asset.get('assetLocation') or {}).get('Key') or f"{base_assets_prefix}{asset_id}/"
+        return derive_asset_preview_prefix(registration, database_id, asset_id) + os.path.basename(relative)
+    base = (asset.get('assetLocation') or {}).get('Key') or derive_location(registration, database_id, asset_id)
     # Resolved as the upload handler resolves the path (common.assetLocations); a single-file asset's
     # own file path names its object, and '//x.glb' its key with an empty segment (#2126)
     return object_key_for_request(base, er.normalize_file_key(relative)) or normalize_location(base)
@@ -774,7 +809,7 @@ def _written_by_execution(bucket, key, workflow_execution_id):
         == workflow_execution_id
 
 
-def _landed_takeovers(claimed, prior_ledger, holder, asset, bucket_name, base_assets_prefix,
+def _landed_takeovers(claimed, prior_ledger, holder, asset, bucket_name, registration,
                       workflow_execution_id):
     """Split claimed outputs into (already landed, still to ingest).
 
@@ -789,7 +824,7 @@ def _landed_takeovers(claimed, prior_ledger, holder, asset, bucket_name, base_as
         taken_over = (row.get("ingestState") == eo.INGEST_STATE_MOVING
                       and row.get("ingestHolder") != holder)
         if taken_over and _written_by_execution(
-                bucket_name, _destination_key(d, asset, base_assets_prefix), workflow_execution_id):
+                bucket_name, _destination_key(d, asset, registration), workflow_execution_id):
             # The holder listed the version it stamped; delete that one too once it is not current.
             return {**d, "_priorStagedVersionId": row.get("s3VersionId") or ""}
         return None
@@ -1126,7 +1161,7 @@ def process_external_upload(upload_id, asset_id, database_id, upload_type, files
         # request context, which carries no authorizer claims for trigger-launched executions.
         # A cross-call on behalf of an end user carries that user's MFA state so MFA-gated roles
         # are not activated for a non-MFA session.
-        cross_call = {"userName": change_user_id or "SYSTEM_USER"}
+        cross_call = {"userName": change_user_id or SYSTEM_USER_ID}
         if mfa_enabled is not None:
             cross_call["mfaEnabled"] = bool(mfa_enabled)
         lambda_payload = {
@@ -1399,7 +1434,7 @@ def process_metadata_file(bucket_name, s3_key, metadata_path_key, database_id, a
                 },
                 'body': json.dumps(request_body),
                 'lambdaCrossCall': {
-                    'userName': 'SYSTEM_USER',
+                    'userName': SYSTEM_USER_ID,
                     **({'workflowExecutionId': workflow_execution_id}
                        if workflow_execution_id else {}),
                 }
@@ -1835,6 +1870,7 @@ def _write_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_e
                     file_size=f.get("fileSize", 0), content_type=f.get("contentType", ""),
                     s3_version_id=f.get("s3VersionId", ""),
                     ingestion_status=f.get("ingestionStatus", ""),
+                    asset_file_version_id=f.get("assetFileVersionId", ""),
                 ))
 
     # Output metadata
@@ -2255,6 +2291,12 @@ def _earlier_attempt_started_copies(event):
                                          workflowExecutionId=execution_id).get("jobs"))
 
 
+def _job_asset_version(row):
+    """{"assetFileVersionId": ...} for a copy job that landed its object (destVersionId), else {} (#1929)."""
+    version_id = row.get("destVersionId")
+    return {"assetFileVersionId": version_id} if isinstance(version_id, str) and version_id else {}
+
+
 def _descriptor_from_job(row):
     """An output file descriptor for a copied file no attempt's listing described (its staged
     source was deleted before the attempt that recorded the batch listed the outputs)."""
@@ -2377,7 +2419,8 @@ def _finalize_ingestion(event, audit_event=None):
     output_files = []
     for rel in sorted(set(succeeded) - described):
         output_files.append({**_descriptor_from_job(succeeded[rel]),
-                             "ingestionStatus": loc.STATUS_SUCCEEDED})
+                             "ingestionStatus": loc.STATUS_SUCCEEDED,
+                             **_job_asset_version(succeeded[rel])})
     for descriptor in state.get("collectedOutputFiles") or []:
         rel = _normalized_relative(descriptor.get("relativeFilePath"))
         if descriptor.get("fileType") == "file" and rel in failed:
@@ -2385,7 +2428,8 @@ def _finalize_ingestion(event, audit_event=None):
         if descriptor.get("fileType") == "file" and rel in succeeded:
             # The asset file version it created is joined from version history on read, as for
             # every other output file.
-            descriptor = {**descriptor, "ingestionStatus": loc.STATUS_SUCCEEDED}
+            descriptor = {**descriptor, "ingestionStatus": loc.STATUS_SUCCEEDED,
+                          **_job_asset_version(succeeded[rel])}
         output_files.append(descriptor)
 
     output_failures = list(state.get("outputFailures") or [])
@@ -2449,7 +2493,7 @@ def _execution_ids(body):
 
 def _initiator(body):
     user = body.get("executingUserName")
-    return user if user and user != "SYSTEM_USER" else None
+    return user if user and user != SYSTEM_USER_ID else None
 
 
 def _log_execution_end(audit_event, body, status, start_date, details=None):
@@ -2584,7 +2628,7 @@ def lambda_handler(event, context):
         operation_allowed_on_asset = False
         
         # Special handling for SYSTEM_USER (pipeline executions)
-        if event.get('executingUserName') == 'SYSTEM_USER':
+        if event.get('executingUserName') == SYSTEM_USER_ID:
             logger.info("SYSTEM_USER detected - bypassing authorization for pipeline execution")
             operation_allowed_on_asset = True
         elif len(claims_and_roles["tokens"]) > 0:
@@ -2611,7 +2655,7 @@ def lambda_handler(event, context):
             # carries that user's MFA state from the launch claims. A SYSTEM_USER execution
             # (trigger-launched) leaves it unset, keeping the system cross-call default.
             write_back_mfa_enabled = (
-                None if event.get('executingUserName') == 'SYSTEM_USER'
+                None if event.get('executingUserName') == SYSTEM_USER_ID
                 else bool(claims_and_roles.get("mfaEnabled", False)))
 
             # This state is retried on States.Timeout and transient Lambda faults, ingestion MOVES each
@@ -2713,7 +2757,7 @@ def lambda_handler(event, context):
                                     raise _NothingClaimed()
                                 landed_before, claimed = _landed_takeovers(
                                     claimed, ingest_ledger, attempt_holder, asset, bucket_name,
-                                    bucketDetails.get('baseAssetsPrefix', ''), ledger_execution_id)
+                                    bucketDetails, ledger_execution_id)
                                 if landed_before:
                                     collected_output_files.extend(_finish_landed_takeovers(
                                         landed_before, ledger_execution_id, attempt_holder, source_bucket))
@@ -2871,7 +2915,7 @@ def lambda_handler(event, context):
                                 # re-ingested.
                                 landed_before, claimed = _landed_takeovers(
                                     claimed, ingest_ledger, attempt_holder, asset, bucket_name,
-                                    bucketDetails.get('baseAssetsPrefix', ''), ledger_execution_id)
+                                    bucketDetails, ledger_execution_id)
                                 if landed_before:
                                     collected_output_files.extend(_finish_landed_takeovers(
                                         landed_before, ledger_execution_id, attempt_holder, source_bucket))
@@ -2972,6 +3016,12 @@ def lambda_handler(event, context):
                                                      list(handed.values()), attempt_holder)
                             moved = [descriptor_by_key[k] for k in chunk_keys
                                      if k in landed and k not in handed]
+                            # The asset version each moved file landed as, recorded on its output
+                            # row and ledger row (the staged s3VersionId stays the staging copy's).
+                            asset_versions = _landed_asset_versions(result)
+                            for k, rel in chunk_keys.items():
+                                if rel in asset_versions and k in landed and k not in handed:
+                                    descriptor_by_key[k]["assetFileVersionId"] = asset_versions[rel]
                             # Staged versions go first, while the rows are still this attempt's
                             # `moving`: a waiting attempt never lists a prefix mid-delete (D2). The
                             # engine rows are no longer `moving`, so the drop leaves them alone.

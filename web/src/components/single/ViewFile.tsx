@@ -699,10 +699,14 @@ function ViewFileForAsset() {
                         ? fileInfo.versions[0].lastModified
                         : undefined);
 
+                // The page names the file by its path in the asset, as the File Manager does: the
+                // API reads it inside the asset whatever the asset's location key holds
+                const filePathInAsset: string = fileInfo.relativePath || fileInfo.key;
+
                 // Create file info object with correct field mappings
                 const loadedFile: FileInfo = {
                     filename: filename,
-                    key: fileInfo.key,
+                    key: filePathInAsset,
                     isDirectory: fileInfo.isFolder || false,
                     versionId: versionToUse,
                     size: fileInfo.size,
@@ -717,7 +721,7 @@ function ViewFileForAsset() {
                     : undefined;
                 setLoadedLatest(
                     latestEntry?.versionId
-                        ? { key: fileInfo.key, versionId: latestEntry.versionId }
+                        ? { key: filePathInAsset, versionId: latestEntry.versionId }
                         : null
                 );
 
@@ -1218,6 +1222,17 @@ function ViewFileForAsset() {
                                                         : `Visualizer is not available because this ${Synonyms.asset}'s details could not be loaded.`}
                                                 </Box>
                                             </Container>
+                                        ) : !assetDetailsLoaded ? (
+                                            // The viewer waits for the first asset lookup: mounting it
+                                            // before the answer and again after it started its
+                                            // downloads twice.
+                                            <Container>
+                                                <Box padding="m" textAlign="center">
+                                                    <StatusIndicator type="loading">
+                                                        Loading
+                                                    </StatusIndicator>
+                                                </Box>
+                                            </Container>
                                         ) : (
                                             <>
                                                 {showOlderVersionPreviewNotice && (
@@ -1251,7 +1266,7 @@ function ViewFileForAsset() {
                                                         }}
                                                     >
                                                         <DynamicViewer
-                                                            key={`${viewType}-${effectiveFileViewMode}-${assetId}-${
+                                                            key={`${effectiveFileViewMode}-${assetId}-${
                                                                 singleFileInfo?.key || "no-file"
                                                             }-${
                                                                 effectiveAssetVersionId ||
@@ -1361,6 +1376,11 @@ function ViewFileForAsset() {
                                                     visible={true}
                                                     assetVersionId={effectiveAssetVersionId}
                                                     previewFile={singleFileInfo.previewFile}
+                                                    isDistributable={
+                                                        asset?.assetId
+                                                            ? !isNotDistributable
+                                                            : undefined
+                                                    }
                                                 />
                                             )}
                                     </SpaceBetween>

@@ -28,6 +28,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { CORE_PIPELINES_DIR, PIPELINE_SOURCE_DIRS } from "../support/addonPipelines";
 
 const read = (relative: string) =>
     fs.readFileSync(path.resolve(__dirname, "..", relative), "utf-8");
@@ -63,26 +64,32 @@ function isCatchAllResourceRegex(regex: string): boolean {
 }
 
 describe("no suppression is a catch-all over Resource wildcards", () => {
-    const FILES = [
-        "../lib/helper/security.ts",
-        "../lib/nestedStacks/storage/storageBuilder-nestedStack.ts",
-    ];
+    // Every stack/construct file under infra/lib that declares a suppression regex is checked, so a
+    // catch-all added or widened anywhere (nested stack, pipeline, add-on) fails here.
+    const FILES = sourceFiles()
+        .filter((file) => suppressionRegexes(fs.readFileSync(file, "utf-8")).length > 0)
+        .map((file) => path.relative(LIB_DIR, file));
 
-    test.each(FILES)("%s declares suppression regexes to check", (file) => {
-        // The control. "None is a catch-all" is satisfied by a file with no suppressions at all, and
-        // security.ts is where they live — so a refactor that moved them elsewhere must fail here
+    test("the walk finds the files that carry suppression regexes", () => {
+        // The control: "none is a catch-all" is satisfied by an empty file list.
+        expect(FILES).toContain("helper/security.ts");
+        expect(FILES).toContain("nestedStacks/apiLambda/apiBuilder2-nestedStack.ts");
+        expect(FILES.length).toBeGreaterThan(5);
+    });
+
+    test("security.ts declares suppression regexes and the storage stack delegates to it", () => {
+        // security.ts is where the shared shapes live, so a refactor that moved them must fail here
         // rather than silently stop the check.
-        const regexes = suppressionRegexes(read(file));
-        if (file.includes("storageBuilder")) {
-            // This one now delegates, so it declares none of its own; the delegation is asserted below.
-            expect(read(file)).toContain("suppressCdkNagErrorsByGrantReadWrite(this)");
-        } else {
-            expect(regexes.length).toBeGreaterThan(4);
-        }
+        expect(suppressionRegexes(read("../lib/helper/security.ts")).length).toBeGreaterThan(4);
+        expect(read("../lib/nestedStacks/storage/storageBuilder-nestedStack.ts")).toContain(
+            "suppressCdkNagErrorsByGrantReadWrite(this)"
+        );
     });
 
     test.each(FILES)("%s has no catch-all Resource regex", (file) => {
-        const offenders = suppressionRegexes(read(file)).filter(isCatchAllResourceRegex);
+        const offenders = suppressionRegexes(
+            fs.readFileSync(path.join(LIB_DIR, file), "utf-8")
+        ).filter(isCatchAllResourceRegex);
         expect(offenders).toEqual([]);
     });
 
@@ -121,7 +128,7 @@ describe("no suppression is a catch-all over Resource wildcards", () => {
         // escape — so the regex cdk-nag receives becomes `::*`, meaning "zero or more colons", and
         // matches nothing. Measured: three suppressions written that way silently applied to nothing
         // and the synth kept failing on findings they were meant to cover.
-        for (const file of FILES.concat([
+        for (const file of FILES.map((f) => "../lib/" + f).concat([
             "../lib/nestedStacks/pipelines/system/genAiMetadata/lambdaBuilder/systemGenAiMetadataFunctions.ts",
         ])) {
             for (const regex of suppressionRegexes(read(file))) {
@@ -394,15 +401,14 @@ describe("every appliesTo regex is wrapped in slashes", () => {
  * by path, so the ban is scoped to the pipelines tree.
  */
 describe("no pipeline stack suppresses findings at stack level", () => {
-    const PIPELINES_DIR = path.join(LIB_DIR, "nestedStacks", "pipelines");
-
-    const pipelineFiles = sourceFiles(PIPELINES_DIR);
+    // The core pipelines tree and each add-on pipeline's directory.
+    const pipelineFiles = PIPELINE_SOURCE_DIRS.flatMap((dir) => sourceFiles(dir));
 
     test("[control] the pipelines tree was walked", () => {
         expect(pipelineFiles.length).toBeGreaterThan(20);
     });
 
-    test("no file under lib/nestedStacks/pipelines calls addStackSuppressions", () => {
+    test("no pipeline file (lib/nestedStacks/pipelines, add-on pipelines) calls addStackSuppressions", () => {
         const offenders = pipelineFiles
             .filter((file) => {
                 // Comment lines stripped: the EKS stack explains the removal in prose that names the
@@ -423,7 +429,7 @@ describe("no pipeline stack suppresses findings at stack level", () => {
         // ban above while breaking synthesis for any deployment that enables the EKS pipeline.
         const eksStack = fs.readFileSync(
             path.join(
-                PIPELINES_DIR,
+                CORE_PIPELINES_DIR,
                 "multi",
                 "rapidPipelineEKS",
                 "rapidPipelineEKS-nestedStack.ts"

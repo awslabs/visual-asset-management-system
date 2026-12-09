@@ -82,7 +82,16 @@
         },
         "minimatch@>=7.0.0 <11.0.1": "^11.0.9",
         "test-exclude": {
-            "glob": "^13.0.7"
+            "glob": "^14.0.6"
+        },
+        "@jest/reporters": {
+            "glob": "^14.0.6"
+        },
+        "jest-config": {
+            "glob": "^14.0.6"
+        },
+        "jest-runtime": {
+            "glob": "^14.0.6"
         }
     },
     "engines": {
@@ -99,7 +108,7 @@
         "e2e": "playwright test",
         "e2e:headed": "playwright test --headed",
         "e2e:auth": "playwright test e2e/auth.setup.ts --headed",
-        "postinstall": "node ./customInstalls/needletools-usd-viewer/usdViewerInstall.js && node ./customInstalls/veerum/veerumInstall.js && node ./customInstalls/babylonjs/babylonjsInstall.js && node ./customInstalls/threejs/install.js && node ./customInstalls/playcanvas/playcanvasInstall.js && node ./customInstalls/vntana/vntanaInstall.js && node ./customInstalls/potree/potreeInstall.js && node ./customInstalls/cesium/cesiumInstall.js && node ./customInstalls/online3dviewer/online3dviewerInstall.js && node ./customInstalls/thatopenwebifc/thatOpenWebIfcInstall.js && node ./customInstalls/supersplat/superSplatInstall.js && node ./customInstalls/robotics/roboticsViewerInstall.js && node ./customInstalls/custom/customInstall.js"
+        "postinstall": "node ./customInstalls/needletools-usd-viewer/usdViewerInstall.js && node ./customInstalls/veerum/veerumInstall.js && node ./customInstalls/babylonjs/babylonjsInstall.js && node ./customInstalls/threejs/install.js && node ./customInstalls/playcanvas/playcanvasInstall.js && node ./customInstalls/vntana/vntanaInstall.js && node ./customInstalls/potree/potreeInstall.js && node ./customInstalls/cesium/cesiumInstall.js && node ./customInstalls/online3dviewer/online3dviewerInstall.js && node ./customInstalls/thatopenwebifc/thatOpenWebIfcInstall.js && node ./customInstalls/supersplat/superSplatInstall.js && node ./customInstalls/robotics/roboticsViewerInstall.js && node ./customInstalls/miris/mirisInstall.js && node ./customInstalls/custom/customInstall.js"
     },
     "devDependencies": {
         "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
@@ -122,7 +131,6 @@
         "autoprefixer": "^10.6.2",
         "babel-jest": "^30.5.2",
         "esbuild": "^0.28.2",
-        "eslint-plugin-react-hooks": "^5.2.0",
         "fs-extra": "^11.4.1",
         "jest": "^30.5.2",
         "jest-environment-jsdom": "^30.5.2",

@@ -6,6 +6,8 @@ VAMS does not deploy a remote MCP server. You host it yourself, in your own acco
 
 ## How the remote mode works
 
+![Remote MCP server: OAuth sign-in, token verification, tool sets and the VAMS API call made with the same token](/img/mcp_remoteServer_flow.png)
+
 ```
 MCP client (Amazon Quick, Claude Code, ...)
    │ HTTPS, Authorization: Bearer <the user's access token>
@@ -94,7 +96,7 @@ Remote MCP clients sign users in through an OAuth client of their own, separate 
 The tokens must name a user and carry no app-only marker. The server applies the same rules as the VAMS API for an external IdP:
 
 -   **Audience claims.** The audience is read from the claims `lambdaAuthorizorJWTAudienceClaims` lists (`aud` by default; `client_id` for access tokens that carry the client in `client_id` and no `aud`). The first listed claim the token carries decides, and a later claim cannot rescue a mismatch.
--   **User.** The user is the claim `lambdaAuthorizorJWTUserIdClaim` names, or, when it is not set, the first of `cognito:username`, `username` and `sub`. The value must not be the client's own id.
+-   **User.** The user is the claim `lambdaAuthorizorJWTUserIdClaim` names, or, when it is not set, the first of `cognito:username`, `username` and `sub` that is a non-empty string. The value must not be the client's own id.
 
 `vams-mcp setup-remote` reads both the audience claims and the user id claim from the deployment (`externalOAuthIdpAudienceClaims` and `externalOAuthIdpUserIdClaim` in `/api/amplify-config`); `--audience-claim` overrides the published audience claims. A deployment from before the field was published gives no audience claims, so the command assumes `aud` and says so. An explicit `--audience-claim` or `--user-id-claim` is used. The command prints a note on the standard error output when the value differs from the deployment's published value, or when the deployment publishes none. The command reads the OpenID Connect discovery document from the provider URL: the deployment's `idpAuthProviderDiscoveryEndpoint` path (for example `/.well-known/openid-configuration`) is joined to it, an absolute URL is used as given, and when the document cannot be read `--issuer` supplies the standard discovery location of that issuer. Pass `--issuer` whenever the provider URL serves no discovery document (for example, an Amazon Cognito hosted UI domain returns 404 and the document lives at the user pool's issuer URL).
 
@@ -151,7 +153,10 @@ FROM python:3.12-slim
 WORKDIR /opt/vams
 COPY tools/VamsCLI ./VamsCLI
 COPY tools/VamsMCP ./VamsMCP
-RUN pip install --no-cache-dir ./VamsCLI ./VamsMCP \
+RUN rm -rf ./VamsCLI/build ./VamsCLI/dist ./VamsMCP/build ./VamsMCP/dist \
+    && pip wheel --no-cache-dir --no-deps --wheel-dir /tmp/wheels ./VamsCLI ./VamsMCP \
+    && pip install --no-cache-dir /tmp/wheels/vamscli-*.whl /tmp/wheels/vams_mcp-*.whl \
+    && rm -rf /tmp/wheels \
     && useradd --system --uid 10001 vams
 USER vams
 ENV VAMS_MCP_TRANSPORT=streamable-http \
@@ -336,10 +341,11 @@ Forwarding stays safe because:
 | A tool answers `ToolTimeout` with `outcomeUnknown`                                     | A write, delete or compute call ran past its time budget and may still complete. Check with the tool named in `checkWith` before calling it again.                                                                                                                                                                                                                                                                                               |
 | A tool answers `TooManyConcurrentCalls`                                                | The user already has `VAMS_MCP_MAX_CALLS_PER_USER` calls in progress. Nothing ran; call again when they finish.                                                                                                                                                                                                                                                                                                                                  |
 | A tool answers `ServerBusy`                                                            | No worker was free to start the call within its time budget. Nothing ran; call the tool again.                                                                                                                                                                                                                                                                                                                                                   |
+| A client disconnects while its call waits                                              | The request is cancelled and a call that has not started gives its slot back at once, so it runs nothing. A call already running finishes on its worker (a thread cannot be stopped) and then gives its slot back.                                                                                                                                                                                                                               |
 
 ## Upgrade
 
-Upgrade the server as for the local server (`git pull`, then `pip install -e ../VamsCLI` and `pip install --upgrade -e .`), or rebuild the image. Restart it, and refresh each client's tool list. Run `vams-mcp setup-remote` again only when the deployment's auth settings, the endpoint or the client change.
+Upgrade the server as for the local server ([Upgrade steps](mcp-server.md#upgrade-steps): `git pull`, remove the `build` and `dist` folders, build both wheels again and install them with `--upgrade --force-reinstall`), or rebuild the image. Restart it, and refresh each client's tool list. Run `vams-mcp setup-remote` again only when the deployment's auth settings, the endpoint or the client change.
 
 ## Related topics
 

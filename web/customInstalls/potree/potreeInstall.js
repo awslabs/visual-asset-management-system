@@ -47,10 +47,10 @@ const bundledLibraries = [
     },
 ];
 const bundledLibraryFiles = {
-    "libs/copc/index.js": "28cc52c5842bb282dc5fe00760c73af722137fab5cb9318fe86dfa074c79629f",
-    "libs/copc/laz-perf.wasm": "b0888b3b852d835131b0aee9ca88a70b4d4858417d8a3a2fa730ad55e183920f",
+    "libs/copc/index.js": "28cc52c5842bb282dc5fe00760c73af722137fab5cb9318fe86dfa074c79629f", // pragma: allowlist secret - hash or commit pin, SHA-256 of a download
+    "libs/copc/laz-perf.wasm": "b0888b3b852d835131b0aee9ca88a70b4d4858417d8a3a2fa730ad55e183920f", // pragma: allowlist secret - hash or commit pin, SHA-256 of a download
     "build/potree/workers/laz-perf.wasm":
-        "b0888b3b852d835131b0aee9ca88a70b4d4858417d8a3a2fa730ad55e183920f",
+        "b0888b3b852d835131b0aee9ca88a70b4d4858417d8a3a2fa730ad55e183920f", // pragma: allowlist secret - hash or commit pin, SHA-256 of a download
 };
 
 // Function to cleanup previous git source and build binaries
@@ -120,6 +120,42 @@ const verifyBundledLibraries = (sourceDir) => {
     }
 };
 
+// An inline event handler in markup (`<div oncontextmenu="...">`) or one set with setAttribute.
+// The Content Security Policy refuses both, so the built viewer must carry neither (#2556).
+const inlineHandlerPatterns = [
+    /<[a-z][\w-]*\b[^<>\n]*\son[a-z]+\s*=\s*["']/i,
+    /\.setAttribute\(\s*["']on[a-z]+["']/i,
+];
+
+// Throws when a built .js or .html file under dir carries an inline event handler.
+const verifyNoInlineEventHandlers = (dir) => {
+    const found = [];
+    const walk = (current) => {
+        for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+            const full = path.join(current, entry.name);
+            if (entry.isDirectory()) {
+                walk(full);
+            } else if (/\.(js|html?)$/i.test(entry.name)) {
+                fs.readFileSync(full, "utf8")
+                    .split("\n")
+                    .forEach((line, index) => {
+                        if (inlineHandlerPatterns.some((pattern) => pattern.test(line))) {
+                            found.push(`${path.relative(dir, full)}:${index + 1}`);
+                        }
+                    });
+            }
+        }
+    };
+    walk(dir);
+    if (found.length) {
+        throw new Error(
+            "Potree build has inline event handlers the Content Security Policy refuses: " +
+                found.join(", ") +
+                ". Replace each with an addEventListener call in the fork patch."
+        );
+    }
+};
+
 // Function to copy files to destination directory
 const copyFiles = async () => {
     try {
@@ -128,6 +164,7 @@ const copyFiles = async () => {
             throw new Error("Potree build output not found: " + builtLib);
         }
         verifyBundledLibraries(gitRepoSourceDestDir);
+        verifyNoInlineEventHandlers(path.join(gitRepoSourceDestDir, "build/potree"));
 
         //Create potree directory and copy files in
         await fs.mkdir(destinationDir);
@@ -183,6 +220,7 @@ module.exports = {
     npmBuild,
     copyFiles,
     verifyBundledLibraries,
+    verifyNoInlineEventHandlers,
     bundledLibraries,
     bundledLibraryFiles,
     main,

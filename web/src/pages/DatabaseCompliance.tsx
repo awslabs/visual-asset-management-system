@@ -24,6 +24,7 @@ import Synonyms from "../synonyms";
 import {
     fetchDatabaseComplianceOverview,
     evaluateDatabaseCompliance,
+    isRefusedSweepToken,
     getDatabaseBindings,
     fetchComplianceSchemas,
     bindableSchemas,
@@ -281,7 +282,11 @@ const DatabaseCompliancePage: React.FC = () => {
 
     // The database's schema binding. The control is offered to a caller who may list schemas and
     // bind or unbind one; asset-level bindings are set in the asset editor.
-    const { can: canCallRoute, loading: routesLoading, failed: routesFailed } = useAllowedRoutes();
+    const {
+        can: canCallRoute,
+        loading: routesLoading,
+        failed: routesFailed,
+    } = useAllowedRoutes({ databaseId });
     // The decision comes from the API's route listing. Nothing is read while it loads; when the
     // listing itself cannot be fetched the page reads as before and the API answers each call.
     const routesDecided = !routesLoading;
@@ -299,7 +304,7 @@ const DatabaseCompliancePage: React.FC = () => {
     const [revoking, setRevoking] = useState(false);
     // The breadcrumb and asset names link to the assets and asset pages only when the caller may
     // open them.
-    const { canOpenDatabaseAssets, canOpenAsset } = useAssetPageAccess();
+    const { canOpenDatabaseAssets, canOpenAsset } = useAssetPageAccess({ databaseId });
     const [schemaOptions, setSchemaOptions] = useState<SelectProps.Option[]>([]);
     const [loadingSchemas, setLoadingSchemas] = useState(false);
     const [selectedSchema, setSelectedSchema] = useState<SelectProps.Option | null>(null);
@@ -673,6 +678,9 @@ const DatabaseCompliancePage: React.FC = () => {
             setEvaluateAllToken(result.NextToken || undefined);
             await finishAction({ message: evaluateAllMessage(result) });
         } else {
+            // A call refused for its token drops it, so the next Evaluate All starts a new
+            // evaluation; after any other failure the next Evaluate All goes on with the token.
+            if (isRefusedSweepToken(result)) setEvaluateAllToken(undefined);
             await finishAction({
                 refusal: typeof result === "string" ? result : "Evaluation failed",
             });

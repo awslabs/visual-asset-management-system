@@ -43,13 +43,16 @@ import {
 } from "./fields/bedrockModelFormats";
 import {
     g,
+    INTERNAL_ENDPOINT_HOST_MESSAGE,
     isAbsent,
     isBlank,
+    isInternalHostname,
     isUnset,
     isValidUrl,
     PARTITION_DNS_SUFFIXES,
     partitionForRegionName,
     SECRETSMANAGER_ARN_PATTERN,
+    urlHostname,
 } from "./ruleHelpers";
 import type { VpcRequiringFeature } from "./ruleHelpers";
 import { ADDON_RULES, ADDON_VPC_REQUIRING_FEATURES } from "./addon";
@@ -375,6 +378,31 @@ function anyImageTo3dModelEnabled(cfg: ConfigShape): boolean {
 const HF_SECRET_ARN =
     /^arn:aws(?:-[a-z]+)*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$/;
 
+/**
+ * The warning getConfig() prints for an enabled pipeline whose token is the literal value
+ * (config.ts: "huggingFaceToken holds the HuggingFace token value"). Both set is refused by the
+ * `-hf-token-source-both` rule instead, as getConfig() throws before it warns.
+ */
+function hfTokenLiteralWarnRule(prefix: string, pipelineKey: string): Rule {
+    const base = `app.pipelines.${pipelineKey}`;
+    return {
+        id: `${prefix}-hf-token-literal-warn`,
+        severity: "warning",
+        fieldPaths: [`${base}.huggingFaceToken`, `${base}.huggingFaceTokenSecretArn`],
+        appliesWhen: (c) =>
+            !!g(c, `${base}.enabled`) &&
+            !isBlank(g(c, `${base}.huggingFaceToken`)) &&
+            isBlank(g(c, `${base}.huggingFaceTokenSecretArn`)),
+        message:
+            `${pipelineKey}.huggingFaceToken holds the HuggingFace token value. Deployment packages the value ` +
+            "into a Lambda function's code to store it in Secrets Manager, so anyone allowed lambda:GetFunction " +
+            "on that function can read it, and it stays in the CDK assets bucket after you rotate it. Create a " +
+            `Secrets Manager secret that holds the token and set ${pipelineKey}.huggingFaceTokenSecretArn to its ` +
+            "ARN instead (leave huggingFaceToken empty). The token value is still accepted, for example for a " +
+            "test deployment.",
+    };
+}
+
 /** True when an enabled Image to 3D model other than the Blender agent needs the token (config.ts). */
 function imageTo3dNeedsToken(cfg: ConfigShape): boolean {
     const p = "app.pipelines.useImageTo3d.models";
@@ -625,6 +653,31 @@ function externalBuckets(cfg: ConfigShape): any[] {
     const value = g(cfg, "app.assetBuckets.externalAssetBuckets");
     return Array.isArray(value) ? value.filter((entry) => !!entry) : [];
 }
+
+/** Mirror of config.ts `ASSET_LAYOUT_DATABASE_ASSET_ID` and `ASSET_LAYOUTS` (#1979). Change both together. */
+export const ASSET_LAYOUT_DATABASE_ASSET_ID = "{databaseId}/{assetId}";
+export const ASSET_LAYOUTS: readonly string[] = ["{assetId}", ASSET_LAYOUT_DATABASE_ASSET_ID];
+
+/** The entries that carry layout settings: app.assetBuckets (the created bucket) and each external entry. */
+function assetLayoutEntries(cfg: ConfigShape): any[] {
+    return [g(cfg, "app.assetBuckets") || {}, ...externalBuckets(cfg)];
+}
+
+/**
+ * The layout entries with the path config.ts `validateAssetLayouts` names them by: `app.assetBuckets`, and
+ * `app.assetBuckets.externalAssetBuckets[i]` with `i` the entry's index in the configured array.
+ */
+function assetLayoutEntryPaths(cfg: ConfigShape): Array<{ path: string; entry: any }> {
+    const value = g(cfg, "app.assetBuckets.externalAssetBuckets");
+    const external = (Array.isArray(value) ? value : [])
+        .map((entry, index) => ({ path: `app.assetBuckets.externalAssetBuckets[${index}]`, entry }))
+        .filter(({ entry }) => !!entry);
+    return [{ path: "app.assetBuckets", entry: g(cfg, "app.assetBuckets") || {} }, ...external];
+}
+
+/** An entry that turns autoCreateDatabases on without the {databaseId}/{assetId} layout (config.ts #1979). */
+const autoCreatesDatabasesWithoutLayout = (entry: any): boolean =>
+    entry.autoCreateDatabases === true && entry.assetLayout !== ASSET_LAYOUT_DATABASE_ASSET_ID;
 
 /** True when S3 Transfer Acceleration is requested on the created bucket or any external entry. */
 function s3taRequested(cfg: ConfigShape): boolean {
@@ -1473,6 +1526,7 @@ const CORE_RULES: Rule[] = [
         message:
             "useNvidiaCosmos.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
+    hfTokenLiteralWarnRule("cosmos", "useNvidiaCosmos"),
     {
         id: "cosmos-text2world2b-instancetypes",
         severity: "error",
@@ -1608,6 +1662,7 @@ const CORE_RULES: Rule[] = [
         message:
             "useNvidiaGr00t.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
+    hfTokenLiteralWarnRule("gr00t", "useNvidiaGr00t"),
     {
         id: "gr00t-instancetypes",
         severity: "error",
@@ -1850,6 +1905,7 @@ const CORE_RULES: Rule[] = [
         message:
             "useNvidiaCosmos3.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
+    hfTokenLiteralWarnRule("cosmos3", "useNvidiaCosmos3"),
     {
         id: "cosmos3-nano16b-instancetypes",
         severity: "error",
@@ -1949,6 +2005,7 @@ const CORE_RULES: Rule[] = [
         message:
             "useImageTo3d.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
+    hfTokenLiteralWarnRule("imageto3d", "useImageTo3d"),
     {
         id: "imageto3d-instancetypes",
         severity: "error",
@@ -2303,6 +2360,62 @@ const CORE_RULES: Rule[] = [
             }),
         message:
             "app.assetBuckets.externalAssetBuckets baseAssetsPrefix must end in a slash, or be '/' for the bucket root.",
+    },
+    {
+        // config.ts validateAssetLayouts (#1979): "assetLayout must be "{assetId}" or "{databaseId}/{assetId}"".
+        id: "assetbucket-layout-value",
+        severity: "error",
+        fieldPaths: ["app.assetBuckets.assetLayout", "app.assetBuckets.externalAssetBuckets"],
+        appliesWhen: (c) =>
+            assetLayoutEntries(c).some(
+                (entry) => !isUnset(entry.assetLayout) && !ASSET_LAYOUTS.includes(entry.assetLayout)
+            ),
+        message:
+            'An asset bucket assetLayout (app.assetBuckets or an externalAssetBuckets entry) must be "{assetId}" or "{databaseId}/{assetId}". Fixed leading folders belong in baseAssetsPrefix.',
+    },
+    {
+        // config.ts validateAssetLayouts (#1979): "autoCreateAssets / autoCreateDatabases must be a boolean (true or
+        // false, not a string)". The form writes booleans; an imported configuration can carry a string.
+        id: "assetbucket-auto-create-boolean",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.autoCreateAssets",
+            "app.assetBuckets.autoCreateDatabases",
+            "app.assetBuckets.externalAssetBuckets",
+        ],
+        appliesWhen: (c) =>
+            assetLayoutEntries(c).some((entry) =>
+                ["autoCreateAssets", "autoCreateDatabases"].some(
+                    (flag) => entry[flag] !== undefined && typeof entry[flag] !== "boolean"
+                )
+            ),
+        message:
+            "autoCreateAssets and autoCreateDatabases on an asset bucket (app.assetBuckets or an externalAssetBuckets entry) must be a boolean (true or false, not a string).",
+    },
+    {
+        // config.ts validateAssetLayouts (#1979): "autoCreateDatabases is true, which needs ... assetLayout set to
+        // "{databaseId}/{assetId}"".
+        id: "assetbucket-auto-create-databases-layout",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.autoCreateDatabases",
+            "app.assetBuckets.assetLayout",
+            "app.assetBuckets.externalAssetBuckets",
+        ],
+        appliesWhen: (c) => assetLayoutEntries(c).some(autoCreatesDatabasesWithoutLayout),
+        message:
+            'autoCreateDatabases is true on an asset bucket (app.assetBuckets or an externalAssetBuckets entry) whose assetLayout is not set to "{databaseId}/{assetId}". A registration with the "{assetId}" layout never names a database in its folders.',
+        // Names each entry as getConfig() names the first one it refuses (D9).
+        describe: (c) =>
+            [
+                ...assetLayoutEntryPaths(c)
+                    .filter(({ entry }) => autoCreatesDatabasesWithoutLayout(entry))
+                    .map(
+                        ({ path }) =>
+                            `${path}.autoCreateDatabases is true, which needs ${path}.assetLayout set to "${ASSET_LAYOUT_DATABASE_ASSET_ID}".`
+                    ),
+                'A registration with the "{assetId}" layout never names a database in its folders.',
+            ].join(" "),
     },
     {
         id: "externalbucket-sync-database-required",
@@ -2819,6 +2932,28 @@ const CORE_RULES: Rule[] = [
         },
         message:
             "app.useAlb.domainHost names the ALB web app bucket and its '-webappaccesslogs' access-logs bucket, so it must be 3 to 46 characters of lowercase letters, digits, dots and hyphens, beginning and ending with a letter or digit.",
+    },
+
+    {
+        id: "alb-certificate-arn",
+        severity: "error",
+        fieldPaths: ["app.useAlb.certificateArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.useAlb.certificateArn");
+            if (!g(c, "app.useAlb.enabled") || isUnset(arn)) return false;
+            const match = /^arn:(aws[a-z-]*):acm:([a-z0-9-]+):\d{12}:certificate\/[a-f0-9-]+$/.exec(
+                String(arn)
+            );
+            if (!match) return true;
+            const partition = g(c, "env.partition");
+            const region = g(c, "env.region");
+            return (
+                (!isUnset(partition) && match[1] !== partition) ||
+                (!isUnset(region) && match[2] !== region)
+            );
+        },
+        message:
+            "app.useAlb.certificateArn must be the ARN of an ACM certificate in the deployment's partition and Region. Replace any <...> placeholder from the configuration template with real values.",
     },
 
     // ----- Stack name (config.ts: "app.baseStackName is required") -----
@@ -4695,7 +4830,7 @@ const CORE_RULES: Rule[] = [
             "useGenAiCadStepAgent.maxRunSeconds cannot exceed agentCore.maxLifetimeSeconds when the runtime is agentcore.",
     },
 
-    // ----- Physna outbound endpoints (config.ts: "must use https, or the credentials VAMS sends to it travel in cleartext") -----
+    // ----- Physna outbound endpoints (outboundEndpoint.ts: "must use https, or the credentials VAMS sends to it travel in cleartext", "must name an external service") -----
     ...(
         [
             ["api-base", "app.addons.usePhysnaSync.apiBaseEndpoint", "apiBaseEndpoint"],
@@ -4730,27 +4865,10 @@ const CORE_RULES: Rule[] = [
             if (!g(c, "app.addons.usePhysnaSync.enabled")) return false;
             const value = String(g(c, path) ?? "");
             if (isBlank(value)) return false;
-            let host: string;
-            try {
-                host = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-            } catch {
-                return false;
-            }
-            return (
-                host === "localhost" ||
-                host.endsWith(".localhost") ||
-                host.endsWith(".local") ||
-                host.endsWith(".internal") ||
-                host === "::1" ||
-                /^127\./.test(host) ||
-                /^169\.254\./.test(host) ||
-                /^10\./.test(host) ||
-                /^192\.168\./.test(host) ||
-                /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-                /^(fc|fd)[0-9a-f]{2}:/.test(host)
-            );
+            const host = urlHostname(value);
+            return host !== undefined && isInternalHostname(host);
         },
-        message: `usePhysnaSync.${label} points at a loopback, link-local, or private address. It is called by a Lambda that can read the VAMS asset buckets, so it must name an external service.`,
+        message: `usePhysnaSync.${label} ${INTERNAL_ENDPOINT_HOST_MESSAGE}`,
     })),
 
     // ----- Download as Zip
@@ -4872,6 +4990,14 @@ export function evaluateRules(config: ConfigShape): Rule[] {
         } catch {
             // A predicate that throws on an unexpected shape should not crash the UI.
             return false;
+        }
+    }).map((rule) => {
+        if (!rule.describe) return rule;
+        try {
+            return { ...rule, message: rule.describe(config) };
+        } catch {
+            // The static message still says what is wrong.
+            return rule;
         }
     });
 }

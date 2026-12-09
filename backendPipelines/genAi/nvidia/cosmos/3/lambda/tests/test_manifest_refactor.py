@@ -112,6 +112,8 @@ class TestVamsExecuteCosmos3Pipeline:
             "inputMetadataS3Location": "s3://abkt/pipelines/workflowExecutionInputs/E1/metadata.json",
             "systemConfig": {"orchestrationBusArn": "arn:bus",
                              "orchestrationEventPrefix": "vams.prod.execution.E1.pipeline.P1"},
+            # Written by VAMS for each input asset root: no other asset is stored inside this one.
+            "assetNestedLocations": [],
         }
 
     def _metadata_envelope(self, prompt="A drone shot."):

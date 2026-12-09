@@ -30,6 +30,7 @@ import {
     updateComplianceSchema,
     schemaSaveWarnings,
     sweepSchema,
+    isRefusedSweepToken,
     complianceSchemaFormat,
     ComplianceSchema,
 } from "../services/ComplianceService";
@@ -743,12 +744,12 @@ export default function ComplianceSchemas() {
             sweepRunning.current = false;
             setSweepingSchema(null);
         });
-        if (success) {
-            if (result?.NextToken) {
-                sweepTokens.current[schemaName] = result.NextToken;
-            } else {
-                delete sweepTokens.current[schemaName];
-            }
+        // A call refused for its token drops it, so the next Sweep starts a new sweep instead of
+        // failing the same way; after any other failure the next Sweep goes on with the token.
+        if (success && result?.NextToken) {
+            sweepTokens.current[schemaName] = result.NextToken;
+        } else if (success || isRefusedSweepToken(result)) {
+            delete sweepTokens.current[schemaName];
         }
         if (success) {
             addFlashMessage("info", sweepMessage(schemaName, result));

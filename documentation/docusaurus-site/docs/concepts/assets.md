@@ -18,18 +18,18 @@ Each asset acts as a container that groups related files under a single identity
 
 To create an asset, provide the following fields:
 
-| Field               | Required | Description                                                                                                                                                                    |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `databaseId`        | Yes      | The database this asset belongs to. 4-63 characters, must match an existing database.                                                                                          |
-| `assetId`           | No       | Unique identifier within the database. If omitted, VAMS generates one. ASCII characters only, cannot contain forward slashes, 2-255 characters.                                |
-| `assetName`         | Yes      | Human-readable display name. 1-256 characters, alphanumeric plus `-`, `_`, `.`, and spaces.                                                                                    |
-| `description`       | Yes      | Describes the asset. 4-256 characters.                                                                                                                                         |
-| `isDistributable`   | Yes      | Boolean flag controlling whether files in this asset can be downloaded.                                                                                                        |
-| `tags`              | No       | Array of string tags for categorization. Each tag up to 256 characters.                                                                                                        |
-| `bucketExistingKey` | No       | Optional. Points to an existing folder in the database's Amazon S3 bucket to register as the asset's location without uploading new files. A key that names a file is refused. |
+| Field               | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`        | Yes      | The database this asset belongs to. 4-63 characters, must match an existing database.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `assetId`           | No       | Unique identifier within the database. If omitted, VAMS generates one. ASCII characters only, cannot contain forward slashes or two dots in a row (`..`), 2-255 characters.                                                                                                                                                                                                                                                                                                                                                               |
+| `assetName`         | Yes      | Human-readable display name. 1-256 characters, alphanumeric plus `-`, `_`, `.`, and spaces.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `description`       | Yes      | Describes the asset. 4-256 characters.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `isDistributable`   | Yes      | Boolean flag controlling whether files in this asset can be downloaded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `tags`              | No       | Array of string tags for categorization. Each tag up to 256 characters.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `bucketExistingKey` | No       | Optional. Points to an existing folder in the database's Amazon S3 bucket to register as the asset's location without uploading new files. A key that names a file is refused. On a bucket with the `{databaseId}/{assetId}` layout, the folder must be inside the database's own folder. The key is refused when another asset of the same database already holds a key in it in a different bucket (for example after the database was moved to another bucket), because the preview and viewer data of both would share the same keys. |
 
 :::info[Asset ID restrictions]
-The `assetId` cannot contain forward slashes (`/`) because it is used as an Amazon S3 prefix component. If you provide a custom `assetId`, choose a value that is unique within the database and made up of ASCII characters — two identifiers that render identically but differ in a non-ASCII character are two separate assets, which an operator reading an asset listing or an audit record cannot tell apart. The restriction applies where you name a new asset; an identifier already stored stays valid everywhere it is used, and an asset VAMS discovers in an external Amazon S3 bucket takes its identifier from the folder name it is found under.
+The `assetId` cannot contain forward slashes (`/`) or two dots in a row (`..`) because it is used as an Amazon S3 prefix component. If you provide a custom `assetId`, choose a value that is unique within the database and made up of ASCII characters — two identifiers that render identically but differ in a non-ASCII character are two separate assets, which an operator reading an asset listing or an audit record cannot tell apart. The restriction applies where you name a new asset; an identifier already stored stays valid everywhere it is used, and an asset VAMS discovers in an external Amazon S3 bucket takes its identifier from the folder name it is found under.
 :::
 
 ### Example: creating an asset
@@ -46,11 +46,16 @@ The `assetId` cannot contain forward slashes (`/`) because it is used as an Amaz
 
 ## Asset location in Amazon S3
 
-Each asset's files are stored under a unique prefix within the database's Amazon S3 bucket by default:
+Each asset's files are stored under a unique prefix within the database's Amazon S3 bucket by default. The folder follows the layout of the bucket's registration (`assetLayout`):
 
 ```
-s3://{bucketName}/{baseAssetsPrefix}{assetId}/
+s3://{bucketName}/{baseAssetsPrefix}{assetId}/                  # layout {assetId}
+s3://{bucketName}/{baseAssetsPrefix}{databaseId}/{assetId}/     # layout {databaseId}/{assetId}
 ```
+
+A bucket registered before 2.7.0 uses `{assetId}`, and a bucket added from 2.7.0 on uses `{databaseId}/{assetId}` unless its configuration sets otherwise. With `{databaseId}/{assetId}`, two databases on one bucket may each hold an asset with the same ID. See [Asset layouts](../deployment/configuration-reference.md#asset-layouts).
+
+![Asset layouts and location resolution: bucket registrations, stored locations, the location index and bucket sync](/img/assetLayouts_locationResolution.png)
 
 The asset record stores this location in the `assetLocation.Key` field. For example, an asset with ID `scan-001` in a database using prefix `assets/` would have its files stored at:
 
@@ -68,7 +73,8 @@ another asset's folder is refused, but a deployment can still hold such a pair (
 migration step reports them as `review.nestedLocation`). The files under that inner location are the inner asset's, whatever its database: the containing asset does not
 list, show, download, zip, archive, unarchive, delete, version, move or overwrite them, does not serve their
 viewer data, and does not count them in its asset type. A Zip Archive workflow run over a folder of the
-containing asset leaves them out too, and a path of the containing asset that leads into the inner location
+containing asset leaves them out too, and so do an asset export (file listing and presigned links) and a
+compliance evaluation (the files its rules judge), and a path of the containing asset that leads into the inner location
 answers as a file the containing asset does not have. Each asset's own permissions decide who may act on its
 files.
 
@@ -126,7 +132,7 @@ Each version requires a `comment` (1-256 characters) and supports an optional `v
 
 ### Reverting to a previous version
 
-You can revert an asset to a previous version by specifying the target `assetVersionId`. This creates a **new** version (not an in-place modification) that restores the file state from the target version. The `revertMetadata` flag controls whether metadata and attributes are also reverted.
+You can revert an asset to a previous version by specifying the target `assetVersionId`. This creates a **new** version (not an in-place modification) that restores the file state from the target version. The `revertMetadata` flag controls whether metadata and attributes are also reverted. A revert with `revertMetadata` also requires the metadata delete permission, on the file metadata route as well when the version holds files; without it the request is refused with 403.
 
 ```json
 {
@@ -254,7 +260,7 @@ When an asset is permanently deleted, the following are removed:
 | Comments                 | All comments associated with this asset.                                              |
 | Version records          | All asset version records and file version snapshots.                                 |
 | Metadata version records | All versioned metadata snapshots.                                                     |
-| Amazon SNS topic         | The asset's subscription notification topic.                                          |
+| Amazon SNS topic         | The asset's subscription notification topic, created on the first subscription.       |
 | Subscription records     | Subscription records for this asset.                                                  |
 
 Auxiliary files are the previews and viewer data derived from the asset's files. Temporary working files that a workflow execution writes to the auxiliary bucket under `pipelines/{pipelineName}/{executionId}/`, and staged export payloads under `vams.assetExports/`, belong to the execution or the export request rather than the asset, and permanent deletion does not remove them. Staged export payloads expire on their own 8 days after they are written.

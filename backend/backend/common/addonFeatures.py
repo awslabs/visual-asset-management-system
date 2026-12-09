@@ -34,19 +34,26 @@ ADDON_FEATURE_PHYSNA = "PHYSNA_ADDON"
 ADDON_FEATURE_EDH_WORKSTATIONS = "EDH_WORKSTATIONS"
 ADDON_FEATURE_EDH_CONTAINERS = "EDH_CONTAINERS"
 ADDON_FEATURE_EDH_AMI_RECIPES = "EDH_AMI_RECIPES"
+ADDON_FEATURE_MIRIS = "MIRIS_ADDON"
+ADDON_FEATURE_MIRIS_UPLOAD = "MIRIS_UPLOAD"
 
 # A core feature a deployment can switch off is gated by the same mechanism: its routes carry the
 # switch in ``ApiRoute.addon_feature``, and the core stack adds the name to the same environment
-# variable when the feature is on. Audit log search (``app.auditLogging.search.enabled``, default
-# on) is the one such feature. The value mirrors ``VAMS_APP_FEATURES.AUDITLOGSEARCH``
-# (infra/common/vamsAppFeatures.ts); it is not an ``ADDON_FEATURES`` member.
+# variable when the feature is on. There are two such features, and neither is an ``ADDON_FEATURES``
+# member: audit log search (``app.auditLogging.search.enabled``, default on), whose value mirrors
+# ``VAMS_APP_FEATURES.AUDITLOGSEARCH``, and natural-language search (``app.vectorSearch.enabled``,
+# a capability of the system GenAI metadata pipeline), whose value mirrors
+# ``VAMS_APP_FEATURES.VECTORSEARCH`` (both in infra/common/vamsAppFeatures.ts).
 CORE_FEATURE_AUDIT_LOG_SEARCH = "AUDITLOGSEARCH"
+CORE_FEATURE_VECTOR_SEARCH = "VECTORSEARCH"
 
 ADDON_FEATURES = (
     ADDON_FEATURE_PHYSNA,
     ADDON_FEATURE_EDH_WORKSTATIONS,
     ADDON_FEATURE_EDH_CONTAINERS,
     ADDON_FEATURE_EDH_AMI_RECIPES,
+    ADDON_FEATURE_MIRIS,
+    ADDON_FEATURE_MIRIS_UPLOAD,
 )
 
 # The environment variable the core stack sets on the listing Lambdas.

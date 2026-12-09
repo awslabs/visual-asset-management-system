@@ -117,3 +117,93 @@ test.describe("Databases list — width, navigation open", () => {
         });
     }
 });
+
+/**
+ * #1279: with map thumbnails on, the page reads each database's location metadata only for the rows on
+ * screen, never more than four at a time. The case skips when the deployment has no map column.
+ */
+test.describe("Databases list — map thumbnail reads", () => {
+    test("no more metadata reads than rows on screen, at most four in flight", async ({ page }) => {
+        let inFlight = 0;
+        let peak = 0;
+        const reads: string[] = [];
+        await page.route(/\/database\/[^/]+\/metadata(\?.*)?$/, async (route) => {
+            if (route.request().method() !== "GET") return route.fallback();
+            reads.push(route.request().url());
+            inFlight += 1;
+            peak = Math.max(peak, inFlight);
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            inFlight -= 1;
+            await route.fallback();
+        });
+        await openDatabases(page);
+        const toggle = page
+            .getByRole("switch", { name: /map/i })
+            .or(page.getByLabel(/map thumbnails/i));
+        test.skip((await toggle.count()) === 0, "This deployment has no map thumbnails");
+        await toggle.first().click();
+        await page.waitForLoadState("networkidle").catch(() => undefined);
+        const rows = await page.getByRole("row").count();
+        expect(reads.length).toBeLessThanOrEqual(Math.max(rows - 1, 0));
+        expect(peak).toBeLessThanOrEqual(4);
+    });
+});
+
+/** #1300: a database the role cannot read shows a plain no-access message, with no Clear filter. */
+test.describe("Database assets page — no access", () => {
+    test("a 403 on the database read shows the generic message instead of No matches", async ({
+        page,
+    }) => {
+        await page.route(/\/database\/e2e-no-such-database(\?.*)?$/, (route) =>
+            route.request().method() === "GET"
+                ? route.fulfill({ status: 403, json: { message: "Not Authorized" } })
+                : route.fallback()
+        );
+        await page.goto("/#/databases/e2e-no-such-database/assets", {
+            waitUntil: "domcontentloaded",
+        });
+        await expect(page.getByText(/does not exist or your role cannot read it/i)).toBeVisible({
+            timeout: 60_000,
+        });
+        await expect(page.getByRole("button", { name: "Clear filter" })).toHaveCount(0);
+        await expect(page.getByText("No matches")).toHaveCount(0);
+    });
+});
+
+/**
+ * #1902: a multi-select archive attempts every selected asset and names the refused one. The archive
+ * calls are answered by the spec (the second is refused), so nothing in the environment changes.
+ */
+test.describe("Assets list — multi-select archive", () => {
+    test("a refusal in the middle does not stop the rest and is named", async ({ page }) => {
+        const attempted: string[] = [];
+        await page.route(/\/database\/[^/]+\/assets\/[^/]+\/archiveAsset(\?.*)?$/, (route) => {
+            attempted.push(route.request().url());
+            return attempted.length === 2
+                ? route.fulfill({ status: 400, json: { message: "e2e: refused" } })
+                : route.fulfill({ status: 200, json: { message: "Success" } });
+        });
+        await page.goto("/#/assets/", { waitUntil: "domcontentloaded" });
+        const checkboxes = page.getByRole("checkbox", { name: /select item|select row/i });
+        await expect(checkboxes.first())
+            .toBeVisible({ timeout: 60_000 })
+            .catch(() => undefined);
+        test.skip((await checkboxes.count()) < 3, "Fewer than three assets to select here");
+        for (let i = 0; i < 3; i++) await checkboxes.nth(i).check();
+        const del = page.getByRole("button", { name: /^Delete/ });
+        test.skip(
+            (await del.count()) === 0 || (await del.first().isDisabled()),
+            "Delete is not offered to this role"
+        );
+        await del.first().click();
+        await page
+            .getByLabel(/reason/i)
+            .first()
+            .fill("e2e")
+            .catch(() => undefined);
+        await page.getByRole("button", { name: "Archive", exact: true }).click();
+        await expect(page.getByText(/Not done:/)).toBeVisible({ timeout: 30_000 });
+        expect(attempted).toHaveLength(3);
+        await page.getByRole("button", { name: "Cancel" }).click();
+    });
+});
