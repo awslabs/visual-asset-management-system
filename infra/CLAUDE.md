@@ -64,6 +64,7 @@ infra/
                                 #   crossRegionTopicKey() keys the per-Region stacks' topic ARNs for storageBuilder)
       security.ts               # KMS, CDK Nag, CSP, TLS enforcement, audit logging setup
       seedCustomResource.ts     # SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT for the deploy-time DynamoDB seed AwsCustomResources
+      operationalAlarms.ts      # queueBacklogAlarm / functionMetricAlarm: the DLQ alarm form, named for the deployment, no action
       service-helper.ts         # ServiceFormatter: ARN(), Endpoint, Principal
       webAppDeployment.ts       # Web bundle upload (hashed assets / *.mjs / rest) with per-set Cache-Control
     lambdaBuilder/              # 21 builder files, ~80 function builders (asset, database, metadata, auth, comment,
@@ -823,6 +824,10 @@ A fifth GLOBAL default, `fileMetadata` (ID `default-file-metadata-schema`), come
 
 Every deploy-time seed `AwsCustomResource` (the auth defaults, the system and admin users, the metadata schema defaults and the feature-switch rows) sets `serviceTimeout: SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT` (`lib/helper/seedCustomResource.ts`, 10 minutes, above the provider function's own timeout), so a response CloudFormation does not register fails the stack operation within minutes instead of after its one-hour default. A new seed sets it too. Test: `test/platform/seedCustomResourceServiceTimeout.test.ts`.
 
+**Operational alarms.** An alarm a stack adds on a dead-letter queue or a function metric is built with `queueBacklogAlarm` or `functionMetricAlarm` (`lib/helper/operationalAlarms.ts`). They give it the DLQ form (5-minute `Maximum`, above 0, one period, missing data not breaching), a name carrying the deployment (`${config.name}-${config.app.baseStackName}-<suffix>`), and no alarm action, since VAMS has no notification topic and operators attach their own. The alarms that predate the helper build the same form inline: the bucket-sync rejected-queue alarm (`bucketSyncRejectedQueueAlarm` in `nestedStacks/storage/storageBuilder-nestedStack.ts`, on a queue that holds events bucket sync could not attribute to one asset, not on a dead-letter queue), the bucket-sync created and deleted DLQ alarms in the same file, the search indexer DLQ alarms (`nestedStacks/searchAndIndexing/searchBuilder-nestedStack.ts`), the vector indexing DLQ alarms (`nestedStacks/searchAndIndexing/constructs/vectorIndexing-construct.ts`) and the large object copy reconcile DLQ alarm (`lambdaBuilder/assetFunctions.ts`). `LargeObjectCopyExecutionsFailedAlarm` (`lambdaBuilder/assetFunctions.ts`) uses a 5-minute `Sum` of failed executions, so it is not in the DLQ form. Test: `test/platform/operationalAlarms.test.ts`.
+
+**Core modules without an add-on lane.** A new core module that an add-on calls but that has no add-on counterpart (a shared helper) is added to `CORE_FILES_WITHOUT_ADDON_LANE` in `test/addon/addonCoreSeparation.test.ts`, which fails on any add-on name in it.
+
 ### Documentation Rule: Storage Resources, Log Groups, and SSM Parameters
 
 Whenever you **add or change** an S3 bucket, DynamoDB table, or CloudWatch log group, update `documentation/docusaurus-site/docs/architecture/aws-resources.md` and `documentation/docusaurus-site/docs/deployment/uninstall.md` (and the matching Kiro steering — see Rule 11 + the bidirectional-sync rule in root `CLAUDE.md`). Document **two independent properties**:
@@ -1018,6 +1023,7 @@ node -e "const l=require('./package-lock.json');Object.entries(l.packages).filte
 | Security / Service / Partition    | `lib/helper/{security,service-helper,const}.ts`                                                                          |
 | S3 bucket registry                | `lib/helper/s3AssetBuckets.ts`                                                                                           |
 | Batch container log group env     | `lib/helper/batchJobLogGroup.ts`                                                                                         |
+| Operational alarms                | `lib/helper/operationalAlarms.ts`                                                                                        |
 | Feature flags enum                | `common/vamsAppFeatures.ts`                                                                                              |
 | Fork extension point (CDK)        | `lib/nestedStacks/custom/customResources.ts` (+ `customBuilder-nestedStack.ts`, helpers)                                 |
 | Add-on lanes (CDK)                | `lib/nestedStacks/addon/addon*.ts`, `common/addon*.ts`, `config/addon/` (see "Add-on lanes" under Fork Extension Points) |
