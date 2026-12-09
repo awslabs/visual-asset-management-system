@@ -29,6 +29,7 @@ from common.constants import (
 )
 from locked_dict import locked_dict
 from common.resourceNames import ResourceKeys, get_table_name
+from common.searchAuthzFilter import CLASS_PARTIAL, classify_database_lines
 
 # Duration to refresh cache for next invocation - this can be tweaked for performance/consistency needs
 #
@@ -484,6 +485,19 @@ class CasbinEnforcer:
         if service is None:
             return True
         return service.policy_unavailable()
+
+    def classify(self, object_type, act, database_ids):
+        """FULL, NONE or PARTIAL per database id for ``act`` on ``object_type``
+        (``classify_database_lines`` over ``effective_object_policies``). PARTIAL means the caller
+        falls back to per-object ``enforce``, which is authoritative; it is also the answer for every
+        id when the policy cannot be read or built."""
+        ids = list(database_ids)
+        if self.service_object is None:
+            return {database_id: CLASS_PARTIAL for database_id in ids}
+        lines = self.effective_object_policies(object_type, act)
+        if lines is None:
+            return {database_id: CLASS_PARTIAL for database_id in ids}
+        return classify_database_lines(lines, ids)
 
     def enforceAPI(self, lambdaEvent, apiMethodOverrideValue = ''):
         """Enforce API authorization with audit logging"""

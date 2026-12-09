@@ -1,0 +1,105 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""CasbinEnforcer.classify: FULL, NONE or PARTIAL per database from the caller's asset policy lines."""
+
+from unittest.mock import patch
+
+import pytest
+
+import backend.backend.handlers.authz as authz_module
+from backend.tests.handlers.authz import shipped_constraints
+from backend.tests.handlers.authz.search_authz_harness import (
+    ALLOW_ALL, CLAIMS, ROLE, constraint, crit, policies,
+)
+
+
+def classify(constraints, ids, act="GET", object_type="asset"):
+    with policies(constraints, (ROLE,)):
+        return authz_module.CasbinEnforcer(CLAIMS).classify(object_type, act, ids)
+
+
+@pytest.mark.unit
+class TestClassifyDatabaseLines:
+    def test_allow_all_is_full(self):
+        assert classify([ALLOW_ALL], ["db1", "db2"]) == {"db1": "FULL", "db2": "FULL"}
+
+    def test_one_database_equals(self):
+        c = constraint("c", [crit("databaseId", "equals", "db1")])
+        assert classify([c], ["db1", "db2"]) == {"db1": "FULL", "db2": "NONE"}
+
+    def test_criteria_or_over_databases(self):
+        c = constraint("c", criteria_or=[crit("databaseId", "equals", "db1"), crit("databaseId", "equals", "db2")])
+        assert classify([c], ["db1", "db2", "db3"]) == {"db1": "FULL", "db2": "FULL", "db3": "NONE"}
+
+    def test_tag_rule_role_is_partial_in_its_database(self):
+        c = constraint("c", [crit("databaseId", "equals", "db1"), crit("tags", "contains", "red")])
+        assert classify([c], ["db1", "db2"]) == {"db1": "PARTIAL", "db2": "NONE"}
+
+    def test_a_non_regex_tag_rule_is_partial_in_its_database(self):
+        c = constraint("c", [crit("databaseId", "equals", "db1"), crit("tags", "is_one_of", "red")])
+        assert classify([c], ["db1", "db2"]) == {"db1": "PARTIAL", "db2": "NONE"}
+
+    def test_deny_on_tags_is_partial(self):
+        deny = constraint("d", [crit("tags", "contains", "red")], effect="deny")
+        assert classify([ALLOW_ALL, deny], ["db1", "db2"]) == {"db1": "PARTIAL", "db2": "PARTIAL"}
+
+    def test_deny_on_database_is_none_there(self):
+        deny = constraint("d", [crit("databaseId", "equals", "db1")], effect="deny")
+        assert classify([ALLOW_ALL, deny], ["db1", "db2"]) == {"db1": "NONE", "db2": "FULL"}
+
+    def test_only_a_database_object_constraint_is_none(self):
+        c = constraint("c", [crit("databaseId", "equals", "db1")], object_type="database")
+        assert classify([c], ["db1"]) == {"db1": "NONE"}
+        assert authz_module.classify_database_lines([], ["db1"]) == {"db1": "NONE"}
+
+    def test_lines_none_is_partial(self):
+        with policies([ALLOW_ALL], (ROLE,)), patch.object(
+            authz_module.CasbinEnforcer, "effective_object_policies", return_value=None
+        ):
+            assert authz_module.CasbinEnforcer(CLAIMS).classify("asset", "GET", ["a", "b"]) == {
+                "a": "PARTIAL", "b": "PARTIAL"}
+
+    def test_no_service_object_is_partial_and_agrees_with_policy_unavailable(self):
+        with policies([ALLOW_ALL], (ROLE,)):
+            enforcer = authz_module.CasbinEnforcer(CLAIMS)
+            enforcer.service_object = None
+            with patch.object(authz_module.CasbinEnforcer, "effective_object_policies") as lines:
+                assert enforcer.classify("asset", "GET", ["a", "b"]) == {"a": "PARTIAL", "b": "PARTIAL"}
+            lines.assert_not_called()
+            assert enforcer.policy_unavailable() is True
+
+    @pytest.mark.parametrize("operator, value", [("equals", "(unclosed"), ("contains", "(unclosed"),
+                                                 ("no_such_operator", "db1")])
+    def test_a_line_that_raises_is_partial(self, operator, value):
+        lines = [{"effect": "allow", "criteriaAnd": [crit("databaseId", operator, value)], "criteriaOr": []}]
+        assert authz_module.classify_database_lines(lines, ["db1"]) == {"db1": "PARTIAL"}
+
+    def test_a_tag_rule_with_a_regex_operator_never_makes_a_database_full(self):
+        c = constraint("c", [crit("databaseId", "equals", "db1"), crit("tags", "contains", "red")])
+        assert classify([c], ["db1"]) == {"db1": "PARTIAL"}
+
+    def test_a_raising_value_in_a_list_is_not_skipped_by_a_matching_one(self):
+        lines = [{"effect": "allow", "criteriaAnd": [crit("databaseId", "is_one_of", ["db1", "(x"])],
+                  "criteriaOr": []}]
+        assert authz_module.classify_database_lines(lines, ["db1"]) == {"db1": "FULL"}
+        lines = [{"effect": "allow", "criteriaAnd": [crit("databaseId", "equals", ["db1", "(x"])],
+                  "criteriaOr": []}]
+        assert authz_module.classify_database_lines(lines, ["db1"]) == {"db1": "PARTIAL"}
+
+    @pytest.mark.parametrize("name", shipped_constraints.template_names())
+    def test_shipped_templates_classify_as_full_or_none(self, name):
+        values = {"DATABASE_ID": "db-a", "TAG_VALUE": "secret"}
+        constraints = shipped_constraints.template_constraints(name, "tpl", values)
+        with policies(constraints, ("tpl",)):
+            classes = authz_module.CasbinEnforcer(CLAIMS).classify("asset", "GET", ["db-a", "db-b"])
+        assert set(classes.values()) <= {"FULL", "NONE"}, (name, classes)
+
+    def test_at_least_one_shipped_template_gives_full(self):
+        values = {"DATABASE_ID": "db-a", "TAG_VALUE": "secret"}
+        found = False
+        for name in shipped_constraints.template_names():
+            constraints = shipped_constraints.template_constraints(name, "tpl", values)
+            with policies(constraints, ("tpl",)):
+                found |= authz_module.CasbinEnforcer(CLAIMS).classify("asset", "GET", ["db-a"])["db-a"] == "FULL"
+        assert found

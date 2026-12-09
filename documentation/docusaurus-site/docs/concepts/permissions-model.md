@@ -143,6 +143,10 @@ The matchers component evaluates whether the requesting user belongs to the poli
 
 Every rule VAMS generates from a constraint first requires the object to be of the constraint's object type, so a check evaluates only the rules for the requested object's type; rules for other types cannot match it and are not evaluated. A deployment's constraints on one object type therefore do not add to the cost of checks on another.
 
+### How a query across a database is authorized
+
+When a request covers every asset in one database, VAMS classifies the database for the caller from their asset read rules. If every asset is allowed, one database-level filter is enough. If none is allowed, the database is excluded. If only some are allowed, or VAMS cannot tell, each asset is checked individually, and that check is the authoritative one. The shipped permission templates classify a database as all or none. This applies to the `asset` object type.
+
 ## Object types and constraint fields
 
 Each object type supports specific constraint fields that can be used in criteria conditions.

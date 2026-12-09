@@ -491,3 +491,79 @@ def build_asset_search_authz_filters(lines: List[Dict[str, Any]]) -> Dict[str, S
     """Filters for the asset and file search indexes from a caller's asset GET policy lines
     (``CasbinEnforcer.effective_object_policies("asset", "GET")``)."""
     return {index_type: _index_filter(index_type, lines) for index_type in (ASSET_INDEX, FILE_INDEX)}
+
+
+# ---------------------------------------------------------------------------------------------
+# Per-database classification
+# ---------------------------------------------------------------------------------------------
+CLASS_FULL = "FULL"
+CLASS_NONE = "NONE"
+CLASS_PARTIAL = "PARTIAL"
+
+
+def _database_criterion_bound(criterion: Dict[str, Any], database_id: str) -> _Bound:
+    """A criterion's verdict for every asset of one database: exact when it reads databaseId."""
+    raw = criterion.get("value")
+    values = [str(entry) for entry in raw] if isinstance(raw, list) else [str(raw)]
+    if criterion.get("field") != _DATABASE_FIELD:
+        # Decided per asset, so unknown here, unless the check raises whatever the asset is: that
+        # denies the request, and the classification must not call such a line FULL.
+        try:
+            positive = _POSITIVE_OPERATOR[criterion["operator"]]
+            if positive in _REGEX_PATTERNS:
+                if criterion.get("field") in _LIST_FIELDS:
+                    return _POISONED
+                for value in values:
+                    re.compile(_REGEX_PATTERNS[positive](value))
+        except Exception:
+            return _POISONED
+        return _UNKNOWN
+    try:
+        operator = criterion["operator"]
+        # A list, not a generator: every value is evaluated, so one that raises is never skipped.
+        held = any([_holds(_POSITIVE_OPERATOR[operator], value, database_id) for value in values])
+    except Exception:
+        return _POISONED
+    if operator in _NEGATING_OPERATORS:
+        held = not held
+    return _exact(MATCH_ALL if held else MATCH_NONE)
+
+
+def _database_line_bound(line: Dict[str, Any], database_id: str) -> _Bound:
+    parts = [_database_criterion_bound(c, database_id) for c in line.get("criteriaAnd") or []]
+    criteria_or = line.get("criteriaOr") or []
+    if criteria_or:
+        parts.append(_bound_or([_database_criterion_bound(c, database_id) for c in criteria_or]))
+    return _bound_and(parts)
+
+
+def _database_policy_bound(lines: List[Dict[str, Any]], database_id: str) -> _Bound:
+    allow = _bound_or([_database_line_bound(l, database_id) for l in lines if l["effect"] == "allow"])
+    deny = _bound_or([_database_line_bound(l, database_id) for l in lines if l["effect"] == "deny"])
+    return _bound_and([allow, _bound_not(deny)])
+
+
+def classify_database_lines(lines: List[Dict[str, Any]], database_ids: List[str]) -> Dict[str, str]:
+    """FULL, NONE or PARTIAL per database for a caller's asset policy lines
+    (``CasbinEnforcer.effective_object_policies("asset", act)``).
+
+    FULL: the lines allow every asset of the database whatever its other fields. NONE: they allow
+    none. PARTIAL: anything else, and every case this cannot decide (a line that raises, an unknown
+    operator, an unreadable value). PARTIAL callers keep the per-object ``enforce`` check, which is
+    authoritative."""
+    classes: Dict[str, str] = {}
+    for database_id in database_ids:
+        try:
+            bound = _database_policy_bound(lines, database_id)
+        except Exception:
+            classes[database_id] = CLASS_PARTIAL
+            continue
+        # A line that raises denies the request, so it never makes a database FULL; the upper bound
+        # still says NONE when nothing could be allowed even without it.
+        if bound.upper == MATCH_NONE:
+            classes[database_id] = CLASS_NONE
+        elif bound.lower == MATCH_ALL and not bound.poisoned:
+            classes[database_id] = CLASS_FULL
+        else:
+            classes[database_id] = CLASS_PARTIAL
+    return classes
