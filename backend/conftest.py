@@ -362,6 +362,15 @@ def setup_mock_imports():
     sys.modules['common.indexing.fileEnumeration'] = file_enumeration_module
     indexing_pkg_module.fileEnumeration = file_enumeration_module
 
+    # envelopeWalker is pure JSON walking over an SQS batch (it imports batchItemFailures, indexerEvents and
+    # eventLogSummary), so load the REAL module by path.
+    envelope_walker_module = import_module_from_path(
+        'common.indexing.envelopeWalker',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'indexing', 'envelopeWalker.py')
+    )
+    sys.modules['common.indexing.envelopeWalker'] = envelope_walker_module
+    indexing_pkg_module.envelopeWalker = envelope_walker_module
+
     # databaseAccess is the search routes' database pre-filter. The real module builds DynamoDB
     # clients and binds CasbinEnforcer at import, so the default here is the mock stand-in; tests of
     # the pre-filter load the real module by path.

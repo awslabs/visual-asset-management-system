@@ -517,6 +517,10 @@ and EU Sovereign (both templates set `app.govCloud.enabled: true`), so treat it 
 including the `AWS::Lambda::EventSourceMapping` tag restriction that fails a
 GovCloud deploy outright — are in `.kiro/steering/CDK_DEVELOPMENT_WORKFLOW.md`.
 
+### **Indexing event envelopes** (mirrors `backend/CLAUDE.md`)
+
+**Indexing event envelopes.** `common/indexing/envelopeWalker.py` is the one walk over an indexing consumer's SQS batch. `iter_units(event)` yields `(sqs_record, kind, payload)` with `kind` one of `s3`, `dynamodb`, `reconcile` or `decodeFailure`, reading the SNS `Notification` of S3 records, the bucket-sync nested shape, a DynamoDB stream message, and the raw `vams:reconcile` body (`RECONCILE_EVENT_SOURCE`, `eventSource` at the body's top level, no SNS envelope). An `s3` unit carries the innermost `ASSET_BUCKET_ID` stamp of its envelopes, which the consumer passes to `fileAttribution.attribute_object(registration_bucket_id=...)`. `walk_with_failures(event, handlers)` runs one handler per kind and reports a failed SQS record once (a record with no identifier is logged, not reported); it logs only kinds, identifiers, counts and `exception_log_summary`. A consumer that needs only the S3 records keeps `common/indexerEvents.s3_records_from_indexer_message`; the walker's docstring lists the four ways the two differ. Import the leaf module (`from common.indexing.envelopeWalker import ...`), which both conftest files register.
+
 ### **Standard 5: Feature-gated families do not import each other**
 
 A capability a deployment can switch off wholesale is a **family**: its handlers, its

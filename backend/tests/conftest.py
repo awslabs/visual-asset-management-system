@@ -77,7 +77,8 @@ class MockSafeLogger:
         pass
 
 # Create a mock safeLogger function that returns a MockSafeLogger instance
-def mock_safe_logger(service=None, service_name=None):
+# Takes `child` like the real safeLogger, so a module that builds a child logger loads under the mock.
+def mock_safe_logger(service=None, service_name=None, child=False):
     return MockSafeLogger(service, service_name)
 
 # Create mock modules
@@ -286,6 +287,18 @@ _els_module = _s3mk_importlib_util.module_from_spec(_els_spec)
 _els_spec.loader.exec_module(_els_module)
 sys.modules['common.eventLogSummary'] = _els_module
 sys.modules['common'].eventLogSummary = _els_module
+# envelopeWalker is pure JSON walking over an indexing consumer's SQS batch, over the three real modules
+# registered above (batchItemFailures, indexerEvents, eventLogSummary). Consumers import the leaf at module
+# level (never the `common.indexing` package), so it is registered for the same reason as indexerEvents.
+_ew_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.indexing.envelopeWalker',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'indexing', 'envelopeWalker.py')
+)
+_ew_module = _s3mk_importlib_util.module_from_spec(_ew_spec)
+_ew_spec.loader.exec_module(_ew_module)
+sys.modules['common.indexing.envelopeWalker'] = _ew_module
+if 'common.indexing' in sys.modules:
+    sys.modules['common.indexing'].envelopeWalker = _ew_module
 # commentSubscriptionKeys is pure (key names and key builders for the comment and subscription
 # tables), so load the REAL module by path: a MagicMock would build keys no test could compare.
 _csk_spec = _s3mk_importlib_util.spec_from_file_location(
