@@ -199,7 +199,8 @@ class TestAssetWriteBackPath:
             kw, _r, _n = _run_with_manifest(objects)
         assert [r["s3Key"] for r in _direct_rows(kw)] == ["assets/asset1/x.csv"]
         assert po.DIRECT_WRITES_DROPPED_NOTE.format(count=1) in kw["result_log"]
-        assert sum("emptySegment" in str(c) for c in log.mock_calls) == 1
+        tagged = [c for c in log.warning.call_args_list if "emptySegment" in str(c)]
+        assert len(tagged) == 1
 
     def test_a_key_a_nested_location_holds_is_dropped(self):
         kw, _r, nested = _run_with_manifest(
