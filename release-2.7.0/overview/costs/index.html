@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Cost | Visual Asset Management System (VAMS)</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" name="twitter:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" property="og:url" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/overview/costs"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Cost | Visual Asset Management System (VAMS)"><meta data-rh="true" name="description" content="This page provides cost guidance for deploying and operating Visual Asset Management System (VAMS) on AWS. Costs vary based on the deployment configuration, the volume of assets managed, and the processing pipelines enabled."><meta data-rh="true" property="og:description" content="This page provides cost guidance for deploying and operating Visual Asset Management System (VAMS) on AWS. Costs vary based on the deployment configuration, the volume of assets managed, and the processing pipelines enabled."><link data-rh="true" rel="icon" href="/visual-asset-management-system/release-2.7.0/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/overview/costs"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/overview/costs" hreflang="en"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/overview/costs" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Cost","item":"https://awslabs.github.io/visual-asset-management-system/release-2.7.0/overview/costs"}]}</script><link rel="stylesheet" href="/visual-asset-management-system/release-2.7.0/assets/css/styles.e6a99d95.css">
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.3a5a153d.js" defer="defer"></script>
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/main.e83effd0.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.46501013.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/main.681f8bac.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -21,7 +21,7 @@
 <li class=""><strong>Fixed infrastructure costs</strong> -- Base costs for always-on services such as Amazon DynamoDB tables, Amazon API Gateway, AWS Lambda, and optionally Amazon OpenSearch Service, Amazon VPC endpoints, and web distribution (Amazon CloudFront or Application Load Balancer)</li>
 <li class=""><strong>Variable usage costs</strong> -- Costs that scale with the volume of assets stored in Amazon S3, the number of API requests, and the processing pipelines executed</li>
 </ol>
-<p>The most significant cost driver for most deployments is Amazon OpenSearch Service, which is optional but required for full-text search capabilities. VPC endpoints, when enabled, also contribute a meaningful fixed monthly cost.</p>
+<p>The most significant cost driver for most deployments is Amazon OpenSearch Service, which is optional but required for full-text search capabilities. At the commercial template&#x27;s minimum of 2 indexing and 2 search OCUs, Amazon OpenSearch Serverless bills about $700 per month whether or not it is used; next-generation Serverless with both minimums set to <code>0</code> bills only for storage while idle. VPC endpoints and NAT gateways, when enabled, also contribute a meaningful fixed monthly cost. With natural-language search enabled, the per-file analysis by the SYSTEM GenAI metadata pipeline is the main variable cost; see <a href="#natural-language-vector-search" class="">Natural-language (vector) search</a>. The lowest-cost deployment is described in <a href="#cheapest-configuration" class="">Cheapest configuration</a>.</p>
 <p>The tables on this page show Commercial and GovCloud pricing. AWS European Sovereign Cloud deployments use the same service configuration as GovCloud (Application Load Balancer, VPC required); consult the AWS pricing pages for that partition&#x27;s rates.</p>
 <!-- -->
 <hr>
@@ -67,7 +67,42 @@
 
 
 
-<table><thead><tr><th>Configuration</th><th>Description</th><th>Cost Impact</th></tr></thead><tbody><tr><td><strong>C-0: VPC</strong></td><td>Deploy VPC with variable endpoints based on pipeline and service needs. Option to import existing VPC and subnets with endpoints.</td><td>$0 -- $311 per month depending on endpoint count and number of Availability Zones</td></tr><tr><td><strong>C-1: Web Distribution</strong></td><td>Amazon CloudFront (default) or Application Load Balancer</td><td>Amazon CloudFront: $0 (free tier for first 1 TB). Application Load Balancer: ~$25 -- $53 per month.</td></tr><tr><td><strong>C-2: Amazon OpenSearch</strong></td><td>Serverless (default), Provisioned, or disabled</td><td>Serverless: ~$703 per month. Provisioned: ~$744 -- $916 per month. Disabled: $0.</td></tr><tr><td><strong>C-3: AWS Lambda in VPC</strong></td><td>Deploy all AWS Lambda functions inside VPC (optional)</td><td>Included in VPC endpoint costs</td></tr><tr><td><strong>C-4: Amazon Location Service</strong></td><td>Map tile retrieval for database location views (default in commercial)</td><td>~$40 per month for 1,000 tile retrievals</td></tr><tr><td><strong>C-5: Processing Pipelines</strong></td><td>Use-case specific pipelines (optional). Requires VPC.</td><td>Variable based on pipeline usage (see pipeline costs below)</td></tr></tbody></table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Configuration</th><th>Description</th><th>Cost Impact</th></tr></thead><tbody><tr><td><strong>C-0: VPC</strong></td><td>Deploy VPC with variable endpoints based on pipeline and service needs. Option to import existing VPC and subnets with endpoints.</td><td>$0 -- ~$504 (commercial) or ~$575 (GovCloud) per month for the endpoints the VPC stack creates, depending on endpoint count and number of Availability Zones</td></tr><tr><td><strong>C-1: Web Distribution</strong></td><td>Amazon CloudFront (default) or Application Load Balancer</td><td>Amazon CloudFront: $0 (free tier for first 1 TB). Application Load Balancer: ~$25 -- $53 per month.</td></tr><tr><td><strong>C-2: Amazon OpenSearch</strong></td><td>Serverless (default), Provisioned, or disabled</td><td>Serverless at the template&#x27;s minimum of 2 + 2 OCUs: ~$701 per month. Next-generation Serverless with both minimums at <code>0</code>: storage only while idle, $0.24 per OCU-hour while awake. Provisioned: ~$679 -- <del>$824 per month at 2 or 3 Availability Zones (</del>$813 -- ~$986 in AWS GovCloud (US)). Disabled: $0.</td></tr><tr><td><strong>C-3: AWS Lambda in VPC</strong></td><td>Deploy all AWS Lambda functions inside VPC (optional)</td><td>Included in VPC endpoint costs</td></tr><tr><td><strong>C-4: Amazon Location Service</strong></td><td>Map tile retrieval for database location views (default in commercial)</td><td>$0.04 per 1,000 map tiles retrieved; ~$4 per month for 100,000 tiles</td></tr><tr><td><strong>C-5: Processing Pipelines</strong></td><td>Use-case specific pipelines (optional). Most require VPC.</td><td>Variable based on pipeline usage. A pipeline that requires the VPC adds its interface endpoints, about $175 per month at two Availability Zones, while no job runs; some also add NAT gateways, a cluster or warm instances (see <a href="#pipeline-compute-by-option" class="">Pipeline compute by option</a>)</td></tr><tr><td><strong>C-6: Natural-language search</strong></td><td>Amazon DynamoDB vector index fed by the SYSTEM GenAI metadata pipeline (on in the commercial template)</td><td>~$0.01 -- ~$0.05 per new file version and ~$0.10 per 1,000 queries; no standing charge without the Fargate renderer, ~$175 per month for its VPC endpoints with it. See <a href="#natural-language-vector-search" class="">Natural-language (vector) search</a>.</td></tr><tr><td><strong>C-7: Add-ons</strong></td><td>Optional integrations with external solutions (see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addons-overview">Add-ons Overview</a>)</td><td>Variable; each add-on&#x27;s page lists the costs it adds</td></tr><tr><td><strong>C-8: AWS WAF</strong></td><td>Web ACLs in front of the web distribution and the API (<code>app.useWaf</code>, on by default; optional)</td><td>~$18 per month with Amazon CloudFront (two web ACLs), ~$9 with the Application Load Balancer (one), plus $0.60 per million requests. From February 1, 2027, AWS WAF bills $0.01 per hour (about $7.30 per month) for each protected resource and $0.60 per million requests, with no web ACL or rule charge: ~$14.60 per month in either layout, which protects two resources</td></tr><tr><td><strong>C-9: Stack AWS CloudTrail trail</strong></td><td>Trail with AWS Lambda and Amazon S3 data events, delivered to Amazon CloudWatch Logs (<code>app.addStackCloudTrailLogs</code>, on by default)</td><td>$0.10 per 100,000 data events plus $0.50 per GB ingested into Amazon CloudWatch Logs; $0 while idle. See the AWS CloudTrail row below</td></tr><tr><td><strong>C-10: Customer managed keys</strong></td><td>AWS KMS keys for every encrypted resource (<code>app.useKmsCmkEncryption</code>)</td><td>$1 per key per month plus $0.03 per 10,000 requests</td></tr><tr><td><strong>C-11: Authentication</strong></td><td>Amazon Cognito (default, Plus tier in commercial Regions), with optional SAML or OIDC federation, or an external OAuth identity provider</td><td>Cognito Plus: $0.02 per monthly active user. Federated (SAML or OIDC) users: $0.015 per monthly active user above 50. External identity provider: no Amazon Cognito charge</td></tr><tr><td><strong>C-12: Other options</strong></td><td>Amazon S3 Transfer Acceleration, audit log search, external buckets in other Regions, and the options with no charge of their own</td><td>See <a href="#feature-costs" class="">Feature Costs</a></td></tr></tbody></table>
 <hr>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="service-by-service-cost-estimates">Service-by-Service Cost Estimates<a href="#service-by-service-cost-estimates" class="hash-link" aria-label="Direct link to Service-by-Service Cost Estimates" title="Direct link to Service-by-Service Cost Estimates" translate="no">​</a></h2>
 <p>The following tables provide approximate monthly cost estimates based on three deployment sizes. All estimates exclude AWS Free Tier credits and are based on US East (N. Virginia) pricing unless otherwise noted.</p>
@@ -147,7 +182,14 @@
 
 
 
-<table><thead><tr><th>AWS Service</th><th>Small</th><th>Medium</th><th>Large</th><th>Notes</th></tr></thead><tbody><tr><td><strong>Amazon S3</strong></td><td>$0.26</td><td>$2.50</td><td>$25.00</td><td>10 GB / 100 GB / 1 TB storage with proportional PUT/GET requests</td></tr><tr><td><strong>Amazon DynamoDB</strong></td><td>$1.18</td><td>$5.00</td><td>$15.00</td><td>On-demand pricing. Scales with number of assets, versions, and metadata records.</td></tr><tr><td><strong>AWS Lambda</strong></td><td>$6.00</td><td>$15.00</td><td>$40.00</td><td>5,308 MB memory, 15-minute timeout. Scales with API request volume.</td></tr><tr><td><strong>Amazon API Gateway</strong></td><td>$0.16</td><td>$1.50</td><td>$5.00</td><td>REST API pricing at $3.50 per million requests (low-volume estimate)</td></tr><tr><td><strong>AWS Step Functions</strong></td><td>$2.21</td><td>$10.00</td><td>$30.00</td><td>Scales with workflow execution frequency</td></tr><tr><td><strong>AWS KMS</strong></td><td>$1.00</td><td>$1.00</td><td>$3.00</td><td>$1 per month per CMK + $0.03 per 10,000 API calls</td></tr><tr><td><strong>Amazon Cognito</strong></td><td>$0.00</td><td>$0.00</td><td>$27.50</td><td>Free for first 50,000 MAU. $0.0055 per MAU beyond.</td></tr><tr><td><strong>Amazon CloudWatch</strong></td><td>$3.28</td><td>$8.00</td><td>$20.00</td><td>Log ingestion and storage for audit logs, VPC flow logs, and Amazon API Gateway logs</td></tr><tr><td><strong>AWS CloudTrail</strong></td><td>$0.00</td><td>$2.00</td><td>$5.00</td><td>First trail free. Additional data events charged per 100,000 events.</td></tr></tbody></table>
+
+
+
+
+
+
+
+<table><thead><tr><th>AWS Service</th><th>Small</th><th>Medium</th><th>Large</th><th>Notes</th></tr></thead><tbody><tr><td><strong>Amazon S3</strong></td><td>$0.26</td><td>$2.50</td><td>$25.00</td><td>10 GB / 100 GB / 1 TB storage with proportional PUT/GET requests. Bucket sync adds two object tags to each file version it syncs (S3 tag storage) and makes one <code>GetObjectTagging</code> request per sync, plus a <code>PutObjectTagging</code> when the tags are missing or name another asset; <code>tagSyncedObjects: false</code> turns this off per bucket</td></tr><tr><td><strong>Amazon DynamoDB</strong></td><td>$1.18</td><td>$5.00</td><td>$15.00</td><td>On-demand pricing. Scales with number of assets, versions, and metadata records.</td></tr><tr><td><strong>AWS Lambda</strong></td><td>$6.00</td><td>$15.00</td><td>$40.00</td><td>5,308 MB memory, 15-minute timeout. Scales with API request volume.</td></tr><tr><td><strong>Amazon API Gateway</strong></td><td>$0.16</td><td>$1.50</td><td>$5.00</td><td>REST API pricing at $3.50 per million requests (low-volume estimate)</td></tr><tr><td><strong>AWS Step Functions</strong></td><td>$2.21</td><td>$10.00</td><td>$30.00</td><td>Scales with workflow execution frequency</td></tr><tr><td><strong>AWS KMS</strong></td><td>$1.00</td><td>$1.00</td><td>$3.00</td><td>$1 per month per CMK + $0.03 per 10,000 API calls. Only with <code>useKmsCmkEncryption</code>; without it, $0</td></tr><tr><td><strong>AWS Secrets Manager</strong></td><td>$0.40</td><td>$0.40</td><td>$0.40</td><td>One secret in every deployment, the key of the API&#x27;s continuation tokens: $0.40 per month + $0.05 per 10,000 API calls. Each listing function that seals its tokens reads it at most once per Lambda process. Other secrets are listed under <a href="#feature-costs" class="">Feature Costs</a></td></tr><tr><td><strong>Amazon Cognito</strong></td><td>$0.20</td><td>$2.00</td><td>$100.00</td><td>10 / 100 / 5,000 monthly active users. Commercial user pools use the Plus tier: $0.02 per MAU, with no free tier. Users who sign in through SAML or OIDC federation are billed $0.015 per MAU above 50.</td></tr><tr><td><strong>Amazon CloudWatch</strong></td><td>$3.28</td><td>$8.00</td><td>$20.00</td><td>Log ingestion and storage for audit logs, VPC flow logs, and Amazon API Gateway logs</td></tr><tr><td><strong>AWS CloudTrail</strong></td><td>$0.27</td><td>$2.57</td><td>$8.57</td><td>The stack trail (<code>addStackCloudTrailLogs</code>, on by default) records the Region&#x27;s AWS Lambda invoke and Amazon S3 object data events at $0.10 per 100,000 and delivers them to Amazon CloudWatch Logs at $0.50 per GB. Estimated at about four data events of about 1 KB each per API request, at the request volumes of the Amazon API Gateway row, for VAMS traffic only; the trail also records the data events of every other workload in the account and Region. The trail also records management events, which are free for the account&#x27;s first trail and $2.00 per 100,000 for each additional copy. Turning the trail off leaves those data events unrecorded unless an account or organization trail records data events.</td></tr></tbody></table>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="search-services-choose-one-or-none">Search Services (Choose One or None)<a href="#search-services-choose-one-or-none" class="hash-link" aria-label="Direct link to Search Services (Choose One or None)" title="Direct link to Search Services (Choose One or None)" translate="no">​</a></h3>
 
 
@@ -178,8 +220,14 @@
 
 
 
-<table><thead><tr><th>AWS Service</th><th>Monthly Cost (Commercial)</th><th>Monthly Cost (GovCloud)</th><th>Notes</th></tr></thead><tbody><tr><td><strong>Amazon OpenSearch Serverless</strong></td><td>$0 -- ~$703.20</td><td>N/A</td><td>Next-generation Serverless scales to zero OCUs when idle (cost approaches $0 between uses); a minimum of 2 index + 2 search OCUs applies when minimums are held above zero. 100 GB data included.</td></tr><tr><td><strong>Amazon OpenSearch Provisioned</strong></td><td>~$743.66</td><td>~$915.52</td><td>Data nodes (r7g.large.search, one per Availability Zone) + 2 master nodes (r7g.large.search), 120 GB EBS per node. Cost varies with instance type and node count.</td></tr><tr><td><strong>No Amazon OpenSearch</strong></td><td>$0.00</td><td>$0.00</td><td>Search features disabled. Asset browsing and management remain functional.</td></tr></tbody></table>
-<div class="theme-admonition theme-admonition-info admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>Amazon OpenSearch Serverless Minimum</div><div class="admonitionContent_BuS1"><p>Classic Serverless and any deployment that holds minimum OCUs above zero carry a continuous charge of at least 2 index OCUs and 2 search OCUs, which is the largest fixed cost in most VAMS deployments. Next-generation Serverless can set <code>minIndexingOcu</code> and <code>minSearchOcu</code> to <code>0</code> so the collection scales to zero when idle, reducing the standing cost to near zero between uses. The trade-off is a cold start of about 10–20 seconds on the first request after roughly 10 minutes of inactivity. Consider disabling Amazon OpenSearch entirely if full-text search is not required for your use case.</p></div></div>
+
+
+
+
+
+
+<table><thead><tr><th>AWS Service</th><th>Monthly Cost (Commercial)</th><th>Monthly Cost (GovCloud)</th><th>Notes</th></tr></thead><tbody><tr><td><strong>Amazon OpenSearch Serverless</strong></td><td>~$0.30 -- ~$701.10</td><td>N/A</td><td>OCUs bill at $0.24 per OCU-hour. The commercial template holds 2 index + 2 search OCUs continuously (~$700.80). Next-generation Serverless with <code>minIndexingOcu</code> and <code>minSearchOcu</code> at <code>0</code> scales to zero OCUs 10 minutes after the last request and wakes with about 1 indexing OCU and 2 search OCUs, so it bills OCUs only while in use. Index storage is counted at $0.30 per GB-month, the AWS Price List&#x27;s Managed Storage - Hot rate and the higher of its two Serverless storage rates, because the pricing page does not say which one a next-generation collection bills; the range is for a 1 GB index.</td></tr><tr><td><strong>Amazon OpenSearch Provisioned</strong></td><td>~$678.98 -- ~$823.56</td><td>~$813.10 -- ~$986.26</td><td>One r7g.large.search data node per Availability Zone (<code>availabilityZoneCount</code>, 2 by default, or 3) with 120 GB of gp3 Amazon EBS storage each, plus 3 dedicated r7g.large.search master nodes: $0.178 per node-hour and $0.122 per GB-month ($0.21314 and $0.1464 in AWS GovCloud (US-West)). A 3-AZ domain runs Multi-AZ with Standby. Cost varies with instance type and node count.</td></tr><tr><td><strong>No Amazon OpenSearch</strong></td><td>$0.00</td><td>$0.00</td><td>Search features disabled. Asset browsing and management remain functional.</td></tr><tr><td><strong>Natural-language (vector) search</strong></td><td>~$0.03 per new file version + ~$0.10 per 1,000 queries</td><td>Not estimated (off in the GovCloud template)</td><td>No standing charge without the pipeline&#x27;s Fargate renderer. Each new file version runs the SYSTEM GenAI metadata pipeline: one Amazon Bedrock analysis call, Amazon Bedrock Guardrails screening, and Amazon Titan Text Embeddings V2 embeddings, stored in an on-demand Amazon DynamoDB vector table. Each query is one embedding and Amazon DynamoDB <code>SearchVectors</code> reads. Independent of the OpenSearch choice. See <a href="#natural-language-vector-search" class="">Natural-language (vector) search</a>.</td></tr></tbody></table>
+<div class="theme-admonition theme-admonition-info admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>Amazon OpenSearch Serverless Minimum</div><div class="admonitionContent_BuS1"><p>Classic Serverless holds at least 2 index OCUs and 2 search OCUs continuously, which is the largest fixed cost in most VAMS deployments. On next-generation Serverless, <code>minIndexingOcu</code> and <code>minSearchOcu</code> are set separately, and each minimum above <code>0</code> is billed continuously: the commercial template&#x27;s 2 and 2 cost ~$700.80 per month, and 0 and 2 cost ~$350.40. Next-generation Serverless can set <code>minIndexingOcu</code> and <code>minSearchOcu</code> to <code>0</code> so the collection scales to zero when idle, reducing the standing cost to index storage between uses. The trade-off is a cold start of about 10–30 seconds on the first request after 10 minutes of inactivity. The maximums cap what the collection can bill: at <code>maxIndexingOcu</code> and <code>maxSearchOcu</code> of <code>2</code>, OCU charges cannot exceed ~$700.80 per month. Consider disabling Amazon OpenSearch entirely if full-text search is not required for your use case.</p></div></div>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="web-distribution-choose-one">Web Distribution (Choose One)<a href="#web-distribution-choose-one" class="hash-link" aria-label="Direct link to Web Distribution (Choose One)" title="Direct link to Web Distribution (Choose One)" translate="no">​</a></h3>
 
 
@@ -204,7 +252,7 @@
 
 
 
-<table><thead><tr><th>AWS Service</th><th>Monthly Cost (Commercial)</th><th>Monthly Cost (GovCloud)</th><th>Notes</th></tr></thead><tbody><tr><td><strong>Amazon CloudFront</strong></td><td>$0.00</td><td>N/A</td><td>First 1 TB data transfer included in free tier. Not available in AWS GovCloud.</td></tr><tr><td><strong>Application Load Balancer</strong></td><td>~$24.43</td><td>~$52.56</td><td>1 ALB with 1 TB processed. Required for AWS GovCloud deployments.</td></tr></tbody></table>
+<table><thead><tr><th>AWS Service</th><th>Monthly Cost (Commercial)</th><th>Monthly Cost (GovCloud)</th><th>Notes</th></tr></thead><tbody><tr><td><strong>Amazon CloudFront</strong></td><td>$0.00</td><td>N/A</td><td>First 1 TB data transfer included in free tier. Not available in AWS GovCloud.</td></tr><tr><td><strong>Application Load Balancer</strong></td><td>~$24.43</td><td>~$52.56</td><td>1 ALB with 1 TB processed. Required for AWS GovCloud deployments. In public subnets (<code>app.useAlb.usePublicSubnet</code>), it also adds NAT gateways (see the NAT Gateways row below).</td></tr></tbody></table>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="networking-conditional">Networking (Conditional)<a href="#networking-conditional" class="hash-link" aria-label="Direct link to Networking (Conditional)" title="Direct link to Networking (Conditional)" translate="no">​</a></h3>
 
 
@@ -235,7 +283,13 @@
 
 
 
-<table><thead><tr><th>AWS Service</th><th>Monthly Cost (Commercial)</th><th>Monthly Cost (GovCloud)</th><th>Notes</th></tr></thead><tbody><tr><td><strong>VPC Endpoints</strong></td><td>$0 -- $240.91</td><td>$0 -- $311.13</td><td>1--11 endpoints per Availability Zone (up to 3 AZ). Required when VPC is enabled. Cost depends on enabled features.</td></tr><tr><td><strong>Amazon Location Service</strong></td><td>~$40.00</td><td>N/A</td><td>1,000 map tile retrievals. Commercial regions only.</td></tr><tr><td><strong>AWS WAF</strong></td><td>~$5.00</td><td>~$5.00</td><td>Base cost for web ACL. Additional rules and request volume add cost.</td></tr></tbody></table>
+
+
+
+
+
+
+<table><thead><tr><th>AWS Service</th><th>Monthly Cost (Commercial)</th><th>Monthly Cost (GovCloud)</th><th>Notes</th></tr></thead><tbody><tr><td><strong>VPC Endpoints</strong></td><td>$0 -- ~$503.70</td><td>$0 -- ~$574.88</td><td>9--23 interface endpoints (up to 21 in GovCloud) that the VPC stack creates when <code>addVpcEndpoints</code> is enabled, each billed in every Availability Zone (up to 3 AZ) at $0.01 per endpoint-hour ($0.0125 in AWS GovCloud (US-West)), so the maximum is 23 × 3 × $7.30 commercial and 21 × 3 × $9.125 GovCloud. Cost depends on enabled features. A private Amazon OpenSearch Serverless collection and the Application Load Balancer web distribution each add one more endpoint, and each other Region that holds an external asset bucket adds a cross-Region Amazon S3 endpoint when <code>addCrossRegionS3Endpoints</code> is enabled.</td></tr><tr><td><strong>NAT Gateways</strong></td><td>$0 -- ~$109.50</td><td>Not estimated</td><td>One NAT gateway per Availability Zone (2 or 3) when VAMS creates the VPC and a pipeline or add-on that runs in the private subnets is enabled, or the Application Load Balancer runs in public subnets (<code>app.useAlb.usePublicSubnet</code>). Each costs $0.045 per hour plus $0.005 per hour for its public IPv4 address, about $36.50 per month including the address, plus $0.045 per GB processed. See <a href="#pipeline-compute-by-option" class="">Pipeline compute by option</a> for the pipelines that add them.</td></tr><tr><td><strong>Amazon Location Service</strong></td><td>~$4.00</td><td>N/A</td><td>100,000 map tile retrievals at $0.04 per 1,000. Commercial regions only.</td></tr><tr><td><strong>AWS WAF</strong></td><td>~$18.00</td><td>~$9.00</td><td>$5 per web ACL and $1 per rule per month; each VAMS web ACL has four rules. Amazon CloudFront deployments have two web ACLs (the distribution&#x27;s and the API&#x27;s), Application Load Balancer deployments one, associated with the load balancer and the API. Requests add $0.60 per million. From February 1, 2027, AWS WAF bills $0.01 per hour (about $7.30 per month) for each protected resource and $0.60 per million requests, with no web ACL or rule charge; both layouts protect two resources, about $14.60 per month.</td></tr></tbody></table>
 <hr>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="pipeline-costs">Pipeline Costs<a href="#pipeline-costs" class="hash-link" aria-label="Direct link to Pipeline Costs" title="Direct link to Pipeline Costs" translate="no">​</a></h2>
 <p>Processing pipeline costs are variable and depend on the number of assets processed, file sizes, and processing duration. The following estimates are based on moderate usage patterns.</p>
@@ -280,8 +334,491 @@
 
 
 
-<table><thead><tr><th>Pipeline Service</th><th>Quantity</th><th>Cost (Commercial)</th><th>Cost (GovCloud)</th></tr></thead><tbody><tr><td><strong>AWS Batch (Fargate)</strong></td><td>10 hours of processing</td><td>$3.56</td><td>$4.88</td></tr><tr><td><strong>Amazon S3 (Pipeline Output)</strong></td><td>300 GB storage, 30 GB transfer out</td><td>$9.60</td><td>$16.34</td></tr><tr><td><strong>Amazon CloudWatch (Pipeline Logs)</strong></td><td>1 GB logs</td><td>$3.28</td><td>$4.12</td></tr><tr><td><strong>Amazon Bedrock (GenAI Labeling)</strong></td><td>1M tokens (Claude Sonnet)</td><td>$18.00</td><td>N/A</td></tr><tr><td><strong>Amazon ECR</strong></td><td>40 GB container images (in-region)</td><td>$4.00</td><td>$4.00</td></tr></tbody></table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Pipeline Service</th><th>Quantity</th><th>Cost (Commercial)</th><th>Cost (GovCloud)</th></tr></thead><tbody><tr><td><strong>AWS Batch (Fargate)</strong></td><td>10 hours of processing</td><td>$3.56</td><td>$4.88</td></tr><tr><td><strong>Amazon S3 (Pipeline Output)</strong></td><td>300 GB storage, 30 GB transfer out</td><td>$9.60</td><td>$16.34</td></tr><tr><td><strong>Amazon CloudWatch (Pipeline Logs)</strong></td><td>1 GB logs</td><td>$3.28</td><td>$4.12</td></tr><tr><td><strong>Amazon Bedrock (SYSTEM GenAI metadata)</strong></td><td>1M input + 200K output tokens (Claude Haiku 4.5)</td><td>~$2.00</td><td>~$9.00 (Claude Sonnet 4.5)</td></tr><tr><td><strong>AWS Lambda (SYSTEM GenAI metadata renders)</strong></td><td>1,000 files at 10 GB memory, 60 s average</td><td>~$10.00</td><td>~$12.00</td></tr><tr><td><strong>Amazon Transcribe (Video SOP/BOM)</strong></td><td>100 audio minutes (batch)</td><td>$0.60</td><td>N/A</td></tr><tr><td><strong>Amazon Bedrock (Video SOP/BOM)</strong></td><td>1M tokens (Claude Sonnet)</td><td>$18.00</td><td>N/A</td></tr><tr><td><strong>Amazon ECR</strong></td><td>40 GB container images (in-region)</td><td>$4.00</td><td>$4.00</td></tr></tbody></table>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="pipeline-compute-by-option">Pipeline compute by option<a href="#pipeline-compute-by-option" class="hash-link" aria-label="Direct link to Pipeline compute by option" title="Direct link to Pipeline compute by option" translate="no">​</a></h3>
+<p>Each pipeline is deployed only when its <code>app.pipelines</code> option is enabled. The table lists what each option runs and what it bills, at US East (N. Virginia) on-demand prices: AWS Fargate at $0.04048 per vCPU-hour and $0.004445 per GB-hour, billed per second, and Amazon EC2 GPU instances per instance-hour while a job runs. Charges marked <strong>standing</strong> bill while no job runs.</p>
+<p>An option marked <strong>Yes</strong> in the <strong>VPC</strong> column requires <code>app.useGlobalVpc.enabled</code>. On a deployment without a VPC, turning it on creates the VPC and, with <code>addVpcEndpoints</code> (the default), its interface endpoints: the 9 common endpoints ($131.40) and, for the AWS Batch pipelines, the AWS Batch and Amazon ECR endpoints ($43.80), about $175.20 per month at two Availability Zones. This charge is <strong>standing</strong>, and it is paid once for all the options that need the VPC; some options add further endpoints (see <a class="" href="/visual-asset-management-system/release-2.7.0/architecture/networking#vpc-endpoints">Networking</a>).</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Option (<code>app.pipelines.*</code>)</th><th>What it runs</th><th>VPC</th><th>Approximate cost</th></tr></thead><tbody><tr><td><code>useConversion3dBasic</code> (on by default)</td><td>An AWS Lambda container image function at 10,240 MB per conversion; with <code>batchTier</code>, a model it cannot convert continues on AWS Batch on AWS Fargate</td><td>With <code>batchTier</code></td><td>About $0.01 per minute of conversion; Batch tier from about $0.30 per hour, see <a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/3d-conversion#costs">Costs</a></td></tr><tr><td><code>useSystemGenAiMetadata</code> (on in the commercial template)</td><td>Amazon Bedrock, Amazon Bedrock Guardrails and AWS Lambda for every new file version; optional AWS Fargate renderer</td><td>With <code>useFargateRenderer</code></td><td>About $0.03 per new file version; see <a href="#natural-language-vector-search" class="">Natural-language (vector) search</a></td></tr><tr><td><code>usePreview3dThumbnail</code></td><td>AWS Batch on AWS Fargate: 4 vCPU and 16 GiB (standard tier), 16 vCPU and 120 GiB (large tier)</td><td>Yes</td><td>About $0.23 per hour (standard) and $1.18 per hour (large); <strong>standing</strong>: VPC endpoints</td></tr><tr><td><code>useMediaPreviews</code>, <code>usePreviewPcPotreeViewer</code>, <code>useConversionCoordinateTransform</code></td><td>AWS Batch on AWS Fargate tasks</td><td>Yes</td><td>Fargate per vCPU-hour and GB-hour while a job runs; <strong>standing</strong>: VPC endpoints</td></tr><tr><td><code>useCogConversion</code></td><td>AWS Batch on AWS Fargate: 8 vCPU, 32 GiB and 200 GiB of ephemeral storage</td><td>Yes</td><td>About $0.49 per hour; <strong>standing</strong>: VPC endpoints</td></tr><tr><td><code>useZipDownloads</code></td><td>AWS Batch on AWS Fargate, 16 vCPU and 32 GiB by default</td><td>Yes</td><td>About $0.79 per job-hour; see <a href="#feature-costs" class="">Feature Costs</a>; <strong>standing</strong>: VPC endpoints</td></tr><tr><td><code>useGenAiVideoSopBom</code></td><td>Amazon Transcribe, Amazon Bedrock and an AWS Batch on AWS Fargate job</td><td>Yes</td><td>Amazon Transcribe at $0.006 per audio minute, plus the Amazon Bedrock tokens in the table above; <strong>standing</strong>: VPC endpoints</td></tr><tr><td><code>useGenAiCadStepAgent</code></td><td>Amazon Bedrock with Amazon Bedrock AgentCore Runtime or AWS Batch on AWS Fargate</td><td>Yes</td><td>See <a href="#feature-costs" class="">Feature Costs</a>; <strong>standing</strong>: VPC endpoints, and NAT gateways on the <code>fargate</code> runtime</td></tr><tr><td><code>useIsaacLabTraining</code></td><td>AWS Batch on single-GPU Amazon EC2 instances from <code>instanceTypes</code>, in the private subnets, and an Amazon EFS file system mounted at <code>/checkpoints</code></td><td>Yes</td><td>$1.32 (g6.4xlarge) to $4.53 (g6e.8xlarge) per instance-hour for the default types; <strong>standing</strong>: VPC endpoints and NAT gateways, the Amazon EFS storage at $0.30 per GB-month for the data the file system holds (Standard storage with Bursting throughput, which has no throughput charge; $3.00 per month at 10 GB), and with <code>keepWarmInstance</code> one instance all month, about $966 on g6.4xlarge</td></tr><tr><td><code>useSplatToolbox</code></td><td>AWS Batch on GPU instances (g5.4xlarge, g5.8xlarge, g6.4xlarge, g6.8xlarge) in the private subnets</td><td>Yes</td><td>$1.32 to $2.45 per instance-hour; <strong>standing</strong>: VPC endpoints and NAT gateways</td></tr><tr><td><code>useImageTo3d</code></td><td>GPU Amazon EC2 instances, an Amazon EFS model cache, in the private subnets</td><td>Yes</td><td>See <a href="#feature-costs" class="">Feature Costs</a> and <a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/image-to-3d">Image to 3D</a>; <strong>standing</strong>: VPC endpoints, NAT gateways, Amazon EFS storage</td></tr><tr><td><code>useNvidiaCosmos</code>, <code>useNvidiaCosmos3</code>, <code>useNvidiaGr00t</code></td><td>AWS Batch on multi-GPU Amazon EC2 instances, in the private subnets</td><td>Yes</td><td>See each pipeline&#x27;s page in <a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/overview">Pipelines</a>; <strong>standing</strong>: VPC endpoints, NAT gateways, and the warm instances when <code>useWarmInstances</code> is on</td></tr><tr><td><code>useRapidPipeline.useEcs</code>, <code>useModelOps</code></td><td>Amazon ECS on AWS Fargate, 2 vCPU and 16 GB per job, in the private subnets, with the product&#x27;s AWS Marketplace subscription</td><td>Yes</td><td>About $0.15 per job-hour plus the AWS Marketplace software charge; <strong>standing</strong>: VPC endpoints and NAT gateways</td></tr><tr><td><code>useRapidPipeline.useEks</code></td><td>An Amazon EKS cluster ($0.10 per hour) and its node group (<code>desiredNodes</code> of <code>nodeInstanceType</code>: 2 × m5.2xlarge at $0.384 per hour by default)</td><td>Yes</td><td><strong>Standing</strong>: about $633.64 per month at the defaults, plus VPC endpoints, NAT gateways and the AWS Marketplace software charge</td></tr><tr><td><code>useCodeBuild</code> (on the pipelines that offer it)</td><td>AWS CodeBuild builds the container images during <code>cdk deploy</code></td><td>--</td><td>$0.02 per build minute on the large compute type, per deployment that rebuilds an image</td></tr><tr><td><code>deadlineCloudExecutionTypeEnabled</code>, <code>externalPipelineBridges</code></td><td>Workflow steps that run on an AWS Deadline Cloud farm or an externally owned pipeline</td><td>No</td><td>Billed by the farm or the external pipeline; VAMS adds only per-use AWS Lambda and AWS Step Functions charges</td></tr></tbody></table>
+<p>&quot;NAT gateways&quot; means one per Availability Zone, about $36.50 each per month including its public IPv4 address (see <a href="#networking-conditional" class="">Networking</a>), created once when the first such option is enabled and VAMS creates the VPC. Pipelines store their container images in Amazon ECR at $0.10 per GB-month.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="feature-costs">Feature Costs<a href="#feature-costs" class="hash-link" aria-label="Direct link to Feature Costs" title="Direct link to Feature Costs" translate="no">​</a></h3>
+<p>These features add charges only when they are enabled, and most only while they run. Download as Zip, Image to 3D, the GenAI CAD STEP agent and the preview pipelines require the VPC, so on a deployment without one they also add the standing VPC endpoint charge (see <a href="#pipeline-compute-by-option" class="">Pipeline compute by option</a>). The figures are US East (N. Virginia) on-demand prices; prices in other Regions and partitions differ.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Feature</th><th>What is billed</th><th>Approximate cost</th></tr></thead><tbody><tr><td><strong>Download as Zip</strong></td><td>One AWS Batch on AWS Fargate task per job (16 vCPU and 32 GiB by default), and Amazon S3 storage of each archive for up to 7 days</td><td>About $0.79 per job-hour at the default size, plus Amazon S3 storage, plus the VPC endpoints on a deployment without a VPC</td></tr><tr><td><strong>Image to 3D</strong></td><td>GPU Amazon EC2 instances from <code>instanceTypes</code> while a job runs, the Amazon EFS model weight cache, and AWS CodeArtifact when the images build in AWS CodeBuild</td><td>About $1 to $3 per instance-hour for the default instance types, plus Amazon EFS storage</td></tr><tr><td><strong>GenAI CAD STEP agent</strong></td><td>Amazon Bedrock model tokens and its guardrail, plus Amazon Bedrock AgentCore Runtime session time (<code>agentcore</code> runtime) or an AWS Batch on AWS Fargate task per run (<code>fargate</code> runtime). The <code>fargate</code> runtime also adds one NAT gateway per Availability Zone</td><td>NAT gateway about $36.50 per month per Availability Zone, including its public IPv4 address, plus $0.045 per GB processed</td></tr><tr><td><strong>Media previews and 3D preview thumbnails</strong></td><td>AWS Batch on AWS Fargate tasks sized to the input file</td><td>Fargate per vCPU-hour and GB-hour, as for the pipelines above</td></tr><tr><td><strong>Amazon CloudFront API origin verification</strong></td><td>One AWS Secrets Manager secret and its rotation function (Amazon CloudFront deployments), and its AWS KMS key with customer managed encryption</td><td>$0.40 per month for the secret, plus $1 per month for the key</td></tr><tr><td><strong>External asset buckets in other Regions</strong></td><td>An Amazon SNS topic and, with customer managed encryption, an AWS KMS key in each other Region</td><td>$1 per month per key, plus per-message charges</td></tr><tr><td><strong>Compliance and the large object copy engine</strong></td><td>AWS Lambda invocations, and AWS Step Functions Standard state transitions for large copies (workflow outputs over 1 GiB, API uploads over 5 GiB)</td><td>Per use only; nothing is billed while idle</td></tr><tr><td><strong>Amazon S3 Transfer Acceleration</strong></td><td>Data that presigned upload and download URLs move through the accelerate endpoint, for buckets flagged with <code>useS3TransferAcceleration</code> (commercial partition only)</td><td>$0.04 per GB accelerated, on top of the usual Amazon S3 charges</td></tr><tr><td><strong>Audit log search</strong></td><td>Amazon CloudWatch Logs Insights queries over the audit log groups (<code>app.auditLogging.search.enabled</code>, on by default), and the AWS Lambda functions that run them</td><td>$0.005 per GB of log data scanned; nothing is billed while no one searches</td></tr><tr><td><strong>Audit records of reads</strong></td><td>One audit record per read request (<code>app.auditLogging.recordReads</code>, on by default), ingested into Amazon CloudWatch Logs</td><td>$0.50 per GB ingested and $0.03 per GB-month stored; reads are the most frequent requests</td></tr><tr><td><strong>Options with no charge of their own</strong></td><td><code>app.useFips</code>, custom domains for the web app and the API (AWS Certificate Manager public certificates are free; the hosted zone is the deployer&#x27;s own), <code>app.assetBuckets.presignedUrlNetworkRestrictions</code>, <code>app.iamRoleConfig</code>, <code>app.webUi</code>, <code>app.metadataSchema</code>, and the workflow execution locks, which add only per-request AWS Lambda and Amazon DynamoDB use</td><td>No standing charge</td></tr></tbody></table>
 <div class="theme-admonition theme-admonition-tip admonition_xJq3 alert alert--success"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 12 16"><path fill-rule="evenodd" d="M6.5 0C3.48 0 1 2.19 1 5c0 .92.55 2.25 1 3 1.34 2.25 1.78 2.78 2 4v1h5v-1c.22-1.22.66-1.75 2-4 .45-.75 1-2.08 1-3 0-2.81-2.48-5-5.5-5zm3.64 7.48c-.25.44-.47.8-.67 1.11-.86 1.41-1.25 2.06-1.45 3.23-.02.05-.02.11-.02.17H5c0-.06 0-.13-.02-.17-.2-1.17-.59-1.83-1.45-3.23-.2-.31-.42-.67-.67-1.11C2.44 6.78 2 5.65 2 5c0-2.2 2.02-4 4.5-4 1.22 0 2.36.42 3.22 1.19C10.55 2.94 11 3.94 11 5c0 .66-.44 1.78-.86 2.48zM4 14h5c-.23 1.14-1.3 2-2.5 2s-2.27-.86-2.5-2z"></path></svg></span>Pipeline Cost Optimization</div><div class="admonitionContent_BuS1"><p>Pipelines are only deployed when their configuration flag is enabled. Disable unused pipelines to avoid container image storage costs and unnecessary VPC endpoint charges. Use <code>autoRegisterAutoTriggerOnFileUpload</code> selectively to prevent unintended pipeline executions on every upload.</p></div></div>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="natural-language-vector-search">Natural-language (vector) search<a href="#natural-language-vector-search" class="hash-link" aria-label="Direct link to Natural-language (vector) search" title="Direct link to Natural-language (vector) search" translate="no">​</a></h2>
+<p><a class="" href="/visual-asset-management-system/release-2.7.0/concepts/vector-search">Natural-language search</a> has two cost parts. The <a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/system-genai-metadata">SYSTEM GenAI metadata pipeline</a> analyzes and embeds every new file version, and each search request embeds the query and reads the vector index. The pipeline is the larger part, and it scales with the number of new file versions per month rather than with the size of the library. With the pipeline&#x27;s Fargate renderer off, the feature has no hourly charge: Amazon Bedrock, AWS Lambda, AWS Step Functions, and the on-demand Amazon DynamoDB vector table bill per use.</p>
+<div class="theme-admonition theme-admonition-info admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>How these figures are estimated</div><div class="admonitionContent_BuS1"><p>The figures in this section are estimates at US East (N. Virginia) on-demand prices at the time of publication. They use the commercial template&#x27;s models: Anthropic Claude Haiku 4.5 through its <code>global.</code> cross-Region inference profile for the analysis, and Amazon Titan Text Embeddings V2 at 1,024 dimensions for the embeddings. Token counts, function durations, and item sizes are estimates for typical files, not measurements. Use the <a href="https://calculator.aws/" target="_blank" rel="noopener noreferrer" class="">AWS Pricing Calculator</a> for your own volumes and Region.</p></div></div>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="prerequisites-and-minimum-configuration">Prerequisites and minimum configuration<a href="#prerequisites-and-minimum-configuration" class="hash-link" aria-label="Direct link to Prerequisites and minimum configuration" title="Direct link to Prerequisites and minimum configuration" translate="no">​</a></h3>
+<p>Configuration validation accepts <code>app.vectorSearch.enabled: true</code> only when:</p>
+<ul>
+<li class=""><code>app.pipelines.useSystemGenAiMetadata.enabled</code>, <code>autoRegisterWithVAMS</code>, and <code>autoRegisterAutoTriggerOnFileUpload</code> are all <code>true</code>. The pipeline&#x27;s upload trigger runs it on every new file version, and the pipeline produces the embeddings the vector index holds.</li>
+<li class=""><code>bedrockModels.embeddingModelId</code> names an embedding model and <code>embeddingDimensions</code> its vector width (<code>amazon.titan-embed-text-v2:0</code> and <code>1024</code> by default).</li>
+<li class="">The pipeline creates an Amazon Bedrock guardrail (<code>bedrockGuardrail.create.enabled</code>, the default) or names an operator-owned one (<code>bedrockGuardrail.guardrailIdentifier</code>).</li>
+<li class=""><code>embeddingDimensions</code> is a width the embedding model&#x27;s family produces, and <code>app.vectorSearch.indexingConcurrency</code> is an integer from 2 to 1000.</li>
+<li class="">The Region is in the commercial (<code>aws</code>) or AWS GovCloud (US) (<code>aws-us-gov</code>) partition. Validation refuses vector search in every other partition, including the AWS European Sovereign Cloud, where Amazon DynamoDB vector search is not offered. In AWS GovCloud (US) the feature is supported once Amazon Bedrock model access is enabled by hand; see <a class="" href="/visual-asset-management-system/release-2.7.0/deployment/prerequisites#amazon-bedrock-model-access">Prerequisites</a>.</li>
+</ul>
+<p>Natural-language search needs neither a VPC nor Amazon OpenSearch Service. The following block is the minimum configuration for the full functionality: generated descriptions, a guardrail on the analysis prompts and on the embedded text, whole-file and content-chunk vectors, and the search API. Every field the block omits takes its default, which creates the Amazon Bedrock guardrail and leaves the Fargate renderer off:</p>
+<div class="language-json codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-json codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">    </span><span class="token property" style="color:#36acaa">&quot;app&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;vectorSearch&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">true</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;pipelines&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">            </span><span class="token property" style="color:#36acaa">&quot;useSystemGenAiMetadata&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">true</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;autoRegisterWithVAMS&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">true</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;autoRegisterAutoTriggerOnFileUpload&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">true</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;bedrockModels&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                    </span><span class="token property" style="color:#36acaa">&quot;analysisModelId&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token string" style="color:#e3116c">&quot;global.anthropic.claude-haiku-4-5-20251001-v1:0&quot;</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                    </span><span class="token property" style="color:#36acaa">&quot;embeddingModelId&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token string" style="color:#e3116c">&quot;amazon.titan-embed-text-v2:0&quot;</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                    </span><span class="token property" style="color:#36acaa">&quot;embeddingDimensions&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token number" style="color:#36acaa">1024</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token punctuation" style="color:#393A34">}</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">            </span><span class="token punctuation" style="color:#393A34">}</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token punctuation" style="color:#393A34">}</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">    </span><span class="token punctuation" style="color:#393A34">}</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain"></span><span class="token punctuation" style="color:#393A34">}</span><br></div></code></pre></div></div>
+<p>The settings below change what each file costs:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Setting</th><th>Effect on cost</th></tr></thead><tbody><tr><td><code>useGenAiAnalysis</code> (default <code>true</code>)</td><td>Adds one analysis-model call per file version, the largest per-file cost. With <code>false</code>, no analysis call is made and the embeddings are built from the extracted text, attributes, and existing metadata.</td></tr><tr><td><code>bedrockGuardrail.create.enabled</code> (default <code>true</code> in the commercial template)</td><td>Adds Amazon Bedrock Guardrails charges on the analysis prompt, on the model&#x27;s response, and on every text that is embedded.</td></tr><tr><td><code>CONTENT_CHUNKING</code> template tag (default <code>true</code>)</td><td>Adds one embedding and its guardrail screening for each 1,600-character chunk of a document, text, or data file up to 50 MiB, at most 1,000 chunks per file version.</td></tr><tr><td><code>useFargateRenderer</code> (default <code>false</code>)</td><td>Renders files above the Lambda limits on AWS Fargate. Requires <code>app.useGlobalVpc.enabled</code>, which adds the standing VPC endpoint charge.</td></tr><tr><td><code>VIDEO_SEGMENT_SECONDS</code> template tag (default <code>0</code>)</td><td>A value of <code>2</code> or more adds one analysis call and one embedding per video window.</td></tr></tbody></table>
+<p>Without the Fargate renderer, a 3D file above <code>lambdaLimits.maxInputFileSizeMb</code> (2,048 MB by default), or a point cloud above <code>lambdaLimits.maxPointCloudPoints</code> (20,000,000 points by default), is analyzed from its name, attributes, and asset context alone, with no rendered views.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="standing-monthly-cost">Standing monthly cost<a href="#standing-monthly-cost" class="hash-link" aria-label="Direct link to Standing monthly cost" title="Direct link to Standing monthly cost" translate="no">​</a></h3>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Configuration</th><th>Monthly cost</th><th>What is billed</th></tr></thead><tbody><tr><td>Fargate renderer off (commercial template)</td><td>~$0 plus storage</td><td>No hourly resources. Storage of the vectors (see <a href="#vector-storage" class="">Vector storage</a>), of the pipeline&#x27;s three container images in Amazon ECR at $0.10 per GB-month, and of its logs in Amazon CloudWatch Logs.</td></tr><tr><td>Fargate renderer on, VPC created for it</td><td>~$175.20</td><td>12 interface VPC endpoints in each of two Availability Zones at $0.01 per endpoint-hour: the nine common endpoints of a deployment with a <code>REGIONAL</code> API and no customer managed key, and the AWS Batch, Amazon ECR API, and Amazon ECR Docker endpoints the renderer adds. Data through the endpoints adds $0.01 per GB, and the VPC flow logs add $0.50 per GB ingested.</td></tr><tr><td>Fargate renderer on, VPC already enabled</td><td>~$43.80</td><td>The AWS Batch, Amazon ECR API, and Amazon ECR Docker endpoints in two Availability Zones; $0 when another AWS Batch pipeline already creates them.</td></tr><tr><td>Lambda functions in the VPC (<code>useForAllLambdas</code>)</td><td>~$14.60 more</td><td>The Amazon Bedrock Runtime endpoint the in-VPC pipeline and search functions call. The same endpoint is created when the search functions run in the VPC for a provisioned Amazon OpenSearch Service domain or a private Serverless collection.</td></tr></tbody></table>
+<p>The endpoint figures are for the default two Availability Zones; a VPC of three Availability Zones (<code>openSearch.useProvisioned.availabilityZoneCount: 3</code>) costs one and a half times as much. See <a class="" href="/visual-asset-management-system/release-2.7.0/architecture/networking#vpc-endpoints">Networking</a> for every endpoint and its condition.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="cost-per-new-file-version">Cost per new file version<a href="#cost-per-new-file-version" class="hash-link" aria-label="Direct link to Cost per new file version" title="Direct link to Cost per new file version" translate="no">​</a></h3>
+<p>The pipeline runs once for every new version of a file, such as an upload, a copy, move, or rename into an asset, or a revert to an earlier version, and once for every file a reindex enumerates.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Component</th><th>Price (US East (N. Virginia))</th><th>Estimate per file version</th></tr></thead><tbody><tr><td>Analysis model (one Amazon Bedrock Converse call)</td><td>Claude Haiku 4.5: $1.00 per million input tokens, $5.00 per million output tokens</td><td>~$0.0125 for about 9,000 input tokens (instructions, vocabulary, attributes, text excerpt, and up to eight rendered views, pages, or keyframes) and 700 output tokens; ~$0.008 for an image file (about 4,500 input tokens)</td></tr><tr><td>Amazon Bedrock Guardrails on the analysis call</td><td>$0.15 (content filter, which holds the prompt-attack filter) plus $0.10 (PII filter) per 1,000 text units on the screened prompt text; $0.10 per 1,000 text units on the response. A text unit is up to 1,000 characters.</td><td>~$0.002 -- ~$0.006</td></tr><tr><td>Amazon Bedrock Guardrails on a structured answer (<code>ApplyGuardrail</code>), when the run carries the metadata schema and the model answers through its tool</td><td>The same two filters, on the answer&#x27;s text units</td><td>Under $0.001</td></tr><tr><td>Amazon Bedrock Guardrails on the embedded text (<code>ApplyGuardrail</code>)</td><td>The same two filters</td><td>~$0.001 -- ~$0.004</td></tr><tr><td>Embedding</td><td>Amazon Titan Text Embeddings V2: $0.02 per million input tokens</td><td>Under $0.0001</td></tr><tr><td>AWS Lambda</td><td>$0.0000166667 per GB-second. The 3D render functions and the 3D Basic Conversion function run at 10,240 MB, the media function at 3,008 MB, and the other functions at 5,308 MB. With the optional 3D Basic Conversion Batch tier on, a model the function cannot convert continues on an AWS Fargate job billed per second for its vCPU and memory (about $0.30 per hour at 4 vCPU / 30 GiB, $0.59 at 8 / 60 and $1.18 at 16 / 120 at the us-east-1 list price); see the <a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/3d-conversion#costs">Batch tier costs</a>.</td><td>~$0.012 for a 3D model with a 60-second render; ~$0.003 for other files</td></tr><tr><td>Amazon DynamoDB writes</td><td>$0.625 per million write request units; $0.52 per GB written to the vector index</td><td>Under $0.0001 per vector</td></tr><tr><td>AWS Step Functions, Amazon S3 requests, Amazon EventBridge, Amazon CloudWatch Logs</td><td>$0.025 per 1,000 state transitions; $0.005 per 1,000 PUT requests; $1.00 per million events; $0.50 per GB ingested</td><td>~$0.001</td></tr></tbody></table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>File</th><th>Estimate per new version</th></tr></thead><tbody><tr><td>Image</td><td>~$0.015</td></tr><tr><td>3D model with eight rendered views</td><td>~$0.03</td></tr><tr><td>10-page PDF with about 30 content chunks</td><td>~$0.045</td></tr><tr><td>Each additional content chunk</td><td>~$0.0006, mostly the guardrail screening of about two text units</td></tr><tr><td>Each video window (<code>VIDEO_SEGMENT_SECONDS</code> of 2 or more)</td><td>~$0.005, about $2 per hour of video at a 10-second interval</td></tr><tr><td>Fargate render of a file above the Lambda limits</td><td>~$0.016 per minute of render time (16 vCPU, 64 GiB of memory, and 200 GiB of storage, billed per second with a one-minute minimum)</td></tr></tbody></table>
+<p>With Claude Sonnet 4.5 ($3.00 per million input tokens and $15.00 per million output tokens through its <code>global.</code> profile) as the analysis model, the analysis call costs about three times as much, about $0.038 for the 9,000-token file. The pipeline sends the rendered views to the guardrail with the prompt text. Amazon Bedrock Guardrails bills image content filtering at $0.75 per 1,000 images when a guardrail&#x27;s content filters are configured for images; the created guardrail&#x27;s prompt-attack filter names no image modality, and these estimates bill no images.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="cost-per-asset-summary">Cost per asset summary<a href="#cost-per-asset-summary" class="hash-link" aria-label="Direct link to Cost per asset summary" title="Direct link to Cost per asset summary" translate="no">​</a></h3>
+<p>Each run of the <a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/system-genai-metadata#asset-summary-workflow">asset summary</a> is one Amazon Bedrock Converse call without images on <code>bedrockModels.textModelId</code>, or on the analysis model when no text model is set. Its input grows with the number of described files, up to 40,000 characters of file lines plus the asset&#x27;s metadata, about 12,000 input tokens at the cap. With Claude Haiku 4.5 and the created guardrail, a summary at the cap costs about $0.03: about $0.016 for the model call and about $0.011 to screen some 45 text units of guarded content. With the asset&#x27;s metadata schema in the run, a tool answer adds one <code>ApplyGuardrail</code> call of a few text units. The summary runs only on request.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="cost-per-query">Cost per query<a href="#cost-per-query" class="hash-link" aria-label="Direct link to Cost per query" title="Direct link to Cost per query" translate="no">​</a></h3>
+<p>Each <code>POST /search/nlp</code> request embeds the query once and reads the vector index. It calls no analysis model and no guardrail.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Component</th><th>Price</th><th>Estimate per query</th></tr></thead><tbody><tr><td>Query embedding (at most 1,000 characters)</td><td>$0.02 per million tokens</td><td>Under $0.00001</td></tr><tr><td><code>SearchVectors</code> calls</td><td>$0.002 per GB of vector data searched, metered at least 1 KB per call</td><td>~$0.000004 for two calls of 1 MB each</td></tr><tr><td>Vector search Lambda function (5,308 MB)</td><td>$0.0000166667 per GB-second</td><td>~$0.00009 for one second</td></tr><tr><td>Amazon API Gateway request</td><td>$3.50 per million requests</td><td>~$0.0000035</td></tr><tr><td>Asset record reads (<code>BatchGetItem</code>)</td><td>$0.125 per million read request units</td><td>Under $0.00001</td></tr><tr><td><strong>Total</strong></td><td></td><td><strong><del>$0.0001 (</del>$0.10 per 1,000 queries)</strong></td></tr></tbody></table>
+<p>A caller who can read every database is served by two <code>SearchVectors</code> calls, one over whole-file vectors and one over all vectors; any other caller, and any request that names databases, is served by two calls per database searched instead, up to 200 databases. A request with <code>includeSegments: false</code> makes one call per target. Amazon DynamoDB meters each call on the bytes it examines and returns, so the 1 MB per call above is an assumption; the <code>VectorSearchRequestBytes</code> Amazon CloudWatch metric reports the actual figure.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="vector-storage">Vector storage<a href="#vector-storage" class="hash-link" aria-label="Direct link to Vector storage" title="Direct link to Vector storage" translate="no">​</a></h3>
+<p>Each vector — the whole-file vector of a file version, and one for each of its content chunks or video windows — is an item of about 10--16 KB in the vector table (the 1,024-number vector, up to 8,000 characters of source text, and the identifiers), plus a copy of about 5 KB in the vector index (the vector and its projected attributes). At $0.25 per GB-month of storage and $0.20 per GB-month for point-in-time recovery, which every VAMS table enables, 100,000 vectors (about 2 GB) cost about $0.90 per month. Every version of a file keeps its own vectors, so storage grows with the number of file versions, not only with the number of files.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="worked-example">Worked example<a href="#worked-example" class="hash-link" aria-label="Direct link to Worked example" title="Direct link to Worked example" translate="no">​</a></h3>
+<p>The following monthly totals are for natural-language search alone, at about $0.03 per new file version and three vectors per file version on average. Add the deployment&#x27;s other costs from the tables above.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th></th><th>Small</th><th>Medium</th><th>Large</th></tr></thead><tbody><tr><td>New file versions per month</td><td>1,000</td><td>10,000</td><td>100,000</td></tr><tr><td>Natural-language queries per month</td><td>5,000</td><td>50,000</td><td>500,000</td></tr><tr><td>Pipeline (analysis, guardrail, embeddings, compute)</td><td>~$30</td><td>~$300</td><td>~$3,000</td></tr><tr><td>Queries</td><td>~$0.50</td><td>~$5</td><td>~$50</td></tr><tr><td>Storage of the month&#x27;s new vectors</td><td>~$0.03</td><td>~$0.27</td><td>~$2.70</td></tr><tr><td><strong>Monthly total, Fargate renderer off</strong></td><td><strong>~$31</strong></td><td><strong>~$305</strong></td><td><strong>~$3,053</strong></td></tr><tr><td><strong>Monthly total, Fargate renderer on with a VPC created for it</strong></td><td><strong>~$206</strong> plus render time</td><td><strong>~$480</strong> plus render time</td><td><strong>~$3,228</strong> plus render time</td></tr></tbody></table>
+<p>Storage accumulates: each month&#x27;s vectors are added to the vectors already stored.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="backfilling-an-existing-library">Backfilling an existing library<a href="#backfilling-an-existing-library" class="hash-link" aria-label="Direct link to Backfilling an existing library" title="Direct link to Backfilling an existing library" translate="no">​</a></h3>
+<p>Enabling the feature on a deployment that already holds files, re-enabling it, changing the embedding model, and setting <code>app.vectorSearch.reindexOnCdkDeploy</code> all run the vector reindexer, which launches the pipeline for the latest live version of every file in scope. The reindex is not incremental, so it costs the per-file figure once for every file: about $300 for 10,000 files, $3,000 for 100,000 files, and $30,000 for 1,000,000 files at $0.03 each. <code>reindexOnCdkDeploy</code> repeats the run on every deployment while it is <code>true</code>. The reindexer&#x27;s <code>databaseId</code> and <code>limit</code> keys narrow a run; see <a class="" href="/visual-asset-management-system/release-2.7.0/concepts/vector-search#reindexing">Reindexing</a>. With vector search off, the reindexer still exists while the SYSTEM GenAI metadata pipeline is on, and its <code>enqueue</code> (or the migration&#x27;s opt-in <code>metadataBackfill</code> step) costs one analysis run per file in scope, without the embedding.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="cost-controls">Cost controls<a href="#cost-controls" class="hash-link" aria-label="Direct link to Cost controls" title="Direct link to Cost controls" translate="no">​</a></h3>
+<ul>
+<li class=""><strong>Keep <code>useFargateRenderer</code> off</strong> unless files above the Lambda limits need rendered views. It is the only setting of the feature with a standing charge.</li>
+<li class=""><strong>Choose the analysis model.</strong> Claude Haiku 4.5 is the commercial default; Claude Sonnet 4.5 costs about three times as much per file. <code>useGenAiAnalysis: false</code> removes the analysis call, its guardrail charges, and the renders, for about $0.005 per file version; natural-language search then finds documents, text, and data files by their content and every other file by its attributes.</li>
+<li class=""><strong>Tune the template tags.</strong> <code>RENDER_VIEWS</code> (8 by default; each 768-pixel view is about 800 input tokens), <code>MAX_TEXT_CHARS</code> (12,000 by default), <code>CONTENT_CHUNKING</code>, and <code>VIDEO_SEGMENT_SECONDS</code> set how much each file sends to Amazon Bedrock. See <a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/system-genai-metadata#template">Template</a>.</li>
+<li class=""><strong>Match the PII filter to the data.</strong> The created guardrail&#x27;s PII filter is $0.10 of the $0.25 charged per 1,000 text units; <code>bedrockGuardrail.create.piiFilter: off</code> suits data that holds no personal information.</li>
+<li class=""><strong>Set <code>lambdaLimits</code>.</strong> AWS Lambda does not render a 3D file above <code>maxInputFileSizeMb</code> or a point cloud above <code>maxPointCloudPoints</code>; with the Fargate renderer on, AWS Fargate renders it instead. The limits do not apply to images, video, audio, documents, text, data or archives, which never run on Fargate.</li>
+<li class=""><strong>Plan reindex runs.</strong> <code>app.vectorSearch.indexingConcurrency</code> (default 5) caps how many workflow executions a reindex has running at once, from launch to end, which spreads its cost over time without reducing it. A file waiting for a free place costs a few Amazon SQS and Amazon DynamoDB requests per look. A waiting file looks again after a delay that grows from 30 seconds to 15 minutes, held to 3 seconds per file in the launch queue (at least 30 seconds): fewer than 300 waiting files make about one look every 3 seconds between them and the last files of a run start within that shorter delay of a slot freeing, and a longer queue makes one look per file every 15 minutes once the files have waited a while. Set <code>reindexOnCdkDeploy</code> back to <code>false</code> after the deployment that needed it.</li>
+</ul>
+<p>The pipeline has no per-file-type exclusion: its trigger runs on every new file version except the preview thumbnails that the preview pipelines write.</p>
 <hr>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="cost-variation-factors">Cost Variation Factors<a href="#cost-variation-factors" class="hash-link" aria-label="Direct link to Cost Variation Factors" title="Direct link to Cost Variation Factors" translate="no">​</a></h2>
 <p>The following factors significantly influence your monthly VAMS costs:</p>
@@ -292,12 +829,102 @@
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="pipeline-execution-frequency">Pipeline Execution Frequency<a href="#pipeline-execution-frequency" class="hash-link" aria-label="Direct link to Pipeline Execution Frequency" title="Direct link to Pipeline Execution Frequency" translate="no">​</a></h3>
 <p>Each pipeline execution incurs AWS Batch Fargate compute costs, Amazon S3 data transfer costs, and Amazon CloudWatch logging costs. Enabling auto-trigger on file upload for multiple pipelines multiplies processing costs per asset.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="amazon-opensearch-configuration">Amazon OpenSearch Configuration<a href="#amazon-opensearch-configuration" class="hash-link" aria-label="Direct link to Amazon OpenSearch Configuration" title="Direct link to Amazon OpenSearch Configuration" translate="no">​</a></h3>
-<p>The choice between Amazon OpenSearch Serverless and Provisioned significantly affects costs. Serverless charges by OCU-hour, so the cost depends on the minimum OCUs the collection holds: a deployment that holds minimums above zero pays for at least 2 index and 2 search OCUs continuously, while next-generation Serverless with both minimums set to <code>0</code> scales to zero between uses. Provisioned charges by instance type and Amazon EBS volume regardless of activity. Either option is typically the largest fixed cost component of a deployment.</p>
+<p>The choice between Amazon OpenSearch Serverless and Provisioned significantly affects costs. Serverless charges by OCU-hour, so the cost depends on the minimum OCUs the collection holds: Classic Serverless pays for at least 2 index and 2 search OCUs continuously, next-generation Serverless pays continuously for each minimum (<code>minIndexingOcu</code>, <code>minSearchOcu</code>) set above <code>0</code>, and next-generation Serverless with both minimums set to <code>0</code> scales to zero between uses. Provisioned charges by instance type and Amazon EBS volume regardless of activity. Either option is typically the largest fixed cost component of a deployment.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="vpc-endpoint-count">VPC Endpoint Count<a href="#vpc-endpoint-count" class="hash-link" aria-label="Direct link to VPC Endpoint Count" title="Direct link to VPC Endpoint Count" translate="no">​</a></h3>
-<p>Each VPC interface endpoint costs approximately $7.30 per month per Availability Zone. Enabling more pipelines and services increases the number of required VPC endpoints. A deployment with all features enabled across 3 Availability Zones can require up to 11 endpoints.</p>
+<p>Each VPC interface endpoint costs approximately $7.30 per month per Availability Zone (about $9.13 in AWS GovCloud (US-West)). Enabling more pipelines, services, and add-ons increases the number of required VPC endpoints. A deployment that creates its own endpoints starts with 9 interface endpoints, and one with every pipeline and service enabled can require up to 23 (21 in GovCloud) in each of up to 3 Availability Zones. A private Amazon OpenSearch Serverless collection and the Application Load Balancer web distribution each add one endpoint outside this count, and the Application Load Balancer creates its Amazon S3 endpoint even when <code>addVpcEndpoints</code> is disabled, unless <code>app.useAlb.addAlbS3SpecialVpcEndpoint</code> is <code>false</code>. Each other Region that holds an external asset bucket adds a cross-Region Amazon S3 endpoint when <code>addCrossRegionS3Endpoints</code> is enabled.</p>
 <hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="cheapest-configuration">Cheapest configuration<a href="#cheapest-configuration" class="hash-link" aria-label="Direct link to Cheapest configuration" title="Direct link to Cheapest configuration" translate="no">​</a></h2>
+<p>The lowest-cost VAMS deployment runs in a commercial Region with Amazon CloudFront, no VPC, every pipeline and add-on off, and keyword search on next-generation Amazon OpenSearch Serverless with both minimums at <code>0</code>, so the collection bills only for storage while no one uses it. Start from <code>infra/config/config.template.commercial.json</code> and set the following keys; every other key keeps the template&#x27;s value:</p>
+<div class="language-json codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-json codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">    </span><span class="token property" style="color:#36acaa">&quot;app&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;useGlobalVpc&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">false</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;useAlb&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">false</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;useCloudFront&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">true</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;useLocationService&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">false</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;useKmsCmkEncryption&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">false</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;vectorSearch&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">false</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;openSearch&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">            </span><span class="token property" style="color:#36acaa">&quot;useServerless&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">true</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;nextGen&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">true</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;allowPublic&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">true</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;enableStandbyReplicas&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">true</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;minIndexingOcu&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token number" style="color:#36acaa">0</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;maxIndexingOcu&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token number" style="color:#36acaa">2</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;minSearchOcu&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token number" style="color:#36acaa">0</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                </span><span class="token property" style="color:#36acaa">&quot;maxSearchOcu&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token number" style="color:#36acaa">2</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">            </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">            </span><span class="token property" style="color:#36acaa">&quot;useProvisioned&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">false</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token property" style="color:#36acaa">&quot;pipelines&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">            </span><span class="token property" style="color:#36acaa">&quot;useConversion3dBasic&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">false</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token punctuation" style="color:#393A34">,</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">            </span><span class="token property" style="color:#36acaa">&quot;useSystemGenAiMetadata&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">{</span><span class="token plain"> </span><span class="token property" style="color:#36acaa">&quot;enabled&quot;</span><span class="token operator" style="color:#393A34">:</span><span class="token plain"> </span><span class="token boolean" style="color:#36acaa">false</span><span class="token plain"> </span><span class="token punctuation" style="color:#393A34">}</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        </span><span class="token punctuation" style="color:#393A34">}</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">    </span><span class="token punctuation" style="color:#393A34">}</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain"></span><span class="token punctuation" style="color:#393A34">}</span><br></div></code></pre></div></div>
+<p>Every other pipeline and every add-on is off in the template. Turning on any other pipeline, the <code>batchTier</code> of 3D Basic Conversion, or the SYSTEM GenAI metadata pipeline&#x27;s Fargate renderer requires the VPC, which adds about $175.20 per month in interface endpoints at two Availability Zones before any job runs (see <a href="#pipeline-compute-by-option" class="">Pipeline compute by option</a>).</p>
+<p>AWS WAF (<code>app.useWaf</code>) is optional and stays on, because it protects the web app and the API, which are reachable from the internet. The stack AWS CloudTrail trail (<code>app.addStackCloudTrailLogs</code>) also stays on, as in the template: it records the Region&#x27;s Amazon S3 object-level and AWS Lambda invoke data events, about $0.30 a month at this size. It can be turned off (<code>false</code>), which leaves those data events unrecorded unless an account or organization trail records data events.</p>
+<p>The estimate below is for US East (N. Virginia) on-demand prices and a 730-hour month. The <strong>Small team</strong> column assumes 10 monthly active users signing in to the Amazon Cognito user pool, 50,000 API requests, 1,000 new file versions, 10 GB in Amazon S3, 1 GB of Amazon DynamoDB data, a 1 GB search index, 1 GB of log data ingested, and search in use 2 hours and indexing 1 hour on each of 21 working days. Amazon CloudFront is counted within its free allowance; no other free allowance is applied. The stack trail&#x27;s data events are estimated at four of about 1 KB each per API request, and its management events are counted free, as for the account&#x27;s first trail; an account that already has a trail pays $2.00 per 100,000 management events for this copy.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>AWS service</th><th>Idle</th><th>Small team</th></tr></thead><tbody><tr><td>AWS WAF: two web ACLs with four rules each, and $0.60 per million requests</td><td>$18.00</td><td>$18.09</td></tr><tr><td>Amazon OpenSearch Serverless: 1 GB index at $0.30 per GB-month; OCUs while awake</td><td>$0.30</td><td>$25.50</td></tr><tr><td>AWS Lambda: about 110,000 invocations of 0.3 seconds at 5,308 MB</td><td>$0.00</td><td>$2.87</td></tr><tr><td>Amazon CloudWatch: 7 alarms, 1 GB of logs ingested and stored</td><td>$0.73</td><td>$1.23</td></tr><tr><td>Amazon DynamoDB: 1 GB stored with point-in-time recovery, and requests</td><td>$0.45</td><td>$0.56</td></tr><tr><td>AWS Secrets Manager: the API origin verification secret and the continuation-token key</td><td>$0.80</td><td>$0.80</td></tr><tr><td>AWS CloudTrail: about 200,000 data events, delivered to Amazon CloudWatch Logs</td><td>$0.00</td><td>$0.30</td></tr><tr><td>Amazon S3: 10 GB stored, and requests</td><td>$0.23</td><td>$0.27</td></tr><tr><td>Amazon Cognito: 10 monthly active users on the Plus tier</td><td>$0.00</td><td>$0.20</td></tr><tr><td>Amazon API Gateway: 50,000 requests</td><td>$0.00</td><td>$0.17</td></tr><tr><td>Amazon EventBridge and Amazon SQS</td><td>$0.00</td><td>$0.01</td></tr><tr><td>Amazon CloudFront</td><td>$0.00</td><td>$0.00</td></tr><tr><td><strong>Monthly total</strong></td><td><strong>$20.51</strong></td><td><strong>$50.00</strong></td></tr></tbody></table>
+<p>The Amazon OpenSearch Serverless line in the <strong>Small team</strong> column is 42 hours of search at 2 OCUs ($20.16) and 21 hours of indexing at 1 OCU ($5.04) at $0.24 per OCU-hour, plus the storage. Each period of use bills until 10 minutes after its last request, so many short sessions spread over the day cost more than the same requests grouped together. The maximums of <code>2</code> cap the OCU charge at ~$700.80 per month however heavy the use.</p>
+<p>AWS WAF pricing changes on February 1, 2027: it bills $0.01 per hour (about $7.30 per month) for each protected resource and $0.60 per million requests, with no web ACL or rule charge (<a href="https://aws.amazon.com/waf/pricing/" target="_blank" rel="noopener noreferrer" class="">AWS WAF pricing</a>). VAMS protects two resources, the Amazon CloudFront distribution and the API stage, so from that date the AWS WAF line is $14.60 idle and $14.69 for the small team, and the monthly totals are $16.71 and $46.20.</p>
+<p>Two settings lower the cost further:</p>
+<ul>
+<li class=""><strong>No Amazon OpenSearch</strong> (<code>app.openSearch.useServerless.enabled: false</code>) removes the Amazon OpenSearch Serverless line: $19.81 idle and $24.10 for the small team ($16.41 and $20.70 from February 1, 2027). It is the cheaper option whenever search is used at all, and the difference grows with use. The asset list and asset management keep working; keyword search across assets and files is not available.</li>
+<li class=""><strong>No AWS WAF</strong> (<code>app.useWaf: false</code>) removes a further $18.00 idle and $18.09 for the small team ($14.60 and $14.69 from February 1, 2027), for $1.81 and $6.01 without Amazon OpenSearch. It leaves the web app and the API without a web ACL, so it is not recommended for a deployment reachable from the internet.</li>
+</ul>
+<p>Not included: data transfer beyond the Amazon CloudFront free allowance, the AWS CDK bootstrap resources in the account, custom domains, AWS Support plans and taxes. Prices in other Regions differ. This configuration is for commercial Regions only: in AWS GovCloud (US) and the AWS European Sovereign Cloud, next-generation Serverless is not available and the templates require a VPC and the Application Load Balancer, so their lowest cost starts with those charges (see <a href="#networking-conditional" class="">Networking</a>).</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="deployment-size-estimates">Deployment Size Estimates<a href="#deployment-size-estimates" class="hash-link" aria-label="Direct link to Deployment Size Estimates" title="Direct link to Deployment Size Estimates" translate="no">​</a></h2>
-<p>The following estimates represent approximate total monthly costs for three deployment profiles.</p>
+<p>The following estimates represent approximate total monthly costs for these deployment profiles.</p>
 
 
 
@@ -328,19 +955,30 @@
 
 
 
-<table><thead><tr><th>Deployment Profile</th><th>Configuration</th><th>Estimated Monthly Cost</th></tr></thead><tbody><tr><td><strong>Minimal</strong></td><td>Amazon CloudFront, no Amazon OpenSearch, no VPC, no pipelines</td><td>$10 -- $15</td></tr><tr><td><strong>Standard</strong></td><td>Amazon CloudFront, Amazon OpenSearch Serverless, VPC (1 AZ), basic pipelines</td><td>$800 -- $1,000</td></tr><tr><td><strong>Full-Featured</strong></td><td>Amazon CloudFront or ALB, Amazon OpenSearch Provisioned, VPC (3 AZ), all pipelines, Amazon Location Service</td><td>$1,200 -- $1,800+</td></tr><tr><td><strong>GovCloud Full</strong></td><td>ALB, Amazon OpenSearch Provisioned, VPC (3 AZ), AWS KMS CMK, FIPS, pipelines</td><td>$1,500 -- $2,200+</td></tr></tbody></table>
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Deployment Profile</th><th>Configuration</th><th>Estimated Monthly Cost</th></tr></thead><tbody><tr><td><strong>Cheapest</strong></td><td>Amazon CloudFront, next-generation Amazon OpenSearch Serverless scaled to zero, no VPC, no pipelines or add-ons; see <a href="#cheapest-configuration" class="">Cheapest configuration</a></td><td>$20 -- $50 (idle to a small team; $17 -- $46 from February 1, 2027)</td></tr><tr><td><strong>Standard</strong></td><td>Amazon CloudFront, Amazon OpenSearch Serverless, VPC (2 AZ), basic pipelines</td><td>$800 -- $1,000</td></tr><tr><td><strong>Full-Featured</strong></td><td>Amazon CloudFront or ALB, Amazon OpenSearch Provisioned, VPC (3 AZ) with NAT gateways, all pipelines, Amazon Location Service; RapidPipeline on Amazon EKS adds about $634</td><td>$1,400 -- $2,000+</td></tr><tr><td><strong>GovCloud Full</strong></td><td>ALB, Amazon OpenSearch Provisioned, VPC (3 AZ), AWS KMS CMK, FIPS, pipelines</td><td>$1,400 -- $2,200+</td></tr><tr><td><strong>Natural-language search</strong></td><td>Amazon CloudFront, no Amazon OpenSearch, no VPC, SYSTEM GenAI metadata pipeline with vector search, 10,000 new file versions and 50,000 queries per month</td><td>$315 -- $350</td></tr><tr><td><strong>Natural-language search with Fargate renderer</strong></td><td>As above, with <code>useFargateRenderer</code> and a VPC (2 AZ) created for it</td><td>$490 -- $550, plus Fargate render time</td></tr></tbody></table>
 <div class="theme-admonition theme-admonition-note admonition_xJq3 alert alert--secondary"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M6.3 5.69a.942.942 0 0 1-.28-.7c0-.28.09-.52.28-.7.19-.18.42-.28.7-.28.28 0 .52.09.7.28.18.19.28.42.28.7 0 .28-.09.52-.28.7a1 1 0 0 1-.7.3c-.28 0-.52-.11-.7-.3zM8 7.99c-.02-.25-.11-.48-.31-.69-.2-.19-.42-.3-.69-.31H6c-.27.02-.48.13-.69.31-.2.2-.3.44-.31.69h1v3c.02.27.11.5.31.69.2.2.42.31.69.31h1c.27 0 .48-.11.69-.31.2-.19.3-.42.31-.69H8V7.98v.01zM7 2.3c-3.14 0-5.7 2.54-5.7 5.68 0 3.14 2.56 5.7 5.7 5.7s5.7-2.55 5.7-5.7c0-3.15-2.56-5.69-5.7-5.69v.01zM7 .98c3.86 0 7 3.14 7 7s-3.14 7-7 7-7-3.12-7-7 3.14-7 7-7z"></path></svg></span>Estimates Only</div><div class="admonitionContent_BuS1"><p>These cost estimates are approximations based on typical usage patterns. Actual costs vary based on your specific usage, data volumes, API request rates, and AWS pricing changes. Use the <a href="https://calculator.aws/" target="_blank" rel="noopener noreferrer" class="">AWS Pricing Calculator</a> for detailed estimates tailored to your deployment.</p></div></div>
 <hr>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="cost-optimization-recommendations">Cost Optimization Recommendations<a href="#cost-optimization-recommendations" class="hash-link" aria-label="Direct link to Cost Optimization Recommendations" title="Direct link to Cost Optimization Recommendations" translate="no">​</a></h2>
 <ol>
-<li class=""><strong>Disable Amazon OpenSearch if not needed</strong> -- This removes the largest fixed cost ($700+ per month). Basic asset browsing and management work without search.</li>
+<li class=""><strong>Scale Amazon OpenSearch Serverless to zero, or disable it</strong> -- The commercial template holds 2 indexing and 2 search OCUs, the largest fixed cost (about $700 per month). Next-generation Serverless with <code>minIndexingOcu</code> and <code>minSearchOcu</code> at <code>0</code> bills only for storage while idle; disabling Amazon OpenSearch removes the cost entirely. Basic asset browsing and management work without search. See <a href="#cheapest-configuration" class="">Cheapest configuration</a>.</li>
 <li class=""><strong>Use Amazon OpenSearch Serverless over Provisioned</strong> -- Serverless provides zero operational overhead with comparable cost for typical VAMS workloads.</li>
 <li class=""><strong>Minimize VPC endpoints</strong> -- Only enable VPC when required by pipelines or AWS GovCloud. Import an existing VPC with endpoints to avoid duplicate costs.</li>
-<li class=""><strong>Enable pipelines selectively</strong> -- Each pipeline adds container image storage and VPC endpoint costs. Enable only the pipelines you actively use.</li>
+<li class=""><strong>Enable pipelines selectively</strong> -- Each pipeline adds container image storage and VPC endpoint costs, and the pipelines that run in the private subnets add NAT gateways. Enable only the pipelines you actively use, and keep warm instances off unless start-up time matters more than their continuous charge.</li>
 <li class=""><strong>Monitor auto-trigger pipelines</strong> -- Auto-triggered pipelines execute on every file upload. Ensure this behavior is intended to avoid unexpected processing costs.</li>
 <li class=""><strong>Set billing alarms</strong> -- Configure Amazon CloudWatch billing alarms at 50%, 75%, and 100% of your budget threshold.</li>
 <li class=""><strong>Review Amazon S3 storage classes</strong> -- For infrequently accessed assets, consider configuring Amazon S3 lifecycle policies on asset buckets.</li>
 <li class=""><strong>Use Amazon CloudFront</strong> -- When deploying in commercial regions, Amazon CloudFront provides free tier data transfer and caching that reduces origin request costs.</li>
-</ol></div></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/visual-asset-management-system/release-2.7.0/overview/features"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Features</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/visual-asset-management-system/release-2.7.0/concepts/overview"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Core Concepts Overview</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#cost-model" class="table-of-contents__link toc-highlight">Cost Model</a></li><li><a href="#configuration-options" class="table-of-contents__link toc-highlight">Configuration Options</a></li><li><a href="#service-by-service-cost-estimates" class="table-of-contents__link toc-highlight">Service-by-Service Cost Estimates</a><ul><li><a href="#core-infrastructure-services" class="table-of-contents__link toc-highlight">Core Infrastructure Services</a></li><li><a href="#search-services-choose-one-or-none" class="table-of-contents__link toc-highlight">Search Services (Choose One or None)</a></li><li><a href="#web-distribution-choose-one" class="table-of-contents__link toc-highlight">Web Distribution (Choose One)</a></li><li><a href="#networking-conditional" class="table-of-contents__link toc-highlight">Networking (Conditional)</a></li></ul></li><li><a href="#pipeline-costs" class="table-of-contents__link toc-highlight">Pipeline Costs</a></li><li><a href="#cost-variation-factors" class="table-of-contents__link toc-highlight">Cost Variation Factors</a><ul><li><a href="#storage-volume" class="table-of-contents__link toc-highlight">Storage Volume</a></li><li><a href="#api-request-volume" class="table-of-contents__link toc-highlight">API Request Volume</a></li><li><a href="#pipeline-execution-frequency" class="table-of-contents__link toc-highlight">Pipeline Execution Frequency</a></li><li><a href="#amazon-opensearch-configuration" class="table-of-contents__link toc-highlight">Amazon OpenSearch Configuration</a></li><li><a href="#vpc-endpoint-count" class="table-of-contents__link toc-highlight">VPC Endpoint Count</a></li></ul></li><li><a href="#deployment-size-estimates" class="table-of-contents__link toc-highlight">Deployment Size Estimates</a></li><li><a href="#cost-optimization-recommendations" class="table-of-contents__link toc-highlight">Cost Optimization Recommendations</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Documentation</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/user-guide/getting-started">Getting Started</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/deployment/deploy-the-solution">Deployment Guide</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/api/overview">API Reference</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/cli/getting-started">CLI Reference</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Resources</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://github.com/awslabs/visual-asset-management-system" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub Repository<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/solutions/guidance/visual-asset-management-system-on-aws/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Solutions Guidance<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Physical AI Blog<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Blog Posts</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/gpu-accelerated-robotic-simulation-training-with-nvidia-isaac-lab-in-vams/" target="_blank" rel="noopener noreferrer" class="footer__link-item">GPU-Accelerated Robotic Simulation with Isaac Lab<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/building-production-ready-3d-pipelines-with-aws-visual-asset-management-system-vams-and-4d-pipeline/" target="_blank" rel="noopener noreferrer" class="footer__link-item">Production-Ready 3D Pipelines<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.</div></div></div></footer></div>
+<li class=""><strong>Size natural-language search to the upload volume</strong> -- Its cost follows the number of new file versions, about $0.03 each with the default models. Keep the pipeline&#x27;s Fargate renderer off unless large files need rendered views, and see <a href="#cost-controls" class="">Cost controls</a> for the model and template settings.</li>
+</ol></div></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/visual-asset-management-system/release-2.7.0/overview/features"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Features</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/visual-asset-management-system/release-2.7.0/concepts/overview"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Core Concepts Overview</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#cost-model" class="table-of-contents__link toc-highlight">Cost Model</a></li><li><a href="#configuration-options" class="table-of-contents__link toc-highlight">Configuration Options</a></li><li><a href="#service-by-service-cost-estimates" class="table-of-contents__link toc-highlight">Service-by-Service Cost Estimates</a><ul><li><a href="#core-infrastructure-services" class="table-of-contents__link toc-highlight">Core Infrastructure Services</a></li><li><a href="#search-services-choose-one-or-none" class="table-of-contents__link toc-highlight">Search Services (Choose One or None)</a></li><li><a href="#web-distribution-choose-one" class="table-of-contents__link toc-highlight">Web Distribution (Choose One)</a></li><li><a href="#networking-conditional" class="table-of-contents__link toc-highlight">Networking (Conditional)</a></li></ul></li><li><a href="#pipeline-costs" class="table-of-contents__link toc-highlight">Pipeline Costs</a><ul><li><a href="#pipeline-compute-by-option" class="table-of-contents__link toc-highlight">Pipeline compute by option</a></li><li><a href="#feature-costs" class="table-of-contents__link toc-highlight">Feature Costs</a></li></ul></li><li><a href="#natural-language-vector-search" class="table-of-contents__link toc-highlight">Natural-language (vector) search</a><ul><li><a href="#prerequisites-and-minimum-configuration" class="table-of-contents__link toc-highlight">Prerequisites and minimum configuration</a></li><li><a href="#standing-monthly-cost" class="table-of-contents__link toc-highlight">Standing monthly cost</a></li><li><a href="#cost-per-new-file-version" class="table-of-contents__link toc-highlight">Cost per new file version</a></li><li><a href="#cost-per-asset-summary" class="table-of-contents__link toc-highlight">Cost per asset summary</a></li><li><a href="#cost-per-query" class="table-of-contents__link toc-highlight">Cost per query</a></li><li><a href="#vector-storage" class="table-of-contents__link toc-highlight">Vector storage</a></li><li><a href="#worked-example" class="table-of-contents__link toc-highlight">Worked example</a></li><li><a href="#backfilling-an-existing-library" class="table-of-contents__link toc-highlight">Backfilling an existing library</a></li><li><a href="#cost-controls" class="table-of-contents__link toc-highlight">Cost controls</a></li></ul></li><li><a href="#cost-variation-factors" class="table-of-contents__link toc-highlight">Cost Variation Factors</a><ul><li><a href="#storage-volume" class="table-of-contents__link toc-highlight">Storage Volume</a></li><li><a href="#api-request-volume" class="table-of-contents__link toc-highlight">API Request Volume</a></li><li><a href="#pipeline-execution-frequency" class="table-of-contents__link toc-highlight">Pipeline Execution Frequency</a></li><li><a href="#amazon-opensearch-configuration" class="table-of-contents__link toc-highlight">Amazon OpenSearch Configuration</a></li><li><a href="#vpc-endpoint-count" class="table-of-contents__link toc-highlight">VPC Endpoint Count</a></li></ul></li><li><a href="#cheapest-configuration" class="table-of-contents__link toc-highlight">Cheapest configuration</a></li><li><a href="#deployment-size-estimates" class="table-of-contents__link toc-highlight">Deployment Size Estimates</a></li><li><a href="#cost-optimization-recommendations" class="table-of-contents__link toc-highlight">Cost Optimization Recommendations</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Documentation</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/user-guide/getting-started">Getting Started</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/deployment/deploy-the-solution">Deployment Guide</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/api/overview">API Reference</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/cli/getting-started">CLI Reference</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Resources</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://github.com/awslabs/visual-asset-management-system" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub Repository<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/solutions/guidance/visual-asset-management-system-on-aws/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Solutions Guidance<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Physical AI Blog<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Blog Posts</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/gpu-accelerated-robotic-simulation-training-with-nvidia-isaac-lab-in-vams/" target="_blank" rel="noopener noreferrer" class="footer__link-item">GPU-Accelerated Robotic Simulation with Isaac Lab<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/building-production-ready-3d-pipelines-with-aws-visual-asset-management-system-vams-and-4d-pipeline/" target="_blank" rel="noopener noreferrer" class="footer__link-item">Production-Ready 3D Pipelines<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.</div></div></div></footer></div>
 </body>
 </html>

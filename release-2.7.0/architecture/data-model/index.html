@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Data Model | Visual Asset Management System (VAMS)</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" name="twitter:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" property="og:url" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/data-model"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Data Model | Visual Asset Management System (VAMS)"><meta data-rh="true" name="description" content="This page documents the data model used by VAMS across Amazon DynamoDB, Amazon S3, and Amazon OpenSearch. It covers table schemas with partition keys, sort keys, and global secondary indexes; S3 bucket organization and key structure; OpenSearch index mappings; and data lifecycle patterns such as archiving and versioning."><meta data-rh="true" property="og:description" content="This page documents the data model used by VAMS across Amazon DynamoDB, Amazon S3, and Amazon OpenSearch. It covers table schemas with partition keys, sort keys, and global secondary indexes; S3 bucket organization and key structure; OpenSearch index mappings; and data lifecycle patterns such as archiving and versioning."><link data-rh="true" rel="icon" href="/visual-asset-management-system/release-2.7.0/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/data-model"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/data-model" hreflang="en"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/data-model" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Data Model","item":"https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/data-model"}]}</script><link rel="stylesheet" href="/visual-asset-management-system/release-2.7.0/assets/css/styles.e6a99d95.css">
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.3a5a153d.js" defer="defer"></script>
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/main.e83effd0.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.46501013.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/main.681f8bac.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -38,7 +38,7 @@
 
 
 <table><thead><tr><th>Attribute</th><th>Type</th><th>Key</th></tr></thead><tbody><tr><td><code>databaseId</code></td><td>String</td><td>Partition Key</td></tr><tr><td><code>assetId</code></td><td>String</td><td>Sort Key</td></tr></tbody></table>
-<p><strong>DynamoDB Streams:</strong> NEW_IMAGE</p>
+<p><strong>DynamoDB Streams:</strong> NEW_AND_OLD_IMAGES (the stream relay flags a MODIFY that changed only the change-provenance attributes, so the search and Garnet asset indexers skip it)</p>
 <p><strong>Global Secondary Indexes:</strong></p>
 
 
@@ -65,6 +65,7 @@
 
 <table><thead><tr><th>GSI Name</th><th>Partition Key</th><th>Sort Key</th><th>Projection</th></tr></thead><tbody><tr><td><code>BucketIdGSI</code></td><td><code>bucketId</code></td><td><code>assetId</code></td><td>Keys Only</td></tr><tr><td><code>assetIdGSI</code></td><td><code>assetId</code></td><td><code>databaseId</code></td><td>Keys Only</td></tr></tbody></table>
 <p><strong>Common Attributes:</strong> <code>assetName</code>, <code>assetType</code>, <code>description</code>, <code>isDistributable</code>, <code>tags</code>, <code>assetLocation</code>, <code>previewLocation</code>, <code>bucketId</code>, <code>createdAt</code>, <code>updatedAt</code></p>
+<p><strong>Change provenance:</strong> every upload completion writes <code>lastChangeSource</code> (<code>upload</code>, or <code>workflowExecution</code> when a workflow execution wrote the files back), <code>lastChangeWorkflowExecutionId</code> (that execution&#x27;s id; absent for an upload) and <code>lastChangeAt</code>; a user upload&#x27;s completion also writes <code>lastUploadAt</code>, which a workflow execution&#x27;s write leaves as it is. Creating or reverting to an asset version writes <code>lastChangeSource</code> <code>assetVersion</code>, a new <code>lastChangeAt</code> and the same instant as <code>lastAssetVersionAt</code>, removes <code>lastChangeWorkflowExecutionId</code> and leaves <code>lastUploadAt</code> as it is. A revert also writes <code>lastAssetVersionStartedAt</code> (the instant it began, before its first copy) and, with its closing stamp, <code>lastAssetVersionRevertEndedAt</code> (the same instant as <code>lastAssetVersionAt</code>, so the pair tells a revert&#x27;s stamp from a version create&#x27;s); an asset edit that changes <code>assetName</code>, <code>description</code> or <code>tags</code> writes <code>lastChangeSource</code> <code>assetEdit</code> and a new <code>lastChangeAt</code> and removes <code>lastChangeWorkflowExecutionId</code>. A write of the asset&#x27;s metadata, a file&#x27;s metadata or attributes, or an asset link&#x27;s metadata, and an asset-link create or delete, are recorded by the compliance trigger from the tables&#x27; streams rather than by the request: <code>lastChangeSource</code> <code>metadataEdit</code> (on both linked assets for a link&#x27;s metadata) or <code>linkChange</code> (on both linked assets), <code>lastChangeAt</code> the change&#x27;s own instant (the stream time rounded up to the next second) and <code>lastChangeRecordedAt</code> the instant it was recorded, with <code>lastChangeWorkflowExecutionId</code> removed; the write is conditioned on the live row (an archived or deleted asset is not stamped) and on <code>lastChangeAt</code> not being later, so an older event never moves it backwards. A row a workflow execution&#x27;s metadata write-back wrote carries <code>lastChangeWorkflowExecutionId</code>, and a row it deleted <code>deletedByWorkflowExecutionId</code>; the trigger records those as <code>lastChangeSource</code> <code>workflowExecution</code> with the execution&#x27;s id, as the file write-back does. <code>lastUploadAt</code> and <code>lastAssetVersionAt</code> are each moved only by their own kind of change: upload completions and workflow output writes leave <code>lastAssetVersionAt</code> as it is, and asset edits, metadata writes and link changes leave both. The compliance trigger reads these attributes from the table&#x27;s stream image and the row to tell a pipeline rule&#x27;s own output apart from a user change, to judge an uploaded object or an object a revert copied against the later of <code>lastUploadAt</code> and <code>lastAssetVersionAt</code>, and to re-evaluate an asset when a version is created, its name, description or tags are edited, its metadata is written or one of its links is created or deleted.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="database-storage-table">Database Storage Table<a href="#database-storage-table" class="hash-link" aria-label="Direct link to Database Storage Table" title="Direct link to Database Storage Table" translate="no">​</a></h3>
 <p>Stores database (collection) records.</p>
 
@@ -193,7 +194,7 @@
 
 <table><thead><tr><th>GSI Name</th><th>Partition Key</th><th>Sort Key</th><th>Projection</th></tr></thead><tbody><tr><td><code>databaseIdAssetIdIndex</code></td><td><code>databaseId:assetId</code></td><td>--</td><td>ALL</td></tr></tbody></table>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="asset-file-version-history-storage-table">Asset File Version History Storage Table<a href="#asset-file-version-history-storage-table" class="hash-link" aria-label="Direct link to Asset File Version History Storage Table" title="Direct link to Asset File Version History Storage Table" translate="no">​</a></h3>
-<p>Records per-version file change provenance (who created a version and how). Populated as new file versions are created; legacy versions created before this table existed have no record.</p>
+<p>Records per-version file change provenance (who created a version and how): one row per version and per delete marker of an asset file. Populated as new file versions are created; a version that predates the table gets its row from the upgrade step <code>fileVersionHistoryBackfill</code> (<code>resolvedBy: upgradeBackfill</code>). A version the API finds without a row shows the change source its own object metadata names, else <code>direct</code>.</p>
 
 
 
@@ -241,7 +242,7 @@
 
 <table><thead><tr><th>GSI Name</th><th>Partition Key</th><th>Sort Key</th><th>Projection</th></tr></thead><tbody><tr><td><code>DatabaseIdAssetIdIndex</code></td><td><code>databaseId:assetId</code></td><td><code>versionId</code></td><td>ALL</td></tr><tr><td><code>WorkflowExecutionIdIndex</code></td><td><code>changeWorkflowExecutionId</code></td><td><code>databaseId:assetId:filePath</code></td><td>ALL</td></tr></tbody></table>
 <p>The <code>WorkflowExecutionIdIndex</code> is sparse: only versions produced by a workflow execution carry <code>changeWorkflowExecutionId</code>, so direct uploads and other change sources are absent from the index. It resolves which asset file versions a given workflow execution produced.</p>
-<p>Provenance reaches this table through Amazon S3 object metadata. An action that creates a new file version stamps the provenance onto the Amazon S3 object as <code>vams-change*</code> object metadata, and the <code>sqsBucketSync</code> function reads that metadata on ingest and writes the record. Archive operations create a delete marker, which carries no object metadata, so the archive handler writes that provenance directly.</p>
+<p>Provenance reaches this table through Amazon S3 object metadata. An action that creates a new file version stamps the provenance onto the Amazon S3 object as <code>vams-change*</code> object metadata, and the <code>sqsBucketSync</code> function reads that metadata on ingest and writes the record. A record the upgrade step <code>assetLocationFileToFolder</code> moved onto a relocated copy (a <code>move</code>) keeps its provenance and also carries <code>relocatedBy: fileRelocate</code>; for a source version that had no record, the step writes one with <code>changeSource</code> <code>fileRelocate</code>. Archive operations create a delete marker, which carries no object metadata, so the archive handler writes that provenance directly, a move or rename writes it for the marker it leaves at the source (<code>fileMove</code>, <code>fileRename</code>), and a workflow output that replaces a file&#x27;s preview companion of another extension writes it with the output&#x27;s change source (<code>workflowExecution</code>, with the workflow and execution ids). An upload through the API does not replace a preview of another extension: both stay current. <code>sqsBucketSync</code> records a delete marker made straight in Amazon S3 as <code>direct</code>, with a write conditional on no row being there, so the row VAMS writes for its own marker is never replaced. A folder import records every version of each imported key (<code>resolvedBy: import</code>), not only the current one.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="asset-history-storage-table">Asset History Storage Table<a href="#asset-history-storage-table" class="hash-link" aria-label="Direct link to Asset History Storage Table" title="Direct link to Asset History Storage Table" translate="no">​</a></h3>
 <p>Records asset lifecycle operations (create, edit, archive, unarchive, permanent delete), one record per operation, queried newest first. Records are permanent: they survive asset permanent deletion, and an asset recreated with the same asset ID continues the same history partition.</p>
 
@@ -322,7 +323,7 @@
 
 <table><thead><tr><th>GSI Name</th><th>Partition Key</th><th>Sort Key</th><th>Projection</th></tr></thead><tbody><tr><td><code>DatabaseIdIndex</code></td><td><code>databaseId</code></td><td><code>syncRecordId</code></td><td>ALL</td></tr><tr><td><code>DatabaseSystemIndex</code></td><td><code>databaseId:systemType:systemUniqueId</code></td><td><code>syncRecordId</code></td><td>ALL</td></tr><tr><td><code>SystemIndex</code></td><td><code>systemType:systemUniqueId</code></td><td><code>syncRecordId</code></td><td>ALL</td></tr></tbody></table>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="asset-uploads-storage-table">Asset Uploads Storage Table<a href="#asset-uploads-storage-table" class="hash-link" aria-label="Direct link to Asset Uploads Storage Table" title="Direct link to Asset Uploads Storage Table" translate="no">​</a></h3>
-<p>Tracks in-progress file uploads.</p>
+<p>Tracks in-progress file uploads. Each record carries <code>expiresAt</code> (epoch seconds; 7 days after an upload is initialized, 1 day for a workflow output upload), and the table&#x27;s DynamoDB time to live on <code>expiresAt</code> removes a record after it expires.</p>
 
 
 
@@ -516,6 +517,87 @@
 
 
 <table><thead><tr><th>GSI Name</th><th>Partition Key</th><th>Sort Key</th><th>Projection</th></tr></thead><tbody><tr><td><code>DatabaseIdAssetIdFilePathIndex</code></td><td><code>databaseId:assetId:filePath</code></td><td><code>attributeKey</code></td><td>ALL</td></tr><tr><td><code>DatabaseIdAssetIdIndex</code></td><td><code>databaseId:assetId</code></td><td><code>attributeKey</code></td><td>ALL</td></tr></tbody></table>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="vector-embeddings-storage-table">Vector Embeddings Storage Table<a href="#vector-embeddings-storage-table" class="hash-link" aria-label="Direct link to Vector Embeddings Storage Table" title="Direct link to Vector Embeddings Storage Table" translate="no">​</a></h3>
+<p>Stores one item per embedded file version, plus one item per segment (a video time window or a text chunk) a run published for that version, written only by the vector indexer in the search stack. The table exists in every deployment; its vector index exists only while <code>app.vectorSearch.enabled</code> is true.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Attribute</th><th>Type</th><th>Key</th><th>Notes</th></tr></thead><tbody><tr><td><code>databaseId:assetId</code></td><td>String</td><td>Partition Key</td><td>Composite key, so one query covers every item of an asset</td></tr><tr><td><code>fileVersionKey</code></td><td>String</td><td>Sort Key</td><td><code>&lt;key path&gt;#&lt;versionId&gt;</code> on a whole-file item, <code>&lt;key path&gt;#&lt;versionId&gt;#&lt;segmentKey&gt;</code> on a segment item — the file path, hash-bounded so the value stays within the 1,024-byte sort-key limit, then <code>#</code> and the S3 version id (<code>null</code> on unversioned buckets), then the segment&#x27;s fixed-width key; <code>begins_with</code> on <code>&lt;key path&gt;#</code> groups one file&#x27;s items across versions and on <code>&lt;key path&gt;#&lt;versionId&gt;#</code> one version&#x27;s segments</td></tr><tr><td><code>databaseId</code>, <code>isLatest</code>, <code>isArchived</code>, <code>fileClass</code>, <code>fileExt</code>, <code>embeddingModelId</code>, <code>segmentKind</code></td><td>String</td><td></td><td>Inline-filter attributes of the vector index. Every item writes all seven — <code>isLatest</code>/<code>isArchived</code> as <code>&quot;true&quot;</code>/<code>&quot;false&quot;</code>, <code>fileExt</code> as <code>none</code> when the file has no extension, <code>segmentKind</code> as <code>none</code> on a whole-file item and <code>videoTime</code> or <code>textChunk</code> on a segment — because the index filters by equality only</td></tr><tr><td><code>assetId</code>, <code>filePath</code>, <code>versionId</code>, <code>contentType</code>, <code>indexedAt</code>, <code>previewFileKey</code></td><td>String</td><td></td><td>Projected into the index for display and joins; <code>indexedAt</code> is ISO-8601</td></tr><tr><td><code>segmentKey</code>, <code>segmentLabel</code></td><td>String</td><td></td><td>Projected into the index; empty on a whole-file item. A segment&#x27;s key is <code>t</code> and its start millisecond (<code>t0000083456</code>) or <code>c</code> and its chunk index (<code>c000012</code>); the label is its display form (<code>00:01:23.456–00:01:33.456</code>, <code>chunk 12/200 · page 7</code>)</td></tr><tr><td><code>fileSize</code></td><td>Number</td><td></td><td>Projected into the index</td></tr><tr><td><code>segmentStartMs</code>, <code>segmentEndMs</code></td><td>Number</td><td></td><td>Projected into the index; the time window of a <code>videoTime</code> segment, <code>null</code> otherwise</td></tr><tr><td><code>sourceModalities</code></td><td>List of String</td><td></td><td>Projected into the index; which parts of the embedded text contributed (see <a class="" href="/visual-asset-management-system/release-2.7.0/concepts/vector-search#what-is-embedded">Vector search</a>)</td></tr><tr><td><code>embedding</code></td><td>List of Number</td><td></td><td>The vector, rounded to nine significant digits; indexed, never returned by a search</td></tr><tr><td><code>embeddingDimensions</code>, <code>segmentCount</code></td><td>Number</td><td></td><td>Stored on the item only; <code>segmentCount</code> is the number of segments the producing run set out to publish for the file version (the planned window count or the chunk count, carried by the whole-file item and every segment item alike; <code>0</code> for a run without segments)</td></tr><tr><td><code>sourceText</code>, <code>contentEtag</code>, <code>bucketId</code>, <code>analysisModelId</code>, <code>pipelineExecutionId</code>, <code>workflowExecutionId</code></td><td>String</td><td></td><td>Stored on the item only; <code>sourceText</code> holds at most 8,000 characters of the embedded text, as the pipeline&#x27;s Amazon Bedrock guardrail returned it (masked entities are type tokens)</td></tr></tbody></table>
+<p><strong>Vector index:</strong> <code>vec-&lt;embedding model slug&gt;-&lt;dimensions&gt;</code> on <code>embedding</code>, <code>COSINE</code> distance, <code>INCLUDE</code> projection of the identity, filter, segment, and display attributes above. The seven filter attributes are fixed when the index is created. The index name is derived from <code>app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId</code> and <code>embeddingDimensions</code>, so a model change creates a new index and the existing items are cleared and re-embedded rather than migrated. No DynamoDB Streams, TTL, or global secondary indexes.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="metadata-schema-storage-table-v2">Metadata Schema Storage Table (V2)<a href="#metadata-schema-storage-table-v2" class="hash-link" aria-label="Direct link to Metadata Schema Storage Table (V2)" title="Direct link to Metadata Schema Storage Table (V2)" translate="no">​</a></h3>
 <p>Defines metadata schemas that govern which metadata keys are expected for a given entity type.</p>
 
@@ -806,6 +888,7 @@
 
 <table><thead><tr><th>GSI Name</th><th>Partition Key</th><th>Sort Key</th><th>Projection</th><th>Purpose</th></tr></thead><tbody><tr><td><code>PipelinesByDatabaseGSI</code></td><td><code>databaseId</code></td><td><code>dateModified</code></td><td>ALL</td><td>List a database&#x27;s pipelines newest-first</td></tr><tr><td><code>PipelinesByCategoryGSI</code></td><td><code>databaseId:category</code></td><td><code>pipelineId</code></td><td>ALL</td><td>List a database&#x27;s pipelines within a category</td></tr><tr><td><code>PipelinesByDateGSI</code></td><td><code>allListPartition</code></td><td><code>dateModified</code></td><td>ALL</td><td>Global (cross-database) pipeline list as a query</td></tr></tbody></table>
 <p>The <code>allListPartition</code> attribute holds the constant value <code>pipeline</code> on every row, so the global &quot;all pipelines&quot; list resolves as a single newest-first query instead of a table scan.</p>
+<p>Every row also carries <code>isSystem</code> (Boolean). The <code>vamsSchema</code> importer writes <code>true</code> for a pipeline it registers from a bundle that declares it; the API never writes the attribute, and a row without it reads as <code>false</code>.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="workflow-storage-table-v2">Workflow Storage Table (V2)<a href="#workflow-storage-table-v2" class="hash-link" aria-label="Direct link to Workflow Storage Table (V2)" title="Direct link to Workflow Storage Table (V2)" translate="no">​</a></h3>
 <p>Stores workflow definitions scoped to a database.</p>
 
@@ -865,6 +948,7 @@
 
 <table><thead><tr><th>GSI Name</th><th>Partition Key</th><th>Sort Key</th><th>Projection</th><th>Purpose</th></tr></thead><tbody><tr><td><code>WorkflowsByDatabaseGSI</code></td><td><code>databaseId</code></td><td><code>dateModified</code></td><td>ALL</td><td>List a database&#x27;s workflows newest-first</td></tr><tr><td><code>WorkflowsByCategoryGSI</code></td><td><code>databaseId:category</code></td><td><code>workflowId</code></td><td>ALL</td><td>List a database&#x27;s workflows within a category</td></tr><tr><td><code>WorkflowsByDateGSI</code></td><td><code>allListPartition</code></td><td><code>dateModified</code></td><td>ALL</td><td>Global (cross-database) workflow list as a query</td></tr></tbody></table>
 <p>The <code>allListPartition</code> attribute holds the constant value <code>workflow</code> on every row.</p>
+<p>Every row also carries <code>isSystem</code> (Boolean). The <code>vamsSchema</code> importer writes <code>true</code> for a workflow it registers from a bundle that declares it; the API never writes the attribute, and a row without it reads as <code>false</code>.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="workflow-triggers-storage-table">Workflow Triggers Storage Table<a href="#workflow-triggers-storage-table" class="hash-link" aria-label="Direct link to Workflow Triggers Storage Table" title="Direct link to Workflow Triggers Storage Table" translate="no">​</a></h3>
 <p>Stores the triggers that auto-launch a workflow. A workflow may carry several triggers of one type, each
 with its own input-file filters and default templates.</p>
@@ -1007,10 +1091,24 @@ can all change or be archived after a run finishes, so each run records what it 
 rather than pointing at definitions that may since have moved.</p>
 <p><strong>Main row</strong> (<code>WorkflowExecutionsStorageTableV2</code>) — identity and status only: <code>executionStatus</code>,
 <code>executionStartDate</code> / <code>executionStopDate</code>, <code>triggerType</code>, <code>triggeredByUserId</code>, <code>executionGroupId</code>,
-<code>executionError</code>, the full <code>executionLog</code>, the Step Functions ARNs, and <code>lastSfnSyncCheckDate</code> (which
-bounds how often a status read polls Step Functions). Deliberately carries no output-target or
+<code>executionError</code>, the full <code>executionLog</code>, the Step Functions ARNs, <code>lastSfnSyncCheckDate</code> (which
+bounds how often a status read polls Step Functions), and <code>isSystem</code> (the launched workflow&#x27;s flag,
+copied at launch; the execution lists hide <code>true</code> rows by default, and a row written before the flag
+existed has no attribute and is listed as a user run). Deliberately carries no output-target or
 configuration fields — those live on the configuration rows below, so a status list never pays to read
 them.</p>
+<p>A <code>SKIPPED</code> main row records the <code>fileUpload</code> trigger launches a concurrency lock refused, or that were
+refused because the workflow&#x27;s state machine could not be brought up to date. For a lock refusal its id
+is a uuid5 of the lock key and the blocking execution&#x27;s id, so every refusal by one blocking execution on
+one lock lands on the same record. For a redeploy refusal (<code>skipScope</code> <code>deployment</code>, no blocking
+execution) it is a uuid5 of the workflow, the launch&#x27;s input assets and a hash of the refusal&#x27;s message,
+so the refusals of one workflow into one asset for one reason land on the same record. Each refusal writes the record&#x27;s configuration row first (the trigger&#x27;s
+output target and its <code>pipelineExecutionParameters</code>, which a re-run replays; kept from the first
+refusal), then its workflow-input rows (the refused launches&#x27; files, for the first 100 refusals), and
+last the main row, with one <code>UpdateItem</code> that sets the identity fields only if absent and adds one to
+<code>skippedLaunchCount</code>. The main row also carries <code>lastSkippedDate</code>, <code>skipScope</code>, <code>skipReason</code> and
+<code>blockingExecutionId</code>, and has no ARNs; the record has no pipeline or lock rows. Rows written before skip
+records existed carry none of these attributes and read as not skipped.</p>
 <p><strong>Workflow configuration row</strong> (<code>WorkflowExecutionConfigurationStorageTable</code>, <code>recordType</code> =
 <code>configuration</code>) — the run&#x27;s workflow-level inputs:</p>
 
@@ -1050,7 +1148,11 @@ them.</p>
 
 
 
-<table><thead><tr><th>Attribute</th><th>What it records</th></tr></thead><tbody><tr><td><code>specifiedPipelinesSnapshot</code></td><td>The ordered pipeline references the workflow held at launch, so a later edit to the workflow does not rewrite history</td></tr><tr><td><code>inputMetadata</code> / <code>inputMetadataTruncated</code></td><td>The grouped input-metadata envelope handed to the pipelines (truncated inline when oversized)</td></tr><tr><td><code>outputLocationType</code>, <code>outputAssetId</code>, <code>outputDatabaseId</code></td><td>Where the run wrote: <code>asset</code> with a destination, or <code>none</code> for a results-only run</td></tr><tr><td><code>outputFileBaseExecutionPathExtension</code></td><td>The <strong>resolved</strong> output path prefix (template tags already substituted), so a re-run reproduces the same layout rather than re-resolving per-run tags</td></tr><tr><td><code>inputMetadataDatabaseId</code> / <code>inputMetadataFileS3Key</code></td><td>Provenance of the metadata source. <code>inputMetadataDatabaseId</code> is the single database the caller <strong>named</strong>, populated only for a run with no input files</td></tr><tr><td><code>metadataSourceDatabases</code> / <code>metadataSourceAssets</code></td><td>Every database the run actually captured metadata from, and the assets named purely as metadata sources — the read paths gate access on the databases listed here, and a re-run reconstructs the same source selection</td></tr><tr><td><code>outputDatabaseId:outputAssetId</code></td><td>Composite index key backing the by-output-asset GSI below. Written only when the run targets an asset</td></tr></tbody></table>
+
+
+
+
+<table><thead><tr><th>Attribute</th><th>What it records</th></tr></thead><tbody><tr><td><code>specifiedPipelinesSnapshot</code></td><td>The ordered pipeline references the workflow held at launch, so a later edit to the workflow does not rewrite history</td></tr><tr><td><code>inputMetadata</code> / <code>inputMetadataTruncated</code></td><td>The grouped input-metadata envelope handed to the pipelines (truncated inline when oversized)</td></tr><tr><td><code>outputLocationType</code>, <code>outputAssetId</code>, <code>outputDatabaseId</code></td><td>Where the run wrote: <code>asset</code> with a destination, or <code>none</code> for a results-only run</td></tr><tr><td><code>outputTypes</code></td><td>The output kinds the run produced (<code>File</code>, <code>Metadata</code>, <code>Result</code>, in that order), written at completion and at failure. Absent on a row recorded before the attribute existed, which the read paths report as <code>[]</code></td></tr><tr><td><code>outputFileBaseExecutionPathExtension</code></td><td>The <strong>resolved</strong> output path prefix (template tags already substituted), so a re-run reproduces the same layout rather than re-resolving per-run tags</td></tr><tr><td><code>inputMetadataDatabaseId</code> / <code>inputMetadataFileS3Key</code></td><td>Provenance of the metadata source. <code>inputMetadataDatabaseId</code> is the single database the caller <strong>named</strong>, populated only for a run with no input files</td></tr><tr><td><code>metadataSourceDatabases</code> / <code>metadataSourceAssets</code></td><td>Every database the run actually captured metadata from, and the assets named purely as metadata sources — the read paths gate access on the databases listed here, and a re-run reconstructs the same source selection</td></tr><tr><td><code>outputDatabaseId:outputAssetId</code></td><td>Composite index key backing the by-output-asset GSI below. Written only when the run targets an asset</td></tr></tbody></table>
 <p>This row also carries the index that answers &quot;which executions wrote to this asset?&quot;:</p>
 
 
@@ -1133,16 +1235,432 @@ the locator (<code>databaseId</code>, <code>assetId</code>, <code>inputAssetFile
 bucket and bucket-relative asset-root prefix of <em>that file&#x27;s own</em> asset, stored per file because a
 single run can read files from several assets in different buckets — and the concrete S3 <code>versionId</code>
 the run read (empty for a folder or whole-asset selection, which has no single version). Capturing the
-version is what makes the history show the exact bytes used rather than the time-relative &quot;latest&quot;.</li>
+version is what makes the history show the exact bytes used rather than the time-relative &quot;latest&quot;.
+The sort key is <code>databaseId:assetId:inputAssetFileKey</code> with <code>#versionId</code> appended when the run
+resolved a version, so a run that reads two versions of one file records one row per version. A row
+that carries the key without the version suffix reads the same way.
+<code>versionPinned</code> records whether the caller named that version at launch (<code>true</code>) or the run resolved
+the file&#x27;s current version (<code>false</code>). A <code>fileUpload</code> trigger launch (<code>SYSTEM_USER</code>) names the
+uploaded version so the run reads it, but records <code>false</code>: nobody chose that version. A re-run reads a pinned version again and takes the current
+version of every other file. A row with no <code>versionPinned</code> re-runs on the
+current version. The attribute is internal and is not returned by the execution APIs.</li>
 <li class=""><code>PipelineExecutionInputFilesStorageTable</code> narrows the same selection to one pipeline step. Its rows
 carry only the <code>databaseId</code> / <code>assetId</code> / <code>inputAssetFileKey</code> locator and the owning
 <code>workflowExecutionId</code>; there is no <code>versionId</code> attribute, because the version for a given file is
 already pinned once per run on the workflow-inputs row.</li>
 </ul>
 <p><code>PipelineExecutionOutputFilesStorageTable</code> records each produced file with its <code>fileType</code> (<code>file</code> or
-<code>preview</code>), <code>relativeFilePath</code>, <code>s3Bucket</code>, <code>s3Key</code>, <code>s3VersionId</code>, size and content type; <code>Output*Metadata</code>
+<code>preview</code>), <code>relativeFilePath</code>, <code>s3Bucket</code>, <code>s3Key</code>, <code>s3VersionId</code> (the staging copy&#x27;s version), <code>assetFileVersionId</code> (the asset file&#x27;s version, when known), size and content type; <code>Output*Metadata</code>
 and <code>Output*Results</code> records carry metadata written back to the asset and results text from a results-only
 run. <code>PipelineExecutionLogsStorageTable</code> holds the per-step result and error logs.</p>
+<p>The same output-files table also holds each run&#x27;s <strong>ingest ledger</strong>, under the partition
+<code>ingest#{workflowExecutionId}</code> rather than a <code>pipelineExecutionId</code>, so no output listing reads it. The
+end-state step writes one row per output it hands to ingestion (<code>ingestState</code> <code>moving</code>, then <code>ingested</code>),
+which lets a retried step record outputs an earlier attempt already moved into the asset. An output over
+1 GiB handed to the large object copy engine is <code>engine-copying</code> with its copy job&#x27;s id (<code>engineJobId</code>)
+until the run&#x27;s finalize step reads the job&#x27;s outcome: <code>ingested</code> when the copy landed, the row removed
+when it did not. A <code>moving</code> row whose attempt stopped is taken over after 20 minutes; an <code>engine-copying</code>
+row is never taken over or handed to ingestion again. Permanently deleting an execution deletes the
+partition.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="workflow-execution-locks-storage-table">Workflow Execution Locks Storage Table<a href="#workflow-execution-locks-storage-table" class="hash-link" aria-label="Direct link to Workflow Execution Locks Storage Table" title="Direct link to Workflow Execution Locks Storage Table" translate="no">​</a></h3>
+<p>Holds one row per lock a running execution took under its workflow&#x27;s <code>concurrencyRestriction</code>: <code>perAsset</code>, <code>perInputFile</code>, or <code>perInputFileVersion</code>. A launch writes its rows with conditional puts before the state machine starts; the execution&#x27;s release deletes them, conditional on the holder, when it ends. The time-to-live attribute covers a release that never ran. A system pipeline launch that asks for one of N concurrency slots of its workflow also holds one slot row, <code>{workflowDatabaseId}:{workflowId}|systemSlot|{n}</code> (<code>lockScope</code> <code>systemSlot</code>), for the run&#x27;s whole life; at most N such runs of the workflow hold one at a time.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Attribute</th><th>Type</th><th>Key</th><th>Notes</th></tr></thead><tbody><tr><td><code>lockKey</code></td><td>String</td><td>Partition Key</td><td><code>{workflowDatabaseId}:{workflowId}|{lockScope}|{scopeKey}</code>: the asset, the file, or the file version the lock covers</td></tr><tr><td><code>workflowExecutionId</code></td><td>String</td><td></td><td>The execution holding the lock; partition key of <code>WorkflowExecutionLocksByHolderGSI</code></td></tr><tr><td><code>lockScope</code></td><td>String</td><td></td><td><code>asset</code>, <code>assetFile</code>, or <code>assetFileVersion</code>: the restriction the row was taken under; <code>systemSlot</code> for a slot row</td></tr><tr><td><code>acquiredAt</code></td><td>String</td><td></td><td>ISO-8601 acquisition time</td></tr><tr><td><code>expiresAt</code></td><td>Number</td><td></td><td>Epoch seconds; the table&#x27;s time-to-live attribute, so a lock whose release never ran expires on its own</td></tr></tbody></table>
+<p><code>scopeKey</code> is <code>{databaseId}:{assetId}</code> for an asset, <code>{databaseId}:{assetId}:{inputAssetFileKey}</code> for a file (the file&#x27;s full key in its asset bucket, as the workflow execution inputs table stores it), and that followed by <code>#{versionId}</code> for a file version (empty on an unversioned bucket and for a folder or whole-asset selection).</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Index</th><th>Partition Key</th><th>Sort Key</th><th>Projection</th></tr></thead><tbody><tr><td><code>WorkflowExecutionLocksByHolderGSI</code></td><td><code>workflowExecutionId</code></td><td>--</td><td>KEYS_ONLY</td></tr></tbody></table>
+<p>The holder index lets a release find every row an execution holds, including rows its input rows cannot rebuild: two versions of one file selected together, or a workflow whose restriction was edited while the run was going. No DynamoDB Streams.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="compliance-tables">Compliance Tables<a href="#compliance-tables" class="hash-link" aria-label="Direct link to Compliance Tables" title="Direct link to Compliance Tables" translate="no">​</a></h3>
+<p>Compliance deploys unconditionally. Schemas are versioned (<code>internalVersion</code>); asset state records a bound
+asset&#x27;s latest verdict and the newest evaluation of it (<code>lastEvaluationId</code> / <code>lastEvaluatedAt</code>, written
+when an evaluation starts and again when it completes); evaluations are per run; cascades gate
+downstream re-evaluation on approval; the audit table is the compliance event trail.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Table</th><th>Partition Key</th><th>Sort Key</th></tr></thead><tbody><tr><td>ComplianceSchemaStorageTable</td><td><code>schemaName</code></td><td><code>internalVersion</code></td></tr><tr><td>ComplianceAssetStateStorageTable</td><td><code>databaseId</code></td><td><code>assetId</code></td></tr><tr><td>ComplianceEvaluationStorageTable</td><td><code>evaluationId</code></td><td>--</td></tr><tr><td>ComplianceCascadeStorageTable</td><td><code>cascadeId</code></td><td>--</td></tr><tr><td>ComplianceAuditStorageTable</td><td><code>entryId</code></td><td>--</td></tr></tbody></table>
+<p><strong>Global Secondary Indexes:</strong></p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Table</th><th>GSI Name</th><th>Partition Key</th><th>Sort Key</th><th>Purpose</th></tr></thead><tbody><tr><td>ComplianceSchemaStorageTable</td><td><code>DatabaseIdIndex</code></td><td><code>databaseId</code></td><td><code>schemaName</code></td><td>List a database&#x27;s schemas</td></tr><tr><td>ComplianceSchemaStorageTable</td><td><code>LatestVersionIndex</code></td><td><code>latestVersion</code></td><td><code>schemaName</code></td><td>The latest version of each schema, by name (sparse; the paged schema listing)</td></tr><tr><td>ComplianceAssetStateStorageTable</td><td><code>SchemaNameIndex</code></td><td><code>schemaName</code></td><td><code>complianceState</code></td><td>List a schema&#x27;s assets by state (sweep, schema-deletion check)</td></tr><tr><td>ComplianceAssetStateStorageTable</td><td><code>ComplianceStateIndex</code></td><td><code>complianceState</code></td><td><code>databaseId</code></td><td>Assets in one state across databases or in one database, paged (quarantine list, overview state filter and per-state counts)</td></tr><tr><td>ComplianceAssetStateStorageTable</td><td><code>DatabaseAssetNameIndex</code></td><td><code>databaseId</code></td><td><code>assetNameSort</code></td><td>A database&#x27;s assets by name (overview <code>sort=name</code>)</td></tr><tr><td>ComplianceEvaluationStorageTable</td><td><code>AssetIndex</code></td><td><code>databaseId:assetId</code></td><td><code>evaluatedAt</code></td><td>An asset&#x27;s evaluations, newest first</td></tr><tr><td>ComplianceEvaluationStorageTable</td><td><code>ExecutionIdIndex</code></td><td><code>executionId</code></td><td>--</td><td>Resolve the evaluation a pipeline-rule workflow run belongs to (workflow-completion callback)</td></tr><tr><td>ComplianceEvaluationStorageTable</td><td><code>PipelineRuleWaitIndex</code></td><td><code>waitingWorkflowKey</code></td><td><code>waitingSince</code></td><td>Pipeline rules waiting for a running execution of their workflow, oldest first (sparse; workflow-completion callback)</td></tr><tr><td>ComplianceCascadeStorageTable</td><td><code>StateIndex</code></td><td><code>state</code></td><td><code>createdAt</code></td><td>Pending / completed cascades by state</td></tr><tr><td>ComplianceAuditStorageTable</td><td><code>AssetIndex</code></td><td><code>databaseId:assetId</code></td><td><code>timestamp</code></td><td>An asset&#x27;s audit trail</td></tr><tr><td>ComplianceAuditStorageTable</td><td><code>EventTypeIndex</code></td><td><code>eventType</code></td><td><code>timestamp</code></td><td>Audit entries by event type</td></tr><tr><td>ComplianceAuditStorageTable</td><td><code>AuditByDateGSI</code></td><td><code>allListPartition</code></td><td><code>timestamp</code></td><td>The unfiltered audit trail, newest first (every row carries the constant <code>allListPartition</code>)</td></tr><tr><td>ComplianceAuditStorageTable</td><td><code>DatabaseIndex</code></td><td><code>databaseId</code></td><td><code>timestamp</code></td><td>One database&#x27;s audit trail, newest first: the listing filtered by database, and the listing of a caller who may read only some databases (one query per database, merged by time)</td></tr></tbody></table>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="zip-download-requests-storage-table">Zip Download Requests Storage Table<a href="#zip-download-requests-storage-table" class="hash-link" aria-label="Direct link to Zip Download Requests Storage Table" title="Direct link to Zip Download Requests Storage Table" translate="no">​</a></h3>
+<p>Holds one row per Download as Zip job. Every write and every get, cancel and delete starts from the authenticated caller&#x27;s user ID, so a user changes only their own rows. The all-users list reads <code>AssetIndex</code> for one asset, for a caller allowed that route who may read the asset, and the download URL route signs another user&#x27;s archive for a caller who may download from the asset. Status changes are conditional writes: a terminal status (<code>SUCCEEDED</code>, <code>FAILED</code>, <code>CANCELLED</code>) is final, and the Zip Archive container&#x27;s writes are further conditional on its own run.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Attribute</th><th>Type</th><th>Key</th><th>Notes</th></tr></thead><tbody><tr><td><code>userId</code></td><td>String</td><td>Partition Key</td><td>The requesting user</td></tr><tr><td><code>requestId</code></td><td>String</td><td>Sort Key</td><td>Zero-padded base-36 epoch milliseconds, <code>-</code>, and a UUID4 hex, so lexicographic order is creation order</td></tr><tr><td><code>userAssetKey</code></td><td>String</td><td></td><td><code>{userId}#{databaseId}#{assetId}</code>; partition key of <code>UserAssetIndex</code></td></tr><tr><td><code>assetKey</code></td><td>String</td><td></td><td><code>{databaseId}#{assetId}</code>; partition key of <code>AssetIndex</code> (written from creation)</td></tr><tr><td><code>databaseId</code></td><td>String</td><td></td><td>Database of the asset</td></tr><tr><td><code>assetId</code></td><td>String</td><td></td><td>Asset archived</td></tr><tr><td><code>assetName</code></td><td>String</td><td></td><td>Asset name when the job was created</td></tr><tr><td><code>status</code></td><td>String</td><td></td><td><code>QUEUED</code>, <code>RUNNING</code>, <code>SUCCEEDED</code>, <code>FAILED</code>, or <code>CANCELLED</code></td></tr><tr><td><code>archiveFormat</code></td><td>String</td><td></td><td><code>zip</code>, <code>tar</code>, or <code>tar.gz</code></td></tr><tr><td><code>compression</code></td><td>String</td><td></td><td><code>store</code> or <code>deflate</code> (<code>store</code> for tar formats)</td></tr><tr><td><code>archiveFileName</code></td><td>String</td><td></td><td>Sanitized archive file name, including its extension</td></tr><tr><td><code>archiveKey</code></td><td>String</td><td></td><td>Archive object key in the auxiliary bucket</td></tr><tr><td><code>manifestKey</code></td><td>String</td><td></td><td>Request manifest key in the auxiliary bucket</td></tr><tr><td><code>resolvedManifestKey</code></td><td>String</td><td></td><td>Resolved member list the Zip Archive container writes</td></tr><tr><td><code>selectionSummary</code></td><td>Map</td><td></td><td><code>{files, folders, wholeAsset}</code> as requested</td></tr><tr><td><code>selectionPreview</code></td><td>List</td><td></td><td>The first 20 requested entries <code>{type, relativePath, versionId}</code></td></tr><tr><td><code>assetVersionId</code></td><td>String</td><td></td><td>The asset version the job is pinned to, when it is</td></tr><tr><td><code>filesTotal</code>, <code>bytesTotal</code></td><td>Number</td><td></td><td>Totals of the resolved selection</td></tr><tr><td><code>filesDone</code>, <code>bytesDone</code></td><td>Number</td><td></td><td>Progress the Zip Archive container writes</td></tr><tr><td><code>archiveSizeBytes</code></td><td>Number</td><td></td><td>Size of the finished archive</td></tr><tr><td><code>errorMessage</code></td><td>String</td><td></td><td>User-safe failure reason</td></tr><tr><td><code>cancelledBy</code></td><td>String</td><td></td><td><code>user</code> or <code>execution</code></td></tr><tr><td><code>workflowExecutionId</code></td><td>String</td><td></td><td>The Zip Archive run; never returned by the API</td></tr><tr><td><code>createdAt</code>, <code>startedAt</code>, <code>completedAt</code>, <code>updatedAt</code></td><td>String</td><td></td><td>ISO-8601 UTC times</td></tr><tr><td><code>expiresAt</code></td><td>Number</td><td></td><td>Epoch seconds, <code>createdAt</code> plus 7 days; the table&#x27;s time-to-live attribute</td></tr></tbody></table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Index</th><th>Partition Key</th><th>Sort Key</th><th>Projection</th></tr></thead><tbody><tr><td><code>UserAssetIndex</code></td><td><code>userAssetKey</code></td><td><code>requestId</code></td><td>ALL</td></tr><tr><td><code>AssetIndex</code></td><td><code>assetKey</code></td><td><code>requestId</code></td><td>ALL</td></tr></tbody></table>
+<p>Reads treat a row whose <code>expiresAt</code> has passed as absent, since DynamoDB removes expired items some time after they expire. No DynamoDB Streams.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="authorization-tables">Authorization Tables<a href="#authorization-tables" class="hash-link" aria-label="Direct link to Authorization Tables" title="Direct link to Authorization Tables" translate="no">​</a></h3>
 <h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="constraints-storage-table">Constraints Storage Table<a href="#constraints-storage-table" class="hash-link" aria-label="Direct link to Constraints Storage Table" title="Direct link to Constraints Storage Table" translate="no">​</a></h4>
 
@@ -1277,8 +1795,9 @@ run. <code>PipelineExecutionLogsStorageTable</code> holds the per-step result an
 
 
 
-<table><thead><tr><th>Table</th><th>Partition Key</th><th>Sort Key</th></tr></thead><tbody><tr><td>TagStorageTableV2</td><td><code>databaseId</code></td><td><code>tagName</code></td></tr><tr><td>TagTypeStorageTableV2</td><td><code>databaseId</code></td><td><code>tagTypeName</code></td></tr><tr><td>SubscriptionsStorageTable</td><td><code>eventName</code></td><td><code>entityName_entityId</code></td></tr><tr><td>CommentStorageTable</td><td><code>assetId</code></td><td><code>assetVersionId:commentId</code></td></tr></tbody></table>
+<table><thead><tr><th>Table</th><th>Partition Key</th><th>Sort Key</th></tr></thead><tbody><tr><td>TagStorageTableV2</td><td><code>databaseId</code></td><td><code>tagName</code></td></tr><tr><td>TagTypeStorageTableV2</td><td><code>databaseId</code></td><td><code>tagTypeName</code></td></tr><tr><td>SubscriptionsStorageTableV2</td><td><code>eventName</code></td><td><code>entityName:databaseId:entityId</code></td></tr><tr><td>CommentStorageTableV2</td><td><code>databaseId:assetId</code></td><td><code>commentId</code> (LSI <code>AssetVersionIdLSI</code>, SK: <code>assetVersionId</code>)</td></tr></tbody></table>
 <p>Tags and tag types are database-namespaced. The partition key is the <code>databaseId</code> — the literal <code>GLOBAL</code> for global entries — and the sort key is the name, so <code>(databaseId, name)</code> is the uniqueness boundary and the same name can exist in different databases. Each table carries a name GSI (<code>tagNameIndex</code> on <code>TagStorageTableV2</code>, <code>tagTypeNameIndex</code> on <code>TagTypeStorageTableV2</code>) for cross-database name lookups. The former single-key <code>TagStorageTable</code>/<code>TagTypeStorageTable</code> are retained as legacy migration sources.</p>
+<p>Comments and subscriptions are keyed by database and asset id, because the same asset id can exist in more than one database. A comment&#x27;s partition is <code>databaseId:assetId</code> and its sort key is its own <code>commentId</code>; the asset version it is about is the <code>assetVersionId</code> attribute, which the <code>AssetVersionIdLSI</code> index lists by. A soft-deleted comment moves to the <code>databaseId:assetId#deleted</code> partition. A subscription&#x27;s sort key is <code>entityName:databaseId:entityId</code>, and the row also carries <code>entityName</code>, <code>databaseId</code> and <code>entityId</code> as plain attributes. The v2.6 <code>CommentStorageTable</code> and <code>SubscriptionsStorageTable</code>, keyed by asset id alone, are retained as migration sources for the <code>commentSubscriptionKeys</code> migration step, which records each comment and subscriber it copies in the comment table under a partition <code>#commentSubscriptionKeys:&lt;assetId&gt;</code> that no API reads, so a repeat run never copies one again.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="configuration-tables">Configuration Tables<a href="#configuration-tables" class="hash-link" aria-label="Direct link to Configuration Tables" title="Direct link to Configuration Tables" translate="no">​</a></h3>
 
 
@@ -1301,10 +1820,13 @@ run. <code>PipelineExecutionLogsStorageTable</code> holds the per-step result an
 
 
 <table><thead><tr><th>Table</th><th>Partition Key</th><th>Sort Key</th></tr></thead><tbody><tr><td>AppFeatureEnabledStorageTable</td><td><code>featureName</code></td><td>--</td></tr><tr><td>S3AssetBucketsStorageTable</td><td><code>bucketId</code></td><td><code>bucketName:baseAssetsPrefix</code> (GSI: <code>bucketNameGSI</code>)</td></tr></tbody></table>
+<p>Each row of <code>S3AssetBucketsStorageTable</code> is a bucket registration: one entry of the asset bucket configuration, identified inside VAMS by its <code>bucketId</code>. Every deployment writes the configuration&#x27;s rows, updating only the attributes it owns on each: <code>bucketName</code>, <code>baseAssetsPrefix</code>, <code>isVersioningEnabled</code>, <code>isDefault</code>, <code>bucketRegion</code>, <code>bucketAccountId</code>, <code>isAccelerated</code>, <code>tagSyncedObjects</code>, <code>syncCreatedQueueUrl</code>, <code>duplicateOfBucketId</code>, <code>source</code> (<code>static</code>), <code>defaultSyncDatabaseId</code> (bucket sync&#x27;s fallback database), <code>bucketKmsKeyArn</code> (the declared key of an external bucket, or the deployment&#x27;s key for the bucket it creates when <code>useKmsCmkEncryption</code> is on) and <code>retired</code>/<code>retiredAt</code>. Other attributes of a row stay, and a row whose <code>source</code> is <code>runtime</code> is never changed by a deployment. A registration is matched on its bucket name and its <code>baseAssetsPrefix</code> with one trailing <code>/</code>, so it keeps its <code>bucketId</code> when the prefix is written with or without the slash. A registration removed from the configuration keeps its row with <code>retired</code> set to <code>true</code> and <code>isDefault</code> set to <code>false</code>: assets and databases that name its <code>bucketId</code> still resolve, but it answers no lookup by bucket name, is never the default bucket and is not offered for a new database. Two rows for one registration are both kept; the one the others name in <code>duplicateOfBucketId</code> answers lookups by bucket name and prefix.</p>
+<p>An enabled add-on can add tables of its own; the add-on&#x27;s page describes their schemas (see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addons-overview">Add-ons Overview</a>).</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="amazon-s3-bucket-organization">Amazon S3 Bucket Organization<a href="#amazon-s3-bucket-organization" class="hash-link" aria-label="Direct link to Amazon S3 Bucket Organization" title="Direct link to Amazon S3 Bucket Organization" translate="no">​</a></h2>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="asset-buckets">Asset Buckets<a href="#asset-buckets" class="hash-link" aria-label="Direct link to Asset Buckets" title="Direct link to Asset Buckets" translate="no">​</a></h3>
 <p>Asset buckets store all user-uploaded files and pipeline-generated outputs. Each bucket supports versioning and uses the following key structure:</p>
-<div class="language-text codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-text codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">{baseAssetsPrefix}{assetId}/{relative_path}/{filename}</span><br></div></code></pre></div></div>
+<div class="language-text codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-text codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">{baseAssetsPrefix}{assetId}/{relative_path}/{filename}                 # registration layout {assetId}</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">{baseAssetsPrefix}{databaseId}/{assetId}/{relative_path}/{filename}    # registration layout {databaseId}/{assetId}</span><br></div></code></pre></div></div>
+<p>The layout is stored on the S3 asset buckets table row (<code>assetLayout</code>; a row without it is <code>{assetId}</code>), with <code>autoCreateAssets</code> and <code>autoCreateDatabases</code> for direct writes.</p>
 <p>Where:</p>
 <ul>
 <li class=""><code>baseAssetsPrefix</code> is the configured prefix for the bucket (default <code>/</code>, meaning root)</li>
@@ -1312,8 +1834,9 @@ run. <code>PipelineExecutionLogsStorageTable</code> holds the per-step result an
 <li class=""><code>relative_path</code> is zero or more subdirectory levels within the asset</li>
 <li class=""><code>filename</code> is the actual file name</li>
 </ul>
+<p>An asset created on an existing bucket folder (<code>bucketExistingKey</code>, see <a class="" href="/visual-asset-management-system/release-2.7.0/concepts/assets">Assets</a>) uses that folder as its root instead of <code>{baseAssetsPrefix}{assetId}/</code>, so its keys need not contain the asset ID. A file&#x27;s relative path is the part of its key after the asset&#x27;s root. An asset created from a single object key (a <code>bucketExistingKey</code> with no trailing <code>/</code>) holds that object at <code>/{file name}</code>, its companion folder <code>{key}/</code> and its previews; see <a class="" href="/visual-asset-management-system/release-2.7.0/api/files#list-files">Files</a>.</p>
 <h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="file-output-conventions">File Output Conventions<a href="#file-output-conventions" class="hash-link" aria-label="Direct link to File Output Conventions" title="Direct link to File Output Conventions" translate="no">​</a></h4>
-<p>Pipeline outputs follow specific naming conventions within the asset key structure:</p>
+<p>Pipeline outputs follow specific naming conventions within the asset key structure (shown for an asset whose root is <code>{assetId}/</code>):</p>
 
 
 
@@ -1344,7 +1867,7 @@ run. <code>PipelineExecutionLogsStorageTable</code> holds the per-step result an
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="auxiliary-bucket">Auxiliary Bucket<a href="#auxiliary-bucket" class="hash-link" aria-label="Direct link to Auxiliary Bucket" title="Direct link to Auxiliary Bucket" translate="no">​</a></h3>
 <p>The auxiliary bucket stores non-versioned working files and viewer data. It uses two layouts, one keyed
 by the input file that the data was derived from and one keyed by the execution that produced it:</p>
-<div class="language-text codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-text codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">{databaseId}/{assetFileKey}/preview/{viewer_subfolder}/{generated_files}</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">pipelines/{pipelineName}/{executionId}/{working_files}</span><br></div></code></pre></div></div>
+<div class="language-text codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-text codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">{databaseId}/{assetFileKey}/preview/{viewer_subfolder}/{generated_files}</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">pipelines/{pipelineName}/{executionId}/{working_files}</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">vams.preparedDownloads/{databaseId}/{assetId}/{userHash}/{requestId}/{archiveFileName | manifest.json | resolved-manifest.jsonl}</span><br></div></code></pre></div></div>
 <p>Where:</p>
 <ul>
 <li class=""><code>databaseId</code> scopes every derived object to the database that owns the asset, so a read is confined to
@@ -1356,12 +1879,18 @@ keeps that prefix in the auxiliary key</li>
 subfolder (for example <code>PotreeViewer</code>) so several viewers can coexist for one file</li>
 <li class=""><code>pipelineName</code> / <code>executionId</code> scope temporary working files to a single run, so concurrent runs of the
 same pipeline cannot collide</li>
+<li class=""><code>vams.preparedDownloads/</code> holds Download as Zip jobs: each job&#x27;s archive, its request manifest, and its
+resolved member list, under the first 16 hex characters of the SHA-256 of the requesting user&#x27;s ID
+(<code>userHash</code>) and the job&#x27;s <code>requestId</code>. Lifecycle rules expire the prefix after
+7 days. The prefix sits beside the per-database prefixes; a database ID
+cannot contain a dot, so the rules never reach a database&#x27;s data</li>
 </ul>
 <p>Common uses:</p>
 <ul>
 <li class="">Potree octree data for point cloud visualization</li>
 <li class="">Temporary pipeline processing files</li>
 <li class="">Pipeline intermediate outputs</li>
+<li class="">Download as Zip archives</li>
 </ul>
 <div class="theme-admonition theme-admonition-note admonition_xJq3 alert alert--secondary"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M6.3 5.69a.942.942 0 0 1-.28-.7c0-.28.09-.52.28-.7.19-.18.42-.28.7-.28.28 0 .52.09.7.28.18.19.28.42.28.7 0 .28-.09.52-.28.7a1 1 0 0 1-.7.3c-.28 0-.52-.11-.7-.3zM8 7.99c-.02-.25-.11-.48-.31-.69-.2-.19-.42-.3-.69-.31H6c-.27.02-.48.13-.69.31-.2.2-.3.44-.31.69h1v3c.02.27.11.5.31.69.2.2.42.31.69.31h1c.27 0 .48-.11.69-.31.2-.19.3-.42.31-.69H8V7.98v.01zM7 2.3c-3.14 0-5.7 2.54-5.7 5.68 0 3.14 2.56 5.7 5.7 5.7s5.7-2.55 5.7-5.7c0-3.15-2.56-5.69-5.7-5.69v.01zM7 .98c3.86 0 7 3.14 7 7s-3.14 7-7 7-7-3.12-7-7 3.14-7 7-7z"></path></svg></span>note</div><div class="admonitionContent_BuS1"><p>Because the preview layout is keyed per input file, every file of an asset gets its own viewer-data
 location, and the auxiliary objects for an asset are found by listing the <code>{databaseId}/{assetRootKey}/</code>
@@ -1369,7 +1898,9 @@ prefix rather than a bare <code>{assetId}/</code> prefix.</p></div></div>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="web-app-bucket">Web App Bucket<a href="#web-app-bucket" class="hash-link" aria-label="Direct link to Web App Bucket" title="Direct link to Web App Bucket" translate="no">​</a></h3>
 <p>Stores the built React frontend static assets. Served as an origin for Amazon CloudFront or Application Load Balancer.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="artefacts-bucket">Artefacts Bucket<a href="#artefacts-bucket" class="hash-link" aria-label="Direct link to Artefacts Bucket" title="Direct link to Artefacts Bucket" translate="no">​</a></h3>
-<p>Stores template notebooks and deployment artefacts. Populated at deploy time from <code>infra/lib/artefacts/</code>.</p>
+<p>Stores template notebooks and deployment artefacts. Populated at deploy time from <code>infra/lib/artefacts/</code>, with two prefixes that separate uploads write:</p>
+<div class="language-text codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-text codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">{artefact files from infra/lib/artefacts/}</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">vamsSchema/{registrationHash}/pipeline.json, workflow.json, templates/*.json</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">addon/{addon}/...</span><br></div></code></pre></div></div>
+<p><code>vamsSchema/</code> holds the pipeline registration bundles, one prefix per registration. <code>addon/</code> is reserved for the trees the add-on stacks upload, one prefix per add-on; an add-on&#x27;s resources page describes its own (see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addons-overview">Add-ons</a>). The upload of <code>infra/lib/artefacts/</code> owns the bucket root and prunes any object absent from that directory, but excludes both prefixes.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="access-logs-bucket">Access Logs Bucket<a href="#access-logs-bucket" class="hash-link" aria-label="Direct link to Access Logs Bucket" title="Direct link to Access Logs Bucket" translate="no">​</a></h3>
 <p>Stores server access logs from all other buckets, with 90-day lifecycle expiration. Separate prefixes are used per source:</p>
 <ul>
@@ -1679,6 +2210,6 @@ prefix rather than a bare <code>{assetId}/</code> prefix.</p></div></div>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/architecture/overview">Architecture Overview</a> -- High-level system design</li>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/architecture/aws-resources">AWS Resources</a> -- Complete resource inventory</li>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/architecture/security">Security Architecture</a> -- Encryption, authorization, and compliance</li>
-</ul></div></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/visual-asset-management-system/release-2.7.0/architecture/networking"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Network Architecture</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/visual-asset-management-system/release-2.7.0/deployment/prerequisites"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Prerequisites</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#amazon-dynamodb-table-schemas" class="table-of-contents__link toc-highlight">Amazon DynamoDB Table Schemas</a><ul><li><a href="#asset-storage-table" class="table-of-contents__link toc-highlight">Asset Storage Table</a></li><li><a href="#database-storage-table" class="table-of-contents__link toc-highlight">Database Storage Table</a></li><li><a href="#asset-versions-storage-table-v2" class="table-of-contents__link toc-highlight">Asset Versions Storage Table (V2)</a></li><li><a href="#asset-file-versions-storage-table-v2" class="table-of-contents__link toc-highlight">Asset File Versions Storage Table (V2)</a></li><li><a href="#asset-file-metadata-versions-storage-table" class="table-of-contents__link toc-highlight">Asset File Metadata Versions Storage Table</a></li><li><a href="#asset-file-version-history-storage-table" class="table-of-contents__link toc-highlight">Asset File Version History Storage Table</a></li><li><a href="#asset-history-storage-table" class="table-of-contents__link toc-highlight">Asset History Storage Table</a></li><li><a href="#sync-tracking-outbound-storage-table" class="table-of-contents__link toc-highlight">Sync Tracking Outbound Storage Table</a></li><li><a href="#asset-uploads-storage-table" class="table-of-contents__link toc-highlight">Asset Uploads Storage Table</a></li><li><a href="#database-metadata-storage-table-v2" class="table-of-contents__link toc-highlight">Database Metadata Storage Table (V2)</a></li><li><a href="#asset-file-metadata-storage-table-v2" class="table-of-contents__link toc-highlight">Asset File Metadata Storage Table (V2)</a></li><li><a href="#file-attribute-storage-table-v2" class="table-of-contents__link toc-highlight">File Attribute Storage Table (V2)</a></li><li><a href="#metadata-schema-storage-table-v2" class="table-of-contents__link toc-highlight">Metadata Schema Storage Table (V2)</a></li><li><a href="#asset-links-storage-table-v2" class="table-of-contents__link toc-highlight">Asset Links Storage Table (V2)</a></li><li><a href="#asset-links-metadata-storage-table" class="table-of-contents__link toc-highlight">Asset Links Metadata Storage Table</a></li><li><a href="#pipeline-storage-table-legacy" class="table-of-contents__link toc-highlight">Pipeline Storage Table (legacy)</a></li><li><a href="#workflow-storage-table-legacy" class="table-of-contents__link toc-highlight">Workflow Storage Table (legacy)</a></li><li><a href="#workflow-executions-storage-table-legacy" class="table-of-contents__link toc-highlight">Workflow Executions Storage Table (legacy)</a></li><li><a href="#pipeline-storage-table-v2" class="table-of-contents__link toc-highlight">Pipeline Storage Table (V2)</a></li><li><a href="#workflow-storage-table-v2" class="table-of-contents__link toc-highlight">Workflow Storage Table (V2)</a></li><li><a href="#workflow-triggers-storage-table" class="table-of-contents__link toc-highlight">Workflow Triggers Storage Table</a></li><li><a href="#workflow-executions-storage-table-v2" class="table-of-contents__link toc-highlight">Workflow Executions Storage Table (V2)</a></li><li><a href="#authorization-tables" class="table-of-contents__link toc-highlight">Authorization Tables</a></li><li><a href="#classification-tables" class="table-of-contents__link toc-highlight">Classification Tables</a></li><li><a href="#configuration-tables" class="table-of-contents__link toc-highlight">Configuration Tables</a></li></ul></li><li><a href="#amazon-s3-bucket-organization" class="table-of-contents__link toc-highlight">Amazon S3 Bucket Organization</a><ul><li><a href="#asset-buckets" class="table-of-contents__link toc-highlight">Asset Buckets</a></li><li><a href="#auxiliary-bucket" class="table-of-contents__link toc-highlight">Auxiliary Bucket</a></li><li><a href="#web-app-bucket" class="table-of-contents__link toc-highlight">Web App Bucket</a></li><li><a href="#artefacts-bucket" class="table-of-contents__link toc-highlight">Artefacts Bucket</a></li><li><a href="#access-logs-bucket" class="table-of-contents__link toc-highlight">Access Logs Bucket</a></li></ul></li><li><a href="#amazon-opensearch-index-schemas" class="table-of-contents__link toc-highlight">Amazon OpenSearch Index Schemas</a><ul><li><a href="#dynamic-field-naming-convention" class="table-of-contents__link toc-highlight">Dynamic Field Naming Convention</a></li><li><a href="#asset-index-schema" class="table-of-contents__link toc-highlight">Asset Index Schema</a></li><li><a href="#file-index-schema" class="table-of-contents__link toc-highlight">File Index Schema</a></li><li><a href="#dynamic-templates" class="table-of-contents__link toc-highlight">Dynamic Templates</a></li><li><a href="#excluded-fields" class="table-of-contents__link toc-highlight">Excluded Fields</a></li></ul></li><li><a href="#archived-data-pattern" class="table-of-contents__link toc-highlight">Archived Data Pattern</a></li><li><a href="#versioning-data-model" class="table-of-contents__link toc-highlight">Versioning Data Model</a><ul><li><a href="#version-lifecycle" class="table-of-contents__link toc-highlight">Version Lifecycle</a></li><li><a href="#metadata-version-snapshots" class="table-of-contents__link toc-highlight">Metadata Version Snapshots</a></li></ul></li><li><a href="#next-steps" class="table-of-contents__link toc-highlight">Next Steps</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Documentation</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/user-guide/getting-started">Getting Started</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/deployment/deploy-the-solution">Deployment Guide</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/api/overview">API Reference</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/cli/getting-started">CLI Reference</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Resources</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://github.com/awslabs/visual-asset-management-system" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub Repository<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/solutions/guidance/visual-asset-management-system-on-aws/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Solutions Guidance<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Physical AI Blog<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Blog Posts</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/gpu-accelerated-robotic-simulation-training-with-nvidia-isaac-lab-in-vams/" target="_blank" rel="noopener noreferrer" class="footer__link-item">GPU-Accelerated Robotic Simulation with Isaac Lab<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/building-production-ready-3d-pipelines-with-aws-visual-asset-management-system-vams-and-4d-pipeline/" target="_blank" rel="noopener noreferrer" class="footer__link-item">Production-Ready 3D Pipelines<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.</div></div></div></footer></div>
+</ul></div></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/visual-asset-management-system/release-2.7.0/architecture/networking"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Network Architecture</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/visual-asset-management-system/release-2.7.0/deployment/prerequisites"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Prerequisites</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#amazon-dynamodb-table-schemas" class="table-of-contents__link toc-highlight">Amazon DynamoDB Table Schemas</a><ul><li><a href="#asset-storage-table" class="table-of-contents__link toc-highlight">Asset Storage Table</a></li><li><a href="#database-storage-table" class="table-of-contents__link toc-highlight">Database Storage Table</a></li><li><a href="#asset-versions-storage-table-v2" class="table-of-contents__link toc-highlight">Asset Versions Storage Table (V2)</a></li><li><a href="#asset-file-versions-storage-table-v2" class="table-of-contents__link toc-highlight">Asset File Versions Storage Table (V2)</a></li><li><a href="#asset-file-metadata-versions-storage-table" class="table-of-contents__link toc-highlight">Asset File Metadata Versions Storage Table</a></li><li><a href="#asset-file-version-history-storage-table" class="table-of-contents__link toc-highlight">Asset File Version History Storage Table</a></li><li><a href="#asset-history-storage-table" class="table-of-contents__link toc-highlight">Asset History Storage Table</a></li><li><a href="#sync-tracking-outbound-storage-table" class="table-of-contents__link toc-highlight">Sync Tracking Outbound Storage Table</a></li><li><a href="#asset-uploads-storage-table" class="table-of-contents__link toc-highlight">Asset Uploads Storage Table</a></li><li><a href="#database-metadata-storage-table-v2" class="table-of-contents__link toc-highlight">Database Metadata Storage Table (V2)</a></li><li><a href="#asset-file-metadata-storage-table-v2" class="table-of-contents__link toc-highlight">Asset File Metadata Storage Table (V2)</a></li><li><a href="#file-attribute-storage-table-v2" class="table-of-contents__link toc-highlight">File Attribute Storage Table (V2)</a></li><li><a href="#vector-embeddings-storage-table" class="table-of-contents__link toc-highlight">Vector Embeddings Storage Table</a></li><li><a href="#metadata-schema-storage-table-v2" class="table-of-contents__link toc-highlight">Metadata Schema Storage Table (V2)</a></li><li><a href="#asset-links-storage-table-v2" class="table-of-contents__link toc-highlight">Asset Links Storage Table (V2)</a></li><li><a href="#asset-links-metadata-storage-table" class="table-of-contents__link toc-highlight">Asset Links Metadata Storage Table</a></li><li><a href="#pipeline-storage-table-legacy" class="table-of-contents__link toc-highlight">Pipeline Storage Table (legacy)</a></li><li><a href="#workflow-storage-table-legacy" class="table-of-contents__link toc-highlight">Workflow Storage Table (legacy)</a></li><li><a href="#workflow-executions-storage-table-legacy" class="table-of-contents__link toc-highlight">Workflow Executions Storage Table (legacy)</a></li><li><a href="#pipeline-storage-table-v2" class="table-of-contents__link toc-highlight">Pipeline Storage Table (V2)</a></li><li><a href="#workflow-storage-table-v2" class="table-of-contents__link toc-highlight">Workflow Storage Table (V2)</a></li><li><a href="#workflow-triggers-storage-table" class="table-of-contents__link toc-highlight">Workflow Triggers Storage Table</a></li><li><a href="#workflow-executions-storage-table-v2" class="table-of-contents__link toc-highlight">Workflow Executions Storage Table (V2)</a></li><li><a href="#workflow-execution-locks-storage-table" class="table-of-contents__link toc-highlight">Workflow Execution Locks Storage Table</a></li><li><a href="#compliance-tables" class="table-of-contents__link toc-highlight">Compliance Tables</a></li><li><a href="#zip-download-requests-storage-table" class="table-of-contents__link toc-highlight">Zip Download Requests Storage Table</a></li><li><a href="#authorization-tables" class="table-of-contents__link toc-highlight">Authorization Tables</a></li><li><a href="#classification-tables" class="table-of-contents__link toc-highlight">Classification Tables</a></li><li><a href="#configuration-tables" class="table-of-contents__link toc-highlight">Configuration Tables</a></li></ul></li><li><a href="#amazon-s3-bucket-organization" class="table-of-contents__link toc-highlight">Amazon S3 Bucket Organization</a><ul><li><a href="#asset-buckets" class="table-of-contents__link toc-highlight">Asset Buckets</a></li><li><a href="#auxiliary-bucket" class="table-of-contents__link toc-highlight">Auxiliary Bucket</a></li><li><a href="#web-app-bucket" class="table-of-contents__link toc-highlight">Web App Bucket</a></li><li><a href="#artefacts-bucket" class="table-of-contents__link toc-highlight">Artefacts Bucket</a></li><li><a href="#access-logs-bucket" class="table-of-contents__link toc-highlight">Access Logs Bucket</a></li></ul></li><li><a href="#amazon-opensearch-index-schemas" class="table-of-contents__link toc-highlight">Amazon OpenSearch Index Schemas</a><ul><li><a href="#dynamic-field-naming-convention" class="table-of-contents__link toc-highlight">Dynamic Field Naming Convention</a></li><li><a href="#asset-index-schema" class="table-of-contents__link toc-highlight">Asset Index Schema</a></li><li><a href="#file-index-schema" class="table-of-contents__link toc-highlight">File Index Schema</a></li><li><a href="#dynamic-templates" class="table-of-contents__link toc-highlight">Dynamic Templates</a></li><li><a href="#excluded-fields" class="table-of-contents__link toc-highlight">Excluded Fields</a></li></ul></li><li><a href="#archived-data-pattern" class="table-of-contents__link toc-highlight">Archived Data Pattern</a></li><li><a href="#versioning-data-model" class="table-of-contents__link toc-highlight">Versioning Data Model</a><ul><li><a href="#version-lifecycle" class="table-of-contents__link toc-highlight">Version Lifecycle</a></li><li><a href="#metadata-version-snapshots" class="table-of-contents__link toc-highlight">Metadata Version Snapshots</a></li></ul></li><li><a href="#next-steps" class="table-of-contents__link toc-highlight">Next Steps</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Documentation</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/user-guide/getting-started">Getting Started</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/deployment/deploy-the-solution">Deployment Guide</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/api/overview">API Reference</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/cli/getting-started">CLI Reference</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Resources</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://github.com/awslabs/visual-asset-management-system" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub Repository<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/solutions/guidance/visual-asset-management-system-on-aws/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Solutions Guidance<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Physical AI Blog<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Blog Posts</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/gpu-accelerated-robotic-simulation-training-with-nvidia-isaac-lab-in-vams/" target="_blank" rel="noopener noreferrer" class="footer__link-item">GPU-Accelerated Robotic Simulation with Isaac Lab<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/building-production-ready-3d-pipelines-with-aws-visual-asset-management-system-vams-and-4d-pipeline/" target="_blank" rel="noopener noreferrer" class="footer__link-item">Production-Ready 3D Pipelines<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.</div></div></div></footer></div>
 </body>
 </html>

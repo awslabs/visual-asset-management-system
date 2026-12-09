@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Network Architecture | Visual Asset Management System (VAMS)</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" name="twitter:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" property="og:url" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/networking"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Network Architecture | Visual Asset Management System (VAMS)"><meta data-rh="true" name="description" content="VAMS supports multiple network deployment configurations to accommodate commercial AWS, AWS GovCloud, and the AWS European Sovereign Cloud. This page describes the network topology for each deployment mode, VPC configuration options, VPC endpoints, and subnet architecture."><meta data-rh="true" property="og:description" content="VAMS supports multiple network deployment configurations to accommodate commercial AWS, AWS GovCloud, and the AWS European Sovereign Cloud. This page describes the network topology for each deployment mode, VPC configuration options, VPC endpoints, and subnet architecture."><link data-rh="true" rel="icon" href="/visual-asset-management-system/release-2.7.0/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/networking"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/networking" hreflang="en"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/networking" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Network Architecture","item":"https://awslabs.github.io/visual-asset-management-system/release-2.7.0/architecture/networking"}]}</script><link rel="stylesheet" href="/visual-asset-management-system/release-2.7.0/assets/css/styles.e6a99d95.css">
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.3a5a153d.js" defer="defer"></script>
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/main.e83effd0.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.46501013.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/main.681f8bac.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -21,9 +21,10 @@
 <p>In this mode:</p>
 <ul>
 <li class="">Amazon CloudFront serves the React web application from an Amazon S3 origin bucket</li>
-<li class="">API requests are proxied through Amazon CloudFront to the REST API, with CloudFront&#x27;s <code>/api/*</code> behavior using an originPath of <code>/api</code> (the REST API stage) to absorb the stage path</li>
+<li class="">CloudFront forwards <code>/api/amplify-config</code> and <code>/api/version</code> to the REST API with an originPath of <code>/api</code> (the REST API stage), and every other <code>/api/*</code> path to the stage without an origin path, so <code>https://{web-domain}/api/{route}</code> reaches the same route as the stage-inclusive invoke URL; the web application reads the API base URL from <code>/api/amplify-config</code> and sends its API requests to that base URL (see <a href="#stage-path-fronting" class="">Stage Path Fronting</a>)</li>
 <li class="">When AWS WAF is enabled, a <code>CLOUDFRONT</code>-scoped Web ACL (deployed in <code>us-east-1</code>) protects the distribution, and a separate regional Web ACL protects the API Gateway stage (see <a href="#waf-protection-scope" class="">WAF Protection Scope</a>)</li>
 <li class="">Custom domain names are supported via <code>useCloudFront.customDomain</code> configuration with an AWS Certificate Manager certificate and optional Amazon Route 53 hosted zone</li>
+<li class="">The REST API can also be served on a custom domain name of its own through <code>app.api.apiGatewayRest.customDomain</code> (see <a href="#stage-path-fronting" class="">Stage Path Fronting</a>)</li>
 <li class="">The API endpoint type is configurable: <code>REGIONAL</code> (default, public; not routed through any VPC endpoint) or <code>PRIVATE</code> (VPC interface endpoint only, incompatible with CloudFront)</li>
 </ul>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="application-load-balancer-deployment-govcloud--alb-mode">Application Load Balancer Deployment (GovCloud / ALB Mode)<a href="#application-load-balancer-deployment-govcloud--alb-mode" class="hash-link" aria-label="Direct link to Application Load Balancer Deployment (GovCloud / ALB Mode)" title="Direct link to Application Load Balancer Deployment (GovCloud / ALB Mode)" translate="no">​</a></h3>
@@ -32,9 +33,9 @@
 <p><img decoding="async" loading="lazy" alt="ALB Network Architecture" src="/visual-asset-management-system/release-2.7.0/assets/images/web_app_network_alb-b3c6e642a027260c6a7a23ee122334f2.jpeg" width="1280" height="720" class="img_ev3q"></p>
 <p>In this mode:</p>
 <ul>
-<li class="">An Application Load Balancer serves the web application and proxies API requests</li>
+<li class="">An Application Load Balancer serves the web application and redirects API requests to the REST API stage</li>
 <li class="">The ALB requires a domain host name and an AWS Certificate Manager certificate ARN</li>
-<li class="">The ALB redirects <code>/api*</code> and <code>/secure-config*</code> paths by prepending <code>/api</code> (the REST API stage) to absorb the stage path</li>
+<li class="">The ALB answers <code>/api*</code> and <code>/secure-config*</code> paths with a temporary (302) redirect to the REST API that prepends <code>/api</code>, the REST API stage; it forwards no API request</li>
 <li class="">The ALB can be deployed in public subnets (<code>useAlb.usePublicSubnet = true</code>) or isolated subnets (<code>useAlb.usePublicSubnet = false</code>)</li>
 <li class="">When AWS WAF is enabled, a single regional Web ACL protects both the ALB and the API Gateway stage</li>
 <li class="">VPC is required (<code>useGlobalVpc.enabled = true</code>)</li>
@@ -73,21 +74,24 @@
 <table><thead><tr><th>Endpoint Type</th><th>Configuration</th><th>Network Access</th><th>Compatible Distributions</th></tr></thead><tbody><tr><td><code>REGIONAL</code></td><td><code>app.api.apiGatewayRest.endpointType</code></td><td>Publicly addressable. Does not route through any VPC endpoint, even when a VPC and its endpoints are enabled.</td><td>CloudFront or ALB</td></tr><tr><td><code>PRIVATE</code></td><td><code>app.api.apiGatewayRest.endpointType</code></td><td>Reachable only through an execute-api VPC interface endpoint. Requires <code>useGlobalVpc.enabled</code> and either <code>useGlobalVpc.addVpcEndpoints = true</code> (VAMS creates the endpoint) or <code>optionalExternalPrivateApigVPCEId</code> set.</td><td>ALB only (not CloudFront)</td></tr></tbody></table>
 <div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>PRIVATE endpoint constraints</div><div class="admonitionContent_BuS1"><p>A <code>PRIVATE</code> API endpoint is incompatible with Amazon CloudFront, which cannot reach a private API. When deploying with <code>endpointType: &quot;PRIVATE&quot;</code>, you must front it with the ALB (<code>useCloudFront.enabled = false</code>, <code>useAlb.enabled = true</code>), and that ALB must run in isolated (non-public) subnets (<code>useAlb.usePublicSubnet = false</code>) — a public-subnet ALB would expose an internet-facing path to the private API. Configuration validation enforces <code>useGlobalVpc.enabled = true</code>, the ALB requirements, and that an execute-api endpoint is available — either created by VAMS (<code>useGlobalVpc.addVpcEndpoints = true</code>) or supplied through <code>app.api.apiGatewayRest.optionalExternalPrivateApigVPCEId</code>.</p></div></div>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="stage-path-fronting">Stage Path Fronting<a href="#stage-path-fronting" class="hash-link" aria-label="Direct link to Stage Path Fronting" title="Direct link to Stage Path Fronting" translate="no">​</a></h3>
-<p>The REST API deployment stage is named <code>api</code> (a fixed internal value, not a configuration option) and is absorbed by the web distribution fronting layer so that client requests use clean <code>/api/*</code> paths:</p>
+<p>The REST API deployment stage is named <code>api</code> (a fixed internal value, not a configuration option). Every route is served under that stage, so the stage-inclusive invoke URL, <code>https://{restApiId}.execute-api.{region}.amazonaws.com/api</code>, is the base of every API path. Each front maps the web application&#x27;s <code>/api/*</code> paths onto the stage:</p>
 <ul>
-<li class=""><strong>CloudFront</strong>: The <code>/api/*</code> behavior uses <code>originPath: &quot;/api&quot;</code>, mapping <code>https://example.com/api/version</code> to the stage&#x27;s invoke URL at <code>https://{restApiId}.execute-api.{region}.amazonaws.com/api/version</code>.</li>
-<li class=""><strong>ALB</strong>: The listener redirects <code>/api*</code> and <code>/secure-config*</code> paths by prepending <code>/api</code>, mapping <code>https://example.com/api/version</code> to the same stage invoke URL.</li>
+<li class=""><strong>CloudFront</strong>: Two behaviors forward the exact paths <code>/api/amplify-config</code> and <code>/api/version</code> with <code>originPath: &quot;/api&quot;</code>, which CloudFront prepends to the request path, so <code>https://{web-domain}/api/version</code> reaches <code>https://{restApiId}.execute-api.{region}.amazonaws.com/api/api/version</code>: the <code>/api/version</code> route of the <code>api</code> stage. A third behavior, <code>/api/*</code>, forwards every other path with no origin path, so <code>https://{web-domain}/api/database/{databaseId}/assets</code> reaches <code>.../api/database/{databaseId}/assets</code>: the <code>/database/{databaseId}/assets</code> route of the stage. CloudFront evaluates the two exact paths before <code>/api/*</code>. The <code>/api/*</code> behavior uses the managed <code>CachingDisabled</code> cache policy and the managed <code>AllViewerExceptHostHeader</code> origin request policy, so CloudFront caches no API response and forwards every viewer header except <code>Host</code>, every cookie, every query string and the request body. Its origin response timeout is one second above <code>app.api.apiGatewayRest.apiGatewayTimeoutTime</code>, so Amazon API Gateway answers a timed-out integration before CloudFront does, capped at 60 seconds to stay within the default CloudFront origin response timeout quota.</li>
+<li class=""><strong>ALB</strong>: The listener answers <code>/api*</code> and <code>/secure-config*</code> paths with a temporary (302) redirect that prepends <code>/api</code>, so <code>https://example.com/api/version</code> redirects to the same <code>.../api/api/version</code> invoke URL. The ALB forwards no request to API Gateway.</li>
+<li class=""><strong>API custom domain</strong> (optional, <code>app.api.apiGatewayRest.customDomain</code>): A Regional API Gateway custom domain name maps the base path <code>api</code> to the <code>api</code> stage, so <code>https://{api-domain}/api/{route}</code> reaches the same route as the invoke URL, and the two unauthenticated routes are at <code>https://{api-domain}/api/api/version</code> and <code>https://{api-domain}/api/api/amplify-config</code>. The execute-api endpoint stays enabled alongside it. API Gateway hands a request made through the custom domain to the Lambda functions with the base path still in its path, and VAMS removes it, so the API handlers and the authorizer see the same stage-relative route path on every host.</li>
 </ul>
-<p>This keeps the browser/CLI base URL unchanged (<code>/api/version</code>). The stage name is shared with the VamsCLI endpoint constants, so it is fixed in the codebase rather than configurable.</p>
+<p>Only the two unauthenticated routes, <code>/api/amplify-config</code> and <code>/api/version</code>, are registered under the stage&#x27;s own <code>/api/</code> path. Synthesis fails for any other route registered with that prefix, because the CloudFront <code>/api/*</code> behavior forwards its web path without the prefix. Through the ALB, the <code>/api*</code> redirect reaches those two routes and the <code>/secure-config*</code> redirect reaches the stage&#x27;s <code>/secure-config</code> route.</p>
+<p>The web application, the VamsCLI and the VAMS MCP server read the API base URL from <code>/api/amplify-config</code> and send every API request to it. The function returns the stage&#x27;s invoke URL (<code>https://{restApiId}.execute-api.{region}.amazonaws.com/api/</code>), or <code>https://{api-domain}/api/</code> when the API custom domain is enabled. With the API custom domain enabled, the web application&#x27;s Content Security Policy allows both the custom domain and the execute-api host, and the web application picks up the custom domain at its next sign-in; a VamsCLI profile picks it up when <code>vamscli setup</code> is run again. The stage name is shared with the VamsCLI endpoint constants, so it is fixed in the codebase rather than configurable.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="waf-protection-scope">WAF Protection Scope<a href="#waf-protection-scope" class="hash-link" aria-label="Direct link to WAF Protection Scope" title="Direct link to WAF Protection Scope" translate="no">​</a></h3>
-<p>When AWS WAF is enabled (<code>app.useWaf = true</code>), VAMS always creates a <strong>regional</strong> Web ACL in the deployment Region and associates it with the API Gateway stage — for both <code>REGIONAL</code> and <code>PRIVATE</code> endpoint types. The API&#x27;s <code>execute-api</code> endpoint stays directly reachable in every fronting configuration (CloudFront and the ALB proxy <code>/api/*</code>, but neither replaces direct API access), so protecting the API stage itself closes a path that fronting alone does not cover.</p>
+<p>When AWS WAF is enabled (<code>app.useWaf = true</code>), VAMS always creates a <strong>regional</strong> Web ACL in the deployment Region and associates it with the API Gateway stage — for both <code>REGIONAL</code> and <code>PRIVATE</code> endpoint types. The API&#x27;s <code>execute-api</code> endpoint stays directly reachable in every fronting configuration (CloudFront forwards <code>/api/*</code> to the stage, the ALB redirects <code>/api*</code> to it, and the API custom domain maps to it), so protecting the API stage itself closes a path that fronting alone does not cover. Because the regional Web ACL is associated with the stage, it also filters every request that arrives through the API custom domain.</p>
 <p>The web distribution determines whether a second Web ACL is also created:</p>
 <ul>
 <li class=""><strong>CloudFront deployment</strong>: A <code>CLOUDFRONT</code>-scoped Web ACL (deployed in <code>us-east-1</code>) protects the distribution, <strong>and</strong> the regional Web ACL protects the API Gateway stage. Two Web ACLs are required because AWS WAF does not allow a CloudFront-associated Web ACL to be shared with any other resource type, and API Gateway requires a regional-scoped Web ACL in the deployment Region. This holds even when the deployment Region is <code>us-east-1</code>.</li>
 <li class=""><strong>ALB deployment (without CloudFront)</strong>: A single regional Web ACL protects both the REST API stage and the ALB.</li>
 <li class=""><strong>No CloudFront or ALB</strong>: The regional Web ACL protects the API Gateway stage.</li>
 </ul>
-<p>Both Web ACLs (when two exist) are built from the same <code>config/policy/wafPolicyConfig.json</code> rule policy. This ensures every request is filtered by WAF at the entry point, whether it arrives through CloudFront, through the ALB, or directly against the API Gateway endpoint. Within that policy, the AWS Common Rule Set runs two rules in count (non-blocking) mode through per-rule <code>ruleActionOverrides</code> entries. <code>SizeRestrictions_BODY</code> is counted so request bodies up to the API Gateway REST maximum of 10 MB — such as multi-part upload requests — are not rejected. <code>SizeRestrictions_QUERYSTRING</code> is counted so requests carrying a long query string are not rejected either; the SuperSplat viewer passes a presigned Amazon S3 URL in a <code>?load=</code> parameter, which exceeds the rule&#x27;s 2048-byte threshold. The rest of the managed rules continue to block.</p>
+<p>A request forwarded through the CloudFront <code>/api/*</code> behavior passes both Web ACLs: the <code>CLOUDFRONT</code>-scoped Web ACL observes the viewer&#x27;s address, and the regional Web ACL observes the CloudFront edge address that forwarded the request. CloudFront adds the deployment&#x27;s origin verification header (<code>x-vams-origin-verify</code>, an AWS Secrets Manager value rotated every 45 days) to every request it forwards to the API, and the regional rate-based rule counts only requests that do not carry a valid value. Requests through CloudFront are therefore rate-limited by the <code>CLOUDFRONT</code>-scoped Web ACL per viewer address, and requests sent directly to the <code>execute-api</code> endpoint or the API custom domain by the regional Web ACL. The REST authorizer reads the same header when it resolves the client address.</p>
+<p>Both Web ACLs (when two exist) are built from the same <code>config/policy/wafPolicyConfig.json</code> rule policy. This ensures every request is filtered by WAF at the entry point, whether it arrives through CloudFront, through the ALB, or directly against the API Gateway endpoint. Within that policy, the AWS Common Rule Set runs ten rules in count (non-blocking) mode through per-rule <code>ruleActionOverrides</code> entries, each matching an ordinary VAMS request shape the backend already validates: <code>SizeRestrictions_BODY</code> (request bodies up to the API Gateway REST maximum of 10 MB, such as multi-part upload requests), <code>SizeRestrictions_QUERYSTRING</code> (long query strings — the SuperSplat viewer passes a presigned Amazon S3 URL in a <code>?load=</code> parameter, which exceeds the rule&#x27;s 2048-byte threshold), <code>SizeRestrictions_URIPATH</code> (URL-encoded asset file keys over 1024 bytes on the file stream routes), <code>RestrictedExtensions_URIPATH</code> and <code>RestrictedExtensions_QUERYARGUMENTS</code> (file names with configuration-style extensions such as <code>.log</code> or <code>.ini</code> that the backend upload blocklist admits), <code>GenericLFI_URIPATH</code>, <code>GenericLFI_QUERYARGUMENTS</code>, and <code>GenericLFI_BODY</code> (encoded <code>../</code> sequences, which every backend path validator rejects), and <code>GenericRFI_QUERYARGUMENTS</code> and <code>GenericRFI_BODY</code> (URLs that name an IPv4 address in metadata values or search strings, which the backend stores as data and never fetches). The rest of the managed rules continue to block. The per-rule rationale is in the <a class="" href="/visual-asset-management-system/release-2.7.0/deployment/configuration-reference#waf-rule-policy-configpolicywafpolicyconfigjson">configuration reference</a>.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="vpc-configuration-options">VPC Configuration Options<a href="#vpc-configuration-options" class="hash-link" aria-label="Direct link to VPC Configuration Options" title="Direct link to VPC Configuration Options" translate="no">​</a></h2>
 <p>VAMS supports three VPC modes:</p>
 
@@ -117,7 +121,7 @@
 
 <table><thead><tr><th>Mode</th><th>Configuration</th><th>Description</th></tr></thead><tbody><tr><td><strong>No VPC</strong></td><td><code>useGlobalVpc.enabled = false</code></td><td>Default for commercial. Lambda functions run outside VPC.</td></tr><tr><td><strong>VAMS-Managed VPC</strong></td><td><code>useGlobalVpc.enabled = true</code>, no <code>optionalExternalVpcId</code></td><td>VAMS creates a new VPC with configured CIDR range.</td></tr><tr><td><strong>External VPC Import</strong></td><td><code>useGlobalVpc.enabled = true</code> + <code>optionalExternalVpcId</code></td><td>VAMS imports an existing VPC and specified subnets.</td></tr></tbody></table>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="vams-managed-vpc-configuration">VAMS-Managed VPC Configuration<a href="#vams-managed-vpc-configuration" class="hash-link" aria-label="Direct link to VAMS-Managed VPC Configuration" title="Direct link to VAMS-Managed VPC Configuration" translate="no">​</a></h3>
-<p>When VAMS creates its own VPC, the following subnet types are provisioned:</p>
+<p>When VAMS creates its own VPC, the following subnet types are provisioned. The usable address counts exclude the 5 addresses AWS reserves in every subnet, and <a href="#cidr-and-ip-address-planning" class="">CIDR and IP Address Planning</a> gives the VPC range each combination of subnet types needs.</p>
 
 
 
@@ -147,7 +151,7 @@
 
 
 
-<table><thead><tr><th>Subnet Type</th><th>CIDR Mask</th><th>Purpose</th><th>Always Created</th></tr></thead><tbody><tr><td><strong>Isolated</strong> (<code>PRIVATE_ISOLATED</code>)</td><td>/23 (510 usable IPs)</td><td>Lambda functions, VPC endpoints</td><td>Yes</td></tr><tr><td><strong>Private</strong> (<code>PRIVATE_WITH_EGRESS</code>)</td><td>/26 (62 usable IPs)</td><td>Pipeline compute (AWS Batch with NAT Gateway)</td><td>Conditional</td></tr><tr><td><strong>Public</strong></td><td>/26 (62 usable IPs)</td><td>ALB, pipeline compute requiring internet</td><td>Conditional</td></tr></tbody></table>
+<table><thead><tr><th>Subnet Type</th><th>CIDR Mask</th><th>Purpose</th><th>Always Created</th></tr></thead><tbody><tr><td><strong>Isolated</strong> (<code>PRIVATE_ISOLATED</code>)</td><td>/23 (507 usable IPs)</td><td>Lambda functions, VPC endpoints</td><td>Yes</td></tr><tr><td><strong>Private</strong> (<code>PRIVATE_WITH_EGRESS</code>)</td><td>/26 (59 usable IPs)</td><td>Pipeline compute (AWS Batch with NAT Gateway)</td><td>Conditional</td></tr><tr><td><strong>Public</strong></td><td>/26 (59 usable IPs)</td><td>ALB, pipeline compute requiring internet</td><td>Conditional</td></tr></tbody></table>
 <p>Private and public subnets are created when any of the following are enabled:</p>
 <ul>
 <li class="">ALB with public subnet (<code>useAlb.usePublicSubnet</code>)</li>
@@ -156,8 +160,13 @@
 <li class="">Splat Toolbox pipeline</li>
 <li class="">Isaac Lab Training pipeline</li>
 <li class="">NVIDIA Cosmos pipeline (Predict, Reason, or Transfer)</li>
+<li class="">NVIDIA Cosmos 3 pipeline</li>
 <li class="">NVIDIA Gr00t pipeline</li>
+<li class="">Image to 3D pipeline</li>
+<li class="">GenAI CAD STEP agent pipeline on its <code>fargate</code> runtime (the <code>agentcore</code> runtime runs outside the VPC)</li>
+<li class="">An add-on configured to place its functions in private subnets (the add-on&#x27;s own pages name the setting)</li>
 </ul>
+<p>The AWS Batch pipelines that run in the isolated subnets — the 3D Basic Conversion AWS Batch tier, Coordinate Transform, COG Conversion, Potree Point Cloud Viewer, 3D Preview Thumbnail and Media Preview Thumbnail, the SYSTEM GenAI metadata pipeline&#x27;s AWS Fargate renderer, Video SOP/BOM Extraction, and the Zip Archive pipeline of Download as Zip — add neither subnet type and no NAT gateway.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="availability-zone-configuration">Availability Zone Configuration<a href="#availability-zone-configuration" class="hash-link" aria-label="Direct link to Availability Zone Configuration" title="Direct link to Availability Zone Configuration" translate="no">​</a></h3>
 <p>VAMS provisions a fixed number of Availability Zones for every subnet type it creates. The isolated subnets are always created across this AZ count, and the conditional private and public subnets (when created) use the same count. Keeping the AZ count stable across feature toggles avoids subnet add/remove churn between deployments.</p>
 
@@ -182,7 +191,7 @@
 <div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>Enabling Standby on an existing domain</div><div class="admonitionContent_BuS1"><p>Multi-AZ with Standby requires every index to have copies in a multiple of three. VAMS creates the indexes with the correct replica count for the chosen Availability Zone count, but a <strong>3-AZ Standby domain must be created fresh</strong> — switching an existing 2-AZ (single-copy) domain to <code>availabilityZoneCount: 3</code> in place is rejected by Amazon OpenSearch Service, because the domain configuration is validated against the existing indexes before their replica count can change. To move an existing domain to 3-AZ Standby, deploy with OpenSearch disabled to remove the domain, then re-enable it with <code>availabilityZoneCount: 3</code> to create a fresh domain, and run the reindex tool to repopulate it.</p></div></div>
 <p>The number of primary shards per index is set by <code>openSearch.useProvisioned.numberOfShards</code> (default <code>1</code>). As a sizing guideline, an index expected to exceed roughly 60 GB — about 3 million asset or file records for VAMS — should use more than one shard. Like the replica count, the shard count is fixed at index creation: changing it requires re-creating the index (disable and re-enable OpenSearch, then reindex); existing indexes are not re-sharded in place.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="external-vpc-import">External VPC Import<a href="#external-vpc-import" class="hash-link" aria-label="Direct link to External VPC Import" title="Direct link to External VPC Import" translate="no">​</a></h3>
-<p>When importing an existing VPC, subnet IDs must be provided for each subnet type:</p>
+<p>When importing an existing VPC, subnet IDs must be provided for each subnet type. The free addresses each subnet needs are given in <a href="#existing-vpc-deployments" class="">CIDR and IP Address Planning</a>.</p>
 
 
 
@@ -209,10 +218,613 @@
 
 
 <table><thead><tr><th>Configuration</th><th>Description</th></tr></thead><tbody><tr><td><code>optionalExternalVpcId</code></td><td>VPC ID to import</td></tr><tr><td><code>optionalExternalIsolatedSubnetIds</code></td><td>Comma-separated isolated subnet IDs</td></tr><tr><td><code>optionalExternalPrivateSubnetIds</code></td><td>Comma-separated private subnet IDs</td></tr><tr><td><code>optionalExternalPublicSubnetIds</code></td><td>Comma-separated public subnet IDs</td></tr></tbody></table>
-<div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>Context Loading</div><div class="admonitionContent_BuS1"><p>When importing a VPC, you may need to run an initial <code>cdk synth</code> with <code>loadContextIgnoreVPCStacks = true</code> to populate the CDK context with VPC metadata before the full deployment.</p></div></div>
+<div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>Context Loading: a first synth with the flag on, then off</div><div class="admonitionContent_BuS1"><p>When you import a VPC, the first synth or deploy must run once with <code>loadContextIgnoreVPCStacks</code> set to <code>true</code> (the <code>--context loadContextIgnoreVPCStacks=true</code> option, or <code>env.loadContextIgnoreVPCStacks: true</code> in <code>config.json</code>). That run stores the VPC and subnet lookups in the CDK context. Every later synth and deploy runs with the flag <code>false</code> (or unset). A plain deploy without the first run fails with <code>Existing Isolated Subnet ID ... provided does not exist in the provided VPC</code>, because the subnet lookup has no stored data to read. The steps are in <a class="" href="/visual-asset-management-system/release-2.7.0/deployment/deploy-the-solution#step-7-import-an-external-vpc-conditional">Deploy the solution</a>.</p></div></div>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="cidr-and-ip-address-planning">CIDR and IP Address Planning<a href="#cidr-and-ip-address-planning" class="hash-link" aria-label="Direct link to CIDR and IP Address Planning" title="Direct link to CIDR and IP Address Planning" translate="no">​</a></h2>
+<p>This section sizes the IP address space of the VPC that VAMS creates, and the free addresses that the subnets of an imported VPC need. Every figure comes from the infrastructure code and from the AWS documentation named with it; where an amount depends on the internals of an AWS managed service, the section says so and links to the AWS page.</p>
+<p>A VPC is optional. With <code>app.useGlobalVpc.enabled = false</code> (the default for the commercial template) no VAMS resource is attached to a VPC and nothing on this page applies. The features that need a VPC are listed by <code>getConfig()</code> in <code>infra/config/config.ts</code>; the <a class="" href="/visual-asset-management-system/release-2.7.0/deployment/configuration-reference#vpc-resource-usage-by-feature">VPC resource usage table</a> in the configuration reference gives the figures for each of them.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="planning-assumptions">Planning Assumptions<a href="#planning-assumptions" class="hash-link" aria-label="Direct link to Planning Assumptions" title="Direct link to Planning Assumptions" translate="no">​</a></h3>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Assumption</th><th>Value used</th></tr></thead><tbody><tr><td>Availability Zones</td><td>2, or <code>openSearch.useProvisioned.availabilityZoneCount</code> (2 or 3) when Amazon OpenSearch Service (Provisioned) is on. See <a href="#availability-zone-configuration" class="">Availability Zone Configuration</a>.</td></tr><tr><td>Subnet sizes in a VAMS-created VPC</td><td>Isolated /23 (507 usable addresses), private /26 (59 usable), public /26 (59 usable). The sizes are fixed in the VPC builder and do not follow <code>vpcCidrRange</code>.</td></tr><tr><td>Reserved addresses</td><td>AWS reserves 5 addresses in every subnet (<a href="https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html" target="_blank" rel="noopener noreferrer" class="">subnet CIDR blocks</a>). Each figure below is added to those 5 when a subnet is sized.</td></tr><tr><td>Unit</td><td>Addresses of one subnet, that is, per Availability Zone. An interface endpoint, a NAT gateway, an AWS Lambda function in the VPC and an Amazon EFS mount target each take one address in each subnet they use.</td></tr><tr><td>Low-end</td><td>The addresses the enabled option takes at its configured or built-in maximum, spread evenly across the Availability Zones.</td></tr><tr><td>High-end (the one buffer rule)</td><td>Twice the low-end figure. The buffer covers the replacement of an interface endpoint, a compute environment or an Amazon OpenSearch Service node during an upgrade (the old and the new resource hold addresses at the same time) and an uneven spread of tasks across zones.</td></tr></tbody></table>
+<p>The 256 vCPU maximum of the isolated AWS Fargate environments, and of an add-on environment that sets none, is the default of the AWS CDK library, because VAMS sets no <code>maxvCpus</code> there; a CDK upgrade can change those task counts, so reassess these figures when the library is upgraded.</p>
+<p>The totals add the figures of every enabled option and the 5 reserved addresses. A task or an instance that cannot get an address does not start, so a subnet that is too small limits the concurrency of a pipeline while the deployment succeeds.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="ip-addresses-by-option">IP Addresses by Option<a href="#ip-addresses-by-option" class="hash-link" aria-label="Direct link to IP Addresses by Option" title="Direct link to IP Addresses by Option" translate="no">​</a></h3>
+<p>All figures are per Availability Zone subnet for a deployment of 2 zones. An option that is not listed (for example, a change to a pipeline&#x27;s model list) takes no address.</p>
+<h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="core-and-search">Core and Search<a href="#core-and-search" class="hash-link" aria-label="Direct link to Core and Search" title="Direct link to Core and Search" translate="no">​</a></h4>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Option</th><th>Needs a VPC</th><th>Subnet group</th><th>Low-end</th><th>High-end</th><th>Basis</th></tr></thead><tbody><tr><td>Common interface endpoints (<code>useGlobalVpc.addVpcEndpoints = true</code>)</td><td>Yes</td><td>Isolated</td><td>9</td><td>18</td><td>One endpoint ENI per subnet for AWS Systems Manager, AWS Lambda, AWS STS, Amazon CloudWatch Logs, AWS Step Functions, Amazon SNS, Amazon SQS, Amazon EventBridge and AWS Secrets Manager. <code>addVpcEndpoints = false</code> creates none; the operator-managed endpoints then take the addresses.</td></tr><tr><td>AWS KMS endpoint (<code>useKmsCmkEncryption.enabled</code>)</td><td>Yes</td><td>Isolated</td><td>1</td><td>2</td><td>One endpoint. A second endpoint (<code>kms-fips</code>) is added with <code>useFips</code>, so 2 and 4.</td></tr><tr><td>Execute-API endpoint (<code>api.apiGatewayRest.endpointType = &quot;PRIVATE&quot;</code>)</td><td>Yes</td><td>Isolated</td><td>1</td><td>2</td><td>One endpoint, created only for a private REST API with <code>addVpcEndpoints</code>.</td></tr><tr><td>Cross-Region Amazon S3 endpoint (<code>addCrossRegionS3Endpoints</code>)</td><td>Yes</td><td>Isolated</td><td>1</td><td>2</td><td>One endpoint for each Region that holds an external asset bucket outside the deployment Region.</td></tr><tr><td>All Lambda functions in the VPC (<code>useGlobalVpc.useForAllLambdas</code>)</td><td>Yes</td><td>Isolated</td><td>87</td><td>174</td><td>Lambda keeps one Hyperplane ENI for each distinct subnet and security group pairing (<a href="https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html" target="_blank" rel="noopener noreferrer" class="">AWS Lambda VPC networking</a>). With <code>useForAllLambdas</code> on and a private Serverless collection, the otherwise default configuration places 101 functions in the VPC, which use 87 distinct security groups.</td></tr><tr><td>Search Lambda functions in the VPC (provisioned OpenSearch or a private Serverless collection, <code>useForAllLambdas</code> off)</td><td>Yes</td><td>Isolated</td><td>9</td><td>18</td><td>Nine search, indexing and vector search functions, each with its own security group. Already counted in the 87 above when <code>useForAllLambdas</code> is on.</td></tr><tr><td>Amazon Bedrock Runtime endpoint (vector search with in-VPC search functions, or <code>useForAllLambdas</code> with the SYSTEM GenAI metadata pipeline)</td><td>Yes</td><td>Isolated</td><td>1</td><td>2</td><td>One endpoint, shared by every caller in the VPC. The Video SOP/BOM pipeline also creates it.</td></tr><tr><td>Private Amazon OpenSearch Serverless collection (<code>openSearch.useServerless.allowPublic = false</code>)</td><td>Yes</td><td>Isolated</td><td>1</td><td>2</td><td>One <code>aoss-data</code> interface endpoint across 2 zones.</td></tr><tr><td>Amazon OpenSearch Service (Provisioned) (<code>openSearch.useProvisioned</code>)</td><td>Yes</td><td>Isolated</td><td>3</td><td>6</td><td>AWS reserves 3 × the number of data nodes per zone in each subnet (<a href="https://docs.aws.amazon.com/opensearch-service/latest/developerguide/vpc.html#reserving-ip-vpc-endpoints" target="_blank" rel="noopener noreferrer" class="">AWS documentation</a>). VAMS runs one data node per zone. The same figure applies with 3 zones.</td></tr><tr><td>Application Load Balancer (<code>useAlb</code>)</td><td>Yes</td><td>Public, or isolated for an internal load balancer</td><td>9</td><td>18</td><td>AWS requires 8 free addresses and a /27 or larger subnet for each load balancer zone (<a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html" target="_blank" rel="noopener noreferrer" class="">AWS documentation</a>), plus 1 for the Amazon S3 interface endpoint (<code>addAlbS3SpecialVpcEndpoint</code>).</td></tr><tr><td>NAT gateway (created with the private subnet group)</td><td>Yes</td><td>Public</td><td>1</td><td>2</td><td>One gateway for each zone. Present whenever the VPC builder creates private subnets.</td></tr><tr><td>AWS Deadline Cloud endpoint (<code>deadlineCloudExecutionTypeEnabled</code> with <code>useForAllLambdas</code>)</td><td>Yes</td><td>Isolated</td><td>1</td><td>2</td><td>One <code>deadline.management</code> endpoint.</td></tr></tbody></table>
+<h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="pipelines-on-aws-fargate-in-the-isolated-subnets">Pipelines on AWS Fargate in the Isolated Subnets<a href="#pipelines-on-aws-fargate-in-the-isolated-subnets" class="hash-link" aria-label="Direct link to Pipelines on AWS Fargate in the Isolated Subnets" title="Direct link to Pipelines on AWS Fargate in the Isolated Subnets" translate="no">​</a></h4>
+<p>Each AWS Fargate task takes one network interface (<a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html" target="_blank" rel="noopener noreferrer" class="">Fargate task networking</a>). The number of tasks that run at once is the compute environment&#x27;s <code>maxvCpus</code> divided by the vCPUs of one job. Low-end figures are half the task count (2 zones); the table gives the task count for the whole environment.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Option</th><th>Needs a VPC</th><th>Tasks at maximum</th><th>Low-end</th><th>High-end</th><th>Basis</th></tr></thead><tbody><tr><td>3D Basic Conversion, AWS Batch tier (<code>useConversion3dBasic.batchTier</code>)</td><td>Yes</td><td>32</td><td>16</td><td>32</td><td>128 vCPU environment, 4 vCPU jobs.</td></tr><tr><td>3D Preview Thumbnail and Media Previews (<code>usePreview3dThumbnail</code>, <code>useMediaPreviews</code>)</td><td>Yes</td><td>64</td><td>32</td><td>64</td><td>One shared 256 vCPU environment, 4 vCPU jobs on the standard tier (<code>computeTiers.standard.vcpu</code>); the large tier runs 16 vCPU jobs, so it holds fewer tasks.</td></tr><tr><td>SYSTEM GenAI metadata, Fargate renderer (<code>useSystemGenAiMetadata.useFargateRenderer</code>)</td><td>Yes</td><td>16</td><td>8</td><td>16</td><td>256 vCPU environment, 16 vCPU jobs.</td></tr><tr><td>Point cloud Potree viewer (<code>usePreviewPcPotreeViewer</code>)</td><td>Yes</td><td>32</td><td>16</td><td>32</td><td>Two environments (PDAL and Potree) of 256 vCPU with 16 vCPU jobs.</td></tr><tr><td>Point cloud coordinate transform (<code>useConversionCoordinateTransform</code>)</td><td>Yes</td><td>16</td><td>8</td><td>16</td><td>256 vCPU environment, 16 vCPU jobs.</td></tr><tr><td>TIF to COG conversion (<code>useCogConversion</code>)</td><td>Yes</td><td>32</td><td>16</td><td>32</td><td>256 vCPU environment, 8 vCPU jobs.</td></tr><tr><td>Video SOP/BOM extraction (<code>useGenAiVideoSopBom</code>)</td><td>Yes</td><td>64</td><td>32</td><td>64</td><td>256 vCPU environment, 4 vCPU jobs. Also creates the Amazon Transcribe and Amazon Bedrock Runtime endpoints (1 address each).</td></tr><tr><td>Download as Zip (<code>useZipDownloads</code>)</td><td>Yes</td><td>16</td><td>8</td><td>16</td><td>256 vCPU environment; <code>computeVcpu</code> 16 (default) gives 16 tasks, 8 gives 32 and 4 gives 64.</td></tr><tr><td>Shared AWS Batch endpoints (any pipeline above, or any other container pipeline)</td><td>Yes</td><td>None</td><td>3</td><td>6</td><td>AWS Batch, Amazon ECR API and Amazon ECR Docker endpoints. Amazon EFS (1 more) and Amazon ECS (private subnets) are listed with the pipelines that need them.</td></tr><tr><td>Lambda functions of these pipelines with <code>useForAllLambdas</code></td><td>Yes</td><td>None</td><td>22 for the group, 44 for the full pipeline set</td><td>about 6</td><td>The seven pipelines of this group and the two sub-options (the AWS Batch tier and the Fargate renderer) add 22 distinct subnet and security group pairings to the default configuration; the full pipeline set adds 44.</td></tr></tbody></table>
+<h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="pipelines-on-gpu-instances-and-amazon-ecs-in-the-private-subnets">Pipelines on GPU Instances and Amazon ECS in the Private Subnets<a href="#pipelines-on-gpu-instances-and-amazon-ecs-in-the-private-subnets" class="hash-link" aria-label="Direct link to Pipelines on GPU Instances and Amazon ECS in the Private Subnets" title="Direct link to Pipelines on GPU Instances and Amazon ECS in the Private Subnets" translate="no">​</a></h4>
+<p>An Amazon EC2 instance of an AWS Batch compute environment takes one network interface (the VAMS launch templates define no additional or EFA interfaces). The instance count at maximum is the environment&#x27;s <code>maxvCpus</code> divided by the vCPUs of the smallest instance type the environment allows. The GPU environments allow twice the <code>maxVCpus</code> of the model configuration as headroom.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Option</th><th>Needs a VPC</th><th>Instances or tasks at maximum</th><th>Low-end</th><th>High-end</th><th>Basis</th></tr></thead><tbody><tr><td>Gaussian splatting (<code>useSplatToolbox</code>)</td><td>Yes</td><td>4</td><td>2</td><td>4</td><td>64 vCPU environment, <code>g5.4xlarge</code> (16 vCPU) smallest.</td></tr><tr><td>NVIDIA Cosmos Predict and Reason, each enabled model environment (<code>useNvidiaCosmos</code>)</td><td>Yes</td><td>8</td><td>4</td><td>8</td><td>384 vCPU environment (<code>maxVCpus</code> 192 × 2), 48 vCPU smallest instance.</td></tr><tr><td>NVIDIA Cosmos Transfer (<code>useNvidiaCosmos.modelsTransfer</code>)</td><td>Yes</td><td>2</td><td>1</td><td>2</td><td>384 vCPU environment, 192 vCPU smallest instance.</td></tr><tr><td>NVIDIA Cosmos 3, each enabled model environment (<code>useNvidiaCosmos3</code>)</td><td>Yes</td><td>8</td><td>4</td><td>8</td><td>384 vCPU environment, 48 vCPU smallest instance.</td></tr><tr><td>NVIDIA Gr00t fine-tuning (<code>useNvidiaGr00t</code>)</td><td>Yes</td><td>24</td><td>12</td><td>24</td><td>384 vCPU environment, <code>g6e.4xlarge</code> (16 vCPU) smallest.</td></tr><tr><td>Image to 3D (<code>useImageTo3d</code>)</td><td>Yes</td><td>12</td><td>6</td><td>12</td><td>48 vCPU environment (<code>maxVCpus</code>), <code>g6e.xlarge</code> (4 vCPU) smallest.</td></tr><tr><td>Isaac Lab training (<code>useIsaacLabTraining</code>)</td><td>Yes</td><td>32</td><td>16</td><td>32</td><td>256 vCPU environment, <code>g6e.2xlarge</code> (8 vCPU) smallest.</td></tr><tr><td>Amazon EFS mount target of Cosmos, Gr00t and Image to 3D (one file system each)</td><td>Yes</td><td>None</td><td>1</td><td>2</td><td>One mount target for each zone in the private subnets. Isaac Lab training places its mount targets in the isolated subnets. Add the Amazon EFS interface endpoint (1 address, isolated).</td></tr><tr><td>Amazon ECS interface endpoint (RapidPipeline, ModelOps, Gaussian splatting, Cosmos, Gr00t, Image to 3D, CAD STEP <code>fargate</code>, Isaac Lab training)</td><td>Yes</td><td>None</td><td>1</td><td>2</td><td>One endpoint, placed in the private subnets (in the isolated subnets when only Isaac Lab training needs it). Isaac Lab training adds the Amazon ECS Agent and Amazon ECS Telemetry endpoints (1 each, isolated).</td></tr><tr><td>GenAI CAD STEP agent, <code>fargate</code> runtime (<code>useGenAiCadStepAgent</code>)</td><td>Yes</td><td>128</td><td>64</td><td>128</td><td>256 vCPU environment, 2 vCPU jobs. The <code>agentcore</code> runtime runs the agent outside the VPC and adds only its isolated-subnet functions.</td></tr><tr><td>RapidPipeline on Amazon ECS and ModelOps (<code>useRapidPipeline.useEcs</code>, <code>useModelOps</code>)</td><td>Yes</td><td>Planning figure: 10 each</td><td>5</td><td>10</td><td>One address for each concurrent task. VAMS sets no limit; the figure assumes 10 concurrent executions and the AWS Fargate vCPU quota of the account is the actual limit.</td></tr><tr><td>RapidPipeline on Amazon EKS (<code>useRapidPipeline.useEks</code>)</td><td>Yes</td><td>2 to 10 nodes</td><td>25</td><td>50</td><td>7 cluster and kubectl handler functions, 2 of the 2 to 4 cluster ENIs (<a href="https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html" target="_blank" rel="noopener noreferrer" class="">Amazon EKS networking</a>), and 16 for the 2 <code>desiredNodes</code> (1 node address and 15 warm pod addresses for each node, the Amazon VPC CNI default of one spare interface). At <code>maxNodes</code> of 10 the pods of an <code>m5.2xlarge</code> node (4 interfaces of 15 addresses) can take about 300 addresses in each zone, more than a /26 holds.</td></tr></tbody></table>
+<p><code>useWarmInstances</code> with <code>warmInstanceCount</code> (Cosmos, Cosmos 3, Gr00t) and <code>keepWarmInstance</code> (Isaac Lab) keep that number of instances running, so those instances hold their address continuously; the figures above already count them as part of the maximum.</p>
+<h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="add-ons">Add-ons<a href="#add-ons" class="hash-link" aria-label="Direct link to Add-ons" title="Direct link to Add-ons" translate="no">​</a></h4>
+<p>An enabled add-on can place functions, interface endpoints or compute in the VPC. The add-on&#x27;s own pages give its addresses, in the same low-end and high-end terms, in the network section of its resources or networking page (see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addons-overview">Add-ons Overview</a>). The Garnet Framework and Physna Sync add-ons use the VPC only through <code>useForAllLambdas</code>:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Option</th><th>Needs a VPC</th><th>Subnet group</th><th>Low-end</th><th>High-end</th><th>Basis</th></tr></thead><tbody><tr><td>Garnet Framework (<code>addons.useGarnetFramework</code>)</td><td>Only with <code>useForAllLambdas</code></td><td>Isolated</td><td>3</td><td>6</td><td>The functions use 3 distinct subnet and security group pairings. Without <code>useForAllLambdas</code> the add-on takes no address.</td></tr><tr><td>Physna Sync (<code>addons.usePhysnaSync</code>)</td><td>Only with <code>useForAllLambdas</code></td><td>Isolated</td><td>3</td><td>6</td><td>As for Garnet Framework. The add-on needs an outbound internet path from the VPC.</td></tr></tbody></table>
+<h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="options-that-need-no-vpc">Options That Need No VPC<a href="#options-that-need-no-vpc" class="hash-link" aria-label="Direct link to Options That Need No VPC" title="Direct link to Options That Need No VPC" translate="no">​</a></h4>
+<p>These options take no address and place no requirement on the CIDR range. Each runs outside the VPC unless <code>useGlobalVpc.useForAllLambdas</code> places its functions in it, in which case the Lambda rows above apply.</p>
+<ul>
+<li class="">The 3D Basic Conversion pipeline on its AWS Lambda tier (the default), and the SYSTEM GenAI metadata pipeline on its Lambda renderer.</li>
+<li class="">Vector search and Amazon OpenSearch Serverless with <code>allowPublic = true</code>.</li>
+<li class="">Amazon Location Service, Amazon Cognito, AWS WAF, Amazon CloudFront and the REST API with a <code>REGIONAL</code> endpoint.</li>
+<li class="">The Garnet Framework and Physna Sync add-ons without <code>useForAllLambdas</code>, and any add-on whose pages say it runs outside the VPC.</li>
+</ul>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="sizing-the-vams-managed-vpc">Sizing the VAMS-Managed VPC<a href="#sizing-the-vams-managed-vpc" class="hash-link" aria-label="Direct link to Sizing the VAMS-Managed VPC" title="Direct link to Sizing the VAMS-Managed VPC" translate="no">​</a></h3>
+<p>The VPC builder allocates the subnets in order, isolated first, from <code>useGlobalVpc.vpcCidrRange</code>. The address space the allocation needs is fixed by the subnet groups and the Availability Zone count:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Subnet groups created</th><th>Availability Zones</th><th>Address space allocated</th><th>Smallest VPC CIDR that synthesizes</th></tr></thead><tbody><tr><td>Isolated only</td><td>2</td><td>2 × 512 = 1,024</td><td>/22</td></tr><tr><td>Isolated, private and public</td><td>2</td><td>1,024 + 4 × 64 = 1,280</td><td>/21</td></tr><tr><td>Isolated only (Amazon OpenSearch Service, 3 zones)</td><td>3</td><td>3 × 512 = 1,536</td><td>/21</td></tr><tr><td>Isolated, private and public (3 zones)</td><td>3</td><td>1,536 + 6 × 64 = 1,920</td><td>/21</td></tr></tbody></table>
+<p>A <code>/22</code> with the private and public groups fails at synthesis, because the allocation does not fit; the VPC cannot be resized in place, so enabling the first pipeline that needs the private subnets later requires a new VPC range. The private and public groups are created by the features listed in <a href="#vams-managed-vpc-configuration" class="">VAMS-Managed VPC Configuration</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Profile</th><th>Low-end VPC CIDR</th><th>High-end VPC CIDR</th><th>Reason for the high-end range</th></tr></thead><tbody><tr><td>Isolated subnets only, 2 zones (endpoints, search, isolated-subnet pipelines)</td><td>/22</td><td>/21</td><td>The /21 also holds the private and public groups that a later pipeline adds without a new VPC.</td></tr><tr><td>Any profile with a private and public group, or with 3 zones</td><td>/21</td><td>/20</td><td>Twice the allocated space, which holds a further subnet group and subnets that are not VAMS&#x27;s.</td></tr></tbody></table>
+<p>The high-end range follows the same buffer rule as the address figures: twice the space of the low-end range. The default <code>10.1.0.0/16</code> holds every profile above. Choose a smaller range when the VPC is peered or attached to a transit gateway, because the ranges of connected networks must not overlap. The subnet sizes are fixed, so a larger <code>vpcCidrRange</code> does not enlarge a subnet.</p>
+<h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="does-each-subnet-fit">Does Each Subnet Fit?<a href="#does-each-subnet-fit" class="hash-link" aria-label="Direct link to Does Each Subnet Fit?" title="Direct link to Does Each Subnet Fit?" translate="no">​</a></h4>
+<p>The totals add the options of a profile and the 5 reserved addresses. A profile column marked <strong>No</strong> needs fewer concurrent tasks than the maximum, or an imported VPC with larger subnets.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Profile</th><th>Isolated low / high (fits /23: 507)</th><th>Private low / high (fits /26: 59)</th><th>Public low / high (fits /26: 59)</th></tr></thead><tbody><tr><td>Minimal: VPC with the common endpoints, no <code>useForAllLambdas</code>, no VPC pipeline</td><td>14 / 23 (Yes)</td><td>None</td><td>None</td></tr><tr><td>Standard with search: <code>useForAllLambdas</code> and a private Serverless collection (87 Lambda, 11 endpoints)</td><td>103 / 201 (Yes)</td><td>None</td><td>None</td></tr><tr><td>Standard with Amazon OpenSearch Service (Provisioned), no <code>useForAllLambdas</code> (9 Lambda, 10 endpoints, 3 for the data node)</td><td>27 / 49 (Yes)</td><td>None</td><td>None</td></tr><tr><td>Standard with search and the eight Fargate pipelines of the isolated subnets (109 Lambda, 15 endpoints, 136 tasks)</td><td>265 / 525 (high-end: No)</td><td>None</td><td>None</td></tr><tr><td>Full: every pipeline, <code>useForAllLambdas</code>, and the add-ons that place functions in the VPC with <code>useForAllLambdas</code> (an add-on that cannot combine with <code>useForAllLambdas</code> is sized on its own page)</td><td>299 / 593 (high-end: No)</td><td>122 / 239 (No)</td><td>6 / 7 (Yes)</td></tr><tr><td>Application Load Balancer, internet-facing, added to any profile</td><td>No change</td><td>No change</td><td>+9 / +18 (Yes)</td></tr></tbody></table>
+<p>Figures not shown follow from the tables above. The private subnets of a full deployment cannot hold every GPU environment and the CAD STEP Fargate environment at their maximum at the same time. Where <code>maxVCpus</code> is configurable (Cosmos, Cosmos 3, Gr00t, Image to 3D) the concurrency can be reduced; for the others, import a VPC whose private subnets are larger than /26.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="existing-vpc-deployments">Existing VPC Deployments<a href="#existing-vpc-deployments" class="hash-link" aria-label="Direct link to Existing VPC Deployments" title="Direct link to Existing VPC Deployments" translate="no">​</a></h3>
+<p>An imported VPC (<code>optionalExternalVpcId</code>) supplies the subnets, and VAMS allocates nothing. For each subnet group that you list, the subnet in each Availability Zone needs the <strong>low-end</strong> figure of its profile as free addresses and should be sized for the high-end figure plus 5:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Profile (isolated subnet)</th><th>Free addresses at low-end</th><th>Subnet to provide for the high-end figure</th></tr></thead><tbody><tr><td>Minimal</td><td>9</td><td>/27</td></tr><tr><td>Standard with search</td><td>98</td><td>/24</td></tr><tr><td>Standard with Amazon OpenSearch Service (Provisioned)</td><td>22</td><td>/26</td></tr><tr><td>Standard with search and the isolated-subnet Fargate pipelines</td><td>260</td><td>/22</td></tr><tr><td>Full (private subnet)</td><td>117</td><td>/24</td></tr></tbody></table>
+<ul>
+<li class="">Provide the subnet IDs per group (<code>optionalExternalIsolatedSubnetIds</code>, <code>optionalExternalPrivateSubnetIds</code>, <code>optionalExternalPublicSubnetIds</code>), spread across at least the Availability Zone count of the deployment, and keep each subnet&#x27;s free addresses above the figure for the options you enable. The Application Load Balancer needs a /27 or larger subnet with 8 free addresses in each zone it uses.</li>
+<li class="">With <code>useForAllLambdas</code>, <code>npm run check.quotas</code> verifies that each imported isolated subnet has at least 100 free addresses before the deployment. The check is the floor for the default configuration. Enabling pipelines, add-ons or the high-end buffer needs the larger figures above.</li>
+<li class="">With <code>addVpcEndpoints = false</code>, VAMS creates no interface endpoint, so the endpoint rows of the tables are the operator&#x27;s. The endpoints you create in the imported VPC still take one address each in every subnet they span.</li>
+<li class="">The Amazon ECS interface endpoint is one endpoint for each VPC; VAMS places it in the private subnets when any private pipeline needs it.</li>
+<li class="">The EKS pipeline needs at least 6 free addresses in each cluster subnet (16 recommended) in addition to the nodes and pods (<a href="https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html#cluster-subnets" target="_blank" rel="noopener noreferrer" class="">Amazon EKS subnet requirements</a>).</li>
+</ul>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="settings-that-set-the-number-of-tasks-and-instances">Settings That Set the Number of Tasks and Instances<a href="#settings-that-set-the-number-of-tasks-and-instances" class="hash-link" aria-label="Direct link to Settings That Set the Number of Tasks and Instances" title="Direct link to Settings That Set the Number of Tasks and Instances" translate="no">​</a></h3>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Setting</th><th>Effect on addresses</th></tr></thead><tbody><tr><td><code>useNvidiaCosmos</code> (per model), <code>useNvidiaCosmos3</code> (per model), <code>useNvidiaGr00t</code> (per model): <code>maxVCpus</code></td><td>The environment holds <code>maxVCpus</code> × 2 vCPUs, so the instance count at maximum scales with it.</td></tr><tr><td><code>useImageTo3d.maxVCpus</code></td><td>The environment holds <code>maxVCpus</code> vCPUs, divided by the smallest allowed instance type.</td></tr><tr><td><code>useNvidiaCosmos</code>, <code>useNvidiaCosmos3</code>, <code>useNvidiaGr00t</code>: <code>useWarmInstances</code>, <code>warmInstanceCount</code></td><td>Each warm instance keeps one address in the private subnets all the time. <code>useIsaacLabTraining.keepWarmInstance</code> does the same.</td></tr><tr><td><code>useZipDownloads.computeVcpu</code> (4, 8 or 16)</td><td>Tasks at maximum are 256 divided by <code>computeVcpu</code>.</td></tr><tr><td><code>usePreview3dThumbnail.computeTiers.standard.vcpu</code> and <code>.large.vcpu</code></td><td>Tasks at maximum are 256 divided by the vCPUs of a job on that tier.</td></tr><tr><td><code>useRapidPipeline.useEks.minNodes</code>, <code>desiredNodes</code>, <code>maxNodes</code>, <code>nodeInstanceType</code></td><td>Node and pod addresses; the instance type sets the pod addresses for each node.</td></tr><tr><td><code>openSearch.useProvisioned.availabilityZoneCount</code></td><td>Sets the zone count of every subnet group and the 3 reserved addresses of the domain in each subnet.</td></tr></tbody></table>
+<p>The other AWS Fargate and GPU environments use the maximums built into the pipeline constructs (<code>infra/lib/nestedStacks/pipelines</code>); a change to them is a code change.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="vpc-endpoints">VPC Endpoints<a href="#vpc-endpoints" class="hash-link" aria-label="Direct link to VPC Endpoints" title="Direct link to VPC Endpoints" translate="no">​</a></h2>
 <p>When <code>useGlobalVpc.addVpcEndpoints = true</code>, VAMS creates VPC endpoints to enable AWS service access from isolated subnets without internet connectivity.</p>
-<div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>SSM endpoint required for operator-managed endpoints</div><div class="admonitionContent_BuS1"><p>When <code>useGlobalVpc.addVpcEndpoints = false</code> (operator-created endpoints) with <code>useForAllLambdas = true</code>, the AWS Systems Manager (SSM) interface endpoint must exist in the VPC. Every VAMS Lambda function resolves its DynamoDB table, S3 bucket, and audit log group names from SSM Parameter Store at cold start and fails to initialize without a path to SSM.</p></div></div>
+<div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>SSM and Secrets Manager endpoints required for operator-managed endpoints</div><div class="admonitionContent_BuS1"><p>When <code>useGlobalVpc.addVpcEndpoints = false</code> (operator-created endpoints) with <code>useForAllLambdas = true</code>, the AWS Systems Manager (SSM) interface endpoint must exist in the VPC. Every VAMS Lambda function resolves its DynamoDB table, S3 bucket, and audit log group names from SSM Parameter Store at cold start and fails to initialize without a path to SSM.</p><p>On a CloudFront deployment with the same settings, the AWS Secrets Manager interface endpoint (or another route to Secrets Manager) must also exist. The REST authorizer reads the origin verification secret to recognise the requests CloudFront forwards. Without a path to Secrets Manager each read fails after several seconds, which delays the request that triggered it, and the authorizer treats every request as not forwarded by CloudFront: it uses the CloudFront edge address instead of the viewer&#x27;s address for <code>allowedIpRanges</code> and the audit record.</p><p>With the same settings, on any deployment, the API listing functions that seal their continuation tokens (<code>NextToken</code>), and the compliance sweep and Evaluate All, also need a route to Secrets Manager: they read the key that seals those tokens from a Secrets Manager secret. Without one, such a listing still answers when it fits on one page, but each of its requests that returns or sends a <code>NextToken</code> answers <code>500</code> once the read times out (a few seconds).</p></div></div>
+<div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>Amazon Cognito needs a route that you provide when all Lambda functions run in the VPC</div><div class="admonitionContent_BuS1"><p>With <code>useGlobalVpc.useForAllLambdas = true</code> and <code>app.authProvider.useCognito.enabled = true</code>, the API Gateway authorizer runs inside the VPC and must download Amazon Cognito&#x27;s public signing keys (the JWKS) to verify each sign-in token. VAMS creates no Amazon Cognito VPC interface endpoint, and the isolated subnets that hold the Lambda functions have no route to the internet (the NAT gateways that some pipelines add sit in other subnets, which do not hold the authorizer), so with no other route the download times out and every authenticated API call returns <code>500</code>. The setting is allowed, but you provide the route: import a VPC (<code>optionalExternalVpcId</code>) whose subnets reach Amazon Cognito through a NAT gateway or other egress, or add your own path before you deploy. Enabling a pipeline that adds NAT gateways does not give the authorizer a route. The Amazon Cognito MFA check stays off in this layout (see <a class="" href="/visual-asset-management-system/release-2.7.0/architecture/security">Security</a>). A built-in fix is tracked in <a href="https://github.com/awslabs/visual-asset-management-system/issues/916" target="_blank" rel="noopener noreferrer" class="">#916</a>.</p></div></div>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="gateway-endpoints-no-cost">Gateway Endpoints (No Cost)<a href="#gateway-endpoints-no-cost" class="hash-link" aria-label="Direct link to Gateway Endpoints (No Cost)" title="Direct link to Gateway Endpoints (No Cost)" translate="no">​</a></h3>
 <p>These gateway endpoints are always created when VPC endpoints are enabled:</p>
 
@@ -298,7 +910,7 @@
 
 
 
-<table><thead><tr><th>Endpoint</th><th>Service</th><th>Purpose</th></tr></thead><tbody><tr><td>Execute-API</td><td><code>EXECUTE_API</code></td><td>REST API invoke access for a <code>PRIVATE</code> endpoint. Created only when <code>endpointType=&quot;PRIVATE&quot;</code> and <code>useGlobalVpc.addVpcEndpoints</code> is <code>true</code>. A <code>REGIONAL</code> endpoint is public and does not use it.</td></tr><tr><td>AWS Systems Manager (SSM)</td><td><code>SSM</code></td><td>Parameter Store access. Required by every VAMS Lambda function, which resolves DynamoDB table, S3 bucket, and audit log group names from Parameter Store at cold start.</td></tr><tr><td>AWS Lambda</td><td><code>LAMBDA</code></td><td>Lambda-to-Lambda invocations</td></tr><tr><td>AWS STS</td><td><code>STS</code></td><td>Credential federation</td></tr><tr><td>Amazon CloudWatch Logs</td><td><code>CLOUDWATCH_LOGS</code></td><td>Log delivery</td></tr><tr><td>AWS Step Functions</td><td><code>STEP_FUNCTIONS</code></td><td>Workflow execution</td></tr><tr><td>Amazon EventBridge</td><td><code>EVENTBRIDGE</code></td><td>Orchestration bus access (<code>events</code>). In-VPC Lambdas publish and consume events on the workflow orchestration bus — file-upload trigger dispatch and pipeline sub-process registration.</td></tr><tr><td>Amazon SNS</td><td><code>SNS</code></td><td>Event notifications</td></tr><tr><td>Amazon SQS</td><td><code>SQS</code></td><td>Queue operations</td></tr><tr><td>AWS Secrets Manager</td><td><code>SECRETS_MANAGER</code></td><td>Secret retrieval. Used by add-on Lambda functions that hold third-party credentials and by the pipeline container execution roles that inject access tokens into AWS Batch jobs.</td></tr></tbody></table>
+<table><thead><tr><th>Endpoint</th><th>Service</th><th>Purpose</th></tr></thead><tbody><tr><td>Execute-API</td><td><code>EXECUTE_API</code></td><td>REST API invoke access for a <code>PRIVATE</code> endpoint. Created only when <code>endpointType=&quot;PRIVATE&quot;</code> and <code>useGlobalVpc.addVpcEndpoints</code> is <code>true</code>. A <code>REGIONAL</code> endpoint is public and does not use it.</td></tr><tr><td>AWS Systems Manager (SSM)</td><td><code>SSM</code></td><td>Parameter Store access. Required by every VAMS Lambda function, which resolves DynamoDB table, S3 bucket, and audit log group names from Parameter Store at cold start.</td></tr><tr><td>AWS Lambda</td><td><code>LAMBDA</code></td><td>Lambda-to-Lambda invocations</td></tr><tr><td>AWS STS</td><td><code>STS</code></td><td>Credential federation</td></tr><tr><td>Amazon CloudWatch Logs</td><td><code>CLOUDWATCH_LOGS</code></td><td>Log delivery</td></tr><tr><td>AWS Step Functions</td><td><code>STEP_FUNCTIONS</code></td><td>Workflow execution</td></tr><tr><td>Amazon EventBridge</td><td><code>EVENTBRIDGE</code></td><td>Orchestration bus access (<code>events</code>). In-VPC Lambdas publish and consume events on the workflow orchestration bus — file-upload trigger dispatch, pipeline sub-process registration, and the <code>workflow.execution.completed</code> event the workflow functions put when an execution reaches a terminal status.</td></tr><tr><td>Amazon SNS</td><td><code>SNS</code></td><td>Event notifications</td></tr><tr><td>Amazon SQS</td><td><code>SQS</code></td><td>Queue operations</td></tr><tr><td>AWS Secrets Manager</td><td><code>SECRETS_MANAGER</code></td><td>Secret retrieval. Used by add-on Lambda functions that hold third-party credentials, by the pipeline container execution roles that inject access tokens into AWS Batch jobs, on a CloudFront deployment by the REST authorizer, which reads the origin verification secret, and by the API listing functions and the compliance sweep and Evaluate All, which read the key of their continuation tokens.</td></tr></tbody></table>
 <div class="theme-admonition theme-admonition-info admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>Execute-API VPC endpoint</div><div class="admonitionContent_BuS1"><p>The execute-api interface VPC endpoint (<code>com.amazonaws.{region}.execute-api</code>) is created only for a <code>PRIVATE</code> REST API — that is, when <code>endpointType=&quot;PRIVATE&quot;</code> and <code>useGlobalVpc.addVpcEndpoints</code> is <code>true</code>. A <code>PRIVATE</code> endpoint is reachable <strong>only</strong> through it (or through an operator-supplied endpoint via <code>optionalExternalPrivateApigVPCEId</code>). A <code>REGIONAL</code> endpoint is publicly addressable and does <strong>not</strong> route through any execute-api VPC endpoint, even when a VPC and its endpoints are enabled.</p></div></div>
 <div class="theme-admonition theme-admonition-info admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>AWS Secrets Manager VPC endpoint</div><div class="admonitionContent_BuS1"><p>The AWS Secrets Manager interface VPC endpoint (<code>com.amazonaws.{region}.secretsmanager</code>) is part of the common endpoint set: it is created for every deployment with <code>useGlobalVpc.addVpcEndpoints = true</code>, independently of which add-ons and pipelines are enabled. Because it is created with <code>privateDnsEnabled: true</code>, it carries <strong>every</strong> in-VPC AWS Secrets Manager call, including the AWS Batch pipeline task execution roles that read a third-party access token from a secret. Only the standard endpoint is created; VAMS Lambda functions and task execution roles resolve the default regional AWS Secrets Manager endpoint rather than the <code>secretsmanager-fips</code> variant, so no FIPS endpoint is created when <code>useFips = true</code>.</p></div></div>
 <div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>The Physna Sync add-on requires VPC egress</div><div class="admonitionContent_BuS1"><p>The Physna Sync add-on (<code>app.addons.usePhysnaSync.enabled</code>) calls the Physna software as a service API and its authorization token endpoint over the public internet. The AWS Secrets Manager endpoint covers the add-on&#x27;s credential retrieval, but there is no VPC endpoint for a third-party service, so the add-on&#x27;s Lambda functions need an outbound internet path. With <code>useGlobalVpc.useForAllLambdas = true</code> those functions run in the isolated subnets, which have no egress, and every Physna API call fails. Enable the add-on only in a VPC that provides egress to the Physna endpoints — for example, an imported VPC (<code>optionalExternalVpcId</code>) whose <code>optionalExternalIsolatedSubnetIds</code> name subnets with a NAT gateway route, or a deployment left at <code>useForAllLambdas = false</code> so the add-on&#x27;s Lambda functions run outside the VPC. Configuration validation does not reject the combination, so it is a deployment-planning consideration rather than a synth-time error.</p></div></div>
@@ -349,36 +961,19 @@
 
 
 
-<table><thead><tr><th>Endpoint</th><th>Condition</th><th>Purpose</th></tr></thead><tbody><tr><td>Amazon Cognito user pools</td><td><code>authProvider.useCognito.enabled</code> (not GovCloud / EU Sovereign)</td><td><code>cognito-idp</code> — browser SRP sign-in and the Lambda MFA check</td></tr><tr><td>Amazon Cognito identity pools</td><td><code>authProvider.useCognito.enabled</code> (not GovCloud / EU Sovereign)</td><td><code>cognito-identity</code> — token/credential exchange</td></tr><tr><td>Amazon Cognito (FIPS)</td><td><code>useCognito.enabled</code> + <code>useFips</code> (not GovCloud / EU Sovereign)</td><td>FIPS-compliant <code>cognito-idp</code> and <code>cognito-identity</code></td></tr><tr><td>AWS KMS</td><td><code>useKmsCmkEncryption.enabled</code></td><td>KMS key operations</td></tr><tr><td>AWS KMS (FIPS)</td><td><code>useKmsCmkEncryption.enabled</code> + <code>useFips</code></td><td>FIPS-compliant KMS</td></tr><tr><td>Amazon S3 (ALB web)</td><td>ALB mode + <code>useAlb.addAlbS3SpecialVpcEndpoint</code></td><td>ALB-to-S3 static web file serving</td></tr><tr><td>AWS Deadline Cloud</td><td><code>pipelines.deadlineCloudExecutionTypeEnabled</code></td><td><code>deadline.management</code> — read a job&#x27;s status and cancel a farm job. AWS Deadline Cloud is unavailable in GovCloud / EU Sovereign, so the execution type (and this endpoint) cannot be enabled there.</td></tr></tbody></table>
+<table><thead><tr><th>Endpoint</th><th>Condition</th><th>Purpose</th></tr></thead><tbody><tr><td>AWS KMS</td><td><code>useKmsCmkEncryption.enabled</code></td><td>KMS key operations</td></tr><tr><td>AWS KMS (FIPS)</td><td><code>useKmsCmkEncryption.enabled</code> + <code>useFips</code></td><td>FIPS-compliant KMS</td></tr><tr><td>Amazon S3 (ALB web)</td><td>ALB mode + <code>useAlb.addAlbS3SpecialVpcEndpoint</code></td><td>ALB-to-S3 static web file serving</td></tr><tr><td>AWS Deadline Cloud</td><td><code>pipelines.deadlineCloudExecutionTypeEnabled</code> + <code>useGlobalVpc.useForAllLambdas</code></td><td><code>deadline.management</code> — read a job&#x27;s status and cancel a farm job. AWS Deadline Cloud is unavailable in GovCloud / EU Sovereign, so the execution type (and this endpoint) cannot be enabled there.</td></tr><tr><td>Amazon Bedrock AgentCore</td><td><code>useGenAiCadStepAgent</code> with <code>runtime: &quot;agentcore&quot;</code> + <code>useGlobalVpc.useForAllLambdas</code></td><td><code>bedrock-agentcore</code> — the GenAI CAD STEP agent&#x27;s invoke Lambda calls <code>InvokeAgentRuntime</code> from the isolated subnets. The <code>agentcore</code> runtime is commercial-only, so this endpoint is too.</td></tr><tr><td>Amazon Bedrock Runtime</td><td>(<code>useGlobalVpc.useForAllLambdas</code> and either <code>pipelines.useSystemGenAiMetadata.enabled</code> with its <code>useGenAiAnalysis</code> layer on, or <code>vectorSearch.enabled</code>) or (<code>vectorSearch.enabled</code> and the search Lambda functions are in the VPC: provisioned OpenSearch, a private Serverless collection, or <code>useForAllLambdas</code>)</td><td><code>bedrock-runtime</code> — the SYSTEM GenAI metadata pipeline&#x27;s analysis calls and natural-language search&#x27;s embedding calls from Lambda functions in the VPC</td></tr><tr><td>Amazon S3 (cross-Region, one per bucket Region)</td><td><code>useGlobalVpc.addCrossRegionS3Endpoints</code> + an external asset bucket in another Region</td><td><code>com.amazonaws.&lt;bucketRegion&gt;.s3</code> with <code>ServiceRegion</code> set — reaches an asset bucket in another Region from the isolated subnets. Commercial partition only.</td></tr></tbody></table>
+<div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>BYO-VPC deployments must supply the Bedrock endpoint</div><div class="admonitionContent_BuS1"><p>When a VPC is imported with <code>useGlobalVpc.addVpcEndpoints: false</code>, VAMS creates none of the endpoints above. A deployment whose in-VPC Lambda functions call Amazon Bedrock — the SYSTEM GenAI metadata pipeline under <code>useForAllLambdas</code>, or natural-language search with in-VPC search functions — needs an operator-managed <code>bedrock-runtime</code> interface endpoint, and its route to Amazon DynamoDB (the gateway endpoint or an equivalent) must reach the DynamoDB vector search hostnames that <code>SearchVectors</code> uses.</p></div></div>
+<p>An enabled add-on can add interface endpoints, and security groups for its own functions, to the VPC; the add-on&#x27;s page lists them (see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addons-overview">Add-ons Overview</a>).</p>
+<p>VAMS does not create Amazon Cognito interface endpoints. See <a class="" href="/visual-asset-management-system/release-2.7.0/architecture/security#mfa-aware-roles">MFA-Aware Roles</a> for what that means for Lambda functions running in the VPC.</p>
 <div class="theme-admonition theme-admonition-info admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>ALB Amazon S3 interface endpoint</div><div class="admonitionContent_BuS1"><p>In Application Load Balancer deployment mode, VAMS creates a dedicated Amazon S3 <strong>interface</strong> VPC endpoint (separate from the S3 <strong>gateway</strong> endpoint above) so the ALB can forward requests for the React web application to the Amazon S3 web-app bucket. This endpoint is created by the static web construct (not the VPC builder) and differs from the common interface endpoints in several ways:</p><ul>
-<li class="">It is gated by <code>useAlb.addAlbS3SpecialVpcEndpoint</code> (default <code>true</code>) and is created <strong>independently of</strong> <code>useGlobalVpc.addVpcEndpoints</code> — it exists whenever ALB mode is used, because the ALB listener/target group depends on it. Set <code>addAlbS3SpecialVpcEndpoint</code> to <code>false</code> only when the endpoint already exists in your VPC (for example, when it must be created manually outside the stack).</li>
+<li class="">It is gated by <code>useAlb.addAlbS3SpecialVpcEndpoint</code> (default <code>true</code>) and is created <strong>independently of</strong> <code>useGlobalVpc.addVpcEndpoints</code> — with the default <code>true</code> it exists whenever ALB mode is used, because the ALB listener/target group depends on it. With <code>false</code>, VAMS creates no endpoint, registers no targets, and leaves the web bucket policy&#x27;s <code>aws:SourceVpce</code> condition empty: the operator adds an Amazon S3 interface endpoint with a security group that admits TCP 443 from the ALB&#x27;s security group and an endpoint policy that allows anonymous <code>s3:GetObject</code> on the web bucket&#x27;s objects, registers its network interface IPs as targets on port 443 in the web target group, and sets <code>aws:SourceVpce</code> to its ID, and the web app does not load until all three are done. A later deployment that updates the web bucket policy writes the empty <code>aws:SourceVpce</code> back, and one that replaces the target group drops the registered targets.</li>
 <li class="">It is created with <code>privateDnsEnabled: false</code> and placed in the ALB (web app) subnets rather than the isolated subnets.</li>
-<li class="">Its endpoint policy restricts access to the specific web-app Amazon S3 bucket (<code>s3:Get*</code>, <code>s3:List*</code>), and a Lambda-backed custom resource registers the endpoint&#x27;s network interface IPs as ALB targets.
+<li class="">Its endpoint policy allows only object reads (<code>s3:GetObject</code>) on the web-app Amazon S3 bucket&#x27;s objects, the same grant as the web-app bucket policy statement, which is further restricted to requests through this endpoint (<code>aws:SourceVpce</code>). Because neither policy grants <code>s3:ListBucket</code>, a request for a file that does not exist is answered with <code>403</code> rather than <code>404</code>. With the default <code>true</code>, a Lambda-backed custom resource registers the endpoint&#x27;s network interface IPs as ALB targets.
 :::</li>
-</ul><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="opensearch-serverless-interface-endpoint">OpenSearch Serverless Interface Endpoint<a href="#opensearch-serverless-interface-endpoint" class="hash-link" aria-label="Direct link to OpenSearch Serverless Interface Endpoint" title="Direct link to OpenSearch Serverless Interface Endpoint" translate="no">​</a></h3><p>A <strong>private</strong> Amazon OpenSearch Serverless collection (<code>openSearch.useServerless.allowPublic = false</code>) is reached only through a VPC endpoint into which the OpenSearch-facing Lambda functions (search and indexers) connect. The endpoint is created by the OpenSearch Serverless construct (not the VPC builder) and is placed in the isolated subnets across two Availability Zones.</p><p>The endpoint <strong>type is determined by the collection generation</strong>, because the two generations expose different collection endpoint hostnames:</p>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-<table><thead><tr><th>Generation</th><th>Collection hostname</th><th>VPC endpoint</th></tr></thead><tbody><tr><td>Next-generation (<code>nextGen=true</code>)</td><td><code>{collection-id}.aoss.{region}.on.aws</code></td><td>Standard AWS PrivateLink interface endpoint (<code>ec2.InterfaceVpcEndpoint</code>, service <code>com.amazonaws.{region}.aoss-data</code>), <code>privateDnsEnabled: true</code></td></tr><tr><td>Classic (<code>nextGen=false</code>)</td><td><code>{collection-id}.{region}.aoss.amazonaws.com</code></td><td>Amazon OpenSearch Serverless-managed endpoint (<code>CfnVpcEndpoint</code>), which provisions its own Amazon Route 53 private hosted zone</td></tr></tbody></table><p>VAMS creates the correct endpoint type for the configured generation. The in-VPC Lambda functions connect over private DNS on port 443 using SigV4 signing with service name <code>aoss</code>. The endpoint&#x27;s id is added to the collection&#x27;s network access policy (<code>SourceVPCEs</code>).</p><p>The next-generation endpoint is a standard Amazon EC2 interface endpoint, so it follows the global <code>useGlobalVpc.addVpcEndpoints</code> setting like every other interface endpoint. The classic managed endpoint is an Amazon OpenSearch Serverless resource rather than an Amazon EC2 interface endpoint, so it is <strong>not</strong> governed by <code>addVpcEndpoints</code> and is always created for a private classic collection.</p>
-
-
-
+</ul><div class="theme-admonition theme-admonition-info admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>Cross-Region Amazon S3 interface endpoints</div><div class="admonitionContent_BuS1"><p>The Amazon S3 <strong>gateway</strong> endpoint serves buckets in the deployment Region only. For each Region that holds an external asset bucket outside the deployment Region, the VPC builder creates a cross-Region AWS PrivateLink <strong>interface</strong> endpoint (<code>S3CrossRegionEndpoint-&lt;bucketRegion&gt;</code>) in the isolated subnets with private DNS, so <code>s3.&lt;bucketRegion&gt;.amazonaws.com</code> and the bucket&#x27;s virtual-hosted name resolve to it from inside the VPC and no internet egress is needed. It uses the shared VPC endpoint security group, is billed per endpoint hour per Availability Zone plus per gigabyte processed (inter-Region data transfer is billed separately), takes longer to provision than a same-Region endpoint, and requires <code>vpce:AllowMultiRegion</code> on the deploying principal. Such an endpoint does not serve <code>CopyObject</code> between Regions, so in-VPC Lambda functions stream a cross-Region copy instead. Cross-Region PrivateLink is offered in the commercial partition only; <code>app.useGlobalVpc.addCrossRegionS3Endpoints</code> is rejected elsewhere when a cross-Region bucket is configured, and the operator supplies the path. See <a class="" href="/visual-asset-management-system/release-2.7.0/deployment/external-s3-setup#cross-region-buckets">External S3 setup</a>.</p></div></div></div></div>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="opensearch-serverless-interface-endpoint">OpenSearch Serverless Interface Endpoint<a href="#opensearch-serverless-interface-endpoint" class="hash-link" aria-label="Direct link to OpenSearch Serverless Interface Endpoint" title="Direct link to OpenSearch Serverless Interface Endpoint" translate="no">​</a></h3>
+<p>A <strong>private</strong> Amazon OpenSearch Serverless collection (<code>openSearch.useServerless.allowPublic = false</code>) is reached only through a VPC endpoint into which the OpenSearch-facing Lambda functions (search and indexers) connect. The endpoint is created by the OpenSearch Serverless construct (not the VPC builder) and is placed in the isolated subnets across two Availability Zones.</p>
+<p>The endpoint <strong>type is determined by the collection generation</strong>, because the two generations expose different collection endpoint hostnames:</p>
 
 
 
@@ -399,11 +994,39 @@
 
 
 
+<table><thead><tr><th>Generation</th><th>Collection hostname</th><th>VPC endpoint</th></tr></thead><tbody><tr><td>Next-generation (<code>nextGen=true</code>)</td><td><code>{collection-id}.aoss.{region}.on.aws</code></td><td>Standard AWS PrivateLink interface endpoint (<code>ec2.InterfaceVpcEndpoint</code>, service <code>com.amazonaws.{region}.aoss-data</code>), <code>privateDnsEnabled: true</code></td></tr><tr><td>Classic (<code>nextGen=false</code>)</td><td><code>{collection-id}.{region}.aoss.amazonaws.com</code></td><td>Amazon OpenSearch Serverless-managed endpoint (<code>CfnVpcEndpoint</code>), which provisions its own Amazon Route 53 private hosted zone</td></tr></tbody></table>
+<p>VAMS creates the correct endpoint type for the configured generation. The in-VPC Lambda functions connect over private DNS on port 443 using SigV4 signing with service name <code>aoss</code>. The endpoint&#x27;s id is added to the collection&#x27;s network access policy (<code>SourceVPCEs</code>).</p>
+<p>The next-generation endpoint is a standard Amazon EC2 interface endpoint, so it follows the global <code>useGlobalVpc.addVpcEndpoints</code> setting like every other interface endpoint. The classic managed endpoint is an Amazon OpenSearch Serverless resource rather than an Amazon EC2 interface endpoint, so it is <strong>not</strong> governed by <code>addVpcEndpoints</code> and is always created for a private classic collection.</p>
 
-<table><thead><tr><th>Generation</th><th><code>addVpcEndpoints</code></th><th>VAMS creates endpoint + network policy?</th></tr></thead><tbody><tr><td>NextGen</td><td><code>true</code></td><td>Yes</td></tr><tr><td>NextGen</td><td><code>false</code></td><td><strong>No</strong> — deferred to manual creation</td></tr><tr><td>Classic</td><td><code>true</code> or <code>false</code></td><td>Yes (managed endpoint, not governed by the flag)</td></tr></tbody></table><div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>warning</div><div class="admonitionContent_BuS1"><mdxadmonitiontitle>Private next-gen with <code>addVpcEndpoints=false</code></mdxadmonitiontitle><p>When a private next-generation collection is deployed with <code>useGlobalVpc.addVpcEndpoints = false</code>, VAMS does <strong>not</strong> create the <code>aoss-data</code> interface endpoint or the collection&#x27;s VPC network access policy — both must be created manually after deployment. The deployment still succeeds (the OpenSearch SSM parameters are written and index creation is skipped). For the step-by-step procedure to create the endpoint, tie it to the collection through a network access policy, deploy the deferred index schema, and populate the indexes, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/opensearch#deferred-next-gen-setup-manual-vpc-endpoint">OpenSearch — deferred next-gen setup</a>.</p></div></div></div></div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Generation</th><th><code>addVpcEndpoints</code></th><th>VAMS creates endpoint + network policy?</th></tr></thead><tbody><tr><td>NextGen</td><td><code>true</code></td><td>Yes</td></tr><tr><td>NextGen</td><td><code>false</code></td><td><strong>No</strong> — deferred to manual creation</td></tr><tr><td>Classic</td><td><code>true</code> or <code>false</code></td><td>Yes (managed endpoint, not governed by the flag)</td></tr></tbody></table>
+<div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>warning</div><div class="admonitionContent_BuS1"><mdxadmonitiontitle>Private next-gen with <code>addVpcEndpoints=false</code></mdxadmonitiontitle><p>When a private next-generation collection is deployed with <code>useGlobalVpc.addVpcEndpoints = false</code>, VAMS does <strong>not</strong> create the <code>aoss-data</code> interface endpoint or the collection&#x27;s VPC network access policy — both must be created manually after deployment. The deployment still succeeds (the OpenSearch SSM parameters are written and index creation is skipped). For the step-by-step procedure to create the endpoint, tie it to the collection through a network access policy, deploy the deferred index schema, and populate the indexes, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/opensearch#deferred-next-gen-setup-manual-vpc-endpoint">OpenSearch — deferred next-gen setup</a>.</p></div></div>
 <div class="theme-admonition theme-admonition-info admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>Dedicated security group</div><div class="admonitionContent_BuS1"><p>When VAMS creates the OpenSearch Serverless VPC endpoint, it uses its own security group (separate from the common VPC endpoint security group described below), allowing inbound HTTPS (port 443) from the VPC CIDR. Each OpenSearch-facing Lambda&#x27;s security group is additionally granted inbound access on the endpoint.</p></div></div>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="pipeline-interface-endpoints">Pipeline Interface Endpoints<a href="#pipeline-interface-endpoints" class="hash-link" aria-label="Direct link to Pipeline Interface Endpoints" title="Direct link to Pipeline Interface Endpoints" translate="no">​</a></h3>
-<p>VPC-requiring pipelines (AWS Batch Fargate and GPU pipelines) create their own interface endpoints — a shared set of <strong>AWS Batch</strong>, <strong>Amazon ECR API</strong>, and <strong>Amazon ECR Docker</strong> whenever any AWS Batch pipeline is enabled, plus additional per-pipeline endpoints (Amazon ECS, Amazon ECS Agent, Amazon ECS Telemetry, Amazon EFS, Amazon Bedrock Runtime, Amazon Rekognition) depending on which pipelines are enabled.</p>
+<p>VPC-requiring pipelines (AWS Batch Fargate and GPU pipelines) create their own interface endpoints — a shared set of <strong>AWS Batch</strong>, <strong>Amazon ECR API</strong>, and <strong>Amazon ECR Docker</strong> whenever any AWS Batch pipeline is enabled, plus additional per-pipeline endpoints (Amazon ECS, Amazon ECS Agent, Amazon ECS Telemetry, Amazon EFS, Amazon Transcribe) depending on which pipelines are enabled. The Amazon Bedrock Runtime endpoint is listed with the conditional endpoints above because it is shared by pipelines and by search.</p>
 <p>The authoritative per-pipeline endpoint matrix lives with the pipeline documentation. See <a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/overview#vpc-and-network-requirements">Pipeline System Overview — VPC and Network Requirements</a> for the full chart of which interface endpoints each pipeline requires.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="security-groups">Security Groups<a href="#security-groups" class="hash-link" aria-label="Direct link to Security Groups" title="Direct link to Security Groups" translate="no">​</a></h2>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="vpc-endpoint-security-group">VPC Endpoint Security Group<a href="#vpc-endpoint-security-group" class="hash-link" aria-label="Direct link to VPC Endpoint Security Group" title="Direct link to VPC Endpoint Security Group" translate="no">​</a></h3>
@@ -488,8 +1111,8 @@
 <li class=""><code>enableDnsSupport: true</code></li>
 </ul>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="fips-endpoint-usage">FIPS Endpoint Usage<a href="#fips-endpoint-usage" class="hash-link" aria-label="Direct link to FIPS Endpoint Usage" title="Direct link to FIPS Endpoint Usage" translate="no">​</a></h2>
-<p>When <code>useFips = true</code>, the partition-aware service helper (<code>service-helper.ts</code>) automatically resolves FIPS-compliant hostnames for all AWS service calls. This is achieved through the <code>SERVICE_LOOKUP</code> table in <code>const.ts</code>, which maps each service to its standard and FIPS hostname per partition.</p>
-<p>For example:</p>
+<p>The <code>SERVICE_LOOKUP</code> table in <code>const.ts</code> maps each service to its standard and FIPS hostname per partition, and the partition-aware service helper (<code>service-helper.ts</code>) returns the FIPS hostname when <code>useFips = true</code> to a caller that does not ask for the standard one. Every caller in VAMS asks for the standard hostname except the Amazon Cognito hosted UI domain (SAML or OIDC federation, commercial partition only), whose entry carries the standard <code>auth.{region}.amazoncognito.com</code> domain in both fields, so the web Content Security Policy names the standard hostnames either way. The Lambda functions receive no FIPS endpoint setting and call each service&#x27;s default regional endpoint. The resource <code>useFips</code> adds is the AWS KMS (FIPS) interface endpoint listed under <a href="#conditional-interface-endpoints" class="">Conditional Interface Endpoints</a>. No FIPS variant exists for the Amazon Transcribe or Amazon Bedrock Runtime interface endpoints the Video SOP/BOM Extraction pipeline uses. The flag can be set in <code>config.json</code>, as the <code>useFips</code> CDK context value, or through the <code>AWS_USE_FIPS_ENDPOINT=true</code> environment variable at synthesis time.</p>
+<p>The lookup table records, for example:</p>
 
 
 
@@ -516,12 +1139,13 @@
 
 
 <table><thead><tr><th>Service</th><th>Standard Hostname</th><th>FIPS Hostname</th></tr></thead><tbody><tr><td>Amazon S3</td><td><code>s3.{region}.amazonaws.com</code></td><td><code>s3-fips.{region}.amazonaws.com</code></td></tr><tr><td>Amazon DynamoDB</td><td><code>dynamodb.{region}.amazonaws.com</code></td><td><code>dynamodb-fips.{region}.amazonaws.com</code></td></tr><tr><td>AWS STS</td><td><code>sts.{region}.amazonaws.com</code></td><td><code>sts-fips.{region}.amazonaws.com</code></td></tr></tbody></table>
-<div class="theme-admonition theme-admonition-note admonition_xJq3 alert alert--secondary"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M6.3 5.69a.942.942 0 0 1-.28-.7c0-.28.09-.52.28-.7.19-.18.42-.28.7-.28.28 0 .52.09.7.28.18.19.28.42.28.7 0 .28-.09.52-.28.7a1 1 0 0 1-.7.3c-.28 0-.52-.11-.7-.3zM8 7.99c-.02-.25-.11-.48-.31-.69-.2-.19-.42-.3-.69-.31H6c-.27.02-.48.13-.69.31-.2.2-.3.44-.31.69h1v3c.02.27.11.5.31.69.2.2.42.31.69.31h1c.27 0 .48-.11.69-.31.2-.19.3-.42.31-.69H8V7.98v.01zM7 2.3c-3.14 0-5.7 2.54-5.7 5.68 0 3.14 2.56 5.7 5.7 5.7s5.7-2.55 5.7-5.7c0-3.15-2.56-5.69-5.7-5.69v.01zM7 .98c3.86 0 7 3.14 7 7s-3.14 7-7 7-7-3.12-7-7 3.14-7 7-7z"></path></svg></span>GovCloud FIPS</div><div class="admonitionContent_BuS1"><p>In AWS GovCloud, all endpoints are inherently FIPS-compliant. The API Gateway endpoint URL always uses the non-FIPS variant regardless of the <code>useFips</code> setting, as documented by AWS.</p></div></div>
+<div class="theme-admonition theme-admonition-note admonition_xJq3 alert alert--secondary"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M6.3 5.69a.942.942 0 0 1-.28-.7c0-.28.09-.52.28-.7.19-.18.42-.28.7-.28.28 0 .52.09.7.28.18.19.28.42.28.7 0 .28-.09.52-.28.7a1 1 0 0 1-.7.3c-.28 0-.52-.11-.7-.3zM8 7.99c-.02-.25-.11-.48-.31-.69-.2-.19-.42-.3-.69-.31H6c-.27.02-.48.13-.69.31-.2.2-.3.44-.31.69h1v3c.02.27.11.5.31.69.2.2.42.31.69.31h1c.27 0 .48-.11.69-.31.2-.19.3-.42.31-.69H8V7.98v.01zM7 2.3c-3.14 0-5.7 2.54-5.7 5.68 0 3.14 2.56 5.7 5.7 5.7s5.7-2.55 5.7-5.7c0-3.15-2.56-5.69-5.7-5.69v.01zM7 .98c3.86 0 7 3.14 7 7s-3.14 7-7 7-7-3.12-7-7 3.14-7 7-7z"></path></svg></span>GovCloud FIPS</div><div class="admonitionContent_BuS1"><p>Some AWS GovCloud (US) service endpoints are FIPS-validated by default and others publish a separate <code>-fips</code> hostname; the AWS GovCloud (US) User Guide lists which applies to each service. VAMS does not require <code>useFips</code> in AWS GovCloud (US); the GovCloud configuration template sets it to <code>true</code>, which adds the AWS KMS (FIPS) interface endpoint described above. The API Gateway endpoint URL always uses the non-FIPS variant regardless of the <code>useFips</code> setting, as documented by AWS.</p></div></div>
+<div class="theme-admonition theme-admonition-note admonition_xJq3 alert alert--secondary"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M6.3 5.69a.942.942 0 0 1-.28-.7c0-.28.09-.52.28-.7.19-.18.42-.28.7-.28.28 0 .52.09.7.28.18.19.28.42.28.7 0 .28-.09.52-.28.7a1 1 0 0 1-.7.3c-.28 0-.52-.11-.7-.3zM8 7.99c-.02-.25-.11-.48-.31-.69-.2-.19-.42-.3-.69-.31H6c-.27.02-.48.13-.69.31-.2.2-.3.44-.31.69h1v3c.02.27.11.5.31.69.2.2.42.31.69.31h1c.27 0 .48-.11.69-.31.2-.19.3-.42.31-.69H8V7.98v.01zM7 2.3c-3.14 0-5.7 2.54-5.7 5.68 0 3.14 2.56 5.7 5.7 5.7s5.7-2.55 5.7-5.7c0-3.15-2.56-5.69-5.7-5.69v.01zM7 .98c3.86 0 7 3.14 7 7s-3.14 7-7 7-7-3.12-7-7 3.14-7 7-7z"></path></svg></span>AWS European Sovereign Cloud</div><div class="admonitionContent_BuS1"><p>The AWS European Sovereign Cloud (<code>aws-eusc</code>) offers FIPS endpoints for only four services (AWS KMS, Amazon EFS, Amazon ElastiCache and AWS WAF), so configuration validation warns when <code>useFips</code> is <code>true</code> there. The shipped <code>config.template.eusovereign.json</code> sets it to <code>false</code>.</p></div></div>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="next-steps">Next Steps<a href="#next-steps" class="hash-link" aria-label="Direct link to Next Steps" title="Direct link to Next Steps" translate="no">​</a></h2>
 <ul>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/architecture/security">Security Architecture</a> -- Encryption, authorization, and compliance</li>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/architecture/aws-resources">AWS Resources</a> -- Complete resource inventory</li>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/architecture/overview">Architecture Overview</a> -- High-level system design</li>
-</ul></div></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/visual-asset-management-system/release-2.7.0/architecture/security"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Security Architecture</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/visual-asset-management-system/release-2.7.0/architecture/data-model"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Data Model</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#deployment-modes" class="table-of-contents__link toc-highlight">Deployment Modes</a><ul><li><a href="#amazon-cloudfront-deployment-commercial-aws" class="table-of-contents__link toc-highlight">Amazon CloudFront Deployment (Commercial AWS)</a></li><li><a href="#application-load-balancer-deployment-govcloud--alb-mode" class="table-of-contents__link toc-highlight">Application Load Balancer Deployment (GovCloud / ALB Mode)</a></li><li><a href="#vpc-isolated-deployment-govcloud" class="table-of-contents__link toc-highlight">VPC-Isolated Deployment (GovCloud)</a></li></ul></li><li><a href="#rest-api-endpoint-types-and-access-control" class="table-of-contents__link toc-highlight">REST API Endpoint Types and Access Control</a><ul><li><a href="#endpoint-type-configuration" class="table-of-contents__link toc-highlight">Endpoint Type Configuration</a></li><li><a href="#stage-path-fronting" class="table-of-contents__link toc-highlight">Stage Path Fronting</a></li><li><a href="#waf-protection-scope" class="table-of-contents__link toc-highlight">WAF Protection Scope</a></li></ul></li><li><a href="#vpc-configuration-options" class="table-of-contents__link toc-highlight">VPC Configuration Options</a><ul><li><a href="#vams-managed-vpc-configuration" class="table-of-contents__link toc-highlight">VAMS-Managed VPC Configuration</a></li><li><a href="#availability-zone-configuration" class="table-of-contents__link toc-highlight">Availability Zone Configuration</a></li><li><a href="#external-vpc-import" class="table-of-contents__link toc-highlight">External VPC Import</a></li></ul></li><li><a href="#vpc-endpoints" class="table-of-contents__link toc-highlight">VPC Endpoints</a><ul><li><a href="#gateway-endpoints-no-cost" class="table-of-contents__link toc-highlight">Gateway Endpoints (No Cost)</a></li><li><a href="#common-interface-endpoints" class="table-of-contents__link toc-highlight">Common Interface Endpoints</a></li><li><a href="#conditional-interface-endpoints" class="table-of-contents__link toc-highlight">Conditional Interface Endpoints</a></li><li><a href="#opensearch-serverless-interface-endpoint" class="table-of-contents__link toc-highlight">OpenSearch Serverless Interface Endpoint</a></li><li><a href="#pipeline-interface-endpoints" class="table-of-contents__link toc-highlight">Pipeline Interface Endpoints</a></li></ul></li><li><a href="#security-groups" class="table-of-contents__link toc-highlight">Security Groups</a><ul><li><a href="#vpc-endpoint-security-group" class="table-of-contents__link toc-highlight">VPC Endpoint Security Group</a></li><li><a href="#pipeline-security-groups" class="table-of-contents__link toc-highlight">Pipeline Security Groups</a></li></ul></li><li><a href="#vpc-flow-logs" class="table-of-contents__link toc-highlight">VPC Flow Logs</a></li><li><a href="#dns-configuration" class="table-of-contents__link toc-highlight">DNS Configuration</a></li><li><a href="#fips-endpoint-usage" class="table-of-contents__link toc-highlight">FIPS Endpoint Usage</a></li><li><a href="#next-steps" class="table-of-contents__link toc-highlight">Next Steps</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Documentation</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/user-guide/getting-started">Getting Started</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/deployment/deploy-the-solution">Deployment Guide</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/api/overview">API Reference</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/cli/getting-started">CLI Reference</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Resources</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://github.com/awslabs/visual-asset-management-system" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub Repository<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/solutions/guidance/visual-asset-management-system-on-aws/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Solutions Guidance<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Physical AI Blog<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Blog Posts</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/gpu-accelerated-robotic-simulation-training-with-nvidia-isaac-lab-in-vams/" target="_blank" rel="noopener noreferrer" class="footer__link-item">GPU-Accelerated Robotic Simulation with Isaac Lab<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/building-production-ready-3d-pipelines-with-aws-visual-asset-management-system-vams-and-4d-pipeline/" target="_blank" rel="noopener noreferrer" class="footer__link-item">Production-Ready 3D Pipelines<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.</div></div></div></footer></div>
+</ul></div></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/visual-asset-management-system/release-2.7.0/architecture/security"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Security Architecture</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/visual-asset-management-system/release-2.7.0/architecture/data-model"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Data Model</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#deployment-modes" class="table-of-contents__link toc-highlight">Deployment Modes</a><ul><li><a href="#amazon-cloudfront-deployment-commercial-aws" class="table-of-contents__link toc-highlight">Amazon CloudFront Deployment (Commercial AWS)</a></li><li><a href="#application-load-balancer-deployment-govcloud--alb-mode" class="table-of-contents__link toc-highlight">Application Load Balancer Deployment (GovCloud / ALB Mode)</a></li><li><a href="#vpc-isolated-deployment-govcloud" class="table-of-contents__link toc-highlight">VPC-Isolated Deployment (GovCloud)</a></li></ul></li><li><a href="#rest-api-endpoint-types-and-access-control" class="table-of-contents__link toc-highlight">REST API Endpoint Types and Access Control</a><ul><li><a href="#endpoint-type-configuration" class="table-of-contents__link toc-highlight">Endpoint Type Configuration</a></li><li><a href="#stage-path-fronting" class="table-of-contents__link toc-highlight">Stage Path Fronting</a></li><li><a href="#waf-protection-scope" class="table-of-contents__link toc-highlight">WAF Protection Scope</a></li></ul></li><li><a href="#vpc-configuration-options" class="table-of-contents__link toc-highlight">VPC Configuration Options</a><ul><li><a href="#vams-managed-vpc-configuration" class="table-of-contents__link toc-highlight">VAMS-Managed VPC Configuration</a></li><li><a href="#availability-zone-configuration" class="table-of-contents__link toc-highlight">Availability Zone Configuration</a></li><li><a href="#external-vpc-import" class="table-of-contents__link toc-highlight">External VPC Import</a></li></ul></li><li><a href="#cidr-and-ip-address-planning" class="table-of-contents__link toc-highlight">CIDR and IP Address Planning</a><ul><li><a href="#planning-assumptions" class="table-of-contents__link toc-highlight">Planning Assumptions</a></li><li><a href="#ip-addresses-by-option" class="table-of-contents__link toc-highlight">IP Addresses by Option</a></li><li><a href="#sizing-the-vams-managed-vpc" class="table-of-contents__link toc-highlight">Sizing the VAMS-Managed VPC</a></li><li><a href="#existing-vpc-deployments" class="table-of-contents__link toc-highlight">Existing VPC Deployments</a></li><li><a href="#settings-that-set-the-number-of-tasks-and-instances" class="table-of-contents__link toc-highlight">Settings That Set the Number of Tasks and Instances</a></li></ul></li><li><a href="#vpc-endpoints" class="table-of-contents__link toc-highlight">VPC Endpoints</a><ul><li><a href="#gateway-endpoints-no-cost" class="table-of-contents__link toc-highlight">Gateway Endpoints (No Cost)</a></li><li><a href="#common-interface-endpoints" class="table-of-contents__link toc-highlight">Common Interface Endpoints</a></li><li><a href="#conditional-interface-endpoints" class="table-of-contents__link toc-highlight">Conditional Interface Endpoints</a></li><li><a href="#opensearch-serverless-interface-endpoint" class="table-of-contents__link toc-highlight">OpenSearch Serverless Interface Endpoint</a></li><li><a href="#pipeline-interface-endpoints" class="table-of-contents__link toc-highlight">Pipeline Interface Endpoints</a></li></ul></li><li><a href="#security-groups" class="table-of-contents__link toc-highlight">Security Groups</a><ul><li><a href="#vpc-endpoint-security-group" class="table-of-contents__link toc-highlight">VPC Endpoint Security Group</a></li><li><a href="#pipeline-security-groups" class="table-of-contents__link toc-highlight">Pipeline Security Groups</a></li></ul></li><li><a href="#vpc-flow-logs" class="table-of-contents__link toc-highlight">VPC Flow Logs</a></li><li><a href="#dns-configuration" class="table-of-contents__link toc-highlight">DNS Configuration</a></li><li><a href="#fips-endpoint-usage" class="table-of-contents__link toc-highlight">FIPS Endpoint Usage</a></li><li><a href="#next-steps" class="table-of-contents__link toc-highlight">Next Steps</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Documentation</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/user-guide/getting-started">Getting Started</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/deployment/deploy-the-solution">Deployment Guide</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/api/overview">API Reference</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/cli/getting-started">CLI Reference</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Resources</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://github.com/awslabs/visual-asset-management-system" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub Repository<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/solutions/guidance/visual-asset-management-system-on-aws/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Solutions Guidance<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Physical AI Blog<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Blog Posts</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/gpu-accelerated-robotic-simulation-training-with-nvidia-isaac-lab-in-vams/" target="_blank" rel="noopener noreferrer" class="footer__link-item">GPU-Accelerated Robotic Simulation with Isaac Lab<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/building-production-ready-3d-pipelines-with-aws-visual-asset-management-system-vams-and-4d-pipeline/" target="_blank" rel="noopener noreferrer" class="footer__link-item">Production-Ready 3D Pipelines<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.</div></div></div></footer></div>
 </body>
 </html>
