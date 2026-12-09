@@ -75,13 +75,13 @@ Retrieves the comments on an asset, newest first: every version's, or one versio
 
 **Error Responses:**
 
-| Status | Description                                              |
-| ------ | -------------------------------------------------------- |
-| `400`  | Invalid `databaseId`, `assetId` or `assetVersionId`.     |
-| `403`  | Not authorized to call this route or to read this asset. |
-| `404`  | Asset not found.                                         |
-| `405`  | Method not allowed.                                      |
-| `500`  | Internal server error.                                   |
+| Status | Description                                                                                               |
+| ------ | --------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId`, `assetId` or `assetVersionId`, or any `startingToken` (`Invalid pagination token`). |
+| `403`  | Not authorized to call this route or to read this asset.                                                  |
+| `404`  | Asset not found.                                                                                          |
+| `405`  | Method not allowed.                                                                                       |
+| `500`  | Internal server error.                                                                                    |
 
 ---
 

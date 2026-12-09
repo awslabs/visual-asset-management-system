@@ -1357,7 +1357,7 @@ paths:
                 "200":
                     description: OK
                 "400":
-                    description: Invalid database, asset, comment or asset version ID, or an invalid body.
+                    description: "Invalid database, asset, comment or asset version ID, an invalid body, or any `startingToken` (`Invalid pagination token`)."
                     content:
                         application/json:
                             schema:
