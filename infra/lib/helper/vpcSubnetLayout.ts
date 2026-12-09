@@ -218,6 +218,8 @@ export interface SubnetSizingInput {
     masks: SubnetMasks;
     /** True when an internet-facing ALB uses the public subnets. */
     albUsesPublicSubnets: boolean;
+    /** True when an internal ALB (`usePublicSubnet` false) is placed in the isolated subnets. */
+    albUsesIsolatedSubnets?: boolean;
     /** True when the VPC is imported rather than created. */
     externalVpc: boolean;
 }
@@ -261,6 +263,12 @@ export function validateSubnetSizing(input: SubnetSizingInput): string[] {
     if (input.albUsesPublicSubnets && input.masks.public > MAX_ALB_PUBLIC_SUBNET_CIDR_MASK) {
         problems.push(
             `${prefix}.publicSubnetCidrMask is ${input.masks.public}, but an Application Load Balancer needs subnets of /${MAX_ALB_PUBLIC_SUBNET_CIDR_MASK} or larger and app.useAlb.usePublicSubnet places it in the public subnets. Use a mask of ${MAX_ALB_PUBLIC_SUBNET_CIDR_MASK} or lower.`
+        );
+    }
+
+    if (input.albUsesIsolatedSubnets && input.masks.isolated > MAX_ALB_PUBLIC_SUBNET_CIDR_MASK) {
+        problems.push(
+            `${prefix}.isolatedSubnetCidrMask is ${input.masks.isolated}, but an Application Load Balancer needs subnets of /${MAX_ALB_PUBLIC_SUBNET_CIDR_MASK} or larger and an internal one (app.useAlb.usePublicSubnet false) is placed in the isolated subnets. Use a mask of ${MAX_ALB_PUBLIC_SUBNET_CIDR_MASK} or lower.`
         );
     }
 

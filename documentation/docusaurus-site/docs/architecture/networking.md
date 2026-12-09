@@ -390,7 +390,7 @@ The VPC builder allocates the subnets one after another from the start of `vpcCi
 | /22 / /23 / /26 (recommended, EKS)  | Isolated, private and public | 2                  | 3,584                   | /20                                |
 | /22 / /23 / /26 (recommended, EKS)  | Isolated, private and public | 3                  | 5,120                   | /19                                |
 
-The recommended masks therefore need a `vpcCidrRange` of /20 or larger; the default `10.1.0.0/16` holds all of them. `getConfig()` also rejects a mask outside /16 to /28, the masks together with an imported VPC, and a `publicSubnetCidrMask` longer than /27 when the ALB is placed in the public subnets (`useAlb.usePublicSubnet`).
+The recommended masks therefore need a `vpcCidrRange` of /20 or larger; the default `10.1.0.0/16` holds all of them. `getConfig()` also rejects a mask outside /16 to /28, the masks together with an imported VPC, and a mask longer than /27 for the subnets the ALB uses: an Application Load Balancer needs /27 or larger, so `publicSubnetCidrMask` when the ALB is in the public subnets (`useAlb.usePublicSubnet`), and `isolatedSubnetCidrMask` when an internal ALB (`usePublicSubnet` false) is placed in the isolated subnets.
 
 :::warning[Set the masks before the subnets exist]
 The masks fix the CIDR of each subnet, and a subnet's CIDR cannot change in place: changing the mask of a subnet group that is already deployed makes CloudFormation replace every subnet of that group. The replacement can fail on the overlapping CIDR while Lambda functions, endpoints, NAT gateways or mount targets still use the old subnets, and where it succeeds it interrupts them. The settings are safe in these cases:

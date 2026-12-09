@@ -4540,6 +4540,8 @@ export function getConfig(app: cdk.App): Config {
             masks: subnetMasks,
             albUsesPublicSubnets:
                 vpcOn && config.app.useAlb.enabled && config.app.useAlb.usePublicSubnet,
+            albUsesIsolatedSubnets:
+                vpcOn && config.app.useAlb.enabled && !config.app.useAlb.usePublicSubnet,
             externalVpc: vpcOn && usesExternalVpc(config.app.useGlobalVpc),
         });
         if (sizingProblems.length > 0) {

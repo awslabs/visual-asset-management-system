@@ -187,4 +187,57 @@ describe("subnet mask validation", () => {
         expect(resolve(alb(27, true), govcloudTemplate)).not.toThrow();
         expect(resolve(alb(28, false), govcloudTemplate)).not.toThrow();
     });
+    test("an isolated mask longer than /27 is rejected when an internal ALB uses the isolated subnets", () => {
+        const internalAlb = (mask: number, publicSubnet: boolean) => (c: any) => {
+            c.env.region = "us-gov-west-1";
+            c.app.useAlb.enabled = true;
+            c.app.useAlb.usePublicSubnet = publicSubnet;
+            c.app.useAlb.domainHost = "vams.corp.test";
+            c.app.useAlb.certificateArn =
+                "arn:aws-us-gov:acm:us-gov-west-1:123456789012:certificate/0123abcd-0123-abcd-0123-0123456789ab";
+            c.app.useGlobalVpc.isolatedSubnetCidrMask = mask;
+        };
+        expect(resolve(internalAlb(28, false), govcloudTemplate)).toThrow(
+            /app\.useGlobalVpc\.isolatedSubnetCidrMask is 28.*\/27 or larger/
+        );
+        expect(resolve(internalAlb(27, false), govcloudTemplate)).not.toThrow();
+        expect(resolve(internalAlb(28, true), govcloudTemplate)).not.toThrow();
+    });
+
+    test("3 zones with provisioned OpenSearch need the larger range and the message names it", () => {
+        const threeZones = (range: string) => (c: any) => {
+            vpcOn(c);
+            privateTier(c);
+            c.app.openSearch.useServerless.enabled = false;
+            c.app.openSearch.useProvisioned.enabled = true;
+            c.app.openSearch.useProvisioned.availabilityZoneCount = 3;
+            c.app.useGlobalVpc.vpcCidrRange = range;
+            c.app.useGlobalVpc.isolatedSubnetCidrMask = 22;
+            c.app.useGlobalVpc.privateSubnetCidrMask = 23;
+        };
+        expect(resolve(threeZones("10.1.0.0/20"))).toThrow(
+            /across 3 Availability Zones.*The smallest range that fits is a \/19\./
+        );
+        expect(resolve(threeZones("10.1.0.0/19"))).not.toThrow();
+    });
+
+    test("masks set with the VPC off warn that they have no effect", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            resolve((c) => {
+                c.app.useGlobalVpc.enabled = false;
+                c.app.useGlobalVpc.isolatedSubnetCidrMask = 22;
+            })();
+            expect(warn.mock.calls.map((a) => String(a[0]))).toContainEqual(
+                expect.stringContaining("The masks have no effect.")
+            );
+            warn.mockClear();
+            resolve((c) => {
+                c.app.useGlobalVpc.enabled = false;
+            })();
+            expect(warn.mock.calls.map((a) => String(a[0])).join()).not.toContain("no effect");
+        } finally {
+            warn.mockRestore();
+        }
+    });
 });

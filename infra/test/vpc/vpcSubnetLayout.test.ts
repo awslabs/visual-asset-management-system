@@ -169,6 +169,19 @@ describe("validateSubnetSizing", () => {
         expect(problem).toContain("optionalExternalVpcId");
     });
 
+    test("an isolated mask longer than /27 is rejected when an internal ALB uses the isolated subnets", () => {
+        const masks = { ...DEFAULTS, isolated: 28 };
+        expect(validateSubnetSizing(input({ masks }))).toEqual([]);
+        const [problem] = validateSubnetSizing(input({ masks, albUsesIsolatedSubnets: true }));
+        expect(problem).toContain("isolatedSubnetCidrMask");
+        expect(problem).toContain("/27");
+        expect(
+            validateSubnetSizing(
+                input({ masks: { ...DEFAULTS, isolated: 27 }, albUsesIsolatedSubnets: true })
+            )
+        ).toEqual([]);
+    });
+
     test("a public mask longer than /27 is rejected when the ALB uses the public subnets", () => {
         const masks = { ...DEFAULTS, public: 28 };
         expect(validateSubnetSizing(input({ masks }))).toEqual([]);

@@ -3022,6 +3022,24 @@ const CORE_RULES: Rule[] = [
             "An Application Load Balancer in the public subnets needs subnets of /27 or larger. Use a publicSubnetCidrMask of 27 or lower.",
     },
 
+    {
+        id: "vpc-isolated-subnet-mask-alb",
+        severity: "error",
+        fieldPaths: ["app.useGlobalVpc.isolatedSubnetCidrMask"],
+        appliesWhen: (c) => {
+            const v = g(c, "app.useGlobalVpc.isolatedSubnetCidrMask");
+            return (
+                !!g(c, "app.useGlobalVpc.enabled") &&
+                !!g(c, "app.useAlb.enabled") &&
+                !g(c, "app.useAlb.usePublicSubnet") &&
+                typeof v === "number" &&
+                v > 27
+            );
+        },
+        message:
+            "An internal Application Load Balancer (usePublicSubnet false) is placed in the isolated subnets and needs subnets of /27 or larger. Use an isolatedSubnetCidrMask of 27 or lower.",
+    },
+
     // ----- Stack name (config.ts: "app.baseStackName is required") -----
     // The builder has no CDK context or STACK_NAME environment to fall back to, so the field itself
     // must carry the value.
