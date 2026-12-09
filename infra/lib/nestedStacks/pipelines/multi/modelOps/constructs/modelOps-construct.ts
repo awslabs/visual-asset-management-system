@@ -33,7 +33,10 @@ import {
     addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
-import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
+import {
+    grantExternalAssetBucketKmsKeys,
+    suppressCdkNagExternalAssetBucketObjects,
+} from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
 import {
     pipelineJobTags,
@@ -530,6 +533,9 @@ export class ModelOpsConstruct extends NestedStack {
             ],
             true
         );
+        // The functions' asset bucket grants on an external bucket name it by its configured ARN, which
+        // the stack-reference entry above does not match.
+        suppressCdkNagExternalAssetBucketObjects(this);
 
         NagSuppressions.addResourceSuppressions(
             this,
