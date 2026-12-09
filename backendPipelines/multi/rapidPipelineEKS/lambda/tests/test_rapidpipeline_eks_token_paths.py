@@ -73,8 +73,10 @@ class _StubSession:
         return MagicMock()
 
 
-def _mint_token(monkeypatch, failing_host_lookups=0, break_request_signer=False, break_manual=False):
-    """Run the real get_eks_token; the first ``failing_host_lookups`` STS host lookups raise."""
+def _mint_token(monkeypatch, failing_host_lookups=0, break_request_signer=False, break_manual=False,
+                host_name="sts.{region}.amazonaws.com"):
+    """Run the real get_eks_token; the first ``failing_host_lookups`` STS host lookups raise, the others
+    answer ``host_name``."""
     monkeypatch.setenv("EKS_CLUSTER_NAME", _CLUSTER)
     calls = {"n": 0}
 
@@ -82,7 +84,7 @@ def _mint_token(monkeypatch, failing_host_lookups=0, break_request_signer=False,
         calls["n"] += 1
         if calls["n"] <= failing_host_lookups:
             raise RuntimeError("forced failure of an earlier path")
-        return f"sts.{region}.amazonaws.com"
+        return host_name.format(region=region)
 
     result = {}
 
@@ -153,48 +155,15 @@ class TestEksTokenPaths:
         assert "x-k8s-aws-id" in query["X-Amz-SignedHeaders"][0]
         assert query["X-Amz-Expires"] == ["60"]
 
-    def test_signer_paths_keep_the_partition_host(self, monkeypatch):
-        # B and C name the host from sts_host_for_region, not a literal.
-        def host(region):
-            return "sts.us-east-1.amazonaws.eu"
-
-        monkeypatch.setattr(ku, "sts_host_for_region", host)
-        monkeypatch.setenv("EKS_CLUSTER_NAME", _CLUSTER)
-        # Path B is reached by failing the first lookup, so patch with a counter-aware host.
-        seen = {"n": 0}
-
-        def counting_host(region):
-            seen["n"] += 1
-            if seen["n"] == 1:
-                raise RuntimeError("skip path A")
-            return "sts.us-east-1.amazonaws.eu"
-
-        monkeypatch.setattr(ku, "sts_host_for_region", counting_host)
-        token, _ = _mint_token_with_current_host(monkeypatch)
+    @pytest.mark.parametrize(
+        "label, failing",
+        [("B official RequestSigner presign", 1), ("C fallback RequestSigner presign", 2)],
+    )
+    def test_signer_paths_keep_the_partition_host(self, monkeypatch, label, failing):
+        # B and C name the host from sts_host_for_region, not a literal. The manual paths are broken, so
+        # the token cannot come from a manual path, which uses the same host lookup.
+        token, lookups = _mint_token(
+            monkeypatch, failing, break_manual=True, host_name="sts.{region}.amazonaws.eu"
+        )
+        assert lookups >= failing + 1
         assert _decode(token)[0].hostname == "sts.us-east-1.amazonaws.eu"
-
-
-def _mint_token_with_current_host(monkeypatch):
-    """Like _mint_token, but keeps the sts_host_for_region the caller already patched."""
-    monkeypatch.setenv("EKS_CLUSTER_NAME", _CLUSTER)
-    result = {}
-
-    def with_retries(func, *args, **kwargs):
-        if func.__name__ == "get_eks_token":
-            result["token"] = func()
-            raise _Done()
-        return func()
-
-    def boto_client(service, *args, **kwargs):
-        return _Eks() if service == "eks" else MagicMock()
-
-    monkeypatch.setattr(ku, "with_retries", with_retries)
-    monkeypatch.setattr(ku.boto3, "client", boto_client)
-    monkeypatch.setattr(ku.boto3, "Session", _StubSession)
-    monkeypatch.setattr(ku.boto3.session, "Session", _StubSession)
-    monkeypatch.setattr("ssl.create_default_context", MagicMock())
-    monkeypatch.setattr("socket.gethostbyname", lambda h: "10.0.0.1")
-    monkeypatch.setattr("subprocess.run", MagicMock(returncode=1, stdout="", stderr=""))
-    with pytest.raises(_Done):
-        ku.get_k8s_client()
-    return result["token"], 0

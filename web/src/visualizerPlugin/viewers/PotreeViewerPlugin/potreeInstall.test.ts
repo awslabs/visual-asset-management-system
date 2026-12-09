@@ -121,6 +121,70 @@ describe("potreeInstall", () => {
         }
     });
 
+    describe("inline event handler check on the build output", () => {
+        let dir: string;
+        const write = (file: string, text: string) => {
+            fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+            fs.writeFileSync(path.join(dir, file), text);
+        };
+
+        beforeEach(() => {
+            dir = fs.mkdtempSync(path.join(os.tmpdir(), "potree-build-"));
+        });
+
+        afterEach(() => {
+            fs.rmSync(dir, { recursive: true, force: true });
+        });
+
+        it("accepts markup whose handlers are attached as listeners", () => {
+            write(
+                "potree.js",
+                [
+                    "this.domElement = $(`",
+                    '\t<div class="annotation">',
+                    "`);",
+                    "this.domElement.on('contextmenu', e => e.preventDefault());",
+                    "image.onload = () => resolve(image);",
+                    "for (let i = 0; i < n; i++) { total += i; }",
+                ].join("\n")
+            );
+            write("resources/viewer.html", '<button id="menu_toggle" class="potree_button">');
+
+            expect(() => install.verifyNoInlineEventHandlers(dir)).not.toThrow();
+        });
+
+        it.each([
+            [
+                "an inline attribute in a template",
+                "potree.js",
+                '\t<div class="annotation" oncontextmenu="return false;">',
+            ],
+            [
+                "an inline attribute in a page",
+                "resources/page.html",
+                "<img src=\"a.png\" onerror='x()'>",
+            ],
+            [
+                "a handler set as an attribute",
+                "workers/w.js",
+                'el.setAttribute("onclick", "go()");',
+            ],
+        ])("refuses %s and names the file and line", (_name, file, line) => {
+            write(file, `// first line\n${line}\n`);
+
+            expect(() => install.verifyNoInlineEventHandlers(dir)).toThrow(`${file}:2`);
+        });
+
+        it("runs on the build output before the files are copied", () => {
+            const source = fs.readFileSync(path.join(POTREE_DIR, "potreeInstall.js"), "utf8");
+            const copyFiles = source.slice(source.indexOf("const copyFiles"));
+            expect(copyFiles.indexOf("verifyNoInlineEventHandlers(")).toBeGreaterThan(-1);
+            expect(copyFiles.indexOf("verifyNoInlineEventHandlers(")).toBeLessThan(
+                copyFiles.indexOf("fs.copy(")
+            );
+        });
+    });
+
     it("fails when npm run build fails", () => {
         mockExecSync.mockImplementationOnce(() => undefined);
         mockExecSync.mockImplementationOnce(() => {

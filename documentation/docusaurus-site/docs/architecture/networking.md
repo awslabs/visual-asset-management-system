@@ -250,7 +250,7 @@ When `useGlobalVpc.addVpcEndpoints = false` (operator-created endpoints) with `u
 
 On a CloudFront deployment with the same settings, the AWS Secrets Manager interface endpoint (or another route to Secrets Manager) must also exist. The REST authorizer reads the origin verification secret to recognise the requests CloudFront forwards. Without a path to Secrets Manager each read fails after several seconds, which delays the request that triggered it, and the authorizer treats every request as not forwarded by CloudFront: it uses the CloudFront edge address instead of the viewer's address for `allowedIpRanges` and the audit record.
 
-With the same settings, on any deployment, the API listing functions and the compliance sweep and Evaluate All also need a route to Secrets Manager: they read the key that seals their continuation tokens (`NextToken`) from a Secrets Manager secret. Without one, a listing that fits on one page still answers, but every request that returns or sends a `NextToken` answers `500` once the read times out (a few seconds).
+With the same settings, on any deployment, the API listing functions that seal their continuation tokens (`NextToken`), and the compliance sweep and Evaluate All, also need a route to Secrets Manager: they read the key that seals those tokens from a Secrets Manager secret. Without one, such a listing still answers when it fits on one page, but each of its requests that returns or sends a `NextToken` answers `500` once the read times out (a few seconds).
 :::
 
 :::warning[Amazon Cognito needs a route that you provide when all Lambda functions run in the VPC]
