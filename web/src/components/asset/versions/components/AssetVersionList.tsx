@@ -23,6 +23,7 @@ import { fetchAssetVersion, unarchiveAssetVersion } from "../../../../services/A
 import Synonyms from "../../../../synonyms";
 import { useAssetArchived } from "../../../../context/ArchivedAssetContext";
 import { versionFilePath } from "../versionFilePath";
+import { ROW_ACTIONS_STICKY_COLUMNS } from "../../../compliance/rowActions";
 
 interface AssetVersionListProps {
     onRevertVersion: (version: AssetVersion) => void;
@@ -587,6 +588,14 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
             <Table
                 trackBy="Version"
                 columnDefinitions={tableColumns}
+                // The other columns wrap and the Actions column stays pinned as the last column, so
+                // a long comment cannot push the row's buttons past the table's right edge.
+                wrapLines
+                stickyColumns={
+                    !assetArchived && preferences.visibleContent.includes("actions")
+                        ? ROW_ACTIONS_STICKY_COLUMNS
+                        : undefined
+                }
                 items={versions}
                 loading={loading}
                 loadingText="Loading asset versions"
