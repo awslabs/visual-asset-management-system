@@ -267,3 +267,20 @@ def test_the_executing_user_is_on_the_state_machine_input(open_pipeline, overrid
         open_pipeline.lambda_handler(_execute_event(**overrides), None)
 
     assert json.loads(sfn.start_execution.call_args.kwargs["input"])["executingUserName"] == expected
+
+
+@pytest.mark.parametrize("overrides, expected", [
+    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),
+    ({}, ""),
+], ids=["execution", "absent"])
+def test_the_workflow_execution_id_is_on_the_state_machine_input(open_pipeline, overrides, expected):
+    import datetime
+
+    with patch.object(open_pipeline, "sfn") as sfn, patch.object(open_pipeline, "s3_client"):
+        sfn.start_execution.return_value = {
+            "executionArn": "arn:aws:states:us-east-1:123456789012:execution:x:y",
+            "startDate": datetime.datetime(2026, 8, 14),
+        }
+        open_pipeline.lambda_handler(_execute_event(**overrides), None)
+
+    assert json.loads(sfn.start_execution.call_args.kwargs["input"])["workflowExecutionId"] == expected

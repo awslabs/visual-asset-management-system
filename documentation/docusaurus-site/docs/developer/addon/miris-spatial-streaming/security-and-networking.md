@@ -10,6 +10,8 @@ The status route needs Tier 1 `GET` on `/addon/miris/asset-status` and the viewe
 
 The viewer key route returns a key only for an asset the core download and stream routes would serve, and the key streams only that asset's Miris asset; see [Which assets can be streamed and uploaded](./how-it-works.md#which-assets-can-be-streamed-and-uploaded).
 
+The upload job's role may invoke one Lambda function, `MirisUploadFileReleaseFunction`, and no other. That function reads the asset table, the bucket registration table, the run's workflow execution and its inputs, and, while `app.compliance.quarantineBlocksDownload` is `true`, the compliance asset state table; it reads each file's object metadata in the asset bucket at the version the run read, and writes the file-download audit records. It reads no authorization table. See [Files released to Miris](./upload-pipeline.md#files-released-to-miris).
+
 ## Data sent to Miris
 
 -   **Uploads.** The root USD file and the files it references, packaged as one `.usdz`, with its file name and size; the Miris asset name (the template's value, the VAMS asset name, or the file name); and the tags `vams`, `vams-asset-<assetId>` and `vams-database-<databaseId>`, plus any tags a user enters in the upload template.

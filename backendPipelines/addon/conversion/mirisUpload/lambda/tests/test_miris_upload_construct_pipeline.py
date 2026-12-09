@@ -156,3 +156,11 @@ def test_the_preflight_warnings_location_reaches_the_container(construct, uri, l
 ], ids=["user", "absent"])
 def test_the_executing_user_reaches_the_container(construct, overrides, expected):
     assert _stage(construct.lambda_handler(_event(**overrides), None))["executingUserName"] == expected
+
+
+@pytest.mark.parametrize("overrides, expected", [
+    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),
+    ({}, ""),
+], ids=["execution", "absent"])
+def test_the_workflow_execution_id_reaches_the_container(construct, overrides, expected):
+    assert _stage(construct.lambda_handler(_event(**overrides), None))["workflowExecutionId"] == expected

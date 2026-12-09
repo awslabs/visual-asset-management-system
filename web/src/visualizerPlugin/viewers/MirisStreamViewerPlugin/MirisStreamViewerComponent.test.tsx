@@ -982,6 +982,22 @@ describe("MirisStreamViewerComponent", () => {
             expect(streamButton()).toBeInTheDocument();
             expect(screen.queryByText(FILE_GONE_TEXT)).not.toBeInTheDocument();
         });
+
+        it("a moved or renamed file offers Stream with Miris and is not called archived", async () => {
+            // The key route's answer when the stream was built from a version of another key.
+            mockMintMirisViewerKey.mockResolvedValue([
+                false,
+                "The file's Miris stream was made from a version that is not at this path. " +
+                    "Upload the file to Miris again.",
+                404,
+                "sourceVersionNotFound",
+            ]);
+            renderViewer();
+            await waitForGuidance();
+            expect(streamButton()).toBeInTheDocument();
+            expect(screen.queryByText(FILE_GONE_TEXT)).not.toBeInTheDocument();
+            expect(mockLoadMirisStream).not.toHaveBeenCalled();
+        });
     });
 
     describe("errors", () => {
