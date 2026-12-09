@@ -107,6 +107,7 @@ class Asset(ToolResult):
     description: Optional[str] = None
     isDistributable: Optional[Any] = Field(None, description="False: the asset's files may not be downloaded.")
     tags: Optional[Any] = None
+    assetCapabilities: Optional[Any] = None
     assetType: Optional[Any] = None
     status: Optional[str] = Field(None, description="'active' or 'archived'.")
     bucketId: Optional[str] = None
