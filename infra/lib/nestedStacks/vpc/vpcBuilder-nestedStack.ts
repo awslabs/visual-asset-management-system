@@ -322,19 +322,19 @@ export class VPCBuilderNestedStack extends NestedStack {
             const subnetIsolatedConfig: ec2.SubnetConfiguration = {
                 name: "isolated-subnet",
                 subnetType: ec2.SubnetType.PRIVATE_ISOLATED,
-                cidrMask: 23, // 510 usable IPs
+                cidrMask: 23, // 507 usable IPs (AWS reserves 5 per subnet)
             };
 
             const subnetPrivateConfig: ec2.SubnetConfiguration = {
                 name: "private-subnet",
                 subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-                cidrMask: 26, // 62 usable IPs
+                cidrMask: 26, // 59 usable IPs (AWS reserves 5 per subnet)
             };
 
             const subnetPublicConfig: ec2.SubnetConfiguration = {
                 name: "public-subnet",
                 subnetType: ec2.SubnetType.PUBLIC,
-                cidrMask: 26, // 62 usable IPs
+                cidrMask: 26, // 59 usable IPs (AWS reserves 5 per subnet)
             };
 
             /**
