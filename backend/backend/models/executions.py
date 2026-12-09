@@ -16,6 +16,7 @@ from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, va
 from common.validators import execution_id_pattern, iso8601_utc_pattern
 from customLogging.logger import safeLogger
 from common.workflows.systemPipelines import is_system_trigger, SYSTEM_TRIGGER_PREFIX
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger()
 
@@ -44,7 +45,7 @@ class WorkflowExecutionRecord(BaseModel, extra='ignore', allow_population_by_fie
     executionStopDate: Optional[str] = ""
     executionStatus: Optional[str] = "NEW"
     # SYSTEM_USER is the reserved identity for system-initiated actions (never the variant 'system').
-    triggeredByUserId: Optional[str] = "SYSTEM_USER"
+    triggeredByUserId: Optional[str] = SYSTEM_USER_ID
     triggerType: str = "Manual"
     executionLogGroupArn: Optional[str] = ""
     # ISO-8601 timestamp of the last Step Functions describe_execution poll (empty at
@@ -447,7 +448,7 @@ class ExecuteInputFileModel(BaseModel, extra='ignore'):
     # charset is pinned here rather than relying on S3 to reject it at read time.
     versionId: Optional[str] = Field("", max_length=256, regex=r"^[A-Za-z0-9._\-]*$")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_input_ids(cls, values):
         # databaseId uses the ID rule (GLOBAL allowed); assetId uses ASSET_ID (filename pattern) —
         # matching how the asset/database handlers validate them, so a legitimately-named asset is
@@ -482,7 +483,7 @@ class MetadataSourceAssetModel(BaseModel, extra='ignore'):
     databaseId: str = Field(..., min_length=1, max_length=256)
     assetId: str = Field(..., min_length=1, max_length=256)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_source_ids(cls, values):
         # Same rules as ExecuteInputFileModel: databaseId uses the ID rule (GLOBAL allowed, since an
         # asset may live in the GLOBAL database), assetId uses ASSET_ID (filename pattern).
@@ -536,7 +537,7 @@ class PipelineExecutionParameters(BaseModel, extra='ignore'):
                     "in total when serialized")
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_template_id(cls, values):
         # templateId is used directly as a DynamoDB sort key at resolution.
         if values.get("templateId"):
@@ -603,7 +604,7 @@ class ExecuteWorkflowRequestV2Model(BaseModel, extra='ignore'):
             return "manual"
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         trigger = values.get("triggerType")
         if trigger not in EXECUTE_TRIGGER_TYPES:
@@ -658,7 +659,7 @@ class ListExecutionsRequestModel(BaseModel, extra='ignore'):
     """
     workflowDatabaseId: Optional[str] = None
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         from common.validators import validate
         (valid, message) = validate({
@@ -732,7 +733,7 @@ class RerunExecutionRequestModel(BaseModel, extra='ignore'):
     the original executionGroupId or supply a new one."""
     executionGroupId: Optional[str] = Field(None, max_length=64)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Same GSI-partition-key format guard as the execute request.
         if values.get("executionGroupId"):
@@ -777,7 +778,7 @@ class DetailMetadataPageRequestModel(BaseModel, extra='ignore'):
             return None
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if values.get("collection") not in DETAIL_METADATA_COLLECTIONS:
             raise ValueError(f"collection must be one of: {', '.join(DETAIL_METADATA_COLLECTIONS)}")
@@ -839,7 +840,7 @@ class DetailFilesPageRequestModel(BaseModel, extra='ignore'):
             return None
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if values.get("collection") not in DETAIL_FILE_COLLECTIONS:
             raise ValueError(f"collection must be one of: {', '.join(DETAIL_FILE_COLLECTIONS)}")

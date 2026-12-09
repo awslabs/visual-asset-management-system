@@ -27,6 +27,7 @@ import {
     DEFAULT_CONFIG_FILE_NAME,
     resolveConfigFilePath,
 } from "./configFile";
+import { validateOutboundHttpsEndpoint } from "./outboundEndpoint";
 import embeddingModelTable from "../../backend/backend/common/vectorsearch/embeddingModels.json";
 
 dotenv.config({ quiet: true });
@@ -1014,44 +1015,6 @@ function resolveConfigBool(name: string, ...sources: unknown[]): boolean {
         if (coerceConfigBool(source, name)) return true;
     }
     return false;
-}
-
-/**
- * Requires a configured outbound endpoint to be HTTPS and to point somewhere outside the deployment.
- *
- * `new URL(x)` succeeds for `http://169.254.169.254/` and `http://internal.corp/token` alike, so
- * parseability establishes nothing about either confidentiality or destination. Applied to endpoints a
- * VAMS Lambda sends credentials to.
- */
-function validateOutboundHttpsEndpoint(endpoint: string, configPath: string) {
-    const url = new URL(endpoint);
-    if (url.protocol !== "https:") {
-        throw new Error(
-            `Configuration Error: ${configPath} must use https, or the credentials VAMS sends to it ` +
-                `travel in cleartext. Got: ${endpoint}`
-        );
-    }
-
-    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    const blocked =
-        host === "localhost" ||
-        host.endsWith(".localhost") ||
-        host.endsWith(".local") ||
-        host.endsWith(".internal") ||
-        host === "::1" ||
-        /^127\./.test(host) ||
-        /^169\.254\./.test(host) || // link-local, including the instance metadata endpoint
-        /^10\./.test(host) ||
-        /^192\.168\./.test(host) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-        /^(fc|fd)[0-9a-f]{2}:/.test(host); // IPv6 unique-local
-    if (blocked) {
-        throw new Error(
-            `Configuration Error: ${configPath} resolves to a loopback, link-local, or private ` +
-                `address (${url.hostname}). This endpoint is called by a Lambda that can read the ` +
-                `VAMS asset buckets, so it must name an external service. Got: ${endpoint}`
-        );
-    }
 }
 
 /**
@@ -2388,8 +2351,9 @@ export function getConfig(app: cdk.App): Config {
     }
 
     //Natural-language file search over the embeddings the system GenAI metadata pipeline produces.
-    //Keyed on that pipeline and on the restricted-partition flag: a config.json without the block (or
-    //without its enabled) follows the pipeline outside GovCloud/EU Sovereign, and stays off inside them.
+    //Keyed on that pipeline, the restricted-partition flag and the partition allow-list: a config.json
+    //without the block (or without its enabled) follows the pipeline outside GovCloud/EU Sovereign, and stays
+    //off inside them and in any partition that is not in VECTOR_SEARCH_PARTITIONS (#2364).
     //It turns on only when every setting the vector checks below require is on, as the register flags
     //resolve further down (an absent autoRegisterWithVAMS registers, an absent upload trigger is
     //disarmed); otherwise it resolves to disabled with the warning that names the settings to add,
@@ -2402,7 +2366,8 @@ export function getConfig(app: cdk.App): Config {
         (systemPipelineForVector.autoRegisterWithVAMS == undefined ||
             systemPipelineForVector.autoRegisterWithVAMS === true) &&
         systemPipelineForVector.autoRegisterAutoTriggerOnFileUpload === true &&
-        !(config.app.govCloud.enabled === true);
+        !(config.app.govCloud.enabled === true) &&
+        VECTOR_SEARCH_PARTITIONS.includes(config.env.partition);
     if (config.app.vectorSearch == undefined) {
         config.app.vectorSearch = {
             enabled: vectorSearchDefaultEnabled,
@@ -4920,7 +4885,9 @@ export function getConfig(app: cdk.App): Config {
             "Configuration Warning: useGlobalVpc.useForAllLambdas with addVpcEndpoints=false requires " +
                 "an operator-managed SSM interface VPC endpoint (com.amazonaws.{region}.ssm). All VAMS " +
                 "Lambda functions resolve resource names from SSM Parameter Store at cold start and " +
-                "will fail without it."
+                "will fail without it. The API listing functions also read their continuation-token " +
+                "key from AWS Secrets Manager and need a Secrets Manager interface VPC endpoint " +
+                "(com.amazonaws.{region}.secretsmanager) to return a next page."
         );
     }
 

@@ -2,8 +2,8 @@
 # Script to run the VAMS v2.6 to v2.7 migration (asset location folder keys, asset location file to folder,
 # orphaned trigger cleanup, vector index backfill, system-pipeline retirement report, asset location index
 # backfill)
-# Usage: ./run_migration.sh [config_file] [--execute] [--resume] [--clear-vectors] [--async]
-#                           [--generate-metadata-for-existing-files]
+# Usage: ./run_migration.sh [config_file] [--execute] [--resume] [--clear-vectors] [--reanalyze-all] [--async]
+#                           [--generate-metadata-for-existing-files] [--report-orphan-folders]
 #                           [--steps STEP] [--limit N] [--profile NAME] [--region NAME]
 #                           [--log-level LEVEL] [--confirm-account ID]
 #
@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
             EXTRA_ARGS+=("$1")
             shift
             ;;
-        --resume|--clear-vectors|--async|--generate-metadata-for-existing-files|--report-orphan-folders)
+        --resume|--clear-vectors|--reanalyze-all|--async|--generate-metadata-for-existing-files|--report-orphan-folders)
             EXTRA_ARGS+=("$1")
             shift
             ;;
@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --*)
-            echo "Error: unknown flag '$1'. Supported: --execute --resume --clear-vectors --async"
+            echo "Error: unknown flag '$1'. Supported: --execute --resume --clear-vectors --reanalyze-all --async"
             echo "       --generate-metadata-for-existing-files --report-orphan-folders"
             echo "       --steps --limit --profile --region --log-level --confirm-account"
             exit 1
@@ -147,6 +147,10 @@ if [ "$MIGRATION_STATUS" -eq 0 ]; then
         echo "  8. Read the bucketRegistrationLayouts report: each registration is listed with its layout; a row listed"
         echo "     'unknownLayout' stores a value this release does not write and is read as {assetId}"
         echo "  9. Read the workflowStateMachineLogging report: a workflow listed 'failed' or 'deferred' needs the step run again"
+        echo "  10. Read the auxBaseCollisionsReport report: each pair lists two assets of one database in different buckets"
+        echo "     that share preview and viewer data; archive one or give it a location the other does not overlap"
+        echo "  11. Read the archiveRouteConstraints report: for each item listed 'reviewByHand' or 'unreadable', edit the"
+        echo "     constraint by hand so that it matches routes by whole path segments; re-run the step after a 'failed' line"
     else
         echo "This was a dry run: no rows were deleted and no executions were launched."
         echo "Review the summaries above, then set \"dry_run\": false in the config and re-run with --execute to apply them."

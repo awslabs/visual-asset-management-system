@@ -65,7 +65,7 @@ TWO_ASSETS = {"inputFiles": [
 def _state_rows(rows):
     """An asset-state table answering get_item from {assetId: row}; an absent id has no record."""
     table = MagicMock(name="compliance_asset_state_table")
-    table.get_item.side_effect = lambda Key: (
+    table.get_item.side_effect = lambda Key, **kwargs: (
         {"Item": rows[Key["assetId"]]} if Key["assetId"] in rows else {})
     return table
 
@@ -102,7 +102,7 @@ class TestACallersRunIsQuarantineGuarded:
 
         assert response["statusCode"] == 400
         assert json.loads(response["body"]) == {"message": INPUT_MESSAGE}
-        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"})
+        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"}, ConsistentRead=True)
         m_sfn.start_execution.assert_not_called()
 
     def test_the_refusal_is_logged_once_at_info_without_a_traceback(self):
@@ -159,18 +159,48 @@ class TestACallersRunIsQuarantineGuarded:
             {"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/g.glb"}]}
         table = _state_table(_quarantined())
         _run(_event(body=body), table)
-        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"})
+        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"}, ConsistentRead=True)
 
 
 @pytest.mark.unit
 class TestRunsThatAreNotRefused:
     def test_a_run_vams_launches_as_system_user_is_not_refused(self):
+        """The run starts; the state is read once, for the manifest's inputAssets, so a pipeline that
+        hands the asset's content out of VAMS can refuse it without reading the table itself."""
         event = dict(_event(body=ONE_INPUT), lambdaCrossCall={"userName": "SYSTEM_USER"})
         table = _state_table(_quarantined())
-        response, m_sfn = _run(event, table)
+        stamped = []
+        real = ewv2.er.manifest_input_assets
+
+        def stamp(*args, **kwargs):
+            stamped.append(real(*args, **kwargs))
+            return stamped[-1]
+
+        with patch.object(ewv2.er, "manifest_input_assets", side_effect=stamp):
+            response, m_sfn = _run(event, table)
         assert response["statusCode"] == 200
         m_sfn.start_execution.assert_called_once()
-        table.get_item.assert_not_called()
+        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"}, ConsistentRead=True)
+        assert [r["quarantineBlocked"] for r in stamped[0]] == [True]
+
+    def test_a_system_runs_state_that_cannot_be_read_does_not_fail_the_launch(self):
+        """A failed read leaves the manifest's answer None; the run starts, and only a pipeline that
+        needs the answer refuses."""
+        event = dict(_event(body=ONE_INPUT), lambdaCrossCall={"userName": "SYSTEM_USER"})
+        table = MagicMock(name="compliance_asset_state_table")
+        table.get_item.side_effect = RuntimeError("throttled")
+        stamped = []
+        real = ewv2.er.manifest_input_assets
+
+        def stamp(*args, **kwargs):
+            stamped.append(real(*args, **kwargs))
+            return stamped[-1]
+
+        with patch.object(ewv2.er, "manifest_input_assets", side_effect=stamp):
+            response, m_sfn = _run(event, table)
+        assert response["statusCode"] == 200
+        m_sfn.start_execution.assert_called_once()
+        assert [r["quarantineBlocked"] for r in stamped[0]] == [None]
 
     def test_a_delegated_call_for_a_named_user_is_refused(self):
         """[control] A re-run invokes the handler as the calling user, not as SYSTEM_USER."""

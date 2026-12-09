@@ -28,9 +28,9 @@ import {
 const FORK_KEY = "custom/dynamoTables/widgetStorage";
 
 jest.mock("../../lib/nestedStacks/custom/customResources", () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const cdk = require("aws-cdk-lib");
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+
     const helpers = jest.requireActual("../../lib/nestedStacks/custom/customStackHelpers");
     return {
         buildCustomResources: (scope: any, props: any) => {

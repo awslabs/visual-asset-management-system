@@ -122,7 +122,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         loading: permissionsLoading,
         failed: permissionsFailed,
         can: canCallRoute,
-    } = useAllowedRoutes();
+    } = useAllowedRoutes({ databaseId, assetId });
     const canViewExecution = canCallRoute("GET", EXECUTION_DETAILS_API_ROUTE);
     const uploadDisabledReason = routeDisabledReason(
         permissionsLoading,
@@ -152,11 +152,15 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         canCallRoute("POST", FOLDER_CREATE_ROUTE),
         `Your role does not allow creating folders in this ${Synonyms.asset}.`
     );
+    // An archived folder can only be permanently deleted (the dialog opens on that mode alone), so its
+    // Delete Folder needs the permanent-delete route, as an archived file's delete button does (#2473).
     const deleteFolderDisabledReason = routeDisabledReason(
         permissionsLoading,
         !!permissionsFailed,
-        canDeleteFiles,
-        `Your role does not allow deleting folders of this ${Synonyms.asset}.`
+        selectedItem?.isArchived ? canPermanentlyDeleteFiles : canDeleteFiles,
+        selectedItem?.isArchived
+            ? `Your role does not allow permanently deleting files of this ${Synonyms.asset}.`
+            : `Your role does not allow deleting folders of this ${Synonyms.asset}.`
     );
     const unarchiveDisabledReason = routeDisabledReason(
         permissionsLoading,

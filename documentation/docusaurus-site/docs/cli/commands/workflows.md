@@ -215,12 +215,14 @@ vamscli workflow trigger set -d my-db -w my-workflow \
 vamscli workflow trigger delete -d my-db -w my-workflow -t fileUpload
 ```
 
-| Option (set)                    | Description                                            |
-| ------------------------------- | ------------------------------------------------------ |
-| `-t, --trigger-type`            | Trigger type (default `fileUpload`)                    |
-| `--input-file-filters[-file]`   | `{allow: [...], exclude: [...]}` glob/ext/path filters |
-| `--default-template-ids[-file]` | Map of `pipelineDatabaseId:pipelineId → templateId`    |
-| `--enable / --disable`          | Whether the trigger auto-fires (default enabled)       |
+| Option (set)                  | Description                                                           |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `-t, --trigger-type`          | Trigger type (default `fileUpload`)                                   |
+| `--input-file-filters`        | `{allow: [...], exclude: [...]}` glob/ext/path filters as inline JSON |
+| `--input-file-filters-file`   | The same filters read from a JSON file                                |
+| `--default-template-ids`      | Map of `pipelineDatabaseId:pipelineId → templateId` as inline JSON    |
+| `--default-template-ids-file` | The same map read from a JSON file                                    |
+| `--enable / --disable`        | Whether the trigger auto-fires (default enabled)                      |
 
 | Option (list)      | Description                                                                   |
 | ------------------ | ----------------------------------------------------------------------------- |
@@ -261,19 +263,19 @@ vamscli workflow execute --workflow-database-id global -w my-workflow \
     --execution-group-id batch-2026-01
 ```
 
-| Option                                       | Description                                                                                                                                                                                                                                                        |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--workflow-database-id`                     | The workflow's database (`GLOBAL` allowed)                                                                                                                                                                                                                         |
-| `-w, --workflow-id`                          | Workflow to execute                                                                                                                                                                                                                                                |
-| `--input-file`                               | `databaseId:assetId:relativeFileKey[:versionId]` (repeatable). `versionId` is the file's S3 object version (see `vamscli file info … --include-versions`), not an asset version number; omit it to read the current version at launch                              |
-| `--input-files[-file]`                       | Full `inputFiles` list as inline JSON or a file                                                                                                                                                                                                                    |
-| `--pipeline-parameters[-file]`               | Per-pipeline `{templateId, templateTags, customTemplateOverride}` keyed by pipelineId                                                                                                                                                                              |
-| `--output-asset-id` / `--output-database-id` | Override the output target (when the workflow allows it)                                                                                                                                                                                                           |
-| `--output-path-prefix`                       | Base path under the output asset for output files, inserted just above each file's own name; supports dynamic tags (e.g. `{{firstAssetFileFileNameNoExt}}`). Omit to inherit the workflow's default prefix; pass `""` to force the asset root. No `..`/backslashes |
-| `--metadata-source-asset`                    | `databaseId:assetId` (repeatable) — an asset whose stored metadata the run reads. Two segments, not three: a metadata source is an entity, never a file                                                                                                            |
-| `--metadata-source-assets[-file]`            | Full `metadataSourceAssets` list as inline JSON or a file                                                                                                                                                                                                          |
-| `--metadata-source-database`                 | One database whose own metadata the run reads. Applies to a run with no input files; a run with input files reads the databases of its input files' assets instead. `GLOBAL` is not a database here                                                                |
-| `--execution-group-id`                       | Group this execution under an executionGroupId                                                                                                                                                                                                                     |
+| Option                                                       | Description                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--workflow-database-id`                                     | The workflow's database (`GLOBAL` allowed)                                                                                                                                                                                                                         |
+| `-w, --workflow-id`                                          | Workflow to execute                                                                                                                                                                                                                                                |
+| `--input-file`                                               | `databaseId:assetId:relativeFileKey[:versionId]` (repeatable). `versionId` is the file's S3 object version (see `vamscli file info … --include-versions`), not an asset version number; omit it to read the current version at launch                              |
+| `--input-files[-file]`                                       | Full `inputFiles` list as inline JSON or a file                                                                                                                                                                                                                    |
+| `--pipeline-parameters[-file]`                               | Per-pipeline `{templateId, templateTags, customTemplateOverride}` keyed by pipelineId                                                                                                                                                                              |
+| `--output-asset-id` / `--output-database-id`                 | Override the output target (when the workflow allows it)                                                                                                                                                                                                           |
+| `--output-path-prefix`                                       | Base path under the output asset for output files, inserted just above each file's own name; supports dynamic tags (e.g. `{{firstAssetFileFileNameNoExt}}`). Omit to inherit the workflow's default prefix; pass `""` to force the asset root. No `..`/backslashes |
+| `--metadata-source-asset`                                    | `databaseId:assetId` (repeatable) — an asset whose stored metadata the run reads. Two segments, not three: a metadata source is an entity, never a file                                                                                                            |
+| `--metadata-source-assets` / `--metadata-source-assets-file` | Full `metadataSourceAssets` list as inline JSON or from a JSON file                                                                                                                                                                                                |
+| `--metadata-source-database`                                 | One database whose own metadata the run reads. Applies to a run with no input files; a run with input files reads the databases of its input files' assets instead. `GLOBAL` is not a database here                                                                |
+| `--execution-group-id`                                       | Group this execution under an executionGroupId                                                                                                                                                                                                                     |
 
 Naming a metadata source is optional and never required: a run launches whether or not any source is
 named, and a pipeline that requires metadata validates that for itself. Both options are omitted from
@@ -304,6 +306,8 @@ list with rich filters, use [`execution list`](executions.md#execution-list).
 vamscli workflow list-executions -d my-db -a my-asset
 vamscli workflow list-executions -d my-db -a my-asset -w my-workflow --auto-paginate
 ```
+
+The `Input File` line shows the file's path in the asset, read against the asset's stored location. When the asset cannot be read, it shows `(stored key: <key>)`. `--json-output` returns the API response unchanged.
 
 | Option                                     | Description                                                                                          |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |

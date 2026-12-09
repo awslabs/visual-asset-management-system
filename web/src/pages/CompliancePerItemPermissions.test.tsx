@@ -36,12 +36,15 @@ jest.mock("../services/APIService", () => ({
 }));
 
 // Every compliance route is allowed: what is hidden below is hidden by the item's permissions.
-jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({ loading: false, can: () => true }),
-}));
+jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
+        () => ({ loading: false, can: () => true })
+    )
+);
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 const RULES_BODY = { schemaFormat: "vams-rules-v1", rules: {} };

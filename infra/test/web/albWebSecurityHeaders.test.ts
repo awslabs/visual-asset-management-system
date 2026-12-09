@@ -123,7 +123,7 @@ describe.each(ALB_TEMPLATES)("%s: ALB web response headers", (templateName) => {
         // Logged so the remaining margin is visible in test output rather than implicit — this is the
         // figure S16-FLIP-002 exists to keep an eye on.
         const cspBytes = deployedBytes(attrs[ATTR.csp]);
-        // eslint-disable-next-line no-console
+
         console.log(
             `[alb csp] ${templateName}: ${cspBytes} bytes of ${ALB_ATTRIBUTE_CAP_BYTES} ` +
                 `(${ALB_ATTRIBUTE_CAP_BYTES - cspBytes} remaining)`

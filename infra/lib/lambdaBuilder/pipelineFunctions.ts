@@ -10,7 +10,11 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import * as iam from "aws-cdk-lib/aws-iam";
 import { Construct } from "constructs";
 import { Duration } from "aws-cdk-lib";
-import { suppressCdkNagErrorsByGrantReadWrite } from "../helper/security";
+import {
+    suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
+    suppressCdkNagUnscopableResourceWildcard,
+} from "../helper/security";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import { IAMArn, Service } from "../helper/service-helper";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
@@ -172,6 +176,7 @@ export function buildPipelineServiceV2Function(
     storageResources.s3.artefactsBucket.grantRead(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     // Auto-provisioning permissions: pass the pipeline-execution role to the new function, create the
@@ -202,6 +207,11 @@ export function buildPipelineServiceV2Function(
             // ec2:Describe* actions do not support resource-level permissions.
             resources: ["*"],
         })
+    );
+    suppressCdkNagUnscopableResourceWildcard(
+        fun,
+        "ec2:DescribeSecurityGroups, DescribeSubnets and DescribeVpcs are read-only and support " +
+            "no resource-level permissions, so Resource must be '*'."
     );
     suppressCdkNagErrorsByGrantReadWrite(fun);
     return fun;

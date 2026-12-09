@@ -39,12 +39,17 @@ from common.assetLocations import (
     locations_share_key,
     names_database,
     normalize_base_prefix,
+    ARCHIVED_DATABASE_SUFFIX,
+)
+from common.auxBaseCollisions import (
+    AUX_OVERLAP_EXISTING_KEY_MESSAGE, AUX_OVERLAP_MESSAGE, assert_no_cross_bucket_aux_overlap,
 )
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message, AssetLocationInUseError
 from models.assetsV3 import CreateAssetRequestModel, CreateAssetResponseModel, validate_ascii_asset_id
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients
 retry_config = Config(
@@ -687,6 +692,15 @@ def assert_existing_key_not_owned(bucket_ids, resolved_s3_key, bucket_name=None)
         raise VAMSGeneralErrorResponse("Error validating S3 location")
 
 
+def assert_location_unique_in_database(database_id, bucket_name, resolved_s3_key, message=None):
+    """Refuse a location whose auxiliary base overlaps that of an asset of the SAME database in ANOTHER bucket
+    (`common.auxBaseCollisions`). Runs on both branches of the create: a `bucketExistingKey` (the in-bucket
+    ownership refusal's text, extended) and the location the registration derives."""
+    assert_no_cross_bucket_aux_overlap(
+        asset_table, buckets_table, asset_storage_table_name, database_id, bucket_name, resolved_s3_key,
+        message=message or AUX_OVERLAP_MESSAGE)
+
+
 def assert_derived_asset_key_not_owned(bucket_ids, asset_id, resolved_s3_key, database_id=None):
     """Ensure no asset RECORD already owns the location derived from an assetId.
 
@@ -798,7 +812,7 @@ def create_prefix_folder(bucket, prefix, database_id, asset_id):
         logger.exception(f"Error creating prefix folder: {e}")
         raise VAMSGeneralErrorResponse("Error creating the asset S3 location")
 
-def create_initial_version_record(database_id, asset_id, version_id, description, created_by='SYSTEM_USER'):
+def create_initial_version_record(database_id, asset_id, version_id, description, created_by=SYSTEM_USER_ID):
     """Create initial version record in the asset versions table
 
     Args:
@@ -1025,6 +1039,7 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
         # Reject if another asset (in any database sharing this bucket) already owns
         # this S3 location, so an asset cannot be bound onto another asset's data.
         assert_existing_key_not_owned(colocated_bucket_ids, s3_key, s3_bucket)
+        assert_location_unique_in_database(databaseId, s3_bucket, s3_key, AUX_OVERLAP_EXISTING_KEY_MESSAGE)
 
         logger.info(f"Using existing S3 key: {s3_key} in bucket: {s3_bucket}")
     else:
@@ -1040,6 +1055,9 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
         # S3 data has been permanently expunged, so nothing remains under the
         # prefix to find. Limited to this assetId, being an exact index lookup.
         assert_derived_asset_key_not_owned(colocated_bucket_ids, assetId, s3_key, databaseId)
+        # Layer 3, the database's other buckets: the derived folder must not overlap the auxiliary base of an
+        # asset of this database in another bucket (a database moved to another registration).
+        assert_location_unique_in_database(databaseId, s3_bucket, s3_key)
 
         # Layer 2, S3 itself: catches occupancy of the prefix whoever owns it —
         # including an asset whose key does not derive from its assetId (a
@@ -1063,7 +1081,7 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
             marker_written = True
     
     # Get username for version creation
-    username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # From here to the save, a failure leaves the folder marker written above (and the version record) behind,
     # and the version-aware occupancy check then refuses the same asset ID for good (#1385). The marker and the

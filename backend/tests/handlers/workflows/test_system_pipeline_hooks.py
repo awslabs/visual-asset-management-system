@@ -315,13 +315,14 @@ class TestExecuteHandlerSystemTrigger:
         assert "requestId" not in json.dumps(sfn_input)
 
     def test_an_ordinary_run_keeps_its_exact_manifest_and_row_shape(self):
-        # Non-system runs unchanged: no new key anywhere.
+        # Non-system runs unchanged: no system key anywhere (inputAssets is on every run's manifest).
         tew = _harness()
         response, main, manifest, _sfn = _launch_through_handler(tew._event(body=_BODY))
         assert response["statusCode"] == 200
         assert set(manifest) == {"schemaVersion", "inputFiles", "inputMetadataS3Location", "outputs",
                                  "outputTarget", "auxBucket", "auxTempPrefix",
-                                 "auxPreviewPipelineSuffix", "systemConfig"}
+                                 "auxPreviewPipelineSuffix", "systemConfig", "assetNestedLocations",
+                                 "inputAssets"}
         assert "systemExecutionContext" not in main
         assert main["triggerType"] == "Manual"
 

@@ -201,7 +201,6 @@ export default function CreateDatabase({
         initState?.databaseId ? { ...initState } : null
     );
 
-    // eslint-disable-next-line no-mixed-operators
     const createOrUpdate = (initState && initState.databaseId && "Update") || "Create";
 
     const [selectedOptions, setSelectedOptions] = useState<MultiselectProps.Option[]>([]);
@@ -232,7 +231,7 @@ export default function CreateDatabase({
         failed: permissionsFailed,
         retry: retryPermissions,
         can: canCallRoute,
-    } = useAllowedRoutes();
+    } = useAllowedRoutes({ databaseId: initState?.databaseId });
     // Compliance schema binding. Editing a database reads its current binding first, so the field
     // also needs the binding's GET there; a new database has no binding to read.
     const canBindComplianceSchema =
@@ -373,7 +372,6 @@ export default function CreateDatabase({
                             ...prevState,
                             defaultBucketId: bucket.bucketId,
                         }));
-                        console.log("Auto-selected the only available bucket:", bucket.bucketId);
                     }
                 } else {
                     console.error("Failed to fetch buckets or no buckets found:", bucketsData);

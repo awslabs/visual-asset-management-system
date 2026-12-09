@@ -20,6 +20,7 @@ from models.common import VAMSGeneralErrorResponse
 from customLogging.logger import safeLogger
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action
+from common.constants import SYSTEM_USER_ID
 
 claims_and_roles = {}
 
@@ -206,7 +207,7 @@ def lambda_handler(event: dict, context: dict) -> dict:
             return response
 
         # Get user ID of person making request
-        userId = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        userId = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
         returned = edit_comment(databaseId, assetId, commentId, userId, event["body"]["commentBody"])
         if returned["statusCode"] == 200:

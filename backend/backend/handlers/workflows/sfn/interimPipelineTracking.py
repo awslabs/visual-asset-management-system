@@ -40,7 +40,8 @@ from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
 from common.workflows import executionValidation as ev
 from common.workflows import templateRender as tr
-from common.fileAttribution import folder_input_exclude_locations
+from common.fileAttribution import folder_input_exclude_locations, manifest_asset_nested_locations
+from common.compliance.quarantineGuard import quarantine_blocks_asset
 from common.s3 import region_routing_s3_client
 from models.common import VAMSGeneralErrorResponse
 
@@ -111,9 +112,15 @@ def _relative_to_asset(full_file_key, base_key):
 
 
 def _asset_table():
-    """The asset table and its name (resolved at import): only a folder input reads it, for the
-    locations of the assets nested in it."""
+    """The asset table and its name (resolved at import): read for the locations of the assets nested in
+    the step's input assets and for the input assets' own records (`inputAssets`)."""
     return dynamodb.Table(asset_storage_table_name), asset_storage_table_name
+
+
+def _live_asset(database_id, asset_id):
+    """The live asset record by key, or None: the step's `inputAssets` record of the asset."""
+    table, _ = _asset_table()
+    return table.get_item(Key={'databaseId': database_id, 'assetId': asset_id}).get('Item')
 
 
 def _exclude_locations(file_bucket, asset_root_s3_key, file_key):
@@ -359,6 +366,16 @@ def prepare_next_pipeline(body, current_output_files=None):
         s3c, original_inputs, wf_exec_bucket, output_files_prefix,
         envelope_context=envelope_context, current_output_files=current_output_files)
     manifest["inputFiles"] = narrow_next_pipeline_inputs(body, manifest.get("inputFiles") or [])
+    # The locations of assets nested in this step's input assets, read from the location index as at step 1
+    table, name = _asset_table()
+    manifest["assetNestedLocations"] = manifest_asset_nested_locations(
+        table, manifest["inputFiles"], asset_table_name=name)
+    # The input assets' names and whether their content may be handed out, read now for this step as at
+    # step 1, so a pipeline reads neither table itself.
+    # shortcut: one GetItem per distinct input asset, in turn; read them in parallel (LOOKUP_POOL_SIZE) if a
+    # step's distinct input assets grow past a few hundred.
+    manifest["inputAssets"] = er.manifest_input_assets(
+        manifest["inputFiles"], _live_asset, quarantine_blocks_asset, warn=logger.warning)
 
     if next_manifest_key:
         s3c.put_object(Bucket=wf_exec_bucket, Key=next_manifest_key,

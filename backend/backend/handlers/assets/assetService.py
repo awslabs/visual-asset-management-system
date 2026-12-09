@@ -4,7 +4,6 @@
 import os
 import boto3
 import json
-import base64
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -37,6 +36,7 @@ from common.s3MetadataKeys import (
     normalize_history_file_path,
 )
 from common.assetProvenance import asset_edit_provenance
+from common.auxBaseCollisions import assert_no_cross_bucket_aux_overlap
 from common.assetLocations import (
     UNARCHIVE_LOCATION_IN_USE_REFUSAL, NestedLocations, contains, fill_location_attributes, held_objects,
     is_folder_location, normalize_base_prefix, normalize_location, relative_path_in, unarchive_conflicts,
@@ -46,6 +46,13 @@ from common.assetLocationConversion import (
 )
 from common.fileAttribution import nested_locations_of_asset
 from common import zipDownloads as zd
+from common.pagingToken import (
+    bind_request,
+    issue_token,
+    read_token,
+    InvalidPagingTokenError,
+    PagingTokenUnavailableError,
+)
 from common.assetHistory import (
     CHANGE_SOURCE_EDIT,
     CHANGE_SOURCE_ARCHIVE,
@@ -63,6 +70,7 @@ from models.assetsV3 import (
     AssetResponseModel, AssetOperationResponseModel, CurrentVersionModel, 
     AssetLocationModel, AssetPreviewLocationModel
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 region = os.environ.get('AWS_REGION', 'us-east-1')
@@ -304,7 +312,7 @@ def _current_version_from_row(version_item):
         DateModified=version_item.get('dateCreated', ''),
         Comment=version_item.get('comment', ''),
         description=version_item.get('description', ''),
-        createdBy=version_item.get('createdBy', 'SYSTEM_USER'),
+        createdBy=version_item.get('createdBy', SYSTEM_USER_ID),
         # A version without an alias is stored with '' and reported as null
         versionAlias=version_item.get('versionAlias') or None
     )
@@ -587,7 +595,7 @@ def build_asset_archive_history_record(database_id, asset_id, relative_file_path
         "assetId": asset_id,
         "filePath": relative_file_path,
         "changeSource": VAMS_CHANGE_SOURCE_ASSET_ARCHIVE,
-        "changeUserId": user_id or "SYSTEM_USER",
+        "changeUserId": user_id or SYSTEM_USER_ID,
         "recordCreated": utc_now().isoformat() + "Z",
         "s3LastModified": "",
     }
@@ -1218,16 +1226,11 @@ def get_assets(databaseId, query_params, showArchived=False):
     # maxItems is the per-response ceiling and pageSize the per-query batch size
     page_size = _listing_limit(query_params)
 
-    # A token is the LastEvaluatedKey of one partition. The listing resumes in that partition,
-    # and any partition before it was already read to the end.
+    # A token carries the LastEvaluatedKey of one partition (common.pagingToken). The listing
+    # resumes in that partition, and any partition before it was already read to the end.
     exclusive_start_key = None
     if query_params.get('startingToken'):
-        try:
-            decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-            exclusive_start_key = json.loads(decoded_token)
-        except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-            logger.exception(f"Invalid startingToken format: {e}")
-            raise VAMSGeneralErrorResponse("Invalid pagination token")
+        exclusive_start_key = read_token(query_params['startingToken'])
         token_db_id = None
         if isinstance(exclusive_start_key, dict) and isinstance(exclusive_start_key.get('databaseId'), dict):
             token_db_id = exclusive_start_key['databaseId'].get('S')
@@ -1287,10 +1290,11 @@ def get_assets(databaseId, query_params, showArchived=False):
             
             # A partition that stopped at the Limit ends the page; its key is the next token
             if 'LastEvaluatedKey' in response:
-                json_str = json.dumps(response['LastEvaluatedKey'])
-                next_token = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+                next_token = issue_token(response['LastEvaluatedKey'])
                 break
                 
+        except PagingTokenUnavailableError:
+            raise
         except Exception as e:
             logger.exception(f"Error querying assets for database {db_id}: {e}")
             raise VAMSGeneralErrorResponse(f"Error retrieving assets.")
@@ -1342,12 +1346,7 @@ def get_all_assets(query_params, showArchived=False):
         
         # Add ExclusiveStartKey if startingToken provided
         if query_params.get('startingToken'):
-            try:
-                decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-                scan_params['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            scan_params['ExclusiveStartKey'] = read_token(query_params['startingToken'])
         
         # Single scan call with pagination
         response = dynamodb_client.scan(**scan_params)
@@ -1377,17 +1376,18 @@ def get_all_assets(query_params, showArchived=False):
         # Build response with nextToken
         result = {'Items': items}
 
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
             # More assets remain; expose a truncation indicator so callers that do
             # not follow NextToken can detect the result is incomplete.
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result['NextToken'] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result['NextToken'] = issue_token(response['LastEvaluatedKey'])
             result['truncated'] = True
             logger.warning("Asset listing truncated; more results available via NextToken")
 
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error scanning all assets: {e}")
         raise VAMSGeneralErrorResponse(f"Error retrieving all assets.")
@@ -1532,7 +1532,7 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles, event=None)
         # Record edit in asset history (best-effort)
         write_asset_history_record(
             databaseId, assetId, CHANGE_SOURCE_EDIT,
-            claims_and_roles.get("tokens", ["SYSTEM_USER"])[0],
+            claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0],
             build_asset_snapshot(asset)
         )
         if event is not None:
@@ -1610,7 +1610,7 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
     try:
         # Update asset record with archived status
         now = utc_now().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
         # Archive asset files in S3, recording assetArchive provenance per file
         # so unarchive can selectively restore exactly these files
@@ -1741,6 +1741,12 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
                     "asset(s) are stored at its location")
         raise VAMSGeneralErrorResponse(UNARCHIVE_LOCATION_IN_USE_REFUSAL)
 
+    # Nor while a live asset of this database in ANOTHER bucket holds an overlapping auxiliary base: the two
+    # would share preview and viewer data. Before anything is written; the response names no other asset.
+    assert_no_cross_bucket_aux_overlap(asset_table, buckets_table, asset_database, original_db_id, bucket_name,
+                                       normalize_location((asset.get('assetLocation') or {}).get('Key')),
+                                       include_archived=False)
+
     # Restoring files reads both stored locations: they are checked before any file is restored, so an
     # invalid one refuses the unarchive with nothing changed
     asset_location = preview_location = None
@@ -1755,7 +1761,7 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
 
     try:
         now = utc_now().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
         files_restored = 0
 
         # Optionally restore the files this asset's archive operation archived
@@ -2026,7 +2032,7 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
 
     # Capture the last-known asset state for the history record before deletion
     pre_delete_snapshot = build_asset_snapshot(asset)
-    delete_user_id = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    delete_user_id = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Begin deletion process
     logger.info(f"Permanently deleting asset {assetId} from database {databaseId}")
@@ -2389,6 +2395,14 @@ def handle_get_request(event):
                 logger.exception(f"Validation error in query parameters: {v}")
                 return validation_error(body={'message': validation_error_message(v)}, event=event)
 
+            # A listing scoped to one database answers only a caller who may read that database. It is
+            # decided on the id alone, before any read, so an unknown id gets the same refusal.
+            if len(claims_and_roles["tokens"]) == 0:
+                return authorization_error()
+            if not CasbinEnforcer(claims_and_roles).enforce(
+                    {"object__type": "database", "databaseId": path_parameters['databaseId']}, "GET"):
+                return authorization_error()
+
             # Get the assets
             assets_result = get_assets(path_parameters['databaseId'], query_params, show_archived)
             log_action(event, "assetList", database_id=path_parameters['databaseId'],
@@ -2692,6 +2706,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     global claims_and_roles
     record_invocation_context(context)
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

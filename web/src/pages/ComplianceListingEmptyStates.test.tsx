@@ -33,13 +33,16 @@ jest.mock("react-router-dom", () => ({
     useParams: () => ({ databaseId: "db1" }),
 }));
 
-jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({
-        loading: false,
-        can: (method: string, path: string) =>
-            method === "GET" && path === "/compliance/state/{databaseId}",
-    }),
-}));
+jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
+        () => ({
+            loading: false,
+            can: (method: string, path: string) =>
+                method === "GET" && path === "/compliance/state/{databaseId}",
+        })
+    )
+);
 
 jest.mock("../services/ComplianceService", () => ({
     ...jest.requireActual("../services/ComplianceService"),
@@ -52,7 +55,7 @@ jest.mock("../services/ComplianceService", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 const auditEntry = (entryId: string) => ({

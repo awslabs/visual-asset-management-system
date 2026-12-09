@@ -724,6 +724,7 @@ def get_k8s_client():
                     import base64
                     import datetime
                     import json
+                    from botocore.model import ServiceId
                     from botocore.signers import RequestSigner
                     from botocore.awsrequest import AWSRequest
 
@@ -738,7 +739,7 @@ def get_k8s_client():
 
                     # Get STS token (official method)
                     signer = RequestSigner(
-                        'sts',
+                        ServiceId('sts'),
                         region,
                         'sts',
                         'v4',
@@ -835,27 +836,22 @@ def get_k8s_client():
 
                         # Method 1: Use STS client to generate proper presigned URL
                         try:
+                            from botocore.model import ServiceId
                             from botocore.signers import RequestSigner
 
-                            # Create request signer
+                            # Create request signer. RequestSigner needs a ServiceId, not a plain string.
                             signer = RequestSigner(
-                                'sts', region, 'sts', 'v4',
+                                ServiceId('sts'), region, 'sts', 'v4',
                                 credentials, session.events
                             )
 
-                            # Create request parameters
-                            params = {
-                                'Action': 'GetCallerIdentity',
-                                'Version': '2011-06-15'
-                            }
-
-                            # Create request dictionary for presigning
+                            # Create request dictionary for presigning. generate_presigned_url reads
+                            # 'url', so the Regional STS host (partition-aware) goes in the URL.
                             request_dict = {
-                                'url_path': '/',
-                                'query_string': urllib.parse.urlencode(params),
                                 'method': 'GET',
+                                'url': 'https://{}/?Action=GetCallerIdentity&Version=2011-06-15'.format(sts_host),
                                 'headers': {'x-k8s-aws-id': cluster_name},
-                                'body': b'',
+                                'body': {},
                                 'context': {}
                             }
 

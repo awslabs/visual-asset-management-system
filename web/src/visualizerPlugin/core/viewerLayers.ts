@@ -42,3 +42,34 @@ export type ViewerLayer = keyof typeof VIEWER_LAYER;
  * A new viewer panel uses this value for `bottom` and gets the same behaviour.
  */
 export const PANEL_BOTTOM = "calc(20px + var(--vams-viewer-footer-reserve, 0px))";
+
+/**
+ * Height the host's wide and fullscreen buttons take in the bottom-right corner of the viewer
+ * (`.visualizer-footer` in `styles/index.scss`: 15px from the bottom, 34px high, 5px of padding above
+ * and below, so its top edge is 59px up). The footer has that geometry in the normal, wide and
+ * fullscreen modes and at every container width.
+ */
+export const HOST_FOOTER_TOP_PX = 59;
+
+/**
+ * Bottom offset of a box a viewer anchors in the bottom-right corner (#2344). The host's buttons sit
+ * in that corner above the whole viewer, so a box at a plain `bottom: 10px` is drawn under them.
+ * `aboveHostFooter(gap)` places the box `gap` pixels above the buttons' top edge; boxes stacked in
+ * that corner keep their own steps by passing the offset they would have from the bottom edge. A
+ * viewer never writes a literal `bottom` for a box on the right side.
+ */
+export const aboveHostFooter = (gap: number): string => `${HOST_FOOTER_TOP_PX + gap}px`;
+
+/**
+ * How far in from the viewer's right edge the host's wide and fullscreen buttons reach (15px from the
+ * edge, 10px of padding on each side and two 24px buttons with 10px between them).
+ */
+export const HOST_FOOTER_REACH_PX = 93;
+
+/**
+ * Max width of a box anchored in the bottom-left corner at `leftInset` pixels from the left edge, so its
+ * right end stays clear of the host's buttons (`gap` pixels) at any viewer width (#2476). A viewer never
+ * gives a bottom-left box a width that can reach the footer's corner.
+ */
+export const clearOfHostFooter = (preferredPx: number, leftInset: number, gap = 8): string =>
+    `min(${preferredPx}px, calc(100% - ${leftInset + HOST_FOOTER_REACH_PX + gap}px))`;

@@ -49,15 +49,20 @@ documentation site's **MCP Server** page
 
 ## Setup
 
-**1. Create a virtual environment and install vamscli, then the server** (vamscli is not on PyPI,
-so it goes first):
+**1. Create a virtual environment, build the vamscli and server wheels, and install both files**
+(the server reuses vamscli's APIClient and ProfileManager):
 
 ```bash
 # from tools/VamsMCP
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ../VamsCLI     # provides the reused APIClient + ProfileManager
-pip install -e .
+pip install build
+python -m build --wheel ../VamsCLI
+python -m build --wheel .
+pip install ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
 ```
+
+Windows PowerShell and the editable development install are on the **MCP Server** page. For
+development, `pip install -e ../VamsCLI` and then `pip install -e '.[dev]'` install both from source.
 
 **2. Point vamscli at your deployment and sign in:**
 
@@ -75,8 +80,20 @@ echo "$VAMS_API_KEY" | vamscli auth login --user-id you@example.com --token-over
 > Cognito user pool federated to SAML or OIDC, the user has no password in the pool. Sign in with a
 > token on stdin the same way, and the MCP server picks it up from the profile like any other login.
 
-**Upgrading from 2.6.x:** `git pull`, then `pip install -e ../VamsCLI` and
-`pip install --upgrade -e .` in the server's virtual environment, and restart the server in the
+**Upgrading:** in the server's virtual environment, from `tools/VamsMCP`:
+
+```bash
+git pull
+rm -rf ../VamsCLI/build ../VamsCLI/dist build dist
+pip install build
+python -m build --wheel ../VamsCLI
+python -m build --wheel .
+pip install --upgrade --force-reinstall ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
+```
+
+Removing `build` keeps deleted files out of the new wheels, and `--force-reinstall` replaces both
+packages when the version has not changed. An editable install is upgraded with
+`pip install -e ../VamsCLI` and `pip install --upgrade -e .`. Then restart the server in the
 client. A client that caches the tool list needs it refreshed.
 
 ## Run
@@ -583,11 +600,13 @@ restores it.
 
 Call `list_allowed_api_routes` first — it reports what the authenticated user is
 actually authorized to do, so an agent can scope its plan instead of discovering
-a 403 mid-task. It checks each `{param}` path segment as the placeholder
-`vams:any`, so when the user's `api` constraints name a concrete value in a
-parameter position (for example `starts_with` `/database/projA/`), a route can be
-left out although calls on those concrete paths are allowed, or listed although
-they are refused with 403; constraints on literal segments are reflected exactly. `search_assets` and `search_files` accept a `geo_search` filter
+a 403 mid-task. Without arguments it checks each `{param}` path segment as the
+placeholder `vams:any`, so when the user's `api` constraints name a concrete value
+in a parameter position (for example `starts_with` `/database/projA/`), a route can
+be left out although calls on those concrete paths are allowed, or listed although
+they are refused with 403; constraints on literal segments are reflected exactly.
+Pass `database_id` (and `asset_id`, which needs `database_id`) to have every route
+with a `{databaseId}` segment decided for that database or asset. `search_assets` and `search_files` accept a `geo_search` filter
 (point + radius, bounding box, or GeoJSON) against the `geo_MD_location` field,
 plus `from_offset` for paging past `size` hits and `sort_field` / `sort_desc` for
 ordering by an indexed field instead of relevance (relevance order cannot answer
@@ -627,6 +646,11 @@ conclude that something does not exist. `find_and_summarize` issues one extra
 paginated request per hit, so its `size` is clamped to 25; use
 `search_assets(from_offset=...)` to page a larger result set.
 
+`list_buckets` hides disconnected buckets (registrations that left the configuration) unless
+`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. `get_database` and
+`get_asset` return `bucketStatus` (`disconnected`: files and workflows answer 409), and `get_asset`
+also `bucketId` and `bucketName`.
+
 `search_nlp` is the natural-language search: the query is embedded with the
 deployment's Amazon Bedrock model and ranked against the vector index, with or
 without OpenSearch (it needs the `VECTORSEARCH` feature switch instead). The tool
@@ -639,7 +663,8 @@ whose CLI profile recorded no feature list, and a remote server whose read of th
 deployment's feature list fails, send the request and let the API answer. It takes
 `database_ids`, `entity_type`, `size` (1–100), `include_archived`, `file_classes`
 (validated against the indexed class ids, which the docstring lists),
-`file_extensions`, `metadata_query`, `geo_search`, `tags` and `include_segments`,
+`file_extensions`, `metadata_query`, `geo_search`, `tags`, `include_segments` and
+`enrich` (`false` skips the OpenSearch enrichment, so hits lack the OpenSearch fields),
 and returns `relation`, `nlp` and `warnings` beside the hits — a `gte` relation
 means the total is a lower bound, and every total that is not zero is one,
 because the vector index uses approximate nearest-neighbour search, as is a zero

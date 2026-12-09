@@ -281,7 +281,7 @@ class SpecifiedPipelineInput(BaseModel, extra='ignore'):
         'pipelineId', 'pipelineDatabaseId', 'jobName', 'defaultTemplateId',
         pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_ids(cls, values):
         # pipelineId (and pipelineDatabaseId when present) are used as DynamoDB key values to
         # resolve the pipeline record — validate the id format like every other id in the API.
@@ -330,7 +330,7 @@ class CreateWorkflowRequestModel(BaseModel, extra='ignore'):
         'databaseId', 'workflowId', 'workflowName', 'category',
         pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _validate_id(values.get("databaseId"), allow_global=True)
         if values.get("workflowId"):
@@ -367,7 +367,7 @@ class UpdateWorkflowRequestModel(BaseModel, extra='ignore'):
         'workflowName', 'category', pre=True, allow_reuse=True)(reject_control_characters)
     _trim_names = validator('workflowName', 'category', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if not any(v is not None for v in values.values()):
             raise ValueError("At least one field must be provided for update")
@@ -465,7 +465,7 @@ class SetTriggerRequestModel(BaseModel, extra='ignore'):
     defaultTemplateIds: Optional[Dict[str, str]] = Field(default_factory=dict)
     enabled: Optional[bool] = True
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_filters(cls, values):
         # Dispatch treats an absent `allow` list as allow-all, so a key outside {allow, exclude}
         # would turn a scoped trigger into one that fires on every uploaded file.

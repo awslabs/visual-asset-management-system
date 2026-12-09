@@ -67,7 +67,6 @@ describe("storedKeyPathInAsset", () => {
 
     it("gives the asset's folder itself as /", () => {
         expect(storedKeyPathInAsset("/fr-t1/db1/x1/", "fr-t1/db1/x1/")).toBe("/");
-        expect(storedKeyPathInAsset("/fr-t1/db1/x1", "fr-t1/db1/x1/")).toBe("/");
     });
 
     it("reads a single-file asset's object and its companion files", () => {
@@ -84,6 +83,8 @@ describe("storedKeyPathInAsset", () => {
         expect(storedKeyPathInAsset("/fr-t1/x1/top.obj", "")).toBeNull();
         expect(storedKeyPathInAsset("/fr-t1/x10/top.obj", "fr-t1/x1/")).toBeNull();
         expect(storedKeyPathInAsset("/x1/top.obj", "fr-t1/x1/")).toBeNull();
+        // The folder's name without its trailing "/" is another key, as the backend answers.
+        expect(storedKeyPathInAsset("/fr-t1/db1/x1", "fr-t1/db1/x1/")).toBeNull();
     });
 });
 
@@ -92,7 +93,17 @@ describe("dependencyDownloadKey", () => {
         // Without the "/", the route reads a path that starts like the location as a full key.
         expect(dependencyDownloadKey("team1/a1/part.usd", "team1/a1/")).toBe("/team1/a1/part.usd");
         expect(dependencyDownloadKey("data/pot.usd", "db1/a1/")).toBe("/data/pot.usd");
-        expect(dependencyDownloadKey("/data/pot.usd", "db1/a1/")).toBe("/data/pot.usd");
+    });
+
+    it("names a key with an empty segment by that key, not the key one slash short (#2442)", () => {
+        const location = "projects/building-a/";
+        const path = pathInAsset("projects/building-a//x", location);
+        expect(path).toBe("/x");
+        expect(dependencyDownloadKey(path, location)).toBe("//x");
+        const file = "projects/model.glb";
+        expect(dependencyDownloadKey(pathInAsset("projects/model.glb///x", file), file)).toBe(
+            "///x"
+        );
     });
 
     it("[control] sends the name as it is when the location is unknown", () => {
@@ -110,10 +121,17 @@ describe("previewPathInAsset", () => {
         );
         // A key with an empty segment right after the location ("A1//x") keeps it
         expect(previewPathInAsset("//x", "A1//x.previewFile.png")).toBe("//x.previewFile.png");
-        // The last marker is the preview's: a file named like a preview has one of its own
+        // A file named like a preview has previews of its own
         expect(
             previewPathInAsset("/a.previewFile.b.glb", "A1/a.previewFile.b.glb.previewFile.png")
         ).toBe("/a.previewFile.b.glb.previewFile.png");
+        // A preview's extension may itself hold the marker: the marker after the file's key decides (#2504)
+        expect(
+            previewPathInAsset("/sub/x.glb", "db1/a1/sub/x.glb.previewFile.png.previewFile.webp")
+        ).toBe("/sub/x.glb.previewFile.png.previewFile.webp");
+        expect(previewPathInAsset("/x.glb", "A1/x.glb.previewFile.previewFile.z")).toBe(
+            "/x.glb.previewFile.previewFile.z"
+        );
     });
 
     it("keeps a preview path that is already one", () => {

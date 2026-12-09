@@ -1636,6 +1636,19 @@ describe("ExecutionDetailPage input file paths for every asset location shape (#
         );
     });
 
+    it("shows a v2.5-era whole-folder input as its stored key and opens the asset", async () => {
+        // A v2.5 release recorded a whole-folder input as the asset's location key, which could lack its
+        // trailing "/"; the upgrade appends the "/" to the location only. The location does not hold that
+        // key, as the backend reads it, so the row shows it as stored and links to the asset.
+        const table = await renderInputs("fr-t1/x1/", [input("/fr-t1/x1")]);
+        expect(within(table).getByText("/fr-t1/x1")).toBeInTheDocument();
+        expect(within(table).queryByText("/")).not.toBeInTheDocument();
+        expect(within(table).queryByRole("link", { name: "Open in file manager" })).toBeNull();
+        expect(within(table).getByRole("link", { name: "Open asset" }).getAttribute("href")).toBe(
+            "/#/databases/db1/assets/x1"
+        );
+    });
+
     it("shows the stored key and opens the asset, not a path guessed from the asset id, while the location is unknown", async () => {
         const table = await renderInputs(undefined, [input("/fr-t1/x1/top.obj")]);
         expect(within(table).getByText("/fr-t1/x1/top.obj")).toBeInTheDocument();

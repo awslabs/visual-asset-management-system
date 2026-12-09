@@ -9,10 +9,14 @@
  * `featuresEnabled` list from /api/secure-config exactly as it checks a core switch, and a
  * navigation entry (addons/addonNavigation.ts) lists the ones it needs in its
  * `featuresEnabledRestriction`. A value here must be declared in ADDON_APP_FEATURES and must not
- * repeat a core or custom name (addonFeatures.test.ts).
+ * repeat a core or custom name, and every ADDON_APP_FEATURES value has its member here
+ * (addonFeatures.test.ts).
  */
 export const addonFeaturesEnabled = {
+    PHYSNA_ADDON: "PHYSNA_ADDON",
     EDH_WORKSTATIONS: "EDH_WORKSTATIONS",
     EDH_CONTAINERS: "EDH_CONTAINERS",
     EDH_AMI_RECIPES: "EDH_AMI_RECIPES",
+    MIRIS_ADDON: "MIRIS_ADDON",
+    MIRIS_UPLOAD: "MIRIS_UPLOAD",
 };

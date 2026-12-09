@@ -184,3 +184,50 @@ class TestTheCollisionCheckerFires:
     def test_the_jsonignore_form_is_accepted(self):
         parsed = _parse_classes(self._GOOD)
         assert _collisions(parsed) == []
+
+
+class TestBucketStatusAndBucketFields:
+    """#2372 / S5-8: `database list` and `assets list` return `bucketStatus`; `assetLocation` holds only a key."""
+
+    @pytest.mark.parametrize("name", ["Database", "Asset"])
+    def test_bucket_status_is_mapped_and_its_computed_flag_is_ignored(self, classes, name):
+        members = {prop: (json_name, attrs) for prop, json_name, attrs in classes[name]}
+        assert members["BucketStatus"][0] == "bucketStatus"
+        assert _is_ignored(members["IsBucketDisconnected"][1])
+
+    def test_asset_location_maps_only_the_key(self, classes):
+        assert [(prop, json_name) for prop, json_name, _a in classes["AssetLocation"]] == [("Key", "Key")]
+
+
+class TestCliVersionCheckParity:
+    """The ArcGIS connector asks for the same minimum CLI as the Isaac Sim panel, probes it without a profile,
+    and checks it before the first authenticated call (#2376). There is no C# test project, so the source is
+    read here."""
+
+    SERVICE = MODEL_FILE.parents[1] / "Services" / "VamsCliService.cs"
+
+    @pytest.fixture
+    def source(self):
+        return self.SERVICE.read_text(encoding="utf-8")
+
+    def test_the_minimum_matches_the_isaac_sim_panel(self, source):
+        from vams.connector.isaacsim.storage_adapter.cli_version import MIN_CLI_VERSION
+
+        found = re.search(r"MinimumCliVersion\s*=\s*new Version\((\d+),\s*(\d+),\s*(\d+)\)", source)
+        assert found, "MinimumCliVersion not found"
+        assert tuple(int(part) for part in found.groups()) == MIN_CLI_VERSION
+
+    def test_the_probe_runs_without_a_profile_and_before_authentication(self, source):
+        assert re.search(r'"--version" \}, useProfile: false\)', source)
+        body = source[source.index("private async Task EnsureAuthenticatedAsync"):]
+        assert body.index("await EnsureCliVersionAsync();") < body.index("CheckAuthenticationAsync()")
+        assert "await EnsureCliVersionAsync();" in source[source.index("public async Task<string> LoginAsync"):]
+
+    def test_the_version_pattern_is_anchored_on_the_word_version(self, source):
+        assert r'@"\bversion\s+(\d+)\.(\d+)\.(\d+)"' in source
+
+    def test_a_failed_probe_does_not_block_but_a_missing_cli_does(self, source):
+        body = source[source.index("private async Task EnsureCliVersionAsync"):]
+        body = body[:body.index("_cliVersionChecked = true;")]
+        assert body.index("catch (VamsCliNotFoundException)") < body.index("catch (InvalidOperationException ex)")
+        assert "return;" in body[body.index("catch (InvalidOperationException ex)"):]

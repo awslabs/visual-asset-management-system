@@ -19,7 +19,7 @@ import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
 from inference import VARIANT_CHECKPOINT, generate_preview_gif, run_inference
@@ -115,8 +115,106 @@ def allowed_control_buckets(definition: Dict) -> Set[str]:
     return buckets
 
 
-def validate_control_s3_uri(s3_uri, allowed_buckets, setting_name="COSMOS3_CONTROL_PATH") -> str:
+# The preview file marker, `{file}.previewFile.{ext}` (the backend's `s3PathPatterns`).
+PREVIEW_FILE_PATTERN = ".previewFile."
+
+
+# `normalize_location`, `_is_preview_of` and `contains` repeat the backend's location rule
+# (`common/assetLocations.py`), because pipeline code cannot import `backend/`;
+# `backendPipelines/tests/test_cosmos_control_location_rule_matches_core.py` holds them to it.
+def normalize_location(key: Optional[str]) -> str:
+    """The location key in its stored S3 form: no leading ``/``; empty for no location."""
+    return (key or "").lstrip("/")
+
+
+def _is_preview_of(base_key: str, object_key: str) -> bool:
+    """Whether ``object_key`` is ``{base_key}.previewFile.{ext}``, a preview directly beside the base key."""
+    stem = base_key + PREVIEW_FILE_PATTERN
+    if not object_key.startswith(stem):
+        return False
+    extension = object_key[len(stem):]
+    return bool(extension) and "/" not in extension
+
+
+def contains(location: Optional[str], object_key: Optional[str]) -> bool:
+    """Whether an S3 object key belongs to an asset location.
+
+    A folder location contains every key that starts with it, the folder marker
+    itself included. A single-file location contains its own key, every key under
+    ``{file key}/`` and its own previews. An empty location contains nothing.
+    """
+    loc = normalize_location(location)
+    if not loc or not object_key:
+        return False
+    if loc.endswith("/"):
+        return object_key.startswith(loc)
+    return object_key == loc or object_key.startswith(loc + "/") or _is_preview_of(loc, object_key)
+
+
+def nested_locations_of_root(manifest, bucket, root):
+    """The stored locations of other assets nested in the run asset's location (``root`` in ``bucket``),
+    from the manifest's ``assetNestedLocations``, which VAMS writes when the execution starts: ``[]`` when
+    none are. None when the manifest does not say (no such field, or a record VAMS could not complete), so
+    a file of the asset named by a run setting cannot be shown to be the asset's own."""
+    records = manifest.get("assetNestedLocations") if isinstance(manifest, dict) else None
+    if not isinstance(records, list) or not bucket or not normalize_location(root):
+        return None
+    root = normalize_location(root)
+    for record in records:
+        if (isinstance(record, dict) and record.get("bucket") == bucket
+                and normalize_location(record.get("assetRootS3Key")) == root):
+            locations = record.get("locations")
+            if not isinstance(locations, list) or not all(isinstance(loc, str) for loc in locations):
+                return None
+            return locations
+    return []
+
+
+def held_by_nested(nested_locations, object_key) -> bool:
+    """Whether a location of another asset nested in the run asset's holds ``object_key``: the key is
+    that asset's file."""
+    return any(contains(location, object_key) for location in nested_locations or ())
+
+
+def run_nested_locations(definition: Dict):
+    """The stored locations of other assets nested in the run's asset root, from the step's manifest
+    (``inputManifestS3Location``, an ``s3://`` location VAMS wrote): ``[]`` when none are, None when the
+    manifest cannot be read or does not list them. Never read from the definition itself."""
+    location = definition.get("inputManifestS3Location") or ""
+    if not isinstance(location, str) or not location.startswith("s3://"):
+        return None
+    return nested_locations_of_root(
+        manifest_io._get_json(location),
+        (definition.get("inputAssetRootBucket") or "").strip(),
+        (definition.get("inputAssetRootS3Key") or "").strip())
+
+
+_ENCODED_PATH_SYNTAX = re.compile(r"%(2e|2f|5c)", re.IGNORECASE)
+
+
+def control_root(definition: Dict):
+    """The run's asset root as ``(bucket, key prefix ending in "/")`` from manifest entry 0
+    (``inputAssetRootBucket`` and ``inputAssetRootS3Key``), or ``(None, None)`` when the definition
+    names none or one that is not a plain folder path."""
+    bucket = (definition.get("inputAssetRootBucket") or "").strip()
+    key = (definition.get("inputAssetRootS3Key") or "").strip().lstrip("/")
+    if not bucket or not key.strip("/"):
+        return None, None
+    key = key.rstrip("/") + "/"
+    if "//" in key or any(part in (".", "..") for part in key.split("/")[:-1]):
+        return None, None
+    return bucket, key
+
+
+def validate_control_s3_uri(s3_uri, allowed_buckets, setting_name="COSMOS3_CONTROL_PATH",
+                            root_bucket=None, root_key=None, nested_locations=None) -> str:
     """Return the control-signal S3 URI unchanged, or raise ValueError explaining the rejection.
+
+    The object must be a file of the run's asset: its bucket is ``root_bucket``, its key is under
+    ``root_key`` (the asset root, from the manifest) and no location of another asset stored inside the
+    root holds it (``nested_locations``, from the manifest; None when the run does not list them, and then
+    any control path is refused). A run that names no asset root has no control path to read, so any
+    control path is refused.
 
     The value is a complete s3://bucket/key URI supplied by whoever authored the execution or the
     asset's metadata, and it reaches `aws s3 cp` under the Batch job role -- which can read every
@@ -147,10 +245,27 @@ def validate_control_s3_uri(s3_uri, allowed_buckets, setting_name="COSMOS3_CONTR
         raise ValueError(
             f"{setting_name} names bucket '{bucket}', which is not one of this deployment's "
             f"buckets ({', '.join(sorted(allowed_buckets)) or 'none resolved'})")
+    if not root_bucket or not root_key:
+        raise ValueError(
+            f"{setting_name} cannot be used: the run names no asset root, so a control video is "
+            f"not available")
+    if "\\" in key or _ENCODED_PATH_SYNTAX.search(key):
+        raise ValueError(f"{setting_name} contains an ambiguous key path: {s3_uri!r}")
+    # S3 keys are case-sensitive, so the comparison is exact.
+    if bucket != root_bucket or not key.startswith(root_key) or len(key) == len(root_key):
+        raise ValueError(f"{setting_name} must name a file within the run's asset: {s3_uri!r}")
+    if nested_locations is None:
+        raise ValueError(
+            f"{setting_name} cannot be used: VAMS could not list the assets stored inside the run's asset. "
+            f"The asset location index may not be ready (run the assetLocationIndex migration step), the "
+            f"read failed (run again), or more than 2,000 are stored there")
+    if held_by_nested(nested_locations, key):
+        raise ValueError(f"{setting_name} must name a file within the run's asset: {s3_uri!r}")
     return value
 
 
-def build_control_blocks(control_types_raw, control_paths_raw, control_weights_raw, allowed_buckets):
+def build_control_blocks(control_types_raw, control_paths_raw, control_weights_raw, allowed_buckets,
+                         root_bucket=None, root_key=None, nested_locations=None):
     """Build the per-control-type block mapping for control-signal transfer.
 
     Each of the raw inputs is a comma-separated string (multi-control), aligned
@@ -181,7 +296,9 @@ def build_control_blocks(control_types_raw, control_paths_raw, control_weights_r
         }
         path = paths[i] if i < len(paths) else ""
         if path:
-            control_sources[ctype] = validate_control_s3_uri(path, allowed_buckets)
+            control_sources[ctype] = validate_control_s3_uri(
+                path, allowed_buckets, root_bucket=root_bucket, root_key=root_key,
+                nested_locations=nested_locations)
     return blocks, control_sources
 
 
@@ -408,9 +525,12 @@ def main():
         control_guidance = None
         control_sources = {}
         if is_transfer:
+            root_bucket, root_key = control_root(definition)
+            nested_locations = (run_nested_locations(definition)
+                                if str(control_path_raw or "").replace(",", "").strip() else [])
             control_blocks, control_sources = build_control_blocks(
                 control_type_raw, control_path_raw, control_weight_raw,
-                allowed_control_buckets(definition)
+                allowed_control_buckets(definition), root_bucket, root_key, nested_locations
             )
             if not control_blocks:
                 raise ValueError(

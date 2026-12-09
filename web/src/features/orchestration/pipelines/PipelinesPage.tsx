@@ -6,7 +6,7 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { usePipelines, useArchivePipeline, useDatabases } from "../api/queries";
-import { useAllowedRoutes } from "../permissions/useAllowedRoutes";
+import { useAllowedRoutesByDatabase } from "../permissions/useAllowedRoutes";
 import { SYSTEM_RECORD_REASONS } from "../permissions/systemRecordReasons";
 import CategoryGroupedList from "../components/CategoryGroupedList";
 import FilterBar, { FilterFacets, type FilterValue } from "../components/FilterBar";
@@ -75,7 +75,6 @@ const PipelinesPage: React.FC<PipelinesPageProps> = ({ databaseId }) => {
         () => data?.pages?.flatMap((page: any) => page.Items) ?? [],
         [data]
     );
-    const { loading: permissionsLoading, can } = useAllowedRoutes();
     const archiveMutation = useArchivePipeline();
 
     // Databases for the "Database" filter facet. Only offered on the global (database-less) page —
@@ -143,6 +142,20 @@ const PipelinesPage: React.FC<PipelinesPageProps> = ({ databaseId }) => {
         return true;
     });
 
+    // Each row's actions are decided for the row's own database: one scoped listing per distinct
+    // database among the rows (at most MAX_SCOPED_DATABASES_PER_VIEW; rows past it keep the unscoped
+    // answer). The page opened for one database decides every action, its Create button included,
+    // for that database.
+    const routeAccess = useAllowedRoutesByDatabase(
+        databaseId ? [databaseId] : filteredPipelines.map((row: any) => row.databaseId)
+    );
+    const permissionsLoading =
+        routeAccess.loading || (!!databaseId && routeAccess.loadingFor(databaseId));
+    const can = (method: string, path: string) =>
+        databaseId ? routeAccess.canFor(databaseId, method, path) : routeAccess.can(method, path);
+    const canForRow = (row: any, method: string, path: string) =>
+        routeAccess.canFor(row.databaseId, method, path);
+
     const handleArchive = async (pipeline: Pipeline) => {
         if (archiveMutation.isPending) return;
         setArchiveError(null);
@@ -204,7 +217,7 @@ const PipelinesPage: React.FC<PipelinesPageProps> = ({ databaseId }) => {
                 label: "Edit",
                 onSelect: () => navigate(builderRoute),
                 hidden:
-                    !can("PUT", "/database/{databaseId}/pipelines/{pipelineId}") ||
+                    !canForRow(pipeline, "PUT", "/database/{databaseId}/pipelines/{pipelineId}") ||
                     isDeadlineCloudDisabled ||
                     isSystem,
             },
@@ -216,7 +229,11 @@ const PipelinesPage: React.FC<PipelinesPageProps> = ({ databaseId }) => {
             {
                 label: "Templates",
                 onSelect: () => navigate(`${builderRoute}/templates`),
-                hidden: !can("GET", "/database/{databaseId}/pipelines/{pipelineId}/templates"),
+                hidden: !canForRow(
+                    pipeline,
+                    "GET",
+                    "/database/{databaseId}/pipelines/{pipelineId}/templates"
+                ),
             },
             {
                 label: "Archive",
@@ -224,7 +241,11 @@ const PipelinesPage: React.FC<PipelinesPageProps> = ({ databaseId }) => {
                 danger: true,
                 disabled: isSystem,
                 disabledReason: isSystem ? SYSTEM_RECORD_REASONS.archivePipeline : undefined,
-                hidden: !can("DELETE", "/database/{databaseId}/pipelines/{pipelineId}"),
+                hidden: !canForRow(
+                    pipeline,
+                    "DELETE",
+                    "/database/{databaseId}/pipelines/{pipelineId}"
+                ),
             },
         ];
 

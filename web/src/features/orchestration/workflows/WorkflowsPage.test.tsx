@@ -20,9 +20,10 @@ jest.mock("../api/queries", () => ({
 }));
 
 // Mock useAllowedRoutes
-jest.mock("../permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: jest.fn(),
-}));
+jest.mock("../permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("../permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(jest.fn())
+);
 
 // Mock useNavigate
 const mockNavigate = jest.fn();

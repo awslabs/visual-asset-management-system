@@ -59,15 +59,18 @@ export default defineConfig({
         }),
     ],
     optimizeDeps: {
-        esbuildOptions: {
-            // es2022 is required for native class-field syntax. Anything
-            // lower causes esbuild to lower class fields to a `__publicField`
-            // helper that does not always get injected into pre-bundled ESM
-            // deps — and the bug is invisible until those deps' worker
-            // bundles execute, which happens deep inside maplibre-gl when
-            // setData/addLayer/etc. fire. Browser support for class fields
-            // is universal across our prod target (>0.2%, not dead).
-            target: "es2022",
+        // Rolldown pre-bundles the dependencies; the target is set on its transform.
+        rolldownOptions: {
+            transform: {
+                // es2022 is required for native class-field syntax. Anything
+                // lower lowers class fields to a `__publicField`-style
+                // helper that does not always get injected into pre-bundled ESM
+                // deps — and the bug is invisible until those deps' worker
+                // bundles execute, which happens deep inside maplibre-gl when
+                // setData/addLayer/etc. fire. Browser support for class fields
+                // is universal across our prod target (>0.2%, not dead).
+                target: "es2022",
+            },
         },
         // Only scan the app entry point — prevents Vite from scanning viewer plugin HTML files
         // in customInstalls/ and public/viewers/ directories

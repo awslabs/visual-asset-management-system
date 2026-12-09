@@ -14,7 +14,7 @@ class UpdateLoginProfileRequestModel(BaseModel, extra='ignore'):
     """Optional request body for POST /auth/loginProfile/{userId}."""
     email: Optional[str] = Field(None, max_length=256)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'email': {

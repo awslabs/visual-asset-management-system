@@ -176,16 +176,45 @@ def is_viewer_supported_file(file_path: str) -> bool:
     return ext is not None and ext in VIEWER_SUPPORTED_EXTENSIONS
 
 
+# Physna folder name standing for an empty path segment. A file's path in its asset keeps its empty segments
+# (``//x.glb`` and ``/x.glb`` are two files, #1977), and Physna names a copy by path, so an empty segment gets
+# a folder of its own here rather than being dropped or merged by Physna.
+EMPTY_SEGMENT_FOLDER = "%2F"
+
+
 def _normalize_relative(relative_path: str) -> str:
-    """Strip leading slashes. Internal helper."""
-    return relative_path.lstrip("/") if relative_path else ""
+    """Drop the one leading ``/`` that marks a path in the asset, and name each empty segment.
+
+    ``/x`` and ``x`` are the same file and give ``x``; ``//x`` is another file and gives ``%2F/x``.
+    """
+    if not relative_path:
+        return ""
+    path = relative_path[1:] if relative_path.startswith("/") else relative_path
+    segments = path.split("/")
+    last = len(segments) - 1
+    return "/".join(
+        EMPTY_SEGMENT_FOLDER if (not segment and index < last) else segment
+        for index, segment in enumerate(segments)
+    )
+
+
+def relative_path_from_physna(path_below_asset: str) -> str:
+    """Inverse of ``build_physna_path`` below the asset folder: the file's path in the asset, with its ``/``.
+
+    ``x.glb`` gives ``/x.glb`` and ``%2F/x.glb`` gives ``//x.glb``.
+    """
+    return "/" + "/".join(
+        "" if segment == EMPTY_SEGMENT_FOLDER else segment
+        for segment in path_below_asset.split("/")
+    )
 
 
 def build_physna_path(database_id: str, asset_id: str, relative_path: str) -> str:
     """Build the Physna asset path: '{databaseId}/{assetId}/{relativePath}'.
 
-    Leading slashes on the relative path are stripped so the result never has
-    a doubled slash.
+    The relative path loses only its one leading slash; every empty segment is named
+    (``EMPTY_SEGMENT_FOLDER``), so distinct files never share a Physna path and the result never has a
+    doubled slash.
     """
     return f"{database_id}/{asset_id}/{_normalize_relative(relative_path)}"
 
@@ -388,7 +417,11 @@ def _invalidate_secret_cache() -> None:
 
 
 def _http_post_token(client_id: str, client_secret: str):
-    """Perform the OAuth2 client-credentials POST and return the response."""
+    """Perform the OAuth2 client-credentials POST and return the response.
+
+    A redirect is not followed: a 3xx comes back as the response, which
+    ``_ensure_token`` treats as a failed token request.
+    """
     basic = base64.b64encode(f"{client_id}:{client_secret}".encode("utf-8")).decode("utf-8")
     return _get_http_pool().request(
         "POST",
@@ -398,15 +431,18 @@ def _http_post_token(client_id: str, client_secret: str):
             "Content-Type": "application/x-www-form-urlencoded",
         },
         body="grant_type=client_credentials",
+        redirect=False,
     )
 
 
 def _http_request(method: str, url: str, **kwargs):
     """Thin wrapper around the module-level urllib3 pool.
 
-    Split out so tests can monkeypatch a single seam.
+    Split out so tests can monkeypatch a single seam. Redirects are not
+    followed: a 3xx is an answer for ``PhysnaClient.request`` to classify, not
+    a hop to another location.
     """
-    return _get_http_pool().request(method, url, **kwargs)
+    return _get_http_pool().request(method, url, redirect=False, **kwargs)
 
 
 def _reset_client_state_for_tests() -> None:
@@ -427,6 +463,8 @@ class PhysnaClient:
         buffer, (c) a 401 comes back from any API call.
       - On 401 we retry exactly once after refreshing. A second 401 raises
         ``PhysnaAuthError``.
+
+    Redirects are not followed; a 3xx raises ``PhysnaApiError`` at once.
     """
 
     # Refresh a bit early so we never serve an expired token.
@@ -496,6 +534,11 @@ class PhysnaClient:
                 # nosemgrep: arbitrary-sleep
                 time.sleep(min(2 ** attempt, 10))
                 continue
+
+            if 300 <= response.status < 400:
+                raise PhysnaApiError(
+                    f"Physna {method} returned a redirect (HTTP {response.status}); not followed"
+                )
 
             if response.status == 401:
                 if attempted_refresh:
@@ -925,6 +968,7 @@ from boto3.dynamodb.conditions import Key
 from common.resourceNames import get_table_name, ResourceKeys
 from common.s3 import region_routing_s3_client, bucket_region_fields
 from common.assetLocations import layout_fields, normalize_base_prefix
+from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD
 
 _dynamodb = boto3.resource("dynamodb", config=_retry_config)
 _s3_client = region_routing_s3_client()
@@ -1059,10 +1103,14 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
         return None
     bucket = items[0]
     base_prefix = normalize_base_prefix(bucket.get("baseAssetsPrefix", "/"))
-    return {
+    details = {
         "bucketId": bucket_id,
         "bucketName": bucket.get("bucketName"),
         "baseAssetsPrefix": base_prefix,
         **layout_fields(bucket),
         **bucket_region_fields(bucket),
     }
+    # The registration this row duplicates, so the attribution check treats both as one.
+    if bucket.get(REGISTRATION_DUPLICATE_OF_FIELD):
+        details[REGISTRATION_DUPLICATE_OF_FIELD] = bucket[REGISTRATION_DUPLICATE_OF_FIELD]
+    return details

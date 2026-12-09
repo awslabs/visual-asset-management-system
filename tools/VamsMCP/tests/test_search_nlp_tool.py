@@ -59,13 +59,12 @@ async def test_search_nlp_is_registered_with_both_gates_off():
     assert schema["required"] == ["query"]
     assert set(schema["properties"]) == {"query", "database_ids", "entity_type", "size",
                                          "include_archived", "file_classes", "file_extensions",
-                                         "metadata_query", "geo_search", "tags", "include_segments"}
+                                         "metadata_query", "geo_search", "tags", "include_segments", "enrich"}
 
 
 def test_search_nlp_forwards_every_field_of_the_route_model():
     """MCP CLAUDE.md Rule 9: the route's narrowing fields, read from the backend model, must all be
-    reachable — `enrich` is excluded because it is not a narrowing field and the tool always wants
-    the enriched `_source`; `filters` because raw OpenSearch clauses are not a tool-level knob."""
+    reachable — `enrich` is forwarded as the opt-out `enrich=False`; `filters` because raw OpenSearch clauses are not a tool-level knob."""
     model_source = (REPO_ROOT / "backend/backend/models/vectorsearch.py").read_text(encoding="utf-8")
     model = re.search(r"class NlpSearchRequestModel\(BaseModel\):\n(.*?)\n\n    class Config",
                       model_source, re.S)
@@ -74,7 +73,7 @@ def test_search_nlp_forwards_every_field_of_the_route_model():
     assert route_fields >= {"query", "entityTypes", "databaseIds", "includeArchived", "includeSegments",
                             "fileClasses", "fileExtensions", "size", "metadataQuery",
                             "metadataSearchMode", "geoSearch", "tags"}, route_fields
-    not_tool_knobs = {"enrich", "filters", "metadataSearchMode"}  # mode is fixed to "both" beside metadataQuery
+    not_tool_knobs = {"filters", "metadataSearchMode"}  # mode is fixed to "both" beside metadataQuery
     forwarded = set(re.findall(r'request\["(\w+)"\] = ', _function_source("_build_nlp_search_request")))
     forwarded |= {"query", "entityTypes", "size", "includeArchived"}  # the literal dict
     assert route_fields - not_tool_knobs <= forwarded, route_fields - not_tool_knobs - forwarded

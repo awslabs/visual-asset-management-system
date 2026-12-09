@@ -20,15 +20,18 @@ jest.mock("../services/ComplianceService", () => ({
 
 // The routes the caller may call, as "METHOD path-template" strings.
 let mockAllowed: string[] = [];
-jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({
-        loading: false,
-        can: (method: string, path: string) => mockAllowed.includes(`${method} ${path}`),
-    }),
-}));
+jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
+        () => ({
+            loading: false,
+            can: (method: string, path: string) => mockAllowed.includes(`${method} ${path}`),
+        })
+    )
+);
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 const quarantined = (assetId: string) => ({

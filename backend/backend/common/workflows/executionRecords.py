@@ -17,6 +17,7 @@ import math
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+from common.constants import SYSTEM_USER_ID
 
 # DynamoDB rejects an item over 400 KB, so every variable-size field of one item — free-form text
 # bodies, tag lists, config snapshots, entity lists — shares ONE byte budget, with a reserve left
@@ -472,7 +473,8 @@ def build_manifest_outputs(bucket="", files="", previews="", metadata="", result
 def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
                             aux_bucket, aux_temp_prefix,
                             system_config=None, output_target=None,
-                            aux_preview_pipeline_suffix=""):
+                            aux_preview_pipeline_suffix="", asset_nested_locations=None,
+                            input_assets=None):
     """The per-pipeline manifest envelope (schemaVersion-stamped): resolved input files plus
     the metadata, output, and auxiliary-bucket locations, the output-target identity, and the
     systemConfig block.
@@ -481,8 +483,13 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
     `auxBucket` is the auxiliary bucket NAME only, and `auxTempPrefix` is a bucket-relative
     temporary working prefix. Per-input-file aux preview locations live on each input file entry
     (`auxPreviewPrefix`); `auxPreviewPipelineSuffix` is a per-pipeline viewer subfolder (e.g.
-    '/PotreeViewer', empty by default) a pipeline appends to its input file's preview prefix."""
-    return {
+    '/PotreeViewer', empty by default) a pipeline appends to its input file's preview prefix.
+    `assetNestedLocations` (`fileAttribution.manifest_asset_nested_locations`, written only when given)
+    names, per input asset root, the stored locations of other assets nested in it; a pipeline that reads
+    a file of the run's asset named by a run setting refuses one they hold, and refuses any such file when
+    the key is absent. `inputAssets` (`manifest_input_assets`, written only when given) carries each input
+    asset's name and whether VAMS would hand out its content."""
+    envelope = {
         "schemaVersion": MANIFEST_SCHEMA_VERSION,
         "inputFiles": input_files or [],
         "inputMetadataS3Location": input_metadata_s3_location or "",
@@ -500,6 +507,58 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
         "auxPreviewPipelineSuffix": aux_preview_pipeline_suffix or "",
         "systemConfig": system_config or {},
     }
+    if asset_nested_locations is not None:
+        envelope["assetNestedLocations"] = asset_nested_locations
+    if input_assets is not None:
+        envelope["inputAssets"] = input_assets
+    return envelope
+
+
+def manifest_input_assets(input_files, read_asset, read_quarantine_blocked, warn=None):
+    """The manifest's `inputAssets`: one record per distinct (databaseId, assetId) among `input_files`
+    entries that name both, in entry order, `{"databaseId", "assetId", "assetName", "isDistributable",
+    "quarantineBlocked"}`. A pipeline reads the asset's name and whether VAMS would hand out its content
+    from here, never from a VAMS table.
+
+    `read_asset(database_id, asset_id)` returns the live asset record or None; an asset it does not find
+    has no record. `read_quarantine_blocked(database_id, asset_id)` answers whether the deployment's
+    quarantine block refuses the asset's content (`quarantineGuard.quarantine_blocks_asset`, False while
+    the block is off). A reader that raises leaves its values None, and the launch or step carries on:
+    a pipeline that needs them refuses on None. `warn` receives one line per failed read."""
+    records, seen = [], set()
+    for entry in input_files or ():
+        database_id = (entry or {}).get("databaseId") or ""
+        asset_id = (entry or {}).get("assetId") or ""
+        if not database_id or not asset_id or (database_id, asset_id) in seen:
+            continue
+        seen.add((database_id, asset_id))
+        try:
+            asset = read_asset(database_id, asset_id)
+            if asset is not None and not isinstance(asset, dict):
+                raise TypeError("not an asset record")
+        except Exception as e:
+            if warn:
+                warn(f"The input asset record could not be read for the manifest: {type(e).__name__}")
+            records.append({"databaseId": database_id, "assetId": asset_id, "assetName": None,
+                            "isDistributable": None, "quarantineBlocked": None})
+            continue
+        if not asset:
+            continue
+        try:
+            blocked = bool(read_quarantine_blocked(database_id, asset_id))
+        except Exception as e:
+            if warn:
+                warn(f"The input asset's quarantine state could not be read for the manifest: "
+                     f"{type(e).__name__}")
+            blocked = None
+        records.append({
+            "databaseId": database_id,
+            "assetId": asset_id,
+            "assetName": asset.get("assetName") if isinstance(asset.get("assetName"), str) else "",
+            "isDistributable": bool(asset.get("isDistributable", False)),
+            "quarantineBlocked": blocked,
+        })
+    return records
 
 
 def build_manifest_system_config(orchestration_bus_arn="", orchestration_event_prefix=""):
@@ -976,7 +1035,7 @@ def build_workflow_execution_record(
         # SYSTEM_USER is the reserved identity for a system-initiated action, and the only value the
         # user/user-roles tables and the triggeredByUserId filter resolve; a variant such as
         # "system" matches no user and no filter.
-        "triggeredByUserId": triggered_by_user_id or "SYSTEM_USER",
+        "triggeredByUserId": triggered_by_user_id or SYSTEM_USER_ID,
         "triggerType": trigger_type,
         "executionLogGroupArn": execution_log_group_arn or "",
         # Timestamp of the last Step Functions describe_execution poll for this
@@ -1020,6 +1079,10 @@ def execution_row_is_system(main_item) -> bool:
 # rows. SKIPPED is terminal from the moment it is written: the record has no state machine, no pipeline
 # rows and no locks, so no abort, reconcile, log capture or terminal writer ever acts on it.
 EXECUTION_STATUS_SKIPPED = "SKIPPED"
+# The statuses a main or pipeline execution row ends in, the one set every handler reads (abort,
+# reconcile, error handler, slot reclaim, system workflow launcher). A status added here reaches all of
+# them; a handler keeps no copy of its own.
+TERMINAL_EXECUTION_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", EXECUTION_STATUS_SKIPPED)
 MAX_SKIP_RECORD_INPUT_ROWS = 100
 # How many of the skipped files the details view's `skip` block names; the rest are read through the
 # details files route (collection=input), which pages the same input rows.
@@ -1068,7 +1131,7 @@ def build_skip_record_update(execution_id, workflow_database_id, workflow_id, wo
     base = build_workflow_execution_record(
         execution_id=execution_id, workflow_database_id=workflow_database_id, workflow_id=workflow_id,
         workflow_arn=workflow_arn or "", workflow_execution_arn="", execution_start_date=first_skipped_at,
-        execution_status=EXECUTION_STATUS_SKIPPED, triggered_by_user_id="SYSTEM_USER",
+        execution_status=EXECUTION_STATUS_SKIPPED, triggered_by_user_id=SYSTEM_USER_ID,
         trigger_type="File-Upload", execution_log_group_arn="", is_system=is_system)
     # Terminal from the first write: the stop date is the first skip, like the start date.
     base["executionStopDate"] = first_skipped_at

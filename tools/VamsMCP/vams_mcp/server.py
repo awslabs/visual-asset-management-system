@@ -66,9 +66,13 @@ from .remote_auth import RemoteAuthSettings  # noqa: E402
 from .addon_tools import register_addon_tools  # noqa: E402
 from .addon_tools import ADDON_TOOL_MODULES, addon_deployed, addon_outcome_checks  # noqa: E402
 from .custom_tools import register_custom_tools  # noqa: E402
+from .vamscli_import import ensure_vamscli_importable  # noqa: E402
+
+ensure_vamscli_importable("vamscli.utils.audit_search", "vamscli.utils.zip_downloads")
 
 # The CLI's own audit filter building, so a tool and `vamscli audit search` send the same body.
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
+from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
 from vamscli.utils.exceptions import VamsCLIError, error_type_name  # noqa: E402
@@ -899,11 +903,16 @@ def list_features() -> results.Features:
 
 @mcp.tool(title="List my allowed API routes", annotations=READ)
 @tool_result
-def list_allowed_api_routes() -> Dict[str, Any]:
-    """Use to see what this user may do: the API routes and methods the user's permissions allow; a
-    route missing here is refused with 403. Each {param} is checked as 'vams:any', so a permission for
-    a concrete path value can make a route look missing although calls on that path are allowed."""
-    return CLIENT.api.list_allowed_api_routes()
+def list_allowed_api_routes(
+    database_id: Optional[str] = None,
+    asset_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Use to see what this user may do: allowed API routes and methods; a missing route is
+    refused with 403. With database_id (and asset_id) {databaseId} routes are decided for those
+    ids; without, each {param} is 'vams:any', hiding routes granted only on a concrete path."""
+    if asset_id and not database_id:
+        raise ValueError("asset_id requires database_id")
+    return CLIENT.api.list_allowed_api_routes(database_id=database_id, asset_id=asset_id)
 
 
 @mcp.tool(title="List all API routes", annotations=READ)
@@ -954,14 +963,22 @@ def get_database(database_id: str, include_deleted: bool = False) -> results.Dat
 @mcp.tool(title="List asset buckets", annotations=READ)
 @tool_result
 def list_buckets(
-    max_items: Optional[int] = None, starting_token: Optional[str] = None
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+    show_disconnected: bool = False,
 ) -> Dict[str, Any]:
     """Use before create_database to pick a default_bucket_id; lists only readable buckets.
-    Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`,
-    `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
+    Disconnected ones are hidden unless show_disconnected=True (`status` "disconnected").
+    Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`, `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        if show_disconnected:
+            params = {**params, BUCKET_QUERY_SHOW_DISCONNECTED: "true"}
+        return CLIENT.api.list_buckets(params=params)
+
     return CLIENT.paginate(
-        lambda params: CLIENT.api.list_buckets(params=params),
+        fetch,
         max_items=max_items,
         starting_token=starting_token,
     )
@@ -1445,6 +1462,7 @@ def _build_nlp_search_request(
     file_extensions: Optional[List[str]] = None,
     geo_search: Optional[Dict[str, Any]] = None,
     tags: Optional[List[str]] = None,
+    enrich: bool = True,
 ) -> Dict[str, Any]:
     if entity_type not in _NLP_ENTITY_TYPES:
         raise ValueError(f"entity_type must be one of {_NLP_ENTITY_TYPES}, got {entity_type!r}")
@@ -1478,6 +1496,8 @@ def _build_nlp_search_request(
     # The server default is to search segments; only the opt-out travels on the wire.
     if not include_segments:
         request["includeSegments"] = False
+    if not enrich:
+        request["enrich"] = False
     return request
 
 
@@ -1510,6 +1530,7 @@ def search_nlp(
     geo_search: Optional[Dict[str, Any]] = None,
     tags: Optional[List[str]] = None,
     include_segments: bool = True,
+    enrich: bool = True,
 ) -> results.NlpSearchResult:
     """Use to find files or assets by meaning (vector index; needs the VECTORSEARCH switch, not
     OpenSearch). Each call embeds `query` with Amazon Bedrock and is billed.
@@ -1518,7 +1539,7 @@ def search_nlp(
     asset's best file). size: 1..100; no offset paging, so narrow the filters instead.
     file_classes: image, video, audio, document, text, data, tiles3d, raster, mesh, usd, cad, pointcloud,
     splat, ifc, other. metadata_query, geo_search and tags need OpenSearch (else ignored with a
-    warning). include_segments=False matches whole-file vectors only.
+    warning). include_segments=False matches whole-file vectors only. enrich=False: no OpenSearch fields.
 
     Every `total` that is not zero is a LOWER BOUND (`relation` "gte"; report `total_display`):
     approximate nearest-neighbour search can miss weak matches; so is zero when nlp.truncated.
@@ -1529,6 +1550,7 @@ def search_nlp(
     request = _build_nlp_search_request(
         query, database_ids, entity_type, size, include_archived, file_classes, metadata_query,
         include_segments, file_extensions=file_extensions, geo_search=geo_search, tags=tags,
+        enrich=enrich,
     )
     raw = CLIENT.api.search_nlp(request)
     trimmed = CLIENT.trim_search_results(raw, max_hits=request["size"])
@@ -1916,9 +1938,9 @@ def list_executions(
     """Use to find workflow runs across every workflow and asset, newest first. For ONE asset's runs
     use list_workflow_executions().
 
-    Equality filters: status (RUNNING, SUCCEEDED, FAILED, ABORTED, SKIPPED), workflow_id,
+    Equality filters: status (NEW, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), workflow_id,
     workflow_database_id, trigger_type ('manual', 'fileUpload', or a system value such as
-    'System-Reindex'), group_id, triggered_by_user_id; exclude_status drops statuses (e.g. "SKIPPED").
+    'System-Reindex'), group_id, triggered_by_user_id; exclude_status drops statuses.
     A SKIPPED row is not a run: do not count it. System runs are hidden unless include_system=true,
     both workflow ids name one, or a system trigger_type or group_id is given (`includeSystem`,
     `systemRunsHint`; `isSystem`).
@@ -1975,18 +1997,15 @@ def get_execution_details(execution_id: str, include_sub_executions: bool = Fals
     inputs, outputs, config and `availableLogs` (a `logId` for get_execution_logs).
 
     It can be PARTIAL: `truncatedCollections` names each cut collection. Check it before reporting a
-    count or an absence; read the rest with page_execution_detail_metadata(),
-    page_execution_detail_files() or get_execution_results().
+    count or an absence; read the rest with page_execution_detail_metadata, page_execution_detail_files
+    or get_execution_results.
 
-    `inputMetadata` (asset/file rows) and `inputDatabaseMetadata` (database rows) carry `metadata` and
-    `attributes`; `expanded` true marks context, not an input file. `metadataSourceDatabases` lists
-    every database read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
-    `renderedConfigLocation` (NOT only on truncation) holds the FULLY substituted body; its `bucketId`
-    names the run bucket's registration.
+    `inputMetadata` (asset/file rows), `inputDatabaseMetadata` (database rows) carry `metadata`, `attributes`; `expanded` true: context, not an input file. `metadataSourceDatabases`: databases read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
+    `renderedConfigLocation` (NOT only on truncation): the FULLY substituted body; `bucketId`: run bucket.
 
     A SKIPPED execution never ran (`skip` says why). include_sub_executions=True adds each step's
-    `subExecutions` (state machines, Batch and Deadline Cloud jobs: status, error, `stages`; `caught`
-    is a handled failure). Partial reads: `stagesTruncated`, `historyTruncated`,
+    `subExecutions` (state machines, Batch, Deadline Cloud jobs: status, error, `stages`; `caught`:
+    handled failure). Partial reads: `stagesTruncated`, `historyTruncated`,
     `subExecutionsTruncated`, `subExecutionWarnings`, "pipelines.subExecutions"."""
     params = {"includeSubExecutions": "true"} if include_sub_executions else None
     return CLIENT.unwrap_message(CLIENT.api.get_execution_details(execution_id, params=params))
@@ -2157,20 +2176,20 @@ def get_execution_logs(
     stage_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Use to read a run's logs after get_execution_details. Administrative route: a role without it
-    gets a 403, not empty output.
+    gets 403, not empty output.
 
-    mode="full" (default) reads live CloudWatch; "truncated" the stored copy (often empty).
+    mode="full" (default): live CloudWatch; "truncated": the stored copy (often empty).
     pipeline_execution_id scopes to one step; log_id (an `availableLogs` logId) reads ONE source and
     stage_name one stage, both in full mode with pipeline_execution_id only (an unknown log_id: 404).
 
-    Full mode returns at most `limit` events (default 100, cap 1000) and a `nextToken` when more
+    Full mode returns at most `limit` events (default 100, cap 1000) and a `nextToken` if more
     remain: pass it back with the SAME mode, pipeline_execution_id, limit and filter_pattern; it
-    continues only the `events` list. "The
-    logs show no error" from a page that returned a token is a wrong conclusion. `filter_pattern` is a
+    continues only the `events` list. "No
+    error in the logs" from a page that returned a token is wrong. `filter_pattern` is a
     literal substring; `start_time` / `end_time` are epoch MILLISECONDS.
 
     Without a step the first call also returns `sfnHistoryEvents`; with one, `logSources` gives each
-    source's `status` ("error": cause in `warnings`; "unscoped" and empty: unresolved, not silent)."""
+    source's `status` ("error": cause in `warnings`; "unscoped", empty: unresolved)."""
     params: Dict[str, Any] = {"mode": mode}
     if pipeline_execution_id:
         params["pipelineExecutionId"] = pipeline_execution_id

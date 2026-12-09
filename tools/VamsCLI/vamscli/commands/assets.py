@@ -12,7 +12,7 @@ import click
 
 from ..constants import (
     API_DATABASE_ASSETS, API_ASSETS, API_ASSET_EXPORT, DEFAULT_PARALLEL_DOWNLOADS, 
-    DEFAULT_DOWNLOAD_RETRY_ATTEMPTS, DEFAULT_DOWNLOAD_TIMEOUT
+    DEFAULT_DOWNLOAD_RETRY_ATTEMPTS, DEFAULT_DOWNLOAD_TIMEOUT, BUCKET_STATUS_ACTIVE
 )
 from ..utils.decorators import (
     requires_setup_and_auth, get_profile_manager_from_context, invoked_from_another_command
@@ -162,7 +162,13 @@ def format_asset_output(asset_data: Dict[str, Any], json_output: bool = False) -
         if current_version.get('Comment'):
             output_lines.append(f"  Version Comment: {current_version.get('Comment')}")
     
-    # Asset location
+    # Bucket registration state: 'disconnected' means file and workflow actions answer 409
+    bucket_status = asset_data.get('bucketStatus')
+    if bucket_status and bucket_status != BUCKET_STATUS_ACTIVE:
+        output_lines.append(f"  Bucket Status: {bucket_status} (file and workflow actions are refused until the bucket is registered again)")
+
+    # Asset location. Note: in asset output 'assetLocation.Key' is a key from the bucket root; in
+    # sync results 'assetLocation' is a path INSIDE the asset.
     asset_location = asset_data.get('assetLocation')
     if asset_location and asset_location.get('Key'):
         output_lines.append(f"  S3 Location: {asset_location.get('Key')}")
@@ -1999,8 +2005,14 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     verified_files = [d['local_path'] for d in result.get('successful_downloads', [])]
 
                 for file_info in ([] if streamed_download_done else files_to_download):
-                    if file_info.local_path.exists():
-                        actual_size = file_info.local_path.stat().st_size
+                    # A local name the file system cannot represent (for example over 255 bytes) makes
+                    # exists()/stat() raise OSError (Errno 36) instead of answering. Treat it as "not
+                    # saved" so that one file is reported on its own and the rest of the batch result survives.
+                    try:
+                        actual_size = file_info.local_path.stat().st_size if file_info.local_path.exists() else None
+                    except OSError:
+                        actual_size = None
+                    if actual_size is not None:
                         expected_size = file_info.file_size
                         
                         if expected_size is None or actual_size == expected_size:

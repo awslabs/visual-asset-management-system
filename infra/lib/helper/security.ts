@@ -311,6 +311,29 @@ export function setupSecurityAndLoggingEnvironmentAndPermissions(
 }
 
 /**
+ * Lets one API listing Lambda issue and read listing continuation tokens (backend
+ * common/pagingToken.py): `PAGING_TOKEN_SECRET_ARN` names the per-deployment secret the storage stack
+ * creates, and the role may read that one secret. Decrypting it with the deployment's CMK is covered
+ * by `kmsKeyLambdaPermissionAddToResourcePolicy`, which every listing Lambda already has; with no CMK
+ * the secret uses the AWS managed key and needs no key grant. Call it only for a Lambda that serves a
+ * listing returning NextToken.
+ */
+export function grantPagingTokenSecretRead(
+    lambdaFunction: lambda.Function,
+    storageResources: storageResources
+): void {
+    const secretArn = storageResources.encryption.pagingTokenSecret.secretArn;
+    lambdaFunction.addEnvironment("PAGING_TOKEN_SECRET_ARN", secretArn);
+    lambdaFunction.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["secretsmanager:GetSecretValue"],
+            resources: [secretArn],
+        })
+    );
+}
+
+/**
  * The audit log write grant alone: `logs:CreateLogStream` and `logs:PutLogEvents` on the streams of
  * the nine VAMS audit log groups, with the stack-level cdk-nag suppression for the `:*` stream
  * wildcard. For a function that writes audit records but makes no authorization decision, so it
@@ -670,6 +693,7 @@ export function generateContentSecurityPolicy(
     const addonSources = addonCspSources(config);
     connectSrc.push(...addonSources.connectSrc);
     frameSrc.push(...addonSources.frameSrc);
+    scriptSrc = mergeCSPSources(scriptSrc, addonSources.scriptSrc);
 
     // Merge additional CSP sources if configuration is loaded
     if (additionalCSPConfig) {
@@ -1075,6 +1099,25 @@ export function suppressCdkNagDynamoStreamListWildcard(lambdaFunction: lambda.IF
 }
 
 /**
+ * Suppresses the `Resource::*` finding of read-only actions that publish no resource type, for one
+ * function. Opt-in per function with the reason stated by the caller, because a bare `Resource::*`
+ * covers every action on every resource: a handler that acquires an unrelated wildcard later
+ * surfaces at synth instead of inheriting this one.
+ *
+ * @param scope The function whose `Resource::*` finding is justified
+ * @param reason Which actions need `*` and why no narrower scope exists
+ */
+export function suppressCdkNagUnscopableResourceWildcard(scope: Construct, reason: string) {
+    addIamNagSuppressions(scope, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: reason,
+            appliesTo: [{ regex: "/^Resource::\\*$/g" }],
+        },
+    ]);
+}
+
+/**
  * Suppresses the `Resource::*` finding for `ecr:GetAuthorizationToken`.
  *
  * The action exchanges the caller's IAM identity for a registry credential. It acts on the account's
@@ -1168,8 +1211,8 @@ export function suppressCdkNagErrorsByGrantReadWrite(scope: Construct) {
         {
             id: "AwsSolutions-IAM5",
             reason:
-                "Per-asset topic AssetTopic<assetId>, created at runtime. Account and Region are " +
-                "pinned; the wildcard is over the asset id only.",
+                "Per-asset topic AssetTopic<databaseId>-<assetId>-<digest>, created at runtime. Account and " +
+                "Region are pinned; the wildcard is over the database id, asset id and digest only.",
             appliesTo: [{ regex: "/^Resource::arn:.*:sns:.*:AssetTopic\\*$/g" }],
         },
         {
@@ -1268,6 +1311,42 @@ export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambd
 
     // Add CDK Nag suppressions
     //suppressCdkNagErrorsByGrantReadWrite(lambdaFunction);
+}
+
+/**
+ * Suppresses AwsSolutions-IAM5 on the object ARN of each configured external asset bucket, on the
+ * IAM resources under `scope`. For a construct that suppresses the stack-reference object ARN in its
+ * own entry; `suppressCdkNagErrorsByGrantReadWrite()` already covers both forms.
+ *
+ * The two grant helpers above grant on every registered asset bucket. For the bucket this deployment
+ * creates, the object ARN is a stack reference (`<...Bucket...Arn>/*`); for an imported external bucket
+ * it is the configured literal, `arn:<partition>:s3:::<bucket>/*`. Each entry is one such ARN,
+ * matched exactly, so a grant on any other bucket, or on a bucket wildcard, stays a finding. The
+ * partition comes from the configured ARN, so the same entry holds in every partition. No-op when no
+ * external bucket is configured.
+ */
+export function suppressCdkNagExternalAssetBucketObjects(scope: IConstruct): void {
+    const objectArnFindings = Array.from(
+        new Set(
+            s3AssetBuckets
+                .getS3AssetBucketRecords()
+                .map((record) => record.bucket.bucketArn)
+                .filter((bucketArn) => !Token.isUnresolved(bucketArn))
+                .map((bucketArn) => `Resource::${bucketArn}/*`)
+        )
+    );
+    if (objectArnFindings.length === 0) {
+        return;
+    }
+    addIamNagSuppressions(scope, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason:
+                "Object ARNs of the configured external asset buckets: a bucket grant covers its " +
+                "objects, and Amazon S3 expresses that only as the bucket ARN plus a key wildcard.",
+            appliesTo: objectArnFindings,
+        },
+    ]);
 }
 
 /**

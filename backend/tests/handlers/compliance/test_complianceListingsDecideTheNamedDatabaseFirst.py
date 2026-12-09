@@ -19,7 +19,6 @@ shipped templates and the real permission field matrix). Every DynamoDB call a r
 recorded at the client.
 """
 
-import base64
 import contextlib
 import json
 import re
@@ -36,7 +35,7 @@ import backend.backend.handlers.authz as authz_module
 from backend.tests.handlers.authz import shipped_constraints
 from backend.tests.handlers.compliance import _cdkTables
 from backend.tests.handlers.compliance._harness import (
-    body_of, claims_for, mirror_engine, real_constants, rest_event,
+    body_of, claims_for, mirror_engine, real_constants, rest_event, sealed_token,
 )
 from common.compliance.auditRecord import build_audit_item
 from handlers.compliance import complianceAuditService as audit_svc
@@ -370,11 +369,13 @@ class TestADatabaseTheCallerMayNotReadAnswersAsAnUnknownId:
         assert not _names(known_calls, HISTORY)
 
     def test_a_token_sent_with_the_filter_reads_nothing_either(self, world, role):
-        """A token of the database's own index, as an allowed caller would hold it."""
+        """A token of the database's own index, issued to this caller for this request (as one
+        that has since lost access to the database would hold it)."""
         newest = next(entry for entry in reversed(ENTRIES) if entry["databaseId"] == LARGEST)
-        token = base64.b64encode(json.dumps({
-            "entryId": newest["entryId"], "databaseId": LARGEST,
-            "timestamp": newest["timestamp"]}).encode("utf-8")).decode("utf-8")
+        token = sealed_token({"entryId": newest["entryId"], "databaseId": LARGEST,
+                              "timestamp": newest["timestamp"]},
+                             rest_event("GET", "/compliance/audit",
+                                        query_params={"databaseId": LARGEST}), USER_ID)
         with _Caller(role) as caller:
             status, body, calls = caller.page(databaseId=LARGEST, startingToken=token)
         assert (status, body) == EMPTY_AUDIT_PAGE[0]

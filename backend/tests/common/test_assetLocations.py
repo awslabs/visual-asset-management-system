@@ -15,6 +15,7 @@ import json
 import sys
 import threading
 import types
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import boto3
@@ -31,6 +32,31 @@ al = sys.modules['common.assetLocations']
 
 FILE_LOCATION = "projects/model.glb"
 FOLDER_LOCATION = "projects/building-a/"
+
+# The asset path rule stated once, for the backend and the web (#2375). web/src/common/assetPaths.singleFile.test.ts
+# reads the same file; `path` there is this module's answer, with its leading "/" and None for a key the location
+# does not hold.
+SHARED_CASES_FILE = Path(__file__).resolve().parents[3] / "web" / "src" / "common" / "assetPathCases.testdata.json"
+
+
+def _shared_cases():
+    with SHARED_CASES_FILE.open(encoding="utf-8") as handle:
+        return json.load(handle)["cases"]
+
+
+def _shared_rows(only=None):
+    """One pytest.param per row of the shared file, held and not, its id naming the case and the key so a
+    failure says which row: `only="file"` leaves the single-file rows a location holds, which is the
+    chain table the web reads the same way."""
+    rows = []
+    for case in _shared_cases():
+        single_file = bool(case["location"]) and not al.is_folder_location(case["location"])
+        for row in case["keys"]:
+            if only == "file" and not (single_file and row["path"] is not None):
+                continue
+            rows.append(pytest.param(case["location"], row["key"], row["path"],
+                                     id=f"{case['name']} | {row['key']}"))
+    return rows
 
 
 @pytest.mark.unit
@@ -213,26 +239,22 @@ class TestRelativePathIn:
 
 @pytest.mark.unit
 class TestKeysNamedLikeTheFile:
-    """A companion entry named exactly like the object is listed one level down; nothing is hidden."""
+    """A companion entry named exactly like the object is listed one level down; nothing is hidden.
 
-    @pytest.mark.parametrize("key,path", [
-        ("projects/model.glb", "/model.glb"),
-        ("projects/model.glb.previewFile.png", "/model.glb.previewFile.png"),
-        ("projects/model.glb/model.glb", "/model.glb/model.glb"),
-        ("projects/model.glb/model.glb.previewFile.png", "/model.glb/model.glb.previewFile.png"),
-        # A real key one level further down shifts with the chain, so every path names one key
-        ("projects/model.glb/model.glb/model.glb", "/model.glb/model.glb/model.glb"),
-        ("projects/model.glb/model.glb/model.glb.previewFile.gif", "/model.glb/model.glb/model.glb.previewFile.gif"),
-        # Every other key keeps the path after the file key
-        ("projects/model.glb/model.glb/sub.txt", "/model.glb/sub.txt"),
-        ("projects/model.glb/model.glb/", "/model.glb/"),
-        ("projects/model.glb/model.glb.bak", "/model.glb.bak"),
-        ("projects/model.glb/sub/model.glb", "/sub/model.glb"),
-    ])
-    def test_chain_keys_and_their_previews_are_one_level_deeper(self, key, path):
-        assert al.contains(FILE_LOCATION, key) is True
-        assert al.relative_path_in(FILE_LOCATION, key) == path
-        assert al.object_key_for(FILE_LOCATION, path) == key
+    The rows are the single-file cases of the shared file web/src/common/assetPathCases.testdata.json,
+    which web/src/common/assetPaths.singleFile.test.ts reads the same way (#2375), so the backend's rule
+    and the web's copy of it are checked against one table."""
+
+    @pytest.mark.parametrize("location,key,path", _shared_rows(only="file"))
+    def test_chain_keys_and_their_previews_are_one_level_deeper(self, location, key, path):
+        assert al.contains(location, key) is True
+        assert al.relative_path_in(location, key) == path
+        # object_key_for_path, the path-only reading, names every held key by its path; object_key_for
+        # reads a value without a "/" as a key, so the folder marker and an empty segment are not its
+        # (its own reading is TestObjectKeyFor below). The one path that names no single key is "/":
+        # the whole single-file asset.
+        if path != "/":
+            assert al.object_key_for_path(location, path) == key
 
     def test_no_two_keys_share_a_path(self):
         keys = ["projects/model.glb", "projects/model.glb/model.glb", "projects/model.glb/model.glb/model.glb",
@@ -242,6 +264,92 @@ class TestKeysNamedLikeTheFile:
         assert len(set(paths)) == len(keys)
         # A folder location has no chain
         assert al.relative_path_in(FOLDER_LOCATION, "projects/building-a/building-a") == "/building-a"
+
+
+@pytest.mark.unit
+class TestSharedAssetPathCases:
+    """Every row of the shared file, as the backend answers it. The file states the rule once for the
+    backend and the web (#2375): this is the backend's half, and
+    web/src/common/assetPaths.singleFile.test.ts is the web's."""
+
+    @pytest.mark.parametrize("location,key,path", _shared_rows())
+    def test_the_backend_answers_each_row(self, location, key, path):
+        assert al.contains(location, key) is (path is not None)
+        assert al.relative_path_in(location, key) == path
+        # Every held key is named again by its path, except through "/": the whole single-file asset.
+        if path is not None and path != "/":
+            assert al.object_key_for_path(location, path) == key
+
+
+_MARKER = ".previewFile."
+# Single-file locations whose keys the marker grid is built around: under a folder, at the bucket root, a file
+# named like a preview, a file named like a preview stem, a file named .previewFile.x, one in a folder named
+# like a preview, and an upper-case name.
+MARKER_GRID_LOCATIONS = ("p/m.glb", "m.glb", "p/x.previewFile.png", "p/x.previewFile", "p/.previewFile.x",
+                         "p/a.previewFile.png/m.glb", "p/M.GLB")
+_MARKER_TAILS = ("", "png", "webp", "previewFile", _MARKER, "previewFile.z", "png" + _MARKER + "webp", "x/y",
+                 "PNG", "png/x")
+
+
+def _marker_grid_keys(location):
+    """Keys of a single-file location built from its name: the companion chain, other companion entries, and
+    the .previewFile. marker after each of them once, twice, overlapping, at the end and before a '/'."""
+    name = location.rsplit("/", 1)[-1]
+    bases = (location, f"{location}/{name}", f"{location}/{name}/{name}", f"{location}/sub", f"{location}/",
+             f"{location}//{name}", f"{location}/{name}/sub", f"{location}/{name}{_MARKER}png")
+    keys = {f"{location}/{_MARKER}x", f"{location}.PreviewFile.png", f"{location}/{name}.PREVIEWFILE.png"}
+    for base in bases:
+        keys.add(base)
+        for first in _MARKER_TAILS:
+            keys.add(base + _MARKER + first)
+            for second in _MARKER_TAILS:
+                keys.add(base + _MARKER + first + _MARKER + second)
+                keys.add(f"{base}/{first}{_MARKER}{second}")
+                keys.add(f"{base}/{name}{_MARKER}{first}{_MARKER}{second}")
+    return sorted(keys)
+
+
+@pytest.mark.unit
+class TestPreviewExtensionsHoldingTheMarker:
+    """#2504: a preview's extension may itself hold '.previewFile.' ('{key}.previewFile.png.previewFile.webp').
+    Every key such a location holds still has one path, with its leading '/', that names it again."""
+
+    @pytest.mark.parametrize("location", MARKER_GRID_LOCATIONS)
+    def test_each_held_key_has_one_path_that_names_it(self, location):
+        held = [key for key in _marker_grid_keys(location) if al.contains(location, key)]
+        assert len(held) > 100, "the grid must reach the location's keys"
+        owner_of_path = {}
+        for key in held:
+            path = al.relative_path_in(location, key)
+            assert path.startswith("/"), (key, path)
+            assert owner_of_path.setdefault(path, key) == key, f"{key} and {owner_of_path[path]} share {path}"
+            if path != "/":
+                assert al.object_key_for_path(location, path) == key, (key, path)
+                assert al.object_key_for_request(location, path) == key, (key, path)
+
+    @pytest.mark.parametrize("location", MARKER_GRID_LOCATIONS)
+    def test_each_held_key_is_listed_under_its_folder_path(self, location):
+        """A folder path's listing prefix reaches every key whose path is under that folder."""
+        for key in _marker_grid_keys(location):
+            path = al.relative_path_in(location, key)
+            if path is None:
+                continue
+            folder = path[1:].rsplit("/", 1)[0] if "/" in path[1:] else ""
+            if not folder or "" in folder.split("/"):
+                continue
+            assert key.startswith(al.folder_listing_prefix(location, f"/{folder}/")), (key, path)
+            assert al.in_folder(location, f"/{folder}/", key) is True
+
+    @pytest.mark.parametrize("key,path", [
+        ("p/m.glb.previewFile.png.previewFile.webp", "/m.glb.previewFile.png.previewFile.webp"),
+        ("p/m.glb.previewFile.previewFile.z", "/m.glb.previewFile.previewFile.z"),
+        ("p/m.glb/m.glb.previewFile.png.previewFile.webp", "/m.glb/m.glb.previewFile.png.previewFile.webp"),
+        ("p/m.glb/.previewFile.png.previewFile.webp", "/.previewFile.png.previewFile.webp"),
+    ])
+    def test_the_issue_keys(self, key, path):
+        assert al.contains("p/m.glb", key) is True
+        assert al.relative_path_in("p/m.glb", key) == path
+        assert al.object_key_for_path("p/m.glb", path) == key
 
 
 @pytest.mark.unit

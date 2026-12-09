@@ -34,6 +34,7 @@ import {
     PhysicalResourceId,
     PhysicalResourceIdReference,
 } from "aws-cdk-lib/custom-resources";
+import { SYSTEM_USER_ID } from "../../../common/systemIdentity";
 
 export interface authResources {
     roles: {
@@ -48,7 +49,6 @@ export interface authResources {
     };
 }
 
-/* eslint-disable @typescript-eslint/no-empty-interface */
 export interface AuthBuilderNestedStackProps {
     config: Config.Config;
     storageResources: storageResources;
@@ -194,7 +194,7 @@ export class AuthBuilderNestedStack extends NestedStack {
                 TableName: props.storageResources.dynamo.userStorageTable.tableName,
                 Item: {
                     userId: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     email: {
                         S: "VAMS_SYSTEM@DO.NOT.REPLY.com",

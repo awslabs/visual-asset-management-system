@@ -7,8 +7,10 @@ Note: Lambda function name must start with "vams" to allow invoke permissioning 
 Extracts COSMOS3_* metadata and MODEL_VARIANT/TASK_MODE inputParameters, then invokes openPipeline.
 """
 import os
+import re
 import boto3
 import json
+from typing import Optional
 from customLogging.logger import safeLogger
 import manifestHelper
 from botocore.config import Config
@@ -46,6 +48,117 @@ def _extract_metadata_value(input_metadata, key, scopes):
     return ""
 
 
+# The preview file marker, `{file}.previewFile.{ext}` (the backend's `s3PathPatterns`).
+PREVIEW_FILE_PATTERN = ".previewFile."
+
+
+# `normalize_location`, `_is_preview_of` and `contains` repeat the backend's location rule
+# (`common/assetLocations.py`), because pipeline code cannot import `backend/`;
+# `backendPipelines/tests/test_cosmos_control_location_rule_matches_core.py` holds them to it.
+def normalize_location(key: Optional[str]) -> str:
+    """The location key in its stored S3 form: no leading ``/``; empty for no location."""
+    return (key or "").lstrip("/")
+
+
+def _is_preview_of(base_key: str, object_key: str) -> bool:
+    """Whether ``object_key`` is ``{base_key}.previewFile.{ext}``, a preview directly beside the base key."""
+    stem = base_key + PREVIEW_FILE_PATTERN
+    if not object_key.startswith(stem):
+        return False
+    extension = object_key[len(stem):]
+    return bool(extension) and "/" not in extension
+
+
+def contains(location: Optional[str], object_key: Optional[str]) -> bool:
+    """Whether an S3 object key belongs to an asset location.
+
+    A folder location contains every key that starts with it, the folder marker
+    itself included. A single-file location contains its own key, every key under
+    ``{file key}/`` and its own previews. An empty location contains nothing.
+    """
+    loc = normalize_location(location)
+    if not loc or not object_key:
+        return False
+    if loc.endswith("/"):
+        return object_key.startswith(loc)
+    return object_key == loc or object_key.startswith(loc + "/") or _is_preview_of(loc, object_key)
+
+
+def nested_locations_of_root(manifest, bucket, root):
+    """The stored locations of other assets nested in the run asset's location (``root`` in ``bucket``),
+    from the manifest's ``assetNestedLocations``, which VAMS writes when the execution starts: ``[]`` when
+    none are. None when the manifest does not say (no such field, or a record VAMS could not complete), so
+    a file of the asset named by a run setting cannot be shown to be the asset's own."""
+    records = manifest.get("assetNestedLocations") if isinstance(manifest, dict) else None
+    if not isinstance(records, list) or not bucket or not normalize_location(root):
+        return None
+    root = normalize_location(root)
+    for record in records:
+        if (isinstance(record, dict) and record.get("bucket") == bucket
+                and normalize_location(record.get("assetRootS3Key")) == root):
+            locations = record.get("locations")
+            if not isinstance(locations, list) or not all(isinstance(loc, str) for loc in locations):
+                return None
+            return locations
+    return []
+
+
+def held_by_nested(nested_locations, object_key) -> bool:
+    """Whether a location of another asset nested in the run asset's holds ``object_key``: the key is
+    that asset's file."""
+    return any(contains(location, object_key) for location in nested_locations or ())
+
+
+_ENCODED_PATH_SYNTAX = re.compile(r"%(2e|2f|5c)", re.IGNORECASE)
+
+NESTED_LOCATIONS_UNKNOWN = ("A control path is not available: VAMS could not list the assets stored inside the "
+                            "run's asset. The asset location index may not be ready (run the assetLocationIndex "
+                            "migration step), the read failed (run again), or more than 2,000 are stored there.")
+
+
+def control_path_root_error(raw, root_bucket, root_key, nested_locations=None):
+    """The reason a control video path cannot be read within the run's asset, or None.
+
+    Each non-blank entry of the comma-aligned ``COSMOS3_CONTROL_PATH`` is an ``s3://bucket/key`` URI
+    that must name the root's bucket and a key under the root (manifest entry 0) that no location of
+    another asset stored inside the root holds (``nested_locations``, from the manifest's
+    ``assetNestedLocations``; None when the run does not list them, and then no control path is
+    available). A run whose entry names no asset root has no control path available. The container
+    checks again before any model fetch.
+    """
+    entries = raw.split(",") if isinstance(raw, str) else [raw]
+    values = [str(entry or "").strip() for entry in entries]
+    if not any(values):
+        return None
+    root_bucket = (root_bucket or "").strip()
+    root = (root_key or "").strip().lstrip("/")
+    if not root_bucket or not root.strip("/"):
+        return "A control path is not available on a step whose input file has no asset root."
+    root = root.rstrip("/") + "/"
+    if "//" in root or any(part in (".", "..") for part in root.split("/")[:-1]):
+        return "A control path is not available on a step whose input file has no asset root."
+    for index, value in enumerate(values):
+        if not value:
+            continue
+        label = f"cosmosControlPath (entry {index + 1})"
+        message = f"{label} must name a file within the run's asset"
+        if not value.startswith("s3://") or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+            return message
+        bucket, _, key = value[len("s3://"):].partition("/")
+        if "?" in key or "#" in key or "\\" in key or _ENCODED_PATH_SYNTAX.search(key):
+            return message
+        if (not key or key.endswith("/") or key.startswith("/") or "//" in key
+                or any(part in (".", "..") for part in key.split("/"))):
+            return message
+        if bucket != root_bucket or not key.startswith(root) or len(key) == len(root):
+            return message
+        if nested_locations is None:
+            return NESTED_LOCATIONS_UNKNOWN
+        if held_by_nested(nested_locations, key):
+            return message
+    return None
+
+
 def execute_pipeline(payload):
     logger.info("Invoking openPipeline Lambda .........")
     lambda_response = lambda_client.invoke(
@@ -80,7 +193,9 @@ def lambda_handler(event, context):
         external_task_token = data['TaskToken']
 
         # Resolve input/output locations from the workflow manifest (legacy-payload fallback).
-        resolved = manifestHelper.resolve_pipeline_inputs(data, s3_client)
+        # The manifest is read once: it carries the inputs and the asset's nested locations.
+        manifest = manifestHelper.fetch_manifest(s3_client, manifestHelper.manifest_location(data))
+        resolved = manifestHelper.resolve_inputs(data, manifest)
         # Single input file per execution today (SFN/manifest layer is multi-file-ready).
         manifestHelper.enforce_single_input_file(resolved)
         logger.info(f"Resolved pipeline inputs (manifestUsed={resolved['manifestUsed']}): {resolved}")
@@ -183,6 +298,8 @@ def lambda_handler(event, context):
             "inputRelativePath": first_input.get('relativePath') or "",
             "inputAssetRootS3Key": first_input.get('assetRootS3Key') or "",
             "inputAssetRootBucket": first_input.get('assetRootBucket') or "",
+            # The step's manifest, from which the container reads the asset's nested locations.
+            "inputManifestS3Location": manifestHelper.manifest_location(data),
             "outputBucketRegion": resolved['outputBucketRegion'],
             "cosmosPrompt": cosmos_prompt,
             "cosmosNegativePrompt": cosmos_negative_prompt,
@@ -194,6 +311,19 @@ def lambda_handler(event, context):
             "cosmosControlWeight": cosmos_control_weight,
             "cosmosControlGuidance": cosmos_control_guidance,
         }
+
+        if task_mode == "transfer" and model_variant in TRANSFER_CAPABLE_VARIANTS:
+            # The nested locations come only from the manifest VAMS wrote for this step.
+            nested_locations = None
+            if str(cosmos_control_path or "").replace(",", "").strip():
+                nested_locations = nested_locations_of_root(
+                    manifest,
+                    payload["inputAssetRootBucket"], payload["inputAssetRootS3Key"])
+            control_error = control_path_root_error(
+                cosmos_control_path, payload["inputAssetRootBucket"], payload["inputAssetRootS3Key"],
+                nested_locations)
+            if control_error:
+                raise ValueError(control_error)
 
         execute_pipeline(payload)
         return {'statusCode': 200, 'body': 'Success'}

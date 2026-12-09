@@ -144,33 +144,16 @@ class TestOrdinaryTransferRunsStillRun:
         assert f"s3://{ASSET_BUCKET}/{ASSET_ID}/controls/edge.mp4" in record.downloads
         assert len(record.upload_uris) == 1
 
-    def test_a_control_in_another_asset_of_the_same_bucket_is_accepted(self, run_container):
-        """Cross-asset control videos are part of the contract: the allowlist is per BUCKET, not per
-        asset."""
+    def test_a_control_in_a_sub_folder_of_the_asset_is_accepted(self, run_container):
         record = run_container(transfer_definition(
-            cosmosControlPath=f"s3://{ASSET_BUCKET}/xOTHERASSET/controls/edge.mp4"))
-        assert f"s3://{ASSET_BUCKET}/xOTHERASSET/controls/edge.mp4" in record.downloads
+            cosmosControlPath=f"s3://{ASSET_BUCKET}/{ASSET_ID}/a/b/edge.mp4"))
+        assert f"s3://{ASSET_BUCKET}/{ASSET_ID}/a/b/edge.mp4" in record.downloads
 
-    def test_a_control_staged_in_the_auxiliary_bucket_is_accepted(self, run_container):
-        """The auxiliary bucket is named by the run's own definition, so it is the deployment's."""
+    def test_a_root_without_a_trailing_slash_or_with_a_leading_one_is_the_same_root(self, run_container):
         record = run_container(transfer_definition(
-            cosmosControlPath=f"s3://{AUXILIARY_BUCKET}/staging/edge.mp4"))
-        assert f"s3://{AUXILIARY_BUCKET}/staging/edge.mp4" in record.downloads
-
-    def test_a_second_asset_bucket_is_accepted_once_the_deployment_declares_it(self, run_container):
-        """A control video in a DIFFERENT database's bucket reaches the allowlist only through
-        ALLOWED_INPUT_BUCKETS, which the job definition supplies."""
-        record = run_container(
-            transfer_definition(cosmosControlPath="s3://vams-assets-two/xOTHER/edge.mp4"),
-            allowed_input_buckets=f"vams-assets-two, {ASSET_BUCKET}")
-        assert "s3://vams-assets-two/xOTHER/edge.mp4" in record.downloads
-
-    def test_the_same_bucket_is_rejected_when_the_deployment_does_not_declare_it(self, run_container):
-        """The negative half of the test above: without the variable that bucket is not reachable, so
-        the acceptance there is the variable's doing rather than a vacuous pass."""
-        with pytest.raises(ValueError, match="vams-assets-two"):
-            run_container(transfer_definition(
-                cosmosControlPath="s3://vams-assets-two/xOTHER/edge.mp4"))
+            inputAssetRootS3Key=f"/{ASSET_ID}",
+            cosmosControlPath=f"s3://{ASSET_BUCKET}/{ASSET_ID}/controls/edge.mp4"))
+        assert f"s3://{ASSET_BUCKET}/{ASSET_ID}/controls/edge.mp4" in record.downloads
 
     def test_a_transfer_run_with_no_control_path_auto_computes(self, run_container):
         """The common case: a blank path leaves the framework to compute the signal from the source
@@ -233,4 +216,56 @@ class TestAllowlistComposition:
         """The contract is the full URI, so validation must not rewrite it into an asset-relative or
         re-based form."""
         uri = f"s3://{ASSET_BUCKET}/{ASSET_ID}/controls/edge.mp4"
-        assert container.validate_control_s3_uri(uri, {ASSET_BUCKET}) == uri
+        assert container.validate_control_s3_uri(
+            uri, {ASSET_BUCKET}, root_bucket=ASSET_BUCKET, root_key=f"{ASSET_ID}/", nested_locations=[]) == uri
+
+
+# ============================ the control video lies inside the run's asset ============================
+
+OUTSIDE = [
+    ("another asset in the same bucket", f"s3://{ASSET_BUCKET}/xOTHERASSET/controls/edge.mp4"),
+    ("a sibling whose name extends the root", f"s3://{ASSET_BUCKET}/{ASSET_ID}2/edge.mp4"),
+    ("the auxiliary bucket", f"s3://{AUXILIARY_BUCKET}/{ASSET_ID}/edge.mp4"),
+    ("another bucket with the root's key", "s3://vams-assets-two/xASSET1/edge.mp4"),
+    ("the root folder itself", f"s3://{ASSET_BUCKET}/{ASSET_ID}/"),
+    ("a dot segment out of the root", f"s3://{ASSET_BUCKET}/{ASSET_ID}/../xOTHERASSET/edge.mp4"),
+    ("an encoded dot segment", f"s3://{ASSET_BUCKET}/{ASSET_ID}/%2e%2e/xOTHERASSET/edge.mp4"),
+    ("an upper-case encoded dot segment", f"s3://{ASSET_BUCKET}/{ASSET_ID}/%2E%2E/xOTHERASSET/edge.mp4"),
+    ("an encoded slash", f"s3://{ASSET_BUCKET}/{ASSET_ID}%2fedge.mp4"),
+    ("a backslash segment", f"s3://{ASSET_BUCKET}/{ASSET_ID}/..\\xOTHERASSET/edge.mp4"),
+    ("a different letter case of the root", f"s3://{ASSET_BUCKET}/xasset1/edge.mp4"),
+    ("an upper-case bucket", f"s3://{ASSET_BUCKET.upper()}/{ASSET_ID}/edge.mp4"),
+]
+
+
+class TestControlVideoLiesInsideTheRunsAsset:
+
+    @pytest.mark.parametrize("label,uri", OUTSIDE, ids=[o[0] for o in OUTSIDE])
+    def test_a_path_outside_the_asset_is_refused(self, run_container, label, uri):
+        with pytest.raises(ValueError, match="COSMOS3_CONTROL_PATH"):
+            run_container(transfer_definition(cosmosControlPath=uri),
+                          allowed_input_buckets=f"vams-assets-two,{ASSET_BUCKET.upper()}")
+        assert run_container.last.downloads == []
+        assert run_container.last.model_restores == []
+
+    @pytest.mark.parametrize("root_fields", [
+        {"inputAssetRootS3Key": "", "inputAssetRootBucket": ASSET_BUCKET},
+        {"inputAssetRootS3Key": f"{ASSET_ID}/", "inputAssetRootBucket": ""},
+        {"inputAssetRootS3Key": "/", "inputAssetRootBucket": ASSET_BUCKET},
+        {"inputAssetRootS3Key": f"{ASSET_ID}/../", "inputAssetRootBucket": ASSET_BUCKET},
+    ])
+    def test_a_control_path_is_refused_when_the_run_names_no_asset_root(self, run_container, root_fields):
+        with pytest.raises(ValueError, match="no asset root"):
+            run_container(transfer_definition(
+                cosmosControlPath=f"s3://{ASSET_BUCKET}/{ASSET_ID}/controls/edge.mp4", **root_fields))
+        assert run_container.last.model_restores == []
+
+    def test_a_run_without_a_control_path_needs_no_asset_root(self, run_container):
+        record = run_container(transfer_definition(
+            cosmosControlPath="", inputAssetRootS3Key="", inputAssetRootBucket=""))
+        assert len(record.upload_uris) == 1
+
+    def test_the_root_is_read_from_the_definition(self, container):
+        assert container.control_root(
+            {"inputAssetRootBucket": "b", "inputAssetRootS3Key": "/a/b"}) == ("b", "a/b/")
+        assert container.control_root({"inputAssetRootS3Key": "a/"}) == (None, None)

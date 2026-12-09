@@ -31,6 +31,7 @@ from .remote_auth import (
     SUPPORTED_AUDIENCE_CLAIMS,
     RemoteAuthSettings,
 )
+from .vamscli_import import ensure_vamscli_importable
 
 HTTP_TIMEOUT = (5, 15)
 DEFAULT_OUTPUT = "vams-mcp-remote-auth.json"
@@ -375,6 +376,11 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parser().parse_args(argv)
+    try:
+        ensure_vamscli_importable("vamscli.commands.setup", "vamscli.constants")
+    except ImportError as exc:
+        print(f"vams-mcp setup-remote: {exc}", file=sys.stderr)
+        return 1
     try:
         if urlsplit(args.resource_url.strip()).scheme not in ("https", "http"):
             raise SetupError("--resource-url must be the https URL MCP clients connect to")

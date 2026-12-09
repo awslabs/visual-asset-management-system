@@ -22,6 +22,7 @@ import {
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
     isCognitoMfaCheckEnabled,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 import * as Service from "../../lib/helper/service-helper";
 import * as Config from "../../config/config";
@@ -39,7 +40,7 @@ export function buildSubscriptionService(
     kmsKey?: kms.IKey
 ): lambda.Function {
     const name = "subscriptionService";
-    // Per-asset subscription topics are named AssetTopic<assetId> and created at runtime, so the
+    // Per-asset subscription topics are named AssetTopic<databaseId>-<assetId>-<digest> and created at runtime, so the
     // exact ARN is not known at synthesis. The account and Region ARE known, and wildcarding them
     // made this a publish grant against any account's topics of that name.
     const assetTopicWildcardArn = cdk.Fn.sub(
@@ -99,6 +100,7 @@ export function buildSubscriptionService(
     storageResources.dynamo.userStorageTable.grantReadWriteData(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     return fun;

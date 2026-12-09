@@ -175,7 +175,11 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
     const navigate = useNavigate();
     // The "View execution" row link is hidden when the caller may not read execution details,
     // the same Tier-1 gate the orchestration pages apply. Fail-closed while loading.
-    const { loading: routesLoading, failed: routesFailed, can: canCallRoute } = useAllowedRoutes();
+    const {
+        loading: routesLoading,
+        failed: routesFailed,
+        can: canCallRoute,
+    } = useAllowedRoutes({ databaseId, assetId });
     const canViewExecution = canCallRoute("GET", EXECUTION_DETAILS_API_ROUTE);
     // Download and Revert To are offered only when the API listed their routes for the role (the
     // API still authorizes each call); Download is also held back for a non-distributable asset.

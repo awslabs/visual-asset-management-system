@@ -892,11 +892,11 @@ GET /metadataschema
 
 #### Error responses
 
-| Status | Description                            |
-| ------ | -------------------------------------- |
-| `400`  | Invalid parameters or pagination token |
-| `403`  | Not authorized                         |
-| `500`  | Internal server error                  |
+| Status | Description                                                                                                                               |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters or pagination token                                                                                                    |
+| `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`), when `databaseId` names a database |
+| `500`  | Internal server error                                                                                                                     |
 
 ---
 

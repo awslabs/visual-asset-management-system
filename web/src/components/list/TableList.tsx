@@ -38,6 +38,10 @@ export default function TableList(props: any) {
         editEnabled,
         onReload,
         hideDeleteButton = false,
+        // Decides Delete Selected per row: every selected row must allow it.
+        deleteEnabled,
+        // Receives the rows the table shows (the current page).
+        onItemsChange,
         customHeaderActions,
         onSelectionChange,
         customFilterControls,
@@ -174,6 +178,11 @@ export default function TableList(props: any) {
             pagination: { pageSize: 15 },
             sorting: {},
         });
+
+    useEffect(() => {
+        if (onItemsChange) onItemsChange(items);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [items]);
 
     // Notify parent of selection changes
     useEffect(() => {
@@ -339,11 +348,13 @@ export default function TableList(props: any) {
                         actions={
                             <SpaceBetween direction="horizontal" size="xs">
                                 {customHeaderActions}
-                                {editEnabled && (
+                                {!!editEnabled && (
                                     <Button
                                         disabled={
                                             deleting ||
-                                            (collectionProps.selectedItems as any)?.length !== 1
+                                            (collectionProps.selectedItems as any)?.length !== 1 ||
+                                            (typeof editEnabled === "function" &&
+                                                !editEnabled(collectionProps.selectedItems?.[0]))
                                         }
                                         onClick={() => {
                                             setEditOpen(true);
@@ -356,7 +367,11 @@ export default function TableList(props: any) {
                                     <Button
                                         disabled={
                                             deleting ||
-                                            (collectionProps.selectedItems as any).length === 0
+                                            (collectionProps.selectedItems as any).length === 0 ||
+                                            (!!deleteEnabled &&
+                                                !(collectionProps.selectedItems as any[]).every(
+                                                    (item) => deleteEnabled(item)
+                                                ))
                                         }
                                         onClick={() => {
                                             setShowDeleteModal(true);
@@ -626,7 +641,10 @@ TableList.propTypes = {
     setReload: PropTypes.func.isRequired,
     listDefinition: PropTypes.instanceOf(ListDefinition as any).isRequired,
     databaseId: PropTypes.string,
-    editEnabled: PropTypes.bool,
+    // A function decides Edit for the one selected row.
+    editEnabled: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
+    deleteEnabled: PropTypes.func,
+    onItemsChange: PropTypes.func,
     UpdateSelectedElement: PropTypes.func,
     createNewElement: PropTypes.element,
     onReload: PropTypes.func,

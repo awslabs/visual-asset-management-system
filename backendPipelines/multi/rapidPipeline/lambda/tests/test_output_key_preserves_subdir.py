@@ -50,7 +50,6 @@ for _k, _v in {"AWS_DEFAULT_REGION": "us-east-1", "AWS_REGION": "us-east-1"}.ite
 
 BUCKET = "abkt"
 FILES_PREFIX = "pipelines/p1/MJOB/output/E1/files/"
-MANIFEST_LOCATION = f"s3://{BUCKET}/pipelines/workflowExecutionInputs/E1/pipeline1/manifest.json"
 CONFIG_LOCATION = f"s3://{BUCKET}/pipelines/workflowExecutionInputs/E1/pipeline1/config.json"
 ASSET_ID = "xidM"
 # A multi-segment asset root (an external bucket's baseAssetsPrefix plus the asset id). Every input
@@ -106,7 +105,7 @@ def _event(relative_path, files_prefix=FILES_PREFIX, **overrides):
         "inputS3AssetFilePath": f"s3://{BUCKET}/{ASSET_ROOT}{relative_path.lstrip('/')}",
         "outputS3AssetFilesPath": f"s3://{BUCKET}/{files_prefix}",
         "inputOutputS3AssetAuxiliaryFilesPath": "s3://aux/pipelines/rapidPipeline/E1/",
-        "inputManifestS3Location": MANIFEST_LOCATION,
+        "inputRelativePath": relative_path,
         "inputConfigurationS3Location": CONFIG_LOCATION,
         "inputMetadataS3Location": f"s3://{BUCKET}/pipelines/workflowExecutionInputs/E1/metadata.json",
         "externalSfnTaskToken": "tok-123",
@@ -275,26 +274,41 @@ class TestNoRenamingOrUniquifying:
 class TestSubdirectoryResolutionSources:
 
     def test_threaded_asset_id_locates_the_subdirectory_without_a_manifest(self):
-        """A payload carrying assetId instead of a manifest pointer resolves the same subdirectory,
+        """A payload carrying assetId instead of a relative path (an event from an older launcher) resolves the same subdirectory,
         and locates the asset root by NAME so a multi-segment base prefix is not mistaken for it."""
-        command = _run("/sub/dir/model.obj", assetId=ASSET_ID, inputManifestS3Location="")
+        command = _run("/sub/dir/model.obj", assetId=ASSET_ID, inputRelativePath="")
         assert _uploaded_key(command) == f"{FILES_PREFIX}sub/dir/model.glb"
 
     def test_asset_id_absent_from_the_key_writes_at_the_output_root(self):
         """An asset whose base location key does not contain its id yields no subdirectory rather
         than a guessed depth."""
-        command = _run("/sub/dir/model.obj", assetId="notinkey", inputManifestS3Location="")
+        command = _run("/sub/dir/model.obj", assetId="notinkey", inputRelativePath="")
         assert _uploaded_key(command) == f"{FILES_PREFIX}model.glb"
 
     def test_payload_with_neither_source_writes_at_the_output_root(self):
-        command = _run("/sub/dir/model.obj", inputManifestS3Location="")
+        command = _run("/sub/dir/model.obj", inputRelativePath="")
         assert _uploaded_key(command) == f"{FILES_PREFIX}model.glb"
 
-    def test_unreadable_manifest_degrades_to_the_output_root(self):
-        """The manifest read is best-effort: this state has no catch, so raising here would fail the
-        state machine and leave the workflow's task token unreported for its full timeout."""
-        command = _run("/sub/dir/model.obj", manifest_error="AccessDenied")
-        assert _uploaded_key(command) == f"{FILES_PREFIX}model.glb"
+    def test_a_failing_manifest_cannot_change_the_output_folder(self):
+        """#2359: this state never reads the manifest, so an unreadable one neither flattens the
+        output to the root nor derives a folder from the key. The folder is the threaded relative
+        path, and the only S3 read is the input configuration."""
+        module = _load()
+        s3 = _s3("/sub/dir/model.obj", manifest_error="AccessDenied")
+        with patch.object(module, "s3", s3):
+            out = module.lambda_handler(_event("/sub/dir/model.obj"), MagicMock())
+        assert _uploaded_key(out["commands"][2]) == f"{FILES_PREFIX}sub/dir/model.glb"
+        assert [c.kwargs["Key"] for c in s3.get_object.call_args_list] == [CONFIG_LOCATION.split("/", 3)[3]]
+
+    def test_a_key_without_the_asset_id_still_lands_beside_its_source(self):
+        """#2359: an asset on an existing bucket folder has no assetId in its key; the threaded
+        relative path still places the output, where the key search could only reach the root."""
+        event = _event("/sub/dir/model.obj", assetId="notinkey",
+                       inputS3AssetFilePath=f"s3://{BUCKET}/existing/folder/sub/dir/model.obj")
+        module = _load()
+        with patch.object(module, "s3", _s3("/sub/dir/model.obj")):
+            out = module.lambda_handler(event, MagicMock())
+        assert _uploaded_key(out["commands"][2]) == f"{FILES_PREFIX}sub/dir/model.glb"
 
 
 @pytest.mark.unit

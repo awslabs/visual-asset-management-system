@@ -137,11 +137,11 @@ Same structure as [List all workflows](#list-all-workflows).
 
 ### Error responses
 
-| Status | Description                                              |
-| ------ | -------------------------------------------------------- |
-| `400`  | Invalid `databaseId` format, or an invalid `hasTriggers` |
-| `403`  | Not authorized                                           |
-| `500`  | Internal server error                                    |
+| Status | Description                                                                                           |
+| ------ | ----------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId` format, or an invalid `hasTriggers`                                              |
+| `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`) |
+| `500`  | Internal server error                                                                                 |
 
 ---
 
@@ -845,6 +845,8 @@ An execution never truncates silently. When an entity is bounded, the execute re
 | `perInputFile`        | selected input file         | the file                                                          |
 | `perInputFileVersion` | selected input file version | that version of the file                                          |
 
+![Workflow execution locks: acquire at launch, SKIPPED records, release points](/img/workflowExecutionLocks.png)
+
 Before the state machine starts, the launch writes one lock row per distinct asset, file, or file version among its selected inputs, each a conditional write that succeeds only when no unexpired row exists for it. A launch takes all of its locks or none: it takes them in a fixed order, and on a conflict it releases the ones it took, starts nothing, and answers `400` with a message naming the granularity: `A conflicting execution of this workflow is already running for this asset.`, `… for this file.`, or `… for this file version.` The response names no execution, asset, or file; the contested lock and its holder are recorded in the service log. Of two launches racing for one scope, exactly one starts, and an asset's execution history, however long, plays no part in the decision.
 
 A file is identified by its full key in its asset bucket, so a file moved or renamed while a run holds it is a different file to the lock. Whole-asset and folder selections, and files in an unversioned bucket, have no version id, so under `perInputFileVersion` they lock as they do under `perInputFile`. A whole-asset or folder selection takes one lock of its own, on the asset root or the folder key, and does not cover the files inside it: under `perInputFile` and `perInputFileVersion` a run on the whole asset or a folder and a run on one of its files can go at the same time. Under `perAsset` both lock the asset.
@@ -1073,7 +1075,7 @@ Executing requires access to this route plus `GET` permission on the workflow, `
 The execution starts in every case.
 
 :::note[An execution always runs its pipelines' current settings]
-A workflow's AWS Step Functions definition encodes each referenced pipeline's execution type, target, callback mode, timeouts, and AWS Deadline Cloud job settings. Before starting, the launch checks that the workflow's deployed definition was built from those pipelines' current settings, and redeploys the workflow first when it was not — a pipeline changed and its background redeploy has not reached this workflow yet, or the workflow was deployed by an earlier release. The execution then starts on the published state machine version built from those settings. When the workflow cannot be brought up to date, nothing is started and the request returns `409`.
+A workflow's AWS Step Functions definition encodes each referenced pipeline's execution type, target, callback mode, timeouts, and AWS Deadline Cloud job settings. Before starting, the launch checks that the workflow's deployed definition was built from those pipelines' current settings, and redeploys the workflow first when it was not — a pipeline changed and its background redeploy has not reached this workflow yet, or the workflow was deployed by an older VAMS deployment. The execution then starts on the published state machine version built from those settings. When the workflow cannot be brought up to date, nothing is started and the request returns `409`.
 :::
 
 ### Error responses
