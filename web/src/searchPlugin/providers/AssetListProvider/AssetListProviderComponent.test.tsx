@@ -261,6 +261,23 @@ describe("AssetListProviderComponent bulk actions", () => {
         expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
     });
 
+    it("shows the listing's refusal on a database route instead of an empty list", async () => {
+        (fetchDatabaseAssets as jest.Mock).mockResolvedValue("Not Authorized");
+        render(
+            <MemoryRouter initialEntries={["/databases/db1/assets"]}>
+                <Routes>
+                    <Route
+                        path="/databases/:databaseId/assets"
+                        element={<AssetListProviderComponent isActive databaseId="db1" />}
+                    />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        expect(await screen.findByText("Not Authorized")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    });
+
     it("hides Unarchive Selected when more than one row is selected", async () => {
         renderProvider();
         await screen.findByText("Live asset");
