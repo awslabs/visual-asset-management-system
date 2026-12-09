@@ -596,7 +596,7 @@ def details(ctx: click.Context, include_sub_executions: bool, json_output: bool)
             if files:
                 out.append(f"\nOutput files ({len(files)}){_mark('outputs.files')}:")
                 for f in files:
-                    out.append(f"  {f.get('relativeFilePath', '?')}")
+                    out.append(f"  {f.get('relativeFilePath', '?')}  ({f.get('fileType', '?')})")
             if truncated:
                 out.append(f"\n(Truncated collections: {', '.join(sorted(truncated))})")
             return '\n'.join(out)

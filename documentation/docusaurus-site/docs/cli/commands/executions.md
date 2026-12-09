@@ -110,6 +110,10 @@ marker says. A number with no marker means the workflow no longer records a curr
 example, the workflow was deleted), and a run started before versions were recorded shows
 `not recorded`.
 
+Each output file is listed by its path with its type in parentheses: `file` and `preview` for files the
+workflow ingested, `directWrite` for a file the pipeline wrote into the output asset itself and listed in
+`execution.outputs.json`, and `directWriteCopy` for a file copied unchanged. `--json-output` is unchanged.
+
 A `SKIPPED` execution records file-upload trigger launches the workflow's concurrency restriction
 refused, or that were refused because the workflow could not be redeployed (scope `deployment`). `execution list` and `workflow list-executions` print its `Skipped launches` count and
 `Skip reason`, and `execution details` prints a `Skipped launches` section with the reason, the

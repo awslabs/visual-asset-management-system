@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.8.0] (2027-02-26)
+
+### Features
+
+-   **CLI** `vamscli execution details` prints each output file's type after its path, for example `(directWrite)`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+
 ## [2.7.0] (2026-12-18)
 
 ### Major Change Summary:
