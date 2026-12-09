@@ -5,7 +5,6 @@
 
 import boto3
 import json
-import base64
 import uuid
 from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Attr, Key
@@ -19,6 +18,7 @@ from common.validators import validate
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
+from common.pagingToken import bind_request, issue_token, read_token, InvalidPagingTokenError, PagingTokenUnavailableError
 from customLogging.auditLogging import audited_handler, log_action
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.metadataSchema import (
@@ -146,12 +146,7 @@ def get_metadata_schemas_by_database_and_type(databaseId, metadataEntityType, qu
         
         # Add ExclusiveStartKey if startingToken provided
         if query_params.get('startingToken'):
-            try:
-                decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-                query_params_dict['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            query_params_dict['ExclusiveStartKey'] = read_token(query_params['startingToken'])
         
         # Single query call with pagination
         response = dynamodb_client.query(**query_params_dict)
@@ -185,13 +180,14 @@ def get_metadata_schemas_by_database_and_type(databaseId, metadataEntityType, qu
         # Build response with nextToken
         result = {"Items": authorized_items}
         
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result["NextToken"] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result["NextToken"] = issue_token(response['LastEvaluatedKey'])
         
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error querying metadata schemas: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving metadata schemas")
@@ -221,12 +217,7 @@ def get_metadata_schemas_by_database(databaseId, query_params):
         
         # Add ExclusiveStartKey if startingToken provided
         if query_params.get('startingToken'):
-            try:
-                decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-                query_params_dict['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            query_params_dict['ExclusiveStartKey'] = read_token(query_params['startingToken'])
         
         # Single query call with pagination
         response = dynamodb_client.query(**query_params_dict)
@@ -260,13 +251,14 @@ def get_metadata_schemas_by_database(databaseId, query_params):
         # Build response with nextToken
         result = {"Items": authorized_items}
         
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result["NextToken"] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result["NextToken"] = issue_token(response['LastEvaluatedKey'])
         
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error querying metadata schemas by database: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving metadata schemas")
@@ -291,12 +283,7 @@ def get_all_metadata_schemas(query_params):
         
         # Add ExclusiveStartKey if startingToken provided
         if query_params.get('startingToken'):
-            try:
-                decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-                scan_params['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            scan_params['ExclusiveStartKey'] = read_token(query_params['startingToken'])
         
         # Single scan call with pagination
         response = dynamodb_client.scan(**scan_params)
@@ -331,13 +318,14 @@ def get_all_metadata_schemas(query_params):
         # Build response with nextToken
         result = {'Items': items}
         
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result['NextToken'] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result['NextToken'] = issue_token(response['LastEvaluatedKey'])
             
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error scanning all metadata schemas: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving all metadata schemas")
@@ -769,6 +757,16 @@ def handle_get_request(event):
                 logger.exception(f"Validation error in query parameters: {v}")
                 return validation_error(body={'message': validation_error_message(v)}, event=event)
             
+            # A listing scoped to one database answers only a caller who may read that database. It is
+            # decided on the id alone, before any read, so an unknown id gets the same refusal. GLOBAL
+            # names the global schemas, not a database.
+            if request_model.databaseId and request_model.databaseId != "GLOBAL":
+                if len(claims_and_roles["tokens"]) == 0:
+                    return authorization_error()
+                if not CasbinEnforcer(claims_and_roles).enforce(
+                        {"object__type": "database", "databaseId": request_model.databaseId}, "GET"):
+                    return authorization_error()
+
             # Determine which query to use based on filters
             if request_model.databaseId and request_model.metadataEntityType:
                 # Query by database and entity type
@@ -1014,6 +1012,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for metadata schema service APIs"""
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

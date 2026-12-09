@@ -13,6 +13,7 @@ import { Duration, Names } from "aws-cdk-lib";
 import {
     addIamNagSuppressions,
     suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
     suppressCdkNagUnscopableResourceWildcard,
 } from "../helper/security";
 import {
@@ -626,6 +627,8 @@ export function buildExecutionServiceFunction(
         vpc,
         subnets
     );
+    // The asset-scoped and global execution lists return NextToken.
+    grantPagingTokenSecretRead(fun, storageResources);
     for (const statement of executionRouteSetDynamoStatements(
         storageResources,
         EXECUTION_SERVICE_ROUTE_SET_SERVICE
@@ -1163,6 +1166,11 @@ export function buildInterimPipelineTrackingFunction(
             // each next pipeline's manifest.
             ORCHESTRATION_BUS_ARN: storageResources.eventBridge.orchestrationBus.eventBusArn,
             ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
+            // Each next manifest's inputAssets carries the input assets' quarantine state, as step 1's
+            // does (common/compliance/quarantineGuard.py); the asset-state table name resolves from SSM.
+            ...(config.app.compliance.quarantineBlocksDownload && {
+                COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD: "true",
+            }),
         },
     });
     // The main execution row belongs to the launch, interim-status and end-state handlers; this
@@ -1183,6 +1191,19 @@ export function buildInterimPipelineTrackingFunction(
             ],
         })
     );
+    // The next manifest's inputAssets: one asset record by key per distinct input asset, and while the
+    // quarantine block is on, its asset-state row (check_quarantine_block reads one row by key).
+    fun.addToRolePolicy(
+        dynamoStatement(["GetItem"], [storageResources.dynamo.assetStorageTable.tableArn])
+    );
+    if (config.app.compliance.quarantineBlocksDownload) {
+        fun.addToRolePolicy(
+            dynamoStatement(
+                ["GetItem"],
+                [storageResources.dynamo.complianceAssetStateStorageTable.tableArn]
+            )
+        );
+    }
     // The Region-routing S3 client resolves a bucket name's Region through the buckets table.
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     // Reads original input files + output-files folder, and writes the next pipeline's
@@ -2071,6 +2092,7 @@ export function buildWorkflowServiceV2Function(
     );
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(fun);

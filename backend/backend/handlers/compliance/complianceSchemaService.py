@@ -14,7 +14,6 @@ Every schema record the GET routes return carries a top-level `schemaFormat` (`v
 `legacy`) derived from the stored body.
 """
 
-import base64
 import json
 import time
 from datetime import datetime, timezone
@@ -31,6 +30,7 @@ from common.compliance import databaseRetirement, knownDatabase, listing
 from common.compliance import evaluationEngine as engine
 from common.compliance.auditRecord import build_audit_item
 from common.dynamodb import query_all_items, query_has_match
+from common.pagingToken import bind_request
 from common.resourceNames import ResourceKeys, get_table_name
 from common.validators import validate
 from common.workflows import pipelineRecords as pr
@@ -450,6 +450,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 def _handle_request(event) -> APIGatewayProxyResponseV2:
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
 
     try:
         method = event["requestContext"]["http"]["method"]
@@ -791,13 +792,11 @@ def _token_key(key):
 
 def _decode_listing_token(token):
     """The LatestVersionIndex key a schema listing token carries, or None for a token that is not
-    one: not Base64 JSON, not an object with exactly the index's keys, a marker that is not the
-    index's, a name that is not a string, or a version that is not a positive integer. A key of
-    another listing is refused here rather than failing the read."""
-    try:
-        decoded = json.loads(base64.b64decode(token, validate=True).decode("utf-8"))
-    except (ValueError, TypeError):
-        return None
+    one: not a token of this request (`listing.decode_token`), not an object with exactly the
+    index's keys, a marker that is not the index's, a name that is not a string, or a version that
+    is not a positive integer. A key of another listing is refused here rather than failing the
+    read."""
+    decoded = listing.decode_token(token)
     if not isinstance(decoded, dict) or set(decoded) != set(LATEST_VERSION_KEYS):
         return None
     version = decoded.get("internalVersion")

@@ -50,6 +50,7 @@ import pytest
 
 from backend.backend.handlers.pipelines import pipelineService as ps
 from backend.tests.pagingStub import BareMockReader, Pager
+from backend.tests.pagingTokenAssertions import token_for
 
 MOD = "backend.backend.handlers.pipelines.pipelineService"
 
@@ -440,9 +441,11 @@ class TestPaginatorBackedListsAreBounded:
 
     @pytest.mark.parametrize("which", LIST_READS)
     def test_the_caller_can_resume_where_the_last_response_stopped(self, which):
-        """The bound is only legitimate because the remainder is reachable: the token is threaded."""
+        """The bound is only legitimate because the remainder is reachable: the cursor inside the
+        caller's opaque token is threaded to the paginator."""
         paginator = _list_read(
-            which, {"maxItems": "10", "pageSize": "10", "startingToken": "opaque-token"})
+            which, {"maxItems": "10", "pageSize": "10",
+                    "startingToken": token_for("paginator-cursor")})
 
         assert paginator.paginate.call_args.kwargs["PaginationConfig"]["StartingToken"] == (
-            "opaque-token")
+            "paginator-cursor")

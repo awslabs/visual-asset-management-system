@@ -4885,7 +4885,9 @@ export function getConfig(app: cdk.App): Config {
             "Configuration Warning: useGlobalVpc.useForAllLambdas with addVpcEndpoints=false requires " +
                 "an operator-managed SSM interface VPC endpoint (com.amazonaws.{region}.ssm). All VAMS " +
                 "Lambda functions resolve resource names from SSM Parameter Store at cold start and " +
-                "will fail without it."
+                "will fail without it. The API listing functions also read their continuation-token " +
+                "key from AWS Secrets Manager and need a Secrets Manager interface VPC endpoint " +
+                "(com.amazonaws.{region}.secretsmanager) to return a next page."
         );
     }
 

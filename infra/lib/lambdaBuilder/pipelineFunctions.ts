@@ -12,6 +12,7 @@ import { Construct } from "constructs";
 import { Duration } from "aws-cdk-lib";
 import {
     suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
     suppressCdkNagUnscopableResourceWildcard,
 } from "../helper/security";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
@@ -175,6 +176,7 @@ export function buildPipelineServiceV2Function(
     storageResources.s3.artefactsBucket.grantRead(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     // Auto-provisioning permissions: pass the pipeline-execution role to the new function, create the

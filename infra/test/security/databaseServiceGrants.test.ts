@@ -4,6 +4,7 @@
  */
 
 import * as cdk from "aws-cdk-lib";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as lambda from "aws-cdk-lib/aws-lambda";
@@ -48,7 +49,7 @@ const buildStorageResources = (stack: cdk.Stack): storageResources => {
         });
     const logGroup = (id: string) => new logs.LogGroup(stack, id);
     return {
-        encryption: {},
+        encryption: { pagingTokenSecret: new secretsmanager.Secret(stack, "PagingTokenSecret") },
         s3: {
             assetAuxiliaryBucket: new s3.Bucket(stack, "AuxBucket"),
             artefactsBucket: new s3.Bucket(stack, "ArtefactsBucket"),

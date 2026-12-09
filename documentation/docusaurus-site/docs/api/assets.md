@@ -69,7 +69,7 @@ Returns a paginated list of all assets in the specified database. By default, ar
             }
         }
     ],
-    "NextToken": "eyJ...",
+    "NextToken": "v1.8KqzN0pW...",
     "truncated": true
 }
 ```
@@ -78,10 +78,11 @@ Returns a paginated list of all assets in the specified database. By default, ar
 
 **Error Responses:**
 
-| Status | Description            |
-| ------ | ---------------------- |
-| `404`  | Database not found.    |
-| `500`  | Internal server error. |
+| Status | Description                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid `databaseId`, query parameters or pagination token.                                            |
+| `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`). |
+| `500`  | Internal server error.                                                                                 |
 
 ---
 
@@ -115,7 +116,7 @@ Returns a paginated list of all assets across all databases that the user has pe
             "tags": ["architecture"]
         }
     ],
-    "NextToken": "eyJ...",
+    "NextToken": "v1.8KqzN0pW...",
     "truncated": true
 }
 ```

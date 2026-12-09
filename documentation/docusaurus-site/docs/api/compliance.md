@@ -57,7 +57,7 @@ GET /compliance/schemas
         }
     ],
     "createScopes": ["survey-project"],
-    "NextToken": "eyJsYXRlc3RWZXJzaW9uIjoi..."
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -762,9 +762,9 @@ POST /compliance/evaluate/{databaseId}
 
 ### Request body
 
-| Field           | Type   | Required | Description                                                                     |
-| --------------- | ------ | -------- | ------------------------------------------------------------------------------- |
-| `startingToken` | string | No       | The previous call's `NextToken`, to continue that evaluation; omit to start one |
+| Field           | Type   | Required | Description                                                                                                                                                                                                        |
+| --------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `startingToken` | string | No       | The previous call's `NextToken`, unmodified, to continue that evaluation; omit to start one. It is opaque, works only for the user it was issued to on the same database, and expires 24 hours after it was issued |
 
 ### Response
 
@@ -803,7 +803,7 @@ POST /compliance/evaluate/{databaseId}
 
 | Status | Description                                                                                                                                                            |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid `databaseId` or `startingToken`, or the database does not exist                                                                                                |
+| `400`  | Invalid `databaseId`, `Invalid pagination token` (a `startingToken` this evaluation did not issue to the caller, or an expired one), or the database does not exist    |
 | `403`  | Not authorized                                                                                                                                                         |
 | `409`  | The compliance data of a deleted database with this id is still being moved, or a binding change of the database is still being applied or stopped while being applied |
 | `500`  | Internal server error                                                                                                                                                  |
@@ -820,9 +820,9 @@ POST /compliance/sweep/{schemaName}
 
 ### Request body
 
-| Field           | Type   | Required | Description                                                                |
-| --------------- | ------ | -------- | -------------------------------------------------------------------------- |
-| `startingToken` | string | No       | The previous call's `NextToken`, to continue that sweep; omit to start one |
+| Field           | Type   | Required | Description                                                                                                                                                                                                 |
+| --------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `startingToken` | string | No       | The previous call's `NextToken`, unmodified, to continue that sweep; omit to start one. It is opaque, works only for the user it was issued to on the same schema, and expires 24 hours after it was issued |
 
 ### Response
 
@@ -862,11 +862,11 @@ POST /compliance/sweep/{schemaName}
 
 ### Error responses
 
-| Status | Description                                                           |
-| ------ | --------------------------------------------------------------------- |
-| `400`  | Invalid `schemaName` or `startingToken`, or the schema does not exist |
-| `403`  | Not authorized                                                        |
-| `500`  | Internal server error                                                 |
+| Status | Description                                                                                                                                                  |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid `schemaName`, `Invalid pagination token` (a `startingToken` this sweep did not issue to the caller, or an expired one), or the schema does not exist |
+| `403`  | Not authorized                                                                                                                                               |
+| `500`  | Internal server error                                                                                                                                        |
 
 ---
 
@@ -917,7 +917,7 @@ GET /compliance/evaluations/{databaseId}/{assetId}
             "completedAt": "2026-03-15T10:31:12+00:00"
         }
     ],
-    "NextToken": "eyJldmFsdWF0aW9uSWQiOiAiLi4uIn0="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -1034,7 +1034,7 @@ GET /compliance/state/{databaseId}
             "lastEvaluationStatus": "error"
         }
     ],
-    "NextToken": "eyJvZmZzZXQiOiAxfQ=="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -1253,7 +1253,7 @@ GET /compliance/cascades
             "executionOrder": "[]"
         }
     ],
-    "NextToken": "eyJjYXNjYWRlSWQiOiAiLi4uIn0="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 

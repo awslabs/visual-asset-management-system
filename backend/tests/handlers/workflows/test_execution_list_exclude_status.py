@@ -176,6 +176,14 @@ def _ids(rows):
     return [r["workflowExecutionId"] for r in rows]
 
 
+def _with_cursor(message):
+    """The message with its opaque NextToken replaced by the cursor inside it: two tokens for the
+    same cursor differ byte for byte, so listings are compared on where they resume."""
+    if "NextToken" not in message:
+        return message
+    return dict(message, NextToken=_decode(message["NextToken"]))
+
+
 @pytest.mark.unit
 class TestAssetListExclusion:
     def test_without_the_parameter_the_walk_reads_no_main_row_early(self):
@@ -248,7 +256,7 @@ class TestAssetListExclusion:
             [{"Items": rows}], statuses,
             {"pageSize": page_size, "excludeStatus": "SKIPPED",
              "filterStartDate": PINNED_START_DATE}, refused=refused)
-        assert excluded == plain
+        assert _with_cursor(excluded) == _with_cursor(plain)
         assert excluded_handed == plain_handed
         assert not set(plain_handed) & refused
 
@@ -408,7 +416,7 @@ class TestGlobalListExclusion:
                             {}, dict(query, filterStartDate="2026-01-01T00:00:00Z"))
                     message = json.loads(response["body"])["message"]
                     token = message.get("NextToken")
-                    pages.append((_ids(message["Items"]), token))
+                    pages.append((_ids(message["Items"]), _decode(token) if token else None))
                     if not token:
                         return pages
 

@@ -18,6 +18,9 @@ dependencies = [
     "geojson>=3.2.0,<4.0.0",
     "urllib3>=2.6.0,<3",
     "requests==2.34.2",
+    # AES-GCM and HKDF for the listing continuation tokens (backend common/pagingToken.py); the same
+    # pin as backend/pyproject.toml and the authorizer layer.
+    "cryptography==50.0.2",
 ]
 
 # The layer is installed by pip from the committed requirements.txt, which is exported from uv.lock
@@ -27,3 +30,6 @@ package = false
 required-version = "==0.13.8"
 exclude-newer = "7 days"
 environments = ["sys_platform == 'linux'"]
+# cryptography's dependencies at the versions backend/uv.lock carries, so the backend suite runs on
+# the versions the handler Lambdas load (tests/test_base_layer_dependency_parity.py).
+constraint-dependencies = ["cffi==2.0.0", "pycparser==2.23"]

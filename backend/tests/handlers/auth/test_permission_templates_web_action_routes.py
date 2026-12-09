@@ -42,6 +42,8 @@ EXPECTED_LISTING = {
         "/database/{databaseId}": {"GET"},
         "/assets": {"GET"},
         "/database/{databaseId}/assets/{assetId}": {"GET"},
+        "/database/{databaseId}/assets/{assetId}/download": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/getVersion/{assetVersionId}": {"GET"},
         "/database/{databaseId}/assets/{assetId}/metadata": {"GET"},
         "/database/{databaseId}/assets/{assetId}/metadata/file": {"GET"},
         "/asset-links/{assetLinkId}/metadata": {"GET"},
@@ -61,6 +63,12 @@ EXPECTED_LISTING = {
         "/database/{databaseId}/assets/{assetId}/unarchiveFile": {"POST"},
         "/database/{databaseId}/assets/{assetId}/createVersion": {"POST"},
         "/database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/download": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/getVersion/{assetVersionId}": {"GET"},
+        # PUT on .../assetversions/{assetVersionId} (a version's Edit) is granted for the role's own
+        # database only, which the listing does not report; the asset page's scoped listing does.
+        "/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}/archive": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}/unarchive": {"POST"},
         "/database/{databaseId}/assets/{assetId}/archiveAsset": {"DELETE"},
         "/database/{databaseId}/assets/{assetId}/archiveFile": {"DELETE"},
         "/database/{databaseId}/assets/{assetId}/moveFile": {"POST"},
@@ -80,6 +88,7 @@ EXPECTED_LISTING = {
 }
 # Routes the web gates an action on that no template above grants, so neither listing names them.
 UNLISTED_GATED_ROUTES = {
+    "/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}",
     "/database/{databaseId}/assets/{assetId}/deleteFile",
     "/database/{databaseId}/assets/{assetId}/deleteAsset",
     "/database/{databaseId}/assets/{assetId}/deleteAssetPreview",
