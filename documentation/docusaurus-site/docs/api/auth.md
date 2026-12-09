@@ -602,13 +602,23 @@ User-role assignments link users to roles. A user can have multiple roles, and e
 
 ### List user-role assignments
 
-Retrieves all user-role assignments.
+Retrieves all user-role assignments, grouped by user, ordered by `createdOn` and then `userId`.
 
 ```
 GET /user-roles
 ```
 
+#### Query parameters
+
+| Parameter       | Type   | Required | Default | Description                                                                 |
+| --------------- | ------ | -------- | ------- | --------------------------------------------------------------------------- |
+| `maxItems`      | number | No       | `30000` | Users returned in one response (1-30000).                                   |
+| `pageSize`      | number | No       | `3000`  | Accepted for consistency with the other listings; it has no effect here.    |
+| `startingToken` | string | No       | `null`  | The previous response's `NextToken`, unmodified, to get the users after it. |
+
 #### Response
+
+`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
 
 ```json
 {
@@ -619,10 +629,19 @@ GET /user-roles
                 "roleName": ["admin", "viewer"],
                 "createdOn": "2026-03-15T10:30:00"
             }
-        ]
+        ],
+        "NextToken": "v1...."
     }
 }
 ```
+
+#### Error responses
+
+| Status | Description                                                                                                                                                                              |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours |
+| `403`  | Not authorized                                                                                                                                                                           |
+| `500`  | Internal server error                                                                                                                                                                    |
 
 ---
 

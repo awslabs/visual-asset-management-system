@@ -130,9 +130,11 @@ def lambda_handler(event, context):
                 "maxAssetSizeBytes": MIRIS_UPLOAD_MAX_ASSET_SIZE_BYTES,
                 "inputConfigurationS3Location": input_configuration_s3_location,
                 "mirisAssetName": miris_asset_name,
-                # The user the run executes as ("" for none); the file-download audit records of
-                # the files the upload holds name them.
+                # The user the run executes as ("" for none), and the workflow execution the run
+                # belongs to: the file release checks the user against the one that execution
+                # records, and its audit records name the recorded user.
                 "executingUserName": event.get("executingUserName", "") or "",
+                "workflowExecutionId": event.get("workflowExecutionId", "") or "",
                 # The root is the selected file on a manual run, and mirisRootFile (the asset
                 # metadata miris_root_file) on an automatic run when it is set.
                 "manualRun": event.get("manualRun") is True,

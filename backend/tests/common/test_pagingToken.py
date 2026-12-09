@@ -246,7 +246,7 @@ class TestKeySource:
             assert pagingToken.read_optional_token("") is None
 
 
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only  # pragma: allowlist secret - test fixture, a placeholder secret ARN in the all-zero account, not a credential
 
 
 def _secret_client(monkeypatch, side_effect=None):

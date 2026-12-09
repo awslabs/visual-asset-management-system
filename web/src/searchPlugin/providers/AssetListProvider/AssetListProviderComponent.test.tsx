@@ -261,6 +261,43 @@ describe("AssetListProviderComponent bulk actions", () => {
         expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
     });
 
+    it("shows the listing's refusal on a database route instead of an empty list", async () => {
+        (fetchDatabaseAssets as jest.Mock).mockResolvedValue("Not Authorized");
+        render(
+            <MemoryRouter initialEntries={["/databases/db1/assets"]}>
+                <Routes>
+                    <Route
+                        path="/databases/:databaseId/assets"
+                        element={<AssetListProviderComponent isActive databaseId="db1" />}
+                    />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        expect(await screen.findByText("Not Authorized")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+        // The empty table says nothing was loaded, not that the database holds no assets.
+        expect(await screen.findByText("Assets not loaded")).toBeInTheDocument();
+        expect(screen.queryByText("No assets")).toBeNull();
+    });
+
+    it("[control] says the database holds no assets when the listing answers an empty list", async () => {
+        (fetchDatabaseAssets as jest.Mock).mockResolvedValue([]);
+        render(
+            <MemoryRouter initialEntries={["/databases/db1/assets"]}>
+                <Routes>
+                    <Route
+                        path="/databases/:databaseId/assets"
+                        element={<AssetListProviderComponent isActive databaseId="db1" />}
+                    />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        expect(await screen.findByText("No assets")).toBeInTheDocument();
+        expect(screen.queryByText("Assets not loaded")).toBeNull();
+    });
+
     it("hides Unarchive Selected when more than one row is selected", async () => {
         renderProvider();
         await screen.findByText("Live asset");
