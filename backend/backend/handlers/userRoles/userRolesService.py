@@ -576,66 +576,56 @@ def get_user_roles(query_params):
                 if len(page_iterator["Items"]) > 0:
                     raw_user_roles.extend(page_iterator["Items"])
         
-        # Group by userId
-        grouped_data = {"Items": []}
-        
-        for user_role in raw_user_roles:
+        # Group by userId. One enforcer serves the whole request (#2565): building it per row
+        # repeated the user's enforcer-cache lookup, and for a request whose claims check failed,
+        # a fresh deny-all service, once for every row of the table.
+        grouped_by_user = {}
+        casbin_enforcer = CasbinEnforcer(claims_and_roles) if len(claims_and_roles["tokens"]) > 0 else None
+
+        for user_role in raw_user_roles if casbin_enforcer is not None else []:
             deserialized_document = {k: deserializer.deserialize(v) for k, v in user_role.items()}
-            
-            # Add Casbin Enforcer to check if the current user has permissions to GET the User Roles
+
+            # Check that the current user has permissions to GET the User Roles
             deserialized_document.update({"object__type": "userRole"})
-            
-            if len(claims_and_roles["tokens"]) > 0:
-                casbin_enforcer = CasbinEnforcer(claims_and_roles)
-                if casbin_enforcer.enforce(deserialized_document, "GET"):
-                    user_id_exists = False
-                    for item in grouped_data["Items"]:
-                        if item["userId"] == deserialized_document["userId"]:
-                            # Found record so just add the roleName to the existing record
-                            item["roleName"].append(deserialized_document["roleName"])
-                            user_id_exists = True
-                            break
-                    
-                    if not user_id_exists:
-                        grouped_data["Items"].append({
-                            "userId": deserialized_document["userId"],
-                            "roleName": [deserialized_document["roleName"]],
-                            # createdOn is also the pagination token below, so a row stored
-                            # without it takes a CONSTANT default. A computed one (a timestamp
-                            # of now) differs on every request, so the token a client received
-                            # for one page would match nothing on the next and the page would
-                            # come back empty.
-                            "createdOn": deserialized_document.get("createdOn") or ""
-                        })
+            if not casbin_enforcer.enforce(deserialized_document, "GET"):
+                continue
+
+            user_id = deserialized_document["userId"]
+            if user_id in grouped_by_user:
+                # Found record so just add the roleName to the existing record
+                grouped_by_user[user_id]["roleName"].append(deserialized_document["roleName"])
+            else:
+                grouped_by_user[user_id] = {
+                    "userId": user_id,
+                    "roleName": [deserialized_document["roleName"]],
+                    # createdOn is also the pagination token below, so a row stored
+                    # without it takes a CONSTANT default. A computed one (a timestamp
+                    # of now) differs on every request, so the token a client received
+                    # for one page would match nothing on the next and the page would
+                    # come back empty.
+                    "createdOn": deserialized_document.get("createdOn") or ""
+                }
 
         # Sort the list results by createdOn for pagination. createdOn is not unique -- the
         # grouping keeps the first row's value per userId -- so userId breaks the tie and makes
         # the order total, which is what keeps the page boundaries identical between requests.
-        grouped_data["Items"].sort(key=lambda x: (x["createdOn"], x["userId"]))
-        
-        # Custom pagination
+        items = sorted(grouped_by_user.values(), key=lambda x: (x["createdOn"], x["userId"]))
+
+        # Custom pagination: the page starts at the first user whose createdOn is the
+        # startingToken (no such user gives an empty page), and holds maxItems users; the
+        # createdOn of the user after the page is the NextToken.
         if "startingToken" in query_params and query_params["startingToken"]:
-            for item in grouped_data["Items"][:]:
-                if item["createdOn"] != query_params["startingToken"]:
-                    grouped_data["Items"].remove(item)
-                else:
-                    break
-        
-        # Prepare records for next page
-        next_is_token = False
-        start_removing_records = False
-        record_count = 0
-        for item in grouped_data["Items"][:]:
-            record_count += 1
-            if next_is_token:
-                grouped_data['NextToken'] = item["createdOn"]
-                next_is_token = False
-                start_removing_records = True
-            if start_removing_records:
-                grouped_data["Items"].remove(item)
-            if record_count == int(query_params["maxItems"]):
-                next_is_token = True
-        
+            token = query_params["startingToken"]
+            start = next((index for index, item in enumerate(items) if item["createdOn"] == token),
+                         len(items))
+            items = items[start:]
+
+        grouped_data = {"Items": items}
+        max_items = int(query_params["maxItems"])
+        if 0 < max_items < len(items):
+            grouped_data["NextToken"] = items[max_items]["createdOn"]
+            grouped_data["Items"] = items[:max_items]
+
         return grouped_data
         
     except Exception as e:
