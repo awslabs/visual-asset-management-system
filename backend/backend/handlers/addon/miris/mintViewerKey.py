@@ -32,11 +32,15 @@ Response body (200, `Cache-Control: no-cache, no-store`):
 
 Errors:
 
-    400  invalid request, missing asset, or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)
+    400  invalid request, missing asset, the asset is not distributable or is quarantined,
+         `miris_asset_uuid` is not a UUID (`state: invalidUuid`), or the core stream route's
+         extension and content-type blocklist refuses the version the key streams
     403  Tier 1 or Tier 2 denial, or the Miris asset is missing or lacks the asset's binding tags
          (`state: notBound`)
-    404  the file is archived or does not exist (`state: fileNotFound`), or it records no Miris
-         stream (`state: notStreamed`)
+    404  the file is archived or does not exist (`state: fileNotFound`), it records no Miris
+         stream (`state: notStreamed`), or the version its stream was built from is not at the
+         file's key (`state: sourceVersionNotFound`)
+    409  the asset's storage bucket registration is not connected to this deployment
     500  the key could not be recorded (the minted key is deleted from Miris), or misconfiguration
     502  Miris could not be read or did not create the key
     503  the Integration Key secret or the Miris API base URL is not configured
@@ -89,6 +93,7 @@ from models.addon.miris import (
     STATE_INVALID_UUID,
     STATE_NOT_BOUND,
     STATE_NOT_STREAMED,
+    STATE_SOURCE_VERSION_NOT_FOUND,
     MirisViewerKeyRequestModel,
     MirisViewerKeyResponseModel,
 )
@@ -346,16 +351,26 @@ def _source_version_id(stream_metadata: dict) -> str:
 def _streamed_version_refusal(live_file, source_version_id, event):
     """The core stream route's extension and content-type blocklist, applied to the version the key
     streams. The Miris asset was built from the source version, so its HeadObject decides when the
-    stream metadata names one, as the stream route heads a version it is asked for; a source version
-    that no longer exists or is a delete marker answers 404 `state: fileNotFound`. Without one, the
-    current object's head decides. A missing ContentType is read as application/octet-stream, as
-    the stream route reads it. Returns None when the version passes, else the refusal (400 with the
-    stream route's message). A failed S3 call raises."""
+    stream metadata names one, as the stream route heads a version it is asked for. The file itself
+    is live (checked before), so a source version that is not at its key, or is a delete marker,
+    answers 404 `state: sourceVersionNotFound`, not `fileNotFound`: a move or rename copies the
+    metadata to the new key, where the old key's version does not exist. Without a source version,
+    the current object's head decides. A missing ContentType is read as application/octet-stream,
+    as the stream route reads it. Returns None when the version passes, else the refusal (400 with
+    the stream route's message). A failed S3 call raises."""
     bucket_name, object_key, head = live_file
     if source_version_id:
         head = file_version_head(s3, bucket_name, object_key, source_version_id)
         if head is None:
-            return _file_not_found(event)
+            return general_error(
+                status_code=404,
+                body={
+                    "message": "The file's Miris stream was made from a version that is not at "
+                               "this path. Upload the file to Miris again.",
+                    "state": STATE_SOURCE_VERSION_NOT_FOUND,
+                },
+                event=event,
+            )
     if not validateUnallowedFileExtensionAndContentType(
             object_key, head.get("ContentType", "application/octet-stream")):
         return validation_error(body={"message": MSG_FILE_TYPE_NOT_ALLOWED}, event=event)

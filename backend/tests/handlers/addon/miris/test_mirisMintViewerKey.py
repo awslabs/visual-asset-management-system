@@ -828,11 +828,45 @@ class TestStreamedSourceVersion:
     @pytest.mark.parametrize("code", ["NoSuchVersion", "404", "405", "MethodNotAllowed"],
                              ids=["no-such-version", "not-found", "delete-marker", "method-not-allowed"])
     def test_a_source_version_that_no_longer_exists_gets_no_key(self, miris_api, code):
+        """The file is live, so a missing source version is not reported as an archived file."""
         file_s3 = VersionedFileS3(ALLOWED, {"v-source": code})
+
+        response, body, streamed = self._call(miris_api, file_s3, "v-source")
+
+        assert response["statusCode"] == 404
+        assert body["state"] == "sourceVersionNotFound"
+        assert body["state"] != "fileNotFound"
+        assert miris_api.calls == []
+        streamed.assert_not_called()
+
+    def test_a_renamed_file_whose_copied_metadata_names_the_old_keys_version_is_not_archived(
+            self, miris_api):
+        """A move or rename copies the `miris_*` metadata to the new key, where the old key's version
+        does not exist: the live file answers `sourceVersionNotFound`, which the viewer meets with the
+        upload offer, never `fileNotFound`, which it reports as an archived file."""
+        file_s3 = VersionedFileS3(ALLOWED, {})
+        metadata = _metadata_table({f"{DATABASE_ID}:{ASSET_ID}:/renamed.usd": {
+            "miris_asset_uuid": STORED_UUID, "miris_source_version_id": "v-of-the-old-key"}})
+
+        response, body, streamed = TestCoreStreamControls._invoke_with_controls(
+            miris_api, file_s3, file_path="/renamed.usd", metadata_table=metadata)
+
+        assert (response["statusCode"], body["state"]) == (404, "sourceVersionNotFound")
+        assert "Upload the file to Miris again" in body["message"]
+        assert file_s3.head_calls[-1] == {"Bucket": ASSET_BUCKET, "Key": f"{ASSET_ID}/renamed.usd",
+                                          "VersionId": "v-of-the-old-key"}
+        assert miris_api.calls == []
+        streamed.assert_not_called()
+
+    def test_an_archived_file_with_a_source_version_is_still_file_not_found(self, miris_api):
+        """[control] The current object decides first: an archived file answers `fileNotFound` and
+        its source version is never headed."""
+        file_s3 = VersionedFileS3({"Metadata": {"vams-status": "archived"}}, {"v-source": ALLOWED})
 
         response, body, _ = self._call(miris_api, file_s3, "v-source")
 
         assert (response["statusCode"], body) == (404, {"message": "File not found", "state": "fileNotFound"})
+        assert [c.get("VersionId") for c in file_s3.head_calls] == [None]
         assert miris_api.calls == []
 
     def test_the_null_source_version_is_headed_as_null(self, miris_api):

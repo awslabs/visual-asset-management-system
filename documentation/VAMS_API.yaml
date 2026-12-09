@@ -10022,7 +10022,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisStreamError'
                 "404":
-                    description: "The file is archived or no longer exists, or the version in `miris_source_version_id` no longer exists (`state: fileNotFound`); or it records no Miris stream (`state: notStreamed`)."
+                    description: "The file is archived or no longer exists (`state: fileNotFound`); it records no Miris stream (`state: notStreamed`); or the version in `miris_source_version_id` is not at the file's key, as after a move or rename (`state: sourceVersionNotFound`)."
                     content:
                         application/json:
                             schema:
@@ -16276,6 +16276,7 @@ components:
                         - invalidUuid
                         - notBound
                         - fileNotFound
+                        - sourceVersionNotFound
             required:
                 - message
         mirisViewerKeyRequest:

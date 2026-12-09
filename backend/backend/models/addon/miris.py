@@ -45,6 +45,10 @@ STATE_NOT_BOUND = "notBound"
 STATE_UNKNOWN = "unknown"
 # The viewer key route's answer when the file's current object is archived or absent.
 STATE_FILE_NOT_FOUND = "fileNotFound"
+# The viewer key route's answer when the file is live but the version its stream was built from
+# (`miris_source_version_id`) is not at the file's key: the file was moved or renamed, which copies
+# its metadata to the new key, or that version was deleted. The file is uploaded to Miris again.
+STATE_SOURCE_VERSION_NOT_FOUND = "sourceVersionNotFound"
 # A Miris processing state reported for an asset Miris has deleted; reported as `notBound`.
 MIRIS_STATE_DELETED = "deleted"
 

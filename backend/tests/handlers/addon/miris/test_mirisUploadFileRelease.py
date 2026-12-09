@@ -84,7 +84,7 @@ def _run(event, objects=None, asset=None, bucket_name=BUCKET, quarantine=None, f
         try:
             answer = uploadFileRelease.lambda_handler(event, None)
         finally:
-            _run.last_audit = audit
+            _run.last_audit, _run.last_s3 = audit, s3
     return answer, s3, audit
 
 
@@ -274,8 +274,9 @@ def test_an_event_that_is_not_a_cross_call_is_refused():
 def test_a_request_that_does_not_parse_raises(raw):
     """A request the model refuses (for example a tree over the file limit) is a release that cannot
     be checked: the function raises, so the run exits 1, not 20."""
-    with pytest.raises(Exception):
+    with pytest.raises((uploadFileRelease.ValidationError, ValueError)):
         _run(_event(TREE, raw=raw))
+    assert _run.last_s3.heads == []
     _run.last_audit.assert_not_called()
 
 
@@ -283,6 +284,7 @@ def test_a_tree_over_the_file_limit_raises():
     from models.addon.miris import MAX_UPLOAD_RELEASE_FILES
 
     files = [{"key": f"{ROOT}f{i}.png", "versionId": "v"} for i in range(MAX_UPLOAD_RELEASE_FILES + 1)]
-    with pytest.raises(Exception):
+    with pytest.raises((uploadFileRelease.ValidationError, ValueError)):
         _run(_event(files))
+    assert _run.last_s3.heads == []
     _run.last_audit.assert_not_called()

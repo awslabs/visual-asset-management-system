@@ -312,21 +312,74 @@ describe("Miris add-on with the upload pipeline", () => {
         expect(reads).toMatch(/S3AssetBucketsStorageTable/i);
     });
 
+    // Every Miris role that reads an asset-bucket object reads it at a version: the viewer key Lambda
+    // heads the version the stream was built from (`streamMetadata.file_version_head`), the release
+    // Lambda and the upload job read files at the version the run read, and S3 authorizes a read that
+    // names a version as s3:GetObjectVersion, not s3:GetObject. Checked on the deployed statements, as
+    // `test/pipelines/pipelineInputVersionGrants.test.ts` checks the pipeline roles. Exempt, as there:
+    // a statement whose every asset-bucket resource is under the bucket's `pipelines/` working prefix
+    // (the end Lambda reads the run's own `ambiguous_root.json` report at its current version).
+    test("every Miris role that reads an asset-bucket object can read it at a version", () => {
+        const ASSET_BUCKET_REF = /Builder(AssetBucket[0-9A-F]{8})Arn|arn:[a-z-]+:s3:::[^"/*$]+/;
+        const READ = ["s3:GetObject", "s3:GetObject*", "s3:*", "*"];
+        const VERSIONED = ["s3:GetObjectVersion", "s3:GetObject*", "s3:*", "*"];
+        const grants = Object.entries<any>(synth.templates)
+            .filter(([stack]) => /miris/i.test(stack))
+            .flatMap(([stack, template]) =>
+                Object.entries<any>(template.Resources ?? {}).flatMap(([logicalId, resource]) => {
+                    const props = resource.Properties ?? {};
+                    const documents =
+                        resource.Type === "AWS::IAM::Policy"
+                            ? [props.PolicyDocument]
+                            : resource.Type === "AWS::IAM::Role"
+                            ? (props.Policies ?? []).map((p: any) => p.PolicyDocument)
+                            : [];
+                    return documents
+                        .flatMap((d: any) => d?.Statement ?? [])
+                        .filter((s: any) => s.Effect === "Allow")
+                        .map((s: any) => ({
+                            id: `${stack}/${logicalId}`,
+                            actions: actionsOf(s),
+                            resources: [s.Resource]
+                                .flat()
+                                .map((r: unknown) => SynthResult.flatten(r)),
+                        }));
+                })
+            )
+            .filter(
+                (g) =>
+                    g.resources.some((r: string) => ASSET_BUCKET_REF.test(r) && r.includes("/")) &&
+                    g.actions.some((a: string) => READ.includes(a))
+            );
+        // Control: the viewer key Lambda, the release Lambda and the upload job role read asset objects.
+        expect(new Set(grants.map((g) => g.id)).size).toBeGreaterThanOrEqual(3);
+        const workingPrefixOnly = (g: { resources: string[] }) =>
+            g.resources
+                .filter((r) => ASSET_BUCKET_REF.test(r))
+                .every((r) => /\/pipelines\//.test(r));
+        const missing = grants
+            .filter((g) => !g.actions.some((a: string) => VERSIONED.includes(a)))
+            .filter((g) => !workingPrefixOnly(g))
+            .map((g) => `${g.id}: ${g.actions.join(",")}`);
+        expect(missing).toEqual([]);
+    });
+
     test("the viewer key Lambda heads only the asset buckets' objects and reads the buckets table", () => {
         const s3Statements = functionStatements(synth, MINT_HANDLER).filter((s) =>
             actionsOf(s).some((a) => a.startsWith("s3:"))
         );
-        const resourcesOf = (action: string) => {
-            const matching = s3Statements.filter((s) => actionsOf(s).includes(action));
+        const resourcesOf = (actions: string[]) => {
+            const matching = s3Statements.filter((s) => actionsOf(s).includes(actions[0]));
             expect(matching).toHaveLength(1);
-            expect(actionsOf(matching[0])).toEqual([action]);
+            expect(actionsOf(matching[0])).toEqual(actions);
             return [matching[0].Resource].flat().map((r: unknown) => SynthResult.flatten(r));
         };
-        // One HeadObject of the file before a key is minted (s3:GetObject), with the listing grant
-        // that makes S3 answer a missing key or a delete marker with 404 rather than 403.
+        // HeadObject of the file's current object (s3:GetObject) and of the version its Miris asset
+        // was built from (s3:GetObjectVersion) before a key is minted, on the same objects, with the
+        // listing grant that makes S3 answer a missing key or a delete marker with 404 rather than 403.
         expect(s3Statements).toHaveLength(2);
-        const objects = resourcesOf("s3:GetObject");
-        const buckets = resourcesOf("s3:ListBucket");
+        const objects = resourcesOf(["s3:GetObject", "s3:GetObjectVersion"]);
+        const buckets = resourcesOf(["s3:ListBucket"]);
         // The same buckets the status Lambda lists, each with its own object ARN.
         const [listing] = functionStatements(synth, STATUS_HANDLER).filter((s) =>
             actionsOf(s).includes("s3:ListBucket")
@@ -362,12 +415,13 @@ describe("Miris add-on with the upload pipeline", () => {
     });
 
     test("the viewer key Lambda's only S3 actions read an object and list its bucket", () => {
-        // No write or delete: the file check before a key is minted is one HeadObject.
+        // No write or delete: the file check before a key is minted heads the current object and
+        // the version the stream was built from.
         const actions = functionStatements(synth, MINT_HANDLER)
             .flatMap(actionsOf)
             .filter((a) => a.startsWith("s3:"))
             .sort();
-        expect(actions).toEqual(["s3:GetObject", "s3:ListBucket"]);
+        expect(actions).toEqual(["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket"]);
     });
 
     test("the add-on creates no secret of its own", () => {
