@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tests.common.s3RealClient import encoded_word
+from tests.common.s3RealClient import s3_returned
 from tests.handlers.indexing.test_crReindexer_batch_and_response import (  # noqa: F401 (fixture)
     _utility,
     crReindexer,
@@ -28,7 +28,7 @@ def test_the_walk_touches_the_record_of_the_asset_the_encoded_id_names(crReindex
     m = crReindexer
     s3 = MagicMock()
     s3.get_paginator.return_value.paginate.return_value = [{"Contents": [{"Key": LOCATION + "m.glb"}]}]
-    s3.head_object.return_value = {"Metadata": {"assetid": encoded_word(ASSET_ID), "databaseid": "db1"}}
+    s3.head_object.return_value = {"Metadata": {"assetid": s3_returned(ASSET_ID), "databaseid": "db1"}}
     table = MagicMock()
     table.get_item.return_value = {"Item": {"databaseId": "db1", "assetId": ASSET_ID, "bucketId": "b1",
                                             "assetLocation": {"Key": LOCATION}}}

@@ -37,7 +37,7 @@ from backend.backend.common.s3MetadataKeys import (
     folder_marker_metadata,
     replace_metadata_copy_args,
 )
-from tests.common.s3RealClient import RecordingS3, WritingS3, encoded_word
+from tests.common.s3RealClient import RecordingS3, WritingS3, encoded_word, s3_returned
 
 DATABASE_ID = "db-001"
 ASSET_ID = "\u8d44\u4ea7-1"          # 资产-1
@@ -296,10 +296,12 @@ class TestFileOperationWriters:
         assert sent[VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY] == encoded_word(ASSET_ID)
         assert sent[VAMS_CHANGE_USER_ID_METADATA_KEY] == encoded_word(USER_ID)
 
-    def test_metadata_already_encoded_on_the_source_is_carried_unchanged(self, monkeypatch):
-        """A copy keeps the source object's metadata; a value stored encoded is not encoded a second time."""
+    @pytest.mark.parametrize("stored", [encoded_word, s3_returned], ids=["as-sent", "as-s3-returns"])
+    def test_metadata_already_encoded_on_the_source_is_carried_unchanged(self, monkeypatch, stored):
+        """A copy keeps the source object's metadata; a value stored encoded, in the form VAMS sends or the form
+        Amazon S3 returns, is sent as one B word of its text and not encoded a second time."""
         af, resource = _asset_files_with_copy_capture(
-            monkeypatch, source_metadata={ASSET_ID_METADATA_KEY: encoded_word(ASSET_ID)})
+            monkeypatch, source_metadata={ASSET_ID_METADATA_KEY: stored(ASSET_ID)})
 
         assert af.copy_s3_object("asset-bucket", ASSET_ID + "/seed.txt", "asset-bucket", ASSET_ID + "/seed-2.txt",
                                  change_source="fileCopy", change_user_id="alice",

@@ -3,9 +3,11 @@
 
 """The encoding of S3 object metadata values that are not ASCII (#2578), unit by unit.
 
-A non-ASCII value is stored as one RFC 2047 encoded word (``=?UTF-8?B?<base64>?=``); an ASCII value is stored
-as it is. The decoder decodes only a value of exactly that shape whose base64 is valid and whose bytes are
-valid UTF-8 text that is not ASCII, and returns any other value unchanged. Sizes are measured encoded.
+A non-ASCII value is sent as one RFC 2047 encoded word (``=?UTF-8?B?<base64>?=``); an ASCII value is stored
+as it is. Amazon S3 returns the value in its own form (one Q word, or several B words for a long value), so
+the decoder decodes any run of well-formed encoded words whose bytes are valid text that is not ASCII, and
+returns any other value unchanged. A value already encoded is sent as one B word of its text. Sizes are
+measured as sent.
 """
 
 import base64
@@ -50,6 +52,15 @@ class TestEncode:
         once = encode_metadata_value(text)
         assert encode_metadata_value(once) == once
 
+    @pytest.mark.parametrize("returned, text", [
+        ("=?UTF-8?Q?=E8=B5=84=E4=BA=A7-fx1?=", "\u8d44\u4ea7-fx1"),
+        ("=?UTF-8?B?5Lit5paH?= =?UTF-8?B?5Lit?=", "\u4e2d\u6587\u4e2d"),
+    ])
+    def test_a_value_carried_as_amazon_s3_returned_it_is_sent_as_one_b_word(self, returned, text):
+        # #2578 D2: metadata copied from a source object is sent, and measured, like a value set by the writer.
+        assert encode_metadata_value(returned) == encoded_word(text)
+        assert user_metadata_size({"assetid": returned}) == user_metadata_size({"assetid": text})
+
     def test_every_value_a_real_client_sends_is_accepted(self):
         sent = RecordingS3().multipart_with(encode_metadata({f"k{i}": text for i, text in enumerate(TEXTS)}))
         assert sent == {f"k{i}": encoded_word(text) for i, text in enumerate(TEXTS)}
@@ -69,12 +80,39 @@ class TestDecode:
         "=?UTF-8?B?5Lit=?=",                                      # bad padding
         "=?UTF-8?B?" + base64.b64encode(b"\xff\xfe").decode() + "?=",   # not UTF-8
         "=?UTF-8?B?" + base64.b64encode(b"abc").decode() + "?=",        # ASCII payload: not one VAMS writes
-        "=?utf-8?b?" + base64.b64encode("\u4e2d".encode()).decode() + "?=",  # not the exact shape
         "x=?UTF-8?B?" + base64.b64encode("\u4e2d".encode()).decode() + "?=",
         "=?UTF-8?B??=",
+        "=?UTF-8?Q?a=ZZ?=",                                         # stray '=' in a Q word
+        "=?UTF-8?Q?=E4=B8?=",                                        # Q bytes that are not UTF-8 text
+        "=?x-not-a-charset?Q?=C3=A9?=",                              # unknown charset
+        "=?UTF-8?Q?=E4=B8=AD?= x",                                   # text after the words
+        "=?UTF-8?B?5Lit?= =?UTF-8?B?not base64?=",                   # one malformed word of two
     ])
     def test_any_other_value_is_returned_unchanged(self, value):
         assert decode_metadata_value(value) == value
+
+    # What Amazon S3 returns for a value VAMS sent as one B word (#2578 D1): one Q word for a short value...
+    @pytest.mark.parametrize("returned, text", [
+        ("=?UTF-8?Q?=E8=B5=84=E4=BA=A7-fx1?=", "\u8d44\u4ea7-fx1"),
+        ("=?UTF-8?Q?/=E8=AE=BE=E8=AE=A1.txt?=", "/\u8bbe\u8ba1.txt"),
+        ("=?utf-8?q?a_b=C3=A9?=", "a b\u00e9"),
+        ("=?utf-8?b?" + base64.b64encode("\u4e2d".encode()).decode() + "?=", "\u4e2d"),
+    ])
+    def test_the_q_form_amazon_s3_returns_is_decoded(self, returned, text):
+        assert decode_metadata_value(returned) == text
+
+    def test_the_several_b_words_amazon_s3_returns_for_a_long_value_are_decoded(self):
+        # ...and several space-separated B words for a long one (captured from a HeadObject).
+        returned = ("=?UTF-8?B?L+mVv+WQjV/mlofku7Yg6ZW/5ZCNXw==?= =?UTF-8?B?5paH5Lu2IOmVv+WQjV/mlofku7Yg6ZW/?= "
+                    "=?UTF-8?B?5ZCNX+aWh+S7tiDplb/lkI1f5paH5Lu2?= =?UTF-8?B?IMOpIMO8LnR4dA==?=")
+        assert decode_metadata_value(returned) == (
+            "/\u957f\u540d_\u6587\u4ef6 \u957f\u540d_\u6587\u4ef6 \u957f\u540d_\u6587\u4ef6 \u957f\u540d_"
+            "\u6587\u4ef6 \u957f\u540d_\u6587\u4ef6 \u00e9 \u00fc.txt")
+
+    def test_a_character_split_across_two_words_reads_back_whole(self):
+        raw = "\u4e2d\u6587".encode()
+        returned = " ".join("=?UTF-8?B?" + base64.b64encode(part).decode() + "?=" for part in (raw[:2], raw[2:]))
+        assert decode_metadata_value(returned) == "\u4e2d\u6587"
 
     def test_a_metadata_dict_is_decoded_value_by_value(self):
         assert decode_metadata({"assetid": encoded_word("\u8d44\u4ea7-1"), "databaseid": "db1"}) == {

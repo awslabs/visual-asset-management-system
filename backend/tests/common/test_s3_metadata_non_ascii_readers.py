@@ -31,7 +31,7 @@ from tests.common.fileAttributionFakes import (
     asset_row,
     registration,
 )
-from tests.common.s3RealClient import encoded_word
+from tests.common.s3RealClient import s3_returned
 
 ASSET_ID = "\u8d44\u4ea7-1"          # 资产-1
 USER_ID = "\u30e6\u30fc\u30b6\u30fc"  # ユーザー
@@ -46,9 +46,9 @@ class TestChangeFields:
     def test_encoded_provenance_reads_as_text(self):
         fields = change_fields_from_metadata({
             VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_FILE_MOVE,
-            VAMS_CHANGE_USER_ID_METADATA_KEY: encoded_word(USER_ID),
-            VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY: encoded_word(ASSET_ID),
-            VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY: encoded_word(FILE_PATH),
+            VAMS_CHANGE_USER_ID_METADATA_KEY: s3_returned(USER_ID),
+            VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY: s3_returned(ASSET_ID),
+            VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY: s3_returned(FILE_PATH),
         })
 
         assert fields["changeUserId"] == USER_ID
@@ -93,7 +93,7 @@ class TestAttributionStamp:
 
     def test_an_encoded_asset_id_in_the_stamp_attributes_the_file(self):
         fa = sys.modules["common.fileAttribution"]
-        result = self._attribute({"databaseid": "db1", "assetid": encoded_word(ASSET_ID)})
+        result = self._attribute({"databaseid": "db1", "assetid": s3_returned(ASSET_ID)})
 
         assert (result.database_id, result.asset_id, result.resolved_by) == ("db1", ASSET_ID, fa.RESOLVED_BY_STAMP)
 
@@ -108,7 +108,7 @@ class TestRelocatedSourceVersion:
         s3.head_object.return_value = {"Metadata": {
             VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_FILE_RELOCATE,
             VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY: "db1",
-            VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY: encoded_word(ASSET_ID),
+            VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY: s3_returned(ASSET_ID),
             VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY: "src-v1",
         }}
 

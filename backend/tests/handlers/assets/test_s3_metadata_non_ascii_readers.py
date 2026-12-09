@@ -18,7 +18,7 @@ import pytest
 from tests.handlers.assets import test_uploadFile_key_length as key_length  # noqa: E402
 from backend.backend.handlers.assets import sqsUploadFileLarge as large  # noqa: E402
 
-from tests.common.s3RealClient import encoded_word
+from tests.common.s3RealClient import s3_returned
 
 ASSET_ID = "\u8d44\u4ea7-1"          # 资产-1
 USER_ID = "\u30e6\u30fc\u30b6\u30fc"  # ユーザー
@@ -38,8 +38,8 @@ class TestLargeUploadAlreadyStored:
     def test_a_file_stored_with_encoded_ids_counts_as_stored(self):
         s3 = MagicMock()
         s3.head_object.return_value = self._head({
-            "databaseid": "db1", "assetid": encoded_word(ASSET_ID),
-            "vams-changesource": "upload", "vams-changeuserid": encoded_word(USER_ID)})
+            "databaseid": "db1", "assetid": s3_returned(ASSET_ID),
+            "vams-changesource": "upload", "vams-changeuserid": s3_returned(USER_ID)})
         sent_ms = int(datetime(2026, 12, 9, 12, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
 
         with patch.object(large, "s3", s3):
@@ -49,8 +49,8 @@ class TestLargeUploadAlreadyStored:
         """Control: the comparison still tells another asset's file apart."""
         s3 = MagicMock()
         s3.head_object.return_value = self._head({
-            "databaseid": "db1", "assetid": encoded_word("\u8d44\u4ea7-2"),
-            "vams-changesource": "upload", "vams-changeuserid": encoded_word(USER_ID)})
+            "databaseid": "db1", "assetid": s3_returned("\u8d44\u4ea7-2"),
+            "vams-changesource": "upload", "vams-changeuserid": s3_returned(USER_ID)})
         sent_ms = int(datetime(2026, 12, 9, 12, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
 
         with patch.object(large, "s3", s3):
@@ -66,8 +66,8 @@ class TestFileInfoReaders:
         mock_s3.head_object.return_value = {
             "VersionId": "v1", "ContentLength": 3, "ContentType": "text/plain",
             "LastModified": datetime(2026, 12, 9, tzinfo=timezone.utc), "ETag": '"e"',
-            "Metadata": {"vams-primarytype": encoded_word("\u8bbe\u8ba1"), "vams-changesource": "upload",
-                         "vams-changeuserid": encoded_word(USER_ID)},
+            "Metadata": {"vams-primarytype": s3_returned("\u8bbe\u8ba1"), "vams-changesource": "upload",
+                         "vams-changeuserid": s3_returned(USER_ID)},
         }
 
         result = af.get_s3_object_metadata("asset-bucket", ASSET_ID + "/f.txt")
