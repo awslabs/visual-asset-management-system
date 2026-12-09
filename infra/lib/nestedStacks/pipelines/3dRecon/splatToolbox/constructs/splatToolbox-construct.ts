@@ -30,14 +30,22 @@ import * as Config from "../../../../../../config/config";
 import {
     NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
     generateUniqueNameHash,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
 import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
-import { assertRecordedPinPosture } from "./dockerfilePinAudit";
+import {
+    pipelineJobTags,
+    suppressBatchJobTaggingNag,
+    TaggedBatchSubmitJob,
+    VAMS_PIPELINE_TAG_VALUES,
+} from "../../../constructs/pipelineJobTags";
+import { assertRecordedPinPosture, disableColmapOnnxFetch } from "./dockerfilePinAudit";
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface SplatToolboxConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -64,6 +72,7 @@ export class SplatToolboxConstruct extends Construct {
     /** Upstream container sources, pinned to a commit. */
     public static readonly GITHUB_REPO_LINK =
         "https://github.com/aws-solutions-library-samples/guidance-for-open-source-3d-reconstruction-toolbox-for-gaussian-splats-on-aws.git";
+    // pragma: allowlist nextline secret
     public static readonly GITHUB_REPO_COMMIT_HASH = "73133959c04fb0f9f002e95b4d2a722de2d18722";
 
     /** Marker file recording which upstream commit the local container directory was synced from. */
@@ -194,6 +203,11 @@ export class SplatToolboxConstruct extends Construct {
         /**
          * AWS Batch Job Definition & Compute Env for Splat Toolbox Container
          */
+        // Also the prefix of the container log streams openPipeline registers
+        // (`<jobDefinitionName>/default/<ecs-task-id>` under /aws/batch/job).
+        const splatToolboxJobDefinitionName = `SplatToolboxGpuJob-${
+            props.config.name + "_" + props.config.app.baseStackName
+        }`;
         const splatToolboxBatchPipeline = new BatchGpuPipelineConstruct(
             this,
             "BatchPipeline_SplatToolbox",
@@ -217,9 +231,7 @@ export class SplatToolboxConstruct extends Construct {
                 dockerfileName: "Dockerfile",
                 codeBuildImage: props.codeBuildImage,
                 containerExecutionCommand: ["python", "__main__.py"],
-                batchJobDefinitionName: `SplatToolboxGpuJob-${
-                    props.config.name + "_" + props.config.app.baseStackName
-                }`,
+                batchJobDefinitionName: splatToolboxJobDefinitionName,
 
                 // Enable GPU-optimized settings for Splat Toolbox
                 enableGpuDeviceMappings: true,
@@ -315,7 +327,8 @@ export class SplatToolboxConstruct extends Construct {
         });
 
         // batch job Splat Toolbox
-        const splatToolboxBatchJob = new tasks.BatchSubmitJob(this, "SplatToolboxBatchJob", {
+        const splatToolboxBatchJob = new TaggedBatchSubmitJob(this, "SplatToolboxBatchJob", {
+            jobTags: pipelineJobTags(props.config, VAMS_PIPELINE_TAG_VALUES.splatToolbox),
             jobName: sfn.JsonPath.stringAt("$.jobName"),
             jobDefinitionArn: splatToolboxBatchPipeline.batchJobDefinition.attrJobDefinitionArn,
             jobQueueArn: splatToolboxBatchPipeline.batchJobQueue.ref,
@@ -373,15 +386,12 @@ export class SplatToolboxConstruct extends Construct {
                 // its own failure path — and the container's task-token callback — rather than being
                 // cut short by the state machine.
                 timeout: Duration.hours(73),
-                logs: {
-                    destination: stateMachineLogGroup,
-                    includeExecutionData: true,
-                    level: sfn.LogLevel.ALL,
-                },
+                logs: stateMachineLogs(stateMachineLogGroup),
                 tracingEnabled: true,
             }
         );
 
+        suppressBatchJobTaggingNag(pipelineStateMachine);
         // Stopping the state machine cancels the .sync Batch task, which requires terminating the
         // running job; the BatchSubmitJob task grants only batch:SubmitJob. Batch job ids are
         // generated at submit time and carry no deployment-specific prefix to scope on, so the
@@ -411,6 +421,7 @@ export class SplatToolboxConstruct extends Construct {
             props.pipelineSubnets,
             props.storageResources.eventBridge.orchestrationBus,
             stateMachineLogGroup,
+            { jobDefinitionName: splatToolboxJobDefinitionName },
             props.storageResources.encryption.kmsKey
         );
 
@@ -464,7 +475,6 @@ export class SplatToolboxConstruct extends Construct {
             value: SplatToolboxPipelineVamsExecuteFunction.functionName,
             description:
                 "The Splat Toolbox Pipeline Lambda Function Name to use in a VAMS Pipeline",
-            exportName: "SplatToolboxLambdaExecutionFunctionName",
         });
         this.pipelineVamsLambdaFunctionName = SplatToolboxPipelineVamsExecuteFunction.functionName;
 
@@ -570,7 +580,7 @@ export class SplatToolboxConstruct extends Construct {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/SplatToolboxProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [
@@ -580,7 +590,9 @@ export class SplatToolboxConstruct extends Construct {
                     appliesTo: [
                         "Resource::*",
                         "Action::kms:GenerateDataKey*",
-                        `Resource::arn:<AWS::Partition>:batch:${region}:${account}:job-definition/*`,
+                        {
+                            regex: "/^Resource::arn:<AWS::Partition>:batch:(?:[a-z0-9-]+|<AWS::Region>):(?:\\d{12}|<AWS::AccountId>):job-definition\\/\\*$/g",
+                        },
                         {
                             regex: "/^Resource::<.*Function.*.Arn>:.*$/g",
                         },
@@ -635,7 +647,7 @@ export class SplatToolboxConstruct extends Construct {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/vamsExecuteSplatToolboxPipeline/ServiceRole/DefaultPolicy/Resource`,
             [
@@ -682,21 +694,6 @@ export class SplatToolboxConstruct extends Construct {
                     id: "AwsSolutions-IAM5",
                     reason: "pipelineEnd uses default policy that contains wildcard",
                     appliesTo: ["Resource::*"],
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressionsByPath(
-            Stack.of(this),
-            `/${this.toString()}/BatchPipeline_SplatToolbox/BatchServiceRole/Resource`,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: "The IAM role for AWS Batch Service uses AWSBatchServiceRole managed policy which is required for batch operations",
-                    appliesTo: [
-                        "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSBatchServiceRole",
-                    ],
                 },
             ],
             true
@@ -810,6 +807,10 @@ export class SplatToolboxConstruct extends Construct {
                         }
                         const files = fs.readdirSync(src);
                         for (const file of files) {
+                            // Synth-time copy of the repo's own pipeline sources: the joined
+                            // segment is a readdirSync entry of a repo directory, not external
+                            // input.
+                            // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
                             copyRecursive(path.join(src, file), path.join(dest, file));
                         }
                     } else {
@@ -886,6 +887,13 @@ export class SplatToolboxConstruct extends Construct {
                         fs.writeFileSync(dockerfilePath, dockerfileContent);
                         console.log("Added the segmentation-model bake to Dockerfile");
                     }
+                }
+
+                // COLMAP's configure step downloads an ONNX Runtime release that no longer resolves, which
+                // fails the image build. The pipeline does not use COLMAP's ONNX features, so turn them off.
+                if (fs.existsSync(dockerfilePath)) {
+                    const patched = disableColmapOnnxFetch(fs.readFileSync(dockerfilePath, "utf8"));
+                    fs.writeFileSync(dockerfilePath, patched);
                 }
 
                 // The Batch job runs `python __main__.py`, which imports `from vams_utils import

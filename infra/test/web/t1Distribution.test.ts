@@ -38,6 +38,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import govcloudTemplate from "../../config/config.template.govcloud.json";
 import { INDEX_HTML_INLINE_SCRIPT_HASHES } from "../../lib/helper/cspInlineScriptHashes";
 import {
     ALL_TEMPLATES,
@@ -69,8 +70,13 @@ const albHybrid = (c: any) => {
     c.app.useAlb.usePublicSubnet = false;
     c.app.useAlb.addAlbS3SpecialVpcEndpoint = true;
     c.app.useAlb.domainHost = "vams-t1-alb.example.com";
-    c.app.useAlb.certificateArn =
-        "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+    c.app.useAlb.certificateArn = `arn:${
+        c.env.region.startsWith("us-gov")
+            ? "aws-us-gov"
+            : c.env.region.startsWith("eusc")
+            ? "aws-eusc"
+            : "aws"
+    }:acm:${c.env.region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
     c.app.useAlb.optionalHostedZoneId = "";
     c.app.useGlobalVpc.enabled = true;
 };
@@ -274,7 +280,7 @@ describe("harness controls: every variant synthesizes and exposes the property p
         const { mechanism, value } = csp(synthTemplate(name));
         expect(mechanism).toBe(name === "commercial" ? "cloudfront" : "alb");
         expect(directive(value, "script-src")).toContain("'self'");
-        // eslint-disable-next-line no-console
+
         console.log(
             `[T1 csp] ${name} via ${mechanism}: ${deployedCspLength(
                 value
@@ -296,7 +302,7 @@ describe("harness controls: every variant synthesizes and exposes the property p
             // Proves the payload parses and the parameter bag is reachable, so a `.failing`
             // assertion on its contents cannot be satisfied by a JSON.parse error instead.
             expect(Object.keys(params)).toContain("CallbackURLs");
-            // eslint-disable-next-line no-console
+
             console.log(`[T1 cognito] parameters: ${Object.keys(params).sort().join(", ")}`);
         }
     });
@@ -448,7 +454,7 @@ describe("FIX-054 wasm-unsafe-eval in script-src", () => {
         // with the Physna add-on ON, the only add-on that touches the CSP at all.
         const {
             INDEX_HTML_INLINE_SCRIPT_HASHES,
-        } = require("../../lib/helper/cspInlineScriptHashes"); // eslint-disable-line @typescript-eslint/no-var-requires
+        } = require("../../lib/helper/cspInlineScriptHashes"); // eslint-disable-line @typescript-eslint/no-require-imports
         expect(INDEX_HTML_INLINE_SCRIPT_HASHES.length).toBe(3);
         for (const name of ALL_TEMPLATES) {
             const sources = scriptSrc(synthTemplate(name));
@@ -462,9 +468,11 @@ describe("FIX-054 wasm-unsafe-eval in script-src", () => {
 
     test("the emitted CSP fits the delivery mechanism's size cap in every partition", () => {
         // The caps differ (see CSP_DELIVERY_CAP) and the restricted partitions are the ones nearest the
-        // tighter of the two — FIPS in GovCloud and `.amazonaws.eu` in EU Sovereign produce longer
-        // endpoint hostnames — and they are the ones with no environment to fail in. `'wasm-unsafe-eval'`
-        // and its separating space are 19 of the bytes measured here.
+        // tighter of the two: they deliver the CSP as the 1 KB ALB listener attribute, their Region
+        // names (`us-gov-west-1`, `eusc-de-east-1`) lengthen every regional endpoint hostname, and they
+        // are the ones with no environment to fail in. `useFips` does not lengthen it, because every
+        // `Service()` call in generateContentSecurityPolicy() passes `false` (the next test pins
+        // that). `'wasm-unsafe-eval'` and its separating space are 19 of the bytes measured here.
         const measured = ALL_TEMPLATES.map((name) => {
             const { mechanism, value } = csp(synthTemplate(name));
             return {
@@ -474,9 +482,20 @@ describe("FIX-054 wasm-unsafe-eval in script-src", () => {
                 cap: CSP_DELIVERY_CAP[mechanism],
             };
         });
-        // eslint-disable-next-line no-console
+
         console.log(`[T1 csp size] ${JSON.stringify(measured)}`);
         expect(measured.filter((m) => m.bytes >= m.cap)).toEqual([]);
+    });
+
+    test("useFips puts no FIPS hostname into the CSP", () => {
+        // The GovCloud template ships useFips true, and generateContentSecurityPolicy() passes `false`
+        // to every Service() call, so the policy names the standard regional hostnames.
+        expect(govcloudTemplate.app.useFips).toBe(true);
+        const { mechanism, value } = csp(S.govcloud());
+        expect(mechanism).toBe("alb");
+        // Control: the AWS service-host wildcard the absence below is about is present.
+        expect(value).toContain("https://*.amazonaws.com");
+        expect(value).not.toMatch(/-fips\./);
     });
 
     test("the directive list and its order are pinned", () => {
@@ -778,13 +797,35 @@ describe("FIX-012/FIX-026: inline-script hashes and 'unsafe-inline' are mutually
         // invariant (all three viewer directives reach the same origin) and cannot drift with the
         // partition, which changes the endpoint but not the relationship.
         const { value } = csp(synthTemplate("commercial"));
-        const s3Source = directive(value, "img-src").find((s) => s.includes("s3"));
+        const s3Source = directive(value, "img-src").find((s) => s.startsWith("https://*."));
         // Positive control: if img-src stopped carrying it, the assertion below would pass vacuously
         // against `undefined`.
         expect(s3Source).toBeDefined();
         expect(directive(value, "media-src")).toContain(s3Source);
         expect(directive(value, "frame-src")).toContain(s3Source);
     });
+
+    test.each(ALL_TEMPLATES)(
+        "%s: the AWS service-host wildcard is in connect/img/media/frame-src only, and no regional S3 host remains",
+        (name) => {
+            const { value } = csp(synthTemplate(name));
+            const wildcard = /^https:\/\/\*\.(amazonaws\.com|amazonaws\.eu)$/;
+            const carrying = directiveNames(value).filter((d) =>
+                directive(value, d).some((src) => wildcard.test(src))
+            );
+            expect(carrying).toEqual(["connect-src", "img-src", "media-src", "frame-src"]);
+            // The partition's own suffix, derived from the S3 hostname table.
+            const suffix = {
+                commercial: "amazonaws.com",
+                govcloud: "amazonaws.com",
+                eusovereign: "amazonaws.eu",
+            }[name];
+            expect(directive(value, "img-src")).toContain(`https://*.${suffix}`);
+            // No regional S3 host, virtual-hosted host or FIPS host is named.
+            expect(value).not.toMatch(/https:\/\/s3[.-]/);
+            expect(value).not.toMatch(/-fips\./);
+        }
+    );
 
     it("Physna ON: the add-on's origin reaches frame-src and connect-src", () => {
         // The directive the viewer genuinely depends on, and the positive control for the two
@@ -830,7 +871,7 @@ describe("FIX-012/FIX-026: inline-script hashes and 'unsafe-inline' are mutually
         // shipped templates.
         const { mechanism, value } = physnaCsp();
         const bytes = deployedCspLength(value);
-        // eslint-disable-next-line no-console
+
         console.log(`[T1 csp size] physna-on via ${mechanism}: ${bytes} bytes deployed`);
         expect(bytes).toBeLessThan(CSP_DELIVERY_CAP[mechanism]);
     });

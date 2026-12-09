@@ -24,6 +24,8 @@ Each file in VAMS corresponds to a single Amazon S3 object stored within an asse
 
 ## File operations
 
+Copy, move, rename, unarchive, revert, and setting the primary type keep the content type and the other content headers (`Content-Encoding`, `Content-Disposition`, `Content-Language`, `Cache-Control`, and `Expires`) of the file version they copy from. The final copy of an upload keeps the content headers of the staged object, so a workflow output keeps the content type it was written with.
+
 ### Upload
 
 Files are uploaded using a multipart upload process:
@@ -32,7 +34,9 @@ Files are uploaded using a multipart upload process:
 2. **Upload parts** -- Upload file data directly to Amazon S3 using the pre-signed URLs.
 3. **Complete** -- Notify VAMS that all parts have been uploaded. VAMS completes the multipart upload in Amazon S3.
 
-VAMS supports uploading up to 1,000 files per request, with a maximum of 5,000 total parts across all files. Zero-byte files are supported with special handling (no multipart upload needed).
+VAMS supports uploading up to 1,000 files per request, with a maximum of 1,500 total parts across all files. A request whose pre-signed URL response would be too large for the API, which can happen below 1,500 parts when file names are long and use non-ASCII characters, is refused; see [Upload request size limits](../troubleshooting/known-limitations.md#upload-request-size-limits). Zero-byte files are supported with special handling (no multipart upload needed).
+
+Uploading to a path that already exists in the asset adds a new Amazon S3 version of that file; nothing is refused or asked. Uploading to the path of an archived file restores it, with the uploaded content as its new current version. The web upload page marks both cases in its preview before the upload starts.
 
 :::info[Upload types]
 Two upload types are supported: `assetFile` for regular asset files, and `assetPreview` for asset-level preview images. Preview uploads accept exactly one file.
@@ -40,7 +44,7 @@ Two upload types are supported: `assetFile` for regular asset files, and `assetP
 
 ### Download
 
-File downloads are served through pre-signed Amazon S3 URLs that expire after a configurable timeout (default: 24 hours). Downloads can target:
+File downloads are served through pre-signed Amazon S3 URLs that expire after a configurable timeout (default: 24 hours), or earlier if the credentials that signed them expire first. Downloads can target:
 
 -   A specific file by key.
 -   A specific Amazon S3 version by `versionId`.
@@ -91,11 +95,11 @@ Virtual folders can be created within an asset by specifying a relative key endi
 Archiving a file creates an Amazon S3 delete marker on the object, which hides the file from normal listing operations without removing any version history. Archived files can be restored later.
 
 -   Single files can be archived by path.
--   All files under a prefix can be archived at once by setting `isPrefix: true`.
+-   All files in a folder can be archived at once by setting `isPrefix: true` (`/sub` is the folder `/sub/`).
 
 ### Unarchive (restore)
 
-Unarchiving removes the Amazon S3 delete marker from a file, restoring the most recent non-deleted version to visibility. The file's complete version history remains intact.
+Unarchiving copies the most recent content version of an archived file forward as its new current version, so the file is visible again. The delete marker and the file's complete version history remain intact.
 
 ### Permanent delete
 
@@ -167,7 +171,7 @@ When viewing file details with `includeVersions: true`, the response lists all A
 | `changeSource`    | How this version was created (see [File change history](#file-change-history)). |
 | `changeUserId`    | User (or `SYSTEM_USER`) that created this version.                              |
 
-Each version also carries change provenance fields (`changeWorkflowId`, `changeWorkflowExecutionId`, `changeAssetIdFrom`, `changeDatabaseIdFrom`, `changeAssetFilePathFrom`, `changeAssetFileVersionFrom`) for workflow-produced, copied, moved, renamed, and reverted versions. See [File change history](#file-change-history) for details.
+Each version also carries change provenance fields (`changeWorkflowId`, `changeWorkflowExecutionId`, `changeAssetIdFrom`, `changeDatabaseIdFrom`, `changeAssetFilePathFrom`, `changeAssetFileVersionFrom`) for workflow-produced, copied, moved, renamed, reverted, and primary-type-changed versions. See [File change history](#file-change-history) for details.
 
 ### Asset versions (VAMS snapshots)
 
@@ -198,26 +202,36 @@ VAMS records change provenance for each file version, capturing how the version 
 
 Each tracked file version records a change source, the responsible user, and -- where applicable -- the workflow or source location that produced it. The change source is returned as the `changeSource` field on file and version responses.
 
-| Change source       | Description                                                       |
-| ------------------- | ----------------------------------------------------------------- |
-| `direct`            | The version was changed outside VAMS (a direct Amazon S3 upload). |
-| `upload`            | The version was created through a VAMS file upload.               |
-| `workflowExecution` | The version was produced by a pipeline workflow execution.        |
-| `fileCopy`          | The version was created by copying a file.                        |
-| `fileMove`          | The version was created by moving a file.                         |
-| `fileRename`        | The version was created by renaming a file.                       |
-| `fileArchive`       | The version is a delete marker created by archiving the file.     |
-| `fileUnarchive`     | The version was created by unarchiving (restoring) the file.      |
-| `fileRevert`        | The version was created by reverting the file to a prior version. |
+| Change source        | Description                                                                                                                                                                                                                                           |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `direct`             | The version was written, or the delete marker made, straight in Amazon S3 (outside VAMS), for a new file and for a later overwrite or delete, or the version was written by VAMS before v2.6.0, which stamped no change source. Shown as "Direct S3". |
+| `upload`             | The version was created through a VAMS file upload.                                                                                                                                                                                                   |
+| `workflowExecution`  | The version was produced by a pipeline workflow execution.                                                                                                                                                                                            |
+| `fileCopy`           | The version was created by copying a file.                                                                                                                                                                                                            |
+| `fileMove`           | The version was created by moving a file.                                                                                                                                                                                                             |
+| `fileRename`         | The version was created by renaming a file.                                                                                                                                                                                                           |
+| `fileArchive`        | The version is a delete marker created by archiving the file.                                                                                                                                                                                         |
+| `fileUnarchive`      | The version was created by unarchiving (restoring) the file.                                                                                                                                                                                          |
+| `assetArchive`       | The version is a delete marker created by archiving the asset.                                                                                                                                                                                        |
+| `assetUnarchive`     | The version was restored by unarchiving the asset.                                                                                                                                                                                                    |
+| `fileRevert`         | The version was created by reverting the file to a prior version.                                                                                                                                                                                     |
+| `fileMetadataUpdate` | The version was created by changing the file's primary type.                                                                                                                                                                                          |
+| `fileRelocate`       | The version was copied to a new key by the v2.7 upgrade step `assetLocationFileToFolder` (a `move`) from a source version that had no provenance record; it starts no workflow.                                                                       |
 
-For copy, move, and rename operations, the source location (`changeAssetIdFrom`, `changeDatabaseIdFrom`, `changeAssetFilePathFrom`) and the source Amazon S3 version (`changeAssetFileVersionFrom`) are recorded. For revert operations, `changeAssetFileVersionFrom` records the Amazon S3 version that was reverted to. For workflow-produced versions, the originating `changeWorkflowId` and `changeWorkflowExecutionId` are recorded.
+A version that the upgrade step `assetLocationFileToFolder` copied to a new key (a `move`) keeps the provenance of the version it was copied from, so its `changeSource` still says who wrote that content and how, and it also carries `relocatedBy: fileRelocate`, which file listings, file details and version history return. The web app shows both, for example "Direct S3 · relocated (upgrade)". When the source version had no provenance record, the step writes one for the copy with `changeSource` `fileRelocate`, so the copy reads "File Relocate (upgrade)". Every other version returns `relocatedBy` as `null`.
+
+For copy, move, and rename operations, the source location (`changeAssetIdFrom`, `changeDatabaseIdFrom`, `changeAssetFilePathFrom`) and the source Amazon S3 version (`changeAssetFileVersionFrom`) are recorded. For file revert operations, `changeAssetFileVersionFrom` records the Amazon S3 version that was reverted to; for a primary type change, the version whose content the new version keeps. For workflow-produced versions, the originating `changeWorkflowId` and `changeWorkflowExecutionId` are recorded.
 
 Provenance is recorded as each version is created, and is surfaced in two places:
 
 -   **File listings and current-file details** show the current version's change source and the user who created it.
 -   **Version history** (file details requested with versions included) shows the full per-version provenance, including workflow and source-location fields.
 
-A version that carries no provenance record returns its change fields blank or absent.
+Every file version and every delete marker has a change source, by one rule: its provenance record; else, for a version, the change source its own Amazon S3 object metadata names (a version VAMS wrote keeps what VAMS stamped on it); else `direct`. A version without a record and without a VAMS change source stamp reads `direct` whether it was written straight to Amazon S3 or by a VAMS release earlier than v2.6.0, which wrote no stamp: its data does not say which. A delete marker carries no metadata, so one without a record was made straight in Amazon S3 and reads `direct`; VAMS records the markers it makes itself (archive, and the source of a move or rename). Only a folder has no change source, and a version whose provenance record or object could not be read when the request ran (its change fields are then empty, never `direct`).
+
+Bucket sync records the change source of a file written straight to Amazon S3 for its first version and every later one, of each version of a folder's existing files when the folder becomes an asset's location (a `bucketExistingKey` asset), and of a delete marker made straight in Amazon S3. A version deleted by its version id leaves the version list, so it gets no record. An import of a folder whose files have many versions takes proportionally longer, because each version is read and recorded. The upgrade step `fileVersionHistoryBackfill` records the versions and delete markers that have no record (see [Update the solution](../deployment/update-the-solution.md#v26-to-v27)).
+
+A delete marker VAMS made without a record reads `direct` too: the marker a move or rename leaves at the source (of the file and of each preview file that moves with it), the markers of the preview files an archive archives with their file, and the marker of a preview companion of another extension that a workflow output replaced, when the deployment holds them from a release that did not record them. `fileVersionHistoryBackfill` records a move or rename source marker as `fileMove` or `fileRename` with the user who made it when the moved copy names that file and the version right before the marker as its source, and every other such marker as `direct`.
 
 The same per-version provenance is available from the CLI for scripted review -- see [CLI: Files](../cli/commands/files.md#file-info). For how the records are stored, see the [Asset File Version History Storage Table](../architecture/data-model.md#asset-file-version-history-storage-table).
 
@@ -249,9 +263,11 @@ Individual files within an asset can have associated preview images. Preview fil
 {originalFileName}.previewFile.{extension}
 ```
 
-For example, a file named `pump.e57` might have a preview at `pump.e57.previewFile.gif`. Allowed preview extensions are `.png`, `.jpg`, `.jpeg`, `.svg`, and `.gif`.
+For example, a file named `pump.e57` might have a preview at `pump.e57.previewFile.gif`. Allowed preview extensions are `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, and `.bmp`.
 
-Preview files are typically generated by processing pipelines (such as the 3D thumbnail pipeline) but can also be uploaded manually. The `previewFile` property in the file listing response contains the path to the preview if one exists.
+Preview files are typically generated by processing pipelines (such as the 3D thumbnail pipeline, or the media preview pipeline for images, TGA/TIFF and video) but can also be uploaded manually. A generated preview is always under 5 MiB. `.tga`, `.tif` and `.tiff` are not accepted as uploaded previews because browsers cannot display them; the media preview pipeline writes a JPEG preview for them. The `previewFile` property in the file listing response contains the path to the preview if one exists.
+
+A file can have more than one preview object, for example a `.gif` from one pipeline run and a `.png` from a later run in another format, or an uploaded preview beside a generated one. VAMS attaches one of them: a preview that is not archived is preferred over an archived one, and among those the most recently written object is used. The file listing, the version listing, the file information response and the asset export all apply this rule, so `previewFile` holds the same value in each.
 
 :::note[Asset previews vs. file previews]
 **Asset previews** are single representative images for the entire asset, stored at the `previewLocation`. **File previews** are per-file thumbnail images stored alongside the files using the `.previewFile.{ext}` naming pattern. These are separate concepts.
@@ -269,6 +285,8 @@ Each file can be assigned a `primaryType` designation that indicates its role wi
 | _(empty string)_      | Clears any previously set primary type.                                                         |
 
 Primary type metadata is stored as Amazon S3 object metadata on the file itself, making it accessible even when reading the file directly from Amazon S3.
+
+Setting or clearing a primary type writes the file as a new Amazon S3 version with the same content, recorded with the change source `fileMetadataUpdate`. Because the content is unchanged, that version does not start `fileUpload` workflow triggers.
 
 ## Folder structure within assets
 
@@ -296,8 +314,8 @@ prefix=textures/
 
 File upload restrictions operate at two levels:
 
-1. **System-wide restrictions** -- Certain file extensions (`.exe`, `.dll`, `.bat`, `.jar`, `.cmd`, etc.) and MIME types are always blocked regardless of database settings.
-2. **Database-level restrictions** -- When `restrictFileUploadsToExtensions` is configured on a database, only the specified extensions are permitted for uploads through the web interface and CLI.
+1. **System-wide restrictions** -- Certain file extensions (`.exe`, `.dll`, `.bat`, `.jar`, `.cmd`, etc.) are always blocked on upload, regardless of database settings. A list of blocked MIME types applies to the content type Amazon S3 reports for a stored file; it does not refuse an upload. See [Blocked File Types](../architecture/security.md#blocked-file-types).
+2. **Database-level restrictions** -- When `restrictFileUploadsToExtensions` is configured on a database, only files whose names end with one of the listed extensions can be uploaded. An extension starts with a dot and can contain letters, digits, `_` and further dots, so `.x_t` and a multi-part extension such as `.tar.gz` can be listed; the match is case-insensitive. The web interface and the CLI check the names before the upload starts, and the API refuses the rest.
 
 ## Cross-database file copy with metadata
 
@@ -313,7 +331,7 @@ If the destination file already has metadata with the same keys, the copy operat
 
 ## Viewing files
 
-VAMS includes 20 built-in viewer plugins that render files directly in the browser. When you select a file in the file manager, VAMS automatically selects the best viewer based on the file extension. Viewers cover 3D models, point clouds, Gaussian splats, USD scenes, images, video, audio, documents, and tabular data.
+VAMS includes 26 built-in viewer plugins that render files directly in the browser. When you select a file in the file manager, VAMS opens it in the viewer that supports its file extension, or, when several viewers support it, lets you choose one from a dropdown unless the top-priority viewer is configured to open automatically. Viewers cover 3D models, point clouds, Gaussian splats, USD scenes, images, video, audio, documents, and tabular data.
 
 For the complete list of supported file viewers and extensions, see [File Viewers](viewers.md).
 

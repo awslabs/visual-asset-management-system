@@ -69,25 +69,28 @@ Key points about bucket mapping:
 
 -   **Multiple databases can share the same Amazon S3 bucket** if they use different prefixes. This is configured during CDK deployment through the `externalAssetBuckets` configuration.
 -   **Each database has a base assets prefix** (e.g., `assets/`) under which all asset data for that database is stored.
--   **Assets are stored at** `{baseAssetsPrefix}{assetId}/` within the bucket.
+-   **Assets are stored at** `{baseAssetsPrefix}{assetId}/` or `{baseAssetsPrefix}{databaseId}/{assetId}/` within the bucket, per the registration's `assetLayout` ([Asset layouts](../deployment/configuration-reference.md#asset-layouts)).
 -   **The bucket must exist** in the Amazon S3 asset buckets configuration table before a database can reference it.
 
 ## Database-level settings
 
 ### Metadata schema restrictions
 
-When `restrictMetadataOutsideSchemas` is set to `true`, all metadata operations for assets and files within the database are validated against applied metadata schemas. If no schema is applied to a given entity, the restriction has no effect for that entity.
+When `restrictMetadataOutsideSchemas` is set to `true`, user and API metadata writes for assets and files within the database are validated against applied metadata schemas. Asset link metadata is validated when the database of either linked asset sets it, on create and update alike. If no schema is applied to a given entity, the restriction has no effect for that entity.
 
-This setting is useful for enforcing data quality standards across a team or project. Metadata keys and value types must match the schema definition, and no ad-hoc metadata fields are permitted.
+This setting is useful for enforcing data quality standards across a team or project. Users and API callers cannot add ad-hoc metadata fields, and the values they set must match the schema definition.
+
+The restriction applies to user and API metadata writes. It refuses a key that is new to the record and not defined by an applied schema. A key already stored on the record passes, including when its value changes. Pipeline write-backs are not restricted: a pipeline can add keys outside the schema, and those keys then pass on later edits of the record. Value types and controlled lists are likewise checked only for the values a user or API write sets, so a stored value the schema would refuse does not block edits of other fields.
 
 ### File upload extension restrictions
 
-The `restrictFileUploadsToExtensions` field allows administrators to limit which file types can be uploaded through the web interface and CLI. This restriction:
+The `restrictFileUploadsToExtensions` field allows administrators to limit which file types can be uploaded through the VAMS API. This restriction:
 
--   Applies to uploads via the VAMS web application and VAMS CLI.
+-   Applies to every upload through the VAMS API (the web application, VamsCLI, other API clients, ingest-asset and workflow outputs).
 -   Does **not** apply to files placed directly into the Amazon S3 bucket.
 -   Uses a comma-separated format: `.jpg,.png,.pdf`.
--   Supports the special value `.all` to explicitly allow all extensions.
+-   Accepts entries that start with a dot and contain letters, digits, `_` and further dots, such as `.x_t` or `.tar.gz`. A file matches an entry when its name ends with the entry, compared case-insensitively, and the part of the name before the entry holds a character other than a dot. See [File type restrictions](files-and-versions.md#file-type-restrictions).
+-   Supports the special value `.all`: when `.all` is in the list, all extensions are allowed and the rest of the list is ignored.
 -   Operates in addition to the system-wide blocked file extensions list (e.g., `.exe`, `.dll`, `.bat` are always blocked).
 
 :::tip[Combining restrictions]
@@ -116,7 +119,7 @@ The list databases API supports pagination and filtering:
 | `startingToken` | Pagination token from a previous response.                                     |
 | `showDeleted`   | When `true`, returns only archived (soft-deleted) databases. Default: `false`. |
 
-Each database in the response includes its current `assetCount`, reflecting the number of active (non-archived) assets.
+Each database in the response includes its current `assetCount`, reflecting the number of active (non-archived) assets. The count is not filtered by permissions, so it can exceed the assets the caller can list or open.
 
 ## Updating a database
 
@@ -129,6 +132,10 @@ After creation, the following fields can be updated:
 
 :::note[Changing the bucket]
 Changing a database's `defaultBucketId` affects where **new** assets are stored. Existing assets remain in their original bucket location.
+
+After a database moves to another bucket, a new asset cannot take a location that overlaps an asset the database still holds in its old bucket: the same folder, a folder above or inside it, or a file next to a folder of its own name. VAMS keeps the previews and viewer data of all of a database's assets in one place keyed by the file's path, so two such assets would read and delete each other's previews. The create answers `400` (and so does unarchiving an asset whose location overlaps a live asset in another bucket). For a create, an archived asset in the old bucket counts as well, because it keeps its previews and can be unarchived: pick another folder, or permanently delete the old asset first. A create is also refused when the check cannot settle the location because another storage bucket of this deployment holds more assets inside the location than the check reads, or the location is nested more than 32 folder levels deep, counting the bucket's base prefix; pick a narrower folder, or a shallower one when it is nested too deeply. `auxBaseCollisionsReport`, a read-only step of the [v2.6 to v2.7 migration](../deployment/update-the-solution.md), lists the pairs created before this rule existed.
+
+One case stays open and is accepted: two assets in different buckets that each hold a file at the same preview-shaped name (`*.previewFile.*`) share that one file's previews only if a workflow is run on that file by picking it explicitly, because folder runs skip such files.
 :::
 
 ## Database deletion
@@ -141,7 +148,7 @@ Database deletion in VAMS is a **soft delete** operation. When a database is del
 4. The archived record is preserved for audit purposes.
 
 :::warning[Prerequisites for deletion]
-Before a database can be deleted, all assets within it must be removed or archived, and all associated workflows and pipelines must be deleted. The system enforces these checks automatically.
+Before a database can be deleted, all assets within it must be removed or archived, and all associated workflows and pipelines must be deleted. The system enforces these checks automatically. Assets archived before the deletion stay archived and cannot be unarchived until a database with the same ID is created again.
 :::
 
 ## What's next

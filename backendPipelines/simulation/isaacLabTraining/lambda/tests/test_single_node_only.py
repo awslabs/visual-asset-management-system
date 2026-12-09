@@ -111,6 +111,9 @@ class TestTheSubmissionIsAlwaysSingleNode:
         assert "numNodes" not in json.dumps(submitted)
 
 
+from isaaclab_manifest_stub import MANIFEST_URI, serving_manifest  # noqa: E402
+
+
 @pytest.mark.unit
 class TestNoLambdaLayerAdvertisesANodeCount:
     def _s3_with_config_file(self, body):
@@ -120,7 +123,7 @@ class TestNoLambdaLayerAdvertisesANodeCount:
         paginator = MagicMock()
         paginator.paginate.return_value = [{"Contents": []}]
         s3.get_paginator.return_value = paginator
-        return s3
+        return serving_manifest(s3)
 
     def _open_pipeline_output(self, event_config, file_config):
         mod = _load_open_pipeline()
@@ -132,6 +135,7 @@ class TestNoLambdaLayerAdvertisesANodeCount:
             "inputS3AssetFilePath": "s3://asset-bucket/xid130a6/defaults.json",
             "outputS3AssetFilesPath": "s3://asset-bucket/pipelines/p1/JOB/output/E1/files/",
             "externalSfnTaskToken": "tok-123",
+            "inputManifestS3Location": MANIFEST_URI,
         }
         event.update(event_config)
         with patch.object(mod, "s3_client", self._s3_with_config_file(file_config)), \

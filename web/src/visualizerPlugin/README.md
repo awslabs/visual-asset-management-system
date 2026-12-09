@@ -23,7 +23,9 @@ web/src/visualizerPlugin/
 │   ├── PluginRegistry.ts         # Generic plugin registry (no modifications needed)
 │   └── types.ts                  # TypeScript interfaces
 ├── config/
-│   └── viewerConfig.json         # Complete plugin configuration
+│   ├── viewerConfig.json         # Core plugin configuration
+│   ├── addonViewerConfig.json    # Add-on viewers (Physna, Miris; licensed VNTANA, VEERUM)
+│   └── customViewerConfig.json   # Fork extension point (shipped empty)
 ├── components/                    # UI components
 │   ├── DynamicViewer.tsx         # Main viewer component
 │   ├── ViewerSelector.tsx        # Viewer selection UI
@@ -102,28 +104,41 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 1. ImageViewerPlugin
 
--   **Extensions**: `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`
--   **Features**: Image display with zoom and pan
+-   **ID**: `image-viewer`
+-   **Extensions**: `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, `.bmp`
+-   **Features**: Image display fitted to the viewer panel
 -   **Multi-file**: No
 -   **Dependencies**: None
 
+### 1b. RasterImageViewerPlugin
+
+-   **ID**: `tiff-tga-viewer`
+-   **Extensions**: `.tga`, `.tif`, `.tiff`
+-   **Features**: Decodes in the browser with `utif2` (TIFF) and `tga-js` (TGA), pure JavaScript drawn to a canvas, so no CSP change and no `ALLOWUNSAFEEVAL`. Multi-page TIFF page picker; 16-bit, floating-point and CMYK data converted for display. `customParameters.maxDecodeBytes` (default 268435456) and `maxDecodePixels` (default 100000000) are checked from the file size and the header before decoding; above a cap or on a decode failure the file's generated preview (`fileInfo.previewFile`) is shown with a notice, else a message. Decoding runs in a same-origin module worker (`rasterWorker.ts`; the base `worker-src 'self'` covers it, so no CSP change) behind `rasterSession.ts`, which decodes on the page with the same engine and caps when the worker cannot be created, its script cannot be loaded or it does not start in 15 s (module workers: Chrome/Edge 80, Firefox 114, Safari 15). The TIFF Orientation tag is applied. BigTIFF, separate-colour-plane TIFF and old-style JPEG TIFF are not decoded
+-   **Multi-file**: No
+-   **Dependencies**: `utif2`, `tga-js`, `pako` (loaded inside the worker; `RasterImageDependencyManager` loads them on the page for the fallback). Receives the single selected file as `fileInfo`
+
 ### 2. Online3dViewerPlugin
 
--   **Extensions**: `.3dm`, `.3ds`, `.3mf`, `.amf`, `.bim`, `.dae`, `.fbx`, `.gltf`, `.glb`, `.stl`, `.obj`, `.off`, `.wrl`
+-   **ID**: `online3d-viewer` (`.amf`, `.bim`, `.off`, `.wrl`) and `online3d-viewer-rhino` (`.3dm`, offered only with `ALLOWUNSAFEEVAL` because rhino3dm compiles with `eval`)
+-   **Extensions**: `.3dm`, `.amf`, `.bim`, `.off`, `.wrl`
 -   **Features**: 3D model viewing with Online3DViewer
 -   **Multi-file**: Yes (can load multiple models simultaneously)
 -   **Dependencies**: `online-3d-viewer`
--   **Note**: Excludes `.ply` files which are handled by PotreeViewerPlugin
+-   **Priority**: 2
+-   **Note**: The mesh formats `.gltf`, `.glb`, `.obj`, `.fbx`, `.stl`, `.dae`, `.3ds` and `.3mf` are handled by the Three.js viewer (section 20), and `.ply` by the Potree, Gaussian splat and Three.js viewers
 
 ### 3. VideoViewerPlugin
 
--   **Extensions**: `.mp4`, `.webm`, `.mov`, `.avi`, `.mkv`, `.flv`, `.wmv`, `.m4v`
--   **Features**: HTML5 video player with standard controls
+-   **ID**: `video-viewer`
+-   **Extensions**: `.mp4`, `.webm`, `.mov`, `.mkv`, `.m4v`
+-   **Features**: HTML5 video player with standard controls; `.mov` and `.mkv` play only where the browser supports the container and its codecs
 -   **Multi-file**: No
 -   **Dependencies**: None
 
 ### 4. AudioViewerPlugin
 
+-   **ID**: `audio-viewer`
 -   **Extensions**: `.mp3`, `.wav`, `.ogg`, `.aac`, `.flac`, `.m4a`
 -   **Features**: HTML5 audio player with standard controls
 -   **Multi-file**: No
@@ -131,6 +146,7 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 5. HTMLViewerPlugin
 
+-   **ID**: `html-viewer`
 -   **Extensions**: `.html`
 -   **Features**: Sandboxed iframe rendering
 -   **Multi-file**: No
@@ -138,6 +154,7 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 6. PotreeViewerPlugin
 
+-   **ID**: `potree-viewer`
 -   **Extensions**: `.e57`, `.las`, `.laz`, `.ply`
 -   **Features**: Point cloud visualization using Potree
 -   **Multi-file**: No
@@ -146,6 +163,7 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 7. ColumnarViewerPlugin
 
+-   **ID**: `columnar-viewer`
 -   **Extensions**: `.fcs`, `.csv`
 -   **Features**: Tabular data display using DataGrid
 -   **Multi-file**: No
@@ -153,6 +171,7 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 8. PDFViewerPlugin
 
+-   **ID**: `pdf-viewer`
 -   **Extensions**: `.pdf`
 -   **Features**: PDF document viewing with page navigation, zoom controls, page counter, and responsive design
 -   **Multi-file**: No
@@ -161,9 +180,10 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 9. CesiumViewerPlugin
 
+-   **ID**: `cesium-viewer`
 -   **Extensions**: `.json`
 -   **Features**: 3D Tileset viewing with the CesiumJS engine (`@cesium/engine`) using streaming API, optimized for large-scale 3D Tiles. VAMS custom scene controls provide home, 3D/2D/2.5D scene mode, fullscreen, and a picked-feature properties panel.
--   **Multi-file**: Yes (can load multiple tilesets simultaneously)
+-   **Multi-file**: No (the component reads `multiFileKeys`, but its `supportsMultiFile` is `false`, so the registry offers it for single files only)
 -   **Dependencies**: `@cesium/engine` (via `customInstalls/cesium`)
 -   **Priority**: 2
 -   **Special**: Streams 3D Tileset data directly from VAMS API with authentication, provides Level-of-Detail (LOD) streaming
@@ -175,8 +195,9 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 10. TextViewerPlugin
 
--   **Extensions**: `.txt`, `.json`, `.xml`, `.html`, `.htm`, `.yaml`, `.yml`, `.toml`, `.ini`, `.ipynb`
--   **Features**: View and syntax highlight text-based files with advanced formatting options
+-   **ID**: `text-viewer`
+-   **Extensions**: `.txt`, `.json`, `.xml`, `.html`, `.htm`, `.yaml`, `.yml`, `.toml`, `.ini`, `.ipynb`, `.inf`, `.cfg`, `.md`, `.sh`, `.csv`, `.py`, `.log`, `.js`, `.ts`, `.sql`, `.ps1`, `.mdl` (NVIDIA MDL material files), and files with no extension (`(none)`: `README`, `LICENSE`, `.gitignore`)
+-   **Features**: View and syntax highlight text-based files with advanced formatting options. Reads the first 8 KiB through `core/textContent.ts` and shows a notice instead of binary content or an unsupported encoding; decodes UTF-16 with a byte-order mark
 -   **Multi-file**: No
 -   **Dependencies**: `react-syntax-highlighter`
 -   **Priority**: 1
@@ -184,6 +205,7 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 11. GaussianSplatViewerPlugin (BabylonJS)
 
+-   **ID**: `gaussian-splat-viewer-babylonjs`
 -   **Extensions**: `.ply`, `.spz`
 -   **Features**: View Gaussian Splat files with 3D visualization using BabylonJS engine
 -   **Multi-file**: No
@@ -198,11 +220,12 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 12. GaussianSplatViewerPlugin (PlayCanvas)
 
+-   **ID**: `gaussian-splat-viewer-playcanvas`
 -   **Extensions**: `.ply`, `.sog`
 -   **Features**: View Gaussian Splat files with 3D visualization using PlayCanvas engine
 -   **Multi-file**: No
 -   **Dependencies**: `playcanvas`
--   **Priority**: 2
+-   **Priority**: 5
 -   **Category**: 3d
 -   **Custom Parameters**:
     -   `enableXR`: Enable XR/AR support (default: true)
@@ -212,6 +235,7 @@ All plugin behavior is defined in `viewerConfig.json`:
 
 ### 13. VntanaViewerPlugin
 
+-   **ID**: `vntana-viewer`
 -   **Extensions**: `.glb`
 -   **Features**: View GLB files using VNTANA's high-quality 3D viewer
 -   **Multi-file**: No
@@ -219,48 +243,132 @@ All plugin behavior is defined in `viewerConfig.json`:
 -   **Priority**: 2
 -   **Category**: 3d
 -   **Enabled**: false (disabled by default)
--   **Note**: ⚠️ **VNTANA is a paid commercial viewer service**. This viewer is disabled by default and requires your organization to purchase a VNTANA license. To enable this viewer and obtain licensing information, visit [https://www.vntana.com](https://www.vntana.com). After obtaining a license, you can enable this viewer by setting `"enabled": true` in the viewer configuration.
+-   **Note**: ⚠️ **VNTANA is a paid commercial viewer service**. This viewer is disabled by default and requires your organization to purchase a VNTANA license. To enable this viewer and obtain licensing information, visit [https://www.vntana.com](https://www.vntana.com). After obtaining a license, you can enable this viewer by setting `"enabled": true` on its entry in the add-on viewer configuration (`config/addonViewerConfig.json`).
 
 ### 14. VeerumViewerPlugin
 
+-   **ID**: `veerum-viewer`
 -   **Extensions**: `.e57`, `.las`, `.laz`, `.ply`, `.json`
 -   **Features**: Advanced 3D visualization for point clouds and 3D tilesets using VEERUM's viewer
 -   **Multi-file**: Yes (can load multiple point clouds and/or tilesets simultaneously)
 -   **Dependencies**: `@veerum/viewer`
 -   **Priority**: 2
 -   **Category**: 3d
--   **Enabled**: true
--   **Note**: ⚠️ **VEERUM is a paid commercial viewer service**. This viewer requires your organization to purchase a VEERUM license. To obtain licensing information, visit [https://veerum.com](https://veerum.com). See `web/customInstalls/veerum/README.md` for detailed installation instructions. **VEERUM requires Potree Pipeline to be enabled to view point cloud files**
+-   **Enabled**: false (disabled by default)
+-   **Note**: ⚠️ **VEERUM is a paid commercial viewer service**. This viewer is disabled by default and requires your organization to purchase a VEERUM license. To obtain licensing information, visit [https://veerum.com](https://veerum.com). After obtaining a license, you can enable this viewer by setting `"enabled": true` on its entry in the add-on viewer configuration (`config/addonViewerConfig.json`). See `web/customInstalls/veerum/README.md` for detailed installation instructions. **VEERUM requires Potree Pipeline to be enabled to view point cloud files**
 
 ### 15. PreviewViewerPlugin
 
+-   **ID**: `preview-viewer`
 -   **Extensions**: `*` (all file types)
 -   **Features**: View generated preview images for any file type
 -   **Multi-file**: No
 -   **Dependencies**: None
--   **Priority**: 10 (lowest priority, fallback viewer)
+-   **Priority**: 10
 -   **Category**: preview
--   **Special**: This is a special viewer that displays preview images generated by VAMS for files that don't have a dedicated viewer
+-   **Special**: This is a special viewer that displays a file's preview image when you choose the file page's **Preview** option, which the page offers only for a file that has a preview image. The registry returns it only in preview mode, so it is never listed among a file's viewers and is not a fallback for a file with no dedicated viewer
 
 ### 16. NeedleUSDViewerPlugin
 
+-   **ID**: `needletools-usd-viewer`
 -   **Extensions**: `.usdz`, `.usda`, `.usdc`, `.usd`
--   **Features**: USD (Universal Scene Description) file viewing with interactive 3D visualization, multi-file loading, multi-selection with Ctrl+click, scene graph navigation, transform controls, material editor with color/metalness/roughness/opacity controls
--   **Multi-file**: Yes (can load multiple USD files simultaneously)
--   **Dependencies**: `@needle-tools/engine` (WebAssembly-based)
+-   **Features**: USD (Universal Scene Description) file viewing with interactive 3D visualization, dependency loading, multi-selection with Ctrl+click, scene graph navigation, transform controls, material editor with color/metalness/roughness/opacity controls
+-   **Multi-file**: No (the component reads `multiFileKeys`, but its `supportsMultiFile` is `false`, so the registry offers it for single files only)
+-   **Dependencies**: `usd-wasm` and `three` (installed from the `needle-tools/usd-viewer` repository by `customInstalls/needletools-usd-viewer`)
 -   **Priority**: 1
 -   **Category**: 3d
+-   **Feature restriction**: `ALLOWUNSAFEEVAL` (set `app.webUi.allowUnsafeEvalFeatures` to `true`)
 -   **Note**: ⚠️ **Requires CloudFront deployment** - This viewer uses WebAssembly (WASM) and requires headers to be set by either CloudFront or the implemented COI web service worker script. Local debugging is supported.
 
 ### 17. ThatOpenWebIfcViewerPlugin
 
+-   **ID**: `thatopenwebifc-viewer`
 -   **Extensions**: `.ifc`, `.ifczip`
 -   **Features**: IFC (Industry Foundation Classes) Building Information Model viewing via the open-source That Open Engine (web-ifc, WebAssembly). Spatial model tree (by building storey / category), element property inspection on selection, hide/isolate, clipping/section planes, and length/area measurements. `.ifczip` archives are unzipped client-side.
 -   **Multi-file**: No
 -   **Dependencies**: `@thatopen/components`, `@thatopen/components-front`, `@thatopen/fragments`, `web-ifc` (all vendored in a self-contained `customInstalls/thatopenwebifc` UMD bundle; nothing added to the core `web` dependencies)
 -   **Priority**: 1
 -   **Category**: 3d
--   **Note**: Uses the multithreaded `web-ifc-mt.wasm` when cross-origin isolation is available (COI service worker) and falls back to single-thread otherwise. Does **not** require `ALLOWUNSAFEEVAL`.
+-   **Feature restriction**: `ALLOWUNSAFEEVAL` (set `app.webUi.allowUnsafeEvalFeatures` to `true`)
+-   **Note**: Uses the multithreaded `web-ifc-mt.wasm` when cross-origin isolation is available (COI service worker) and falls back to single-thread otherwise.
+
+### 18. SuperSplatViewerPlugin
+
+-   **ID**: `supersplat-viewer`
+-   **Extensions**: `.ksplat`, `.lcc`, `.ply`, `.sog`, `.splat`, `.spz`
+-   **Features**: The PlayCanvas SuperSplat Gaussian splat editor, embedded in an iframe: scene panel, transform and selection tools, camera animation, and export menus. Edits and exports stay in the browser and are not saved back to VAMS.
+-   **Multi-file**: No
+-   **Dependencies**: A from-source SuperSplat build that `customInstalls/supersplat` places under `public/viewers/supersplat/`
+-   **Priority**: 1
+-   **Category**: 3d
+-   **Feature restriction**: `ALLOWUNSAFEEVAL` (set `app.webUi.allowUnsafeEvalFeatures` to `true`)
+-   **Custom Parameters**:
+    -   `basePath`: Path of the hosted editor page (default: `/viewers/supersplat/index.html`)
+-   **Note**: The build is WebGPU-only, so the browser must support WebGPU. The editor receives the file as a presigned URL in its `?load=` query parameter, a known issue that `CLAUDE.md` → "A Framed Viewer Must Not Receive a Signed URL in the Query String" tells new viewers not to copy.
+
+### 19. PhysnaViewerPlugin
+
+-   **ID**: `physna-viewer`
+-   **Extensions**: `.3ds`, `.asm`, `.catpart`, `.catproduct`, `.glb`, `.iam`, `.iges`, `.igs`, `.ipt`, `.jt`, `.obj`, `.par`, `.prt`, `.sldasm`, `.sldprt`, `.stl`, `.step`, `.stp`, `.x_b`, `.x_t`
+-   **Features**: Embeds the Physna-hosted 3D/CAD viewer in an iframe. The component resolves the file's Physna asset through `GET /addon/physna/viewer` and checks again every 30 seconds while Physna is still indexing the file.
+-   **Multi-file**: No
+-   **Dependencies**: None (Physna serves the viewer page)
+-   **Priority**: 5
+-   **Category**: 3d
+-   **Feature restriction**: `PHYSNA_ADDON` (set when `app.addons.usePhysnaSync.enabled` is `true`)
+-   **Note**: The file must be synced to Physna and finished indexing before it can be viewed.
+
+### 20. MirisStreamViewerPlugin
+
+-   **ID**: `miris-stream-viewer`
+-   **Extensions**: `.usd`, `.usda`, `.usdc`, `.usdz`
+-   **Features**: Streams the Miris asset recorded in the file's `miris_*` metadata with the Miris web SDK, after `GET /addon/miris/asset-status` and `POST /addon/miris/viewer-key`. A file not yet streamed offers a **Stream with Miris** button when the deployment publishes `MIRIS_UPLOAD`.
+-   **Multi-file**: No
+-   **Dependencies**: `@miris-inc/components`, `@miris-inc/core`, `@miris-inc/three` and `three`, bundled by `web/customInstalls/miris/` into `public/viewers/miris/`
+-   **Priority**: 0, with `autoSelect`
+-   **Category**: 3d
+-   **Feature restriction**: `MIRIS_ADDON` (set when `app.addons.useMirisStreaming.enabled` is `true`) and `ALLOWUNSAFEEVAL`
+-   **Enabled**: true; the SDK is bundled only when the deployment configuration enables `app.addons.useMirisStreaming` (see `web/customInstalls/miris/README.md`)
+
+### 21. ThreeJSViewerPlugin
+
+-   **ID**: `threejs-viewer`
+-   **Extensions**: `.gltf`, `.glb`, `.obj`, `.fbx`, `.stl`, `.ply`, `.dae`, `.3ds`, `.3mf`, `.usd`, `.usda`, `.usdc`, `.usdz`, `.stp`, `.step`, `.iges`, `.igs`, `.brep`
+-   **Features**: Mesh, USD and CAD viewing with Three.js: scene graph, material editing, and transform controls. Loads the files a model references from the same asset (glTF buffers and images, OBJ material libraries and textures, COLLADA/3DS/FBX textures, USD references, payloads and textures; USD is packaged in memory as a `.usdz`), lists any it did not load in a notice, and renders one selected file at a time. USD needs no `ALLOWUNSAFEEVAL`.
+-   **Multi-file**: No
+-   **Dependencies**: `three` (bundled by `customInstalls/threejs`); the CAD formats also need its optional OCCT (`occt-import-js`) build
+-   **Priority**: 1
+-   **Category**: 3d
+-   **Feature restriction**: none
+-   **Note**: The mesh formats are always offered. The CAD formats (`.stp`, `.step`, `.iges`, `.igs`, `.brep`) need a Three.js bundle built with OCCT (`occt-import-js`, LGPL, off by default; see `web/customInstalls/threejs/README.md`) and `SharedArrayBuffer` (cross-origin isolation headers). When either is missing, `loadFile()` in `ThreeJSViewerPlugin/utils/fileLoaders.ts` reports it on the file instead of hiding the viewer.
+
+### 22. RoboticsDataViewerPlugin
+
+-   **ID**: `robotics-data-viewer`
+-   **Extensions**: `.mcap`, `.bag`, `.db3`, `.ulg`, `.ulog`
+-   **Features**: The Lichtblick robotics visualization web app, embedded in an iframe: plots, 3D scene, images, raw messages and logs on one shared timeline. `.mcap` and ROS 1 `.bag` files are read with HTTP Range requests against their presigned URLs; ROS 2 `.db3` and PX4 `.ulg`/`.ulog` files are downloaded whole first.
+-   **Multi-file**: Yes, for several `.mcap` files (one timeline) and the `.db3` files of one ROS 2 split bag. A `.bag` or `.ulg` opens one file at a time, and a selection mixing formats is refused before any file is requested. Each file is presigned under its own asset, and a file that cannot be read is listed with its state while the others open.
+-   **Dependencies**: A from-source Lichtblick build that `customInstalls/robotics` places under `public/viewers/robotics/`
+-   **Priority**: 1
+-   **Category**: data
+-   **Feature restriction**: `ALLOWUNSAFEEVAL` (set `app.webUi.allowUnsafeEvalFeatures` to `true`)
+-   **Custom Parameters**:
+    -   `basePath`: Path of the hosted app page (default: `/viewers/robotics/index.html`)
+    -   `maxWholeFileBytes`: Size limit for the files downloaded whole (`.db3`, `.ulg`, `.ulog`), applied to the selection's total (default: `1073741824`, 1 GiB)
+-   **Note**: The presigned URLs reach the app only in the iframe's URL fragment (`roboticsDeepLink.ts`), the reference for `CLAUDE.md` → "A Framed Viewer Must Not Receive a Signed URL in the Query String".
+
+### 22. CogMapViewerPlugin (GeoTIFF Map Viewer)
+
+-   **ID**: `geotiff-map-viewer`
+-   **Extensions**: `.tif`, `.tiff`
+-   **Features**: Georeferenced rasters on the Location Service basemap. A Cloud Optimized GeoTIFF in EPSG:3857 streams as map tiles (`@geomatico/maplibre-cog-protocol`, ranged reads of a presigned URL); a small file in another bundled coordinate system is placed approximately on four corners (geotiff.js, proj4). Layer list with opacity, order, zoom and remove, shared with the Search map's **Show raster** action (`src/common/cogRaster/`).
+-   **Multi-file**: Yes, up to 8 rasters at once, each under its own asset
+-   **Dependencies**: `@geomatico/maplibre-cog-protocol`, `geotiff`, `proj4` (lazy chunks)
+-   **Priority**: 2
+-   **Category**: data
+-   **Feature restriction**: `LOCATIONSERVICES`
+-   **Limits**: placed path up to 128 MiB, 100 km across, 100 Mpx / 256 MiB decoded (`rasterEligibility.ts`)
+-   **Note**: Only EPSG:3857 COGs take the tile path; the tile library does not reproject. See `CLAUDE.md` for the eligibility rules.
 
 ## 🚀 Usage
 
@@ -311,6 +419,7 @@ const MyViewerComponent: React.FC<ViewerPluginProps> = ({
     assetKey,
     multiFileKeys,
     versionId,
+    assetVersionId,
     viewerMode,
     onViewerModeChange,
     onDeletePreview,
@@ -333,6 +442,7 @@ const MyViewerComponent: React.FC<ViewerPluginProps> = ({
                     databaseId,
                     key: assetKey,
                     versionId: versionId || "",
+                    assetVersionId,
                     downloadType: "assetFile",
                 });
 
@@ -354,7 +464,7 @@ const MyViewerComponent: React.FC<ViewerPluginProps> = ({
         };
 
         loadFile();
-    }, [assetId, assetKey, databaseId, versionId]);
+    }, [assetId, assetKey, databaseId, versionId, assetVersionId]);
 
     if (loading) {
         return <div>Loading...</div>;
@@ -421,6 +531,8 @@ Update `web/src/visualizerPlugin/config/viewerConfig.json`:
     ]
 }
 ```
+
+`supportedExtensions` holds lowercase extensions, `"*"` for any file, or `"(none)"` for files with no extension. The extension is read from the last part of the file name; a leading dot does not start one (`.gitignore` has none, `.eslintrc.json` has `.json`) and a trailing dot leaves none. See "Files Without an Extension and the Binary Guard" in `CLAUDE.md`.
 
 ### That's It! No Core Code Changes Needed!
 
@@ -495,6 +607,7 @@ const MyMultiFileComponent: React.FC<ViewerPluginProps> = ({
                         databaseId,
                         key,
                         versionId: "",
+                        assetVersionId,
                         downloadType: "assetFile",
                     });
                     if (response && response[0] !== false) {
@@ -639,29 +752,28 @@ export const featuresEnabled = {
 
 ```json
 {
-    "id": "cesium-viewer",
-    "name": "Cesium 3D Tileset Viewer",
-    "description": "View 3D Tileset files with geospatial capabilities",
+    "id": "example-geospatial-viewer",
+    "name": "Example Geospatial Viewer",
+    "description": "A viewer that needs map services",
     "featuresEnabledRestriction": ["LOCATIONSERVICES"]
     // ... other config
 }
 ```
 
-**Use Case**: Only available when location services are enabled for geospatial data visualization.
+**Use Case**: Only available when location services are enabled for geospatial data visualization. No shipped viewer carries this restriction.
 
 #### Example 2: Security-Sensitive Viewer
 
 ```json
 {
-    "id": "potree-viewer",
-    "name": "Potree Viewer",
-    "description": "Point cloud viewer requiring unsafe eval",
+    "id": "needletools-usd-viewer",
+    "name": "Needle USD Viewer (Experimental)",
     "featuresEnabledRestriction": ["ALLOWUNSAFEEVAL"]
     // ... other config
 }
 ```
 
-**Use Case**: Requires `ALLOWUNSAFEEVAL` due to dynamic code execution needs in the Potree library.
+**Use Case**: Requires `ALLOWUNSAFEEVAL` because the viewer's USD WebAssembly loader needs the `unsafe-eval` Content Security Policy directive. The SuperSplat Editor, the ThatOpen IFC BIM Viewer and the Robotics Data Viewer carry the same restriction.
 
 #### Example 3: Multiple Requirements
 
@@ -706,9 +818,9 @@ const allFeaturesEnabled = plugin.featuresEnabledRestriction.every((requiredFeat
 The system provides detailed console logging:
 
 ```
-Plugin potree-viewer (Potree Viewer) excluded due to missing features: ALLOWUNSAFEEVAL
-Skipping plugin cesium-viewer (Cesium 3D Tileset Viewer) due to unmet feature requirements
-PluginRegistry initialized with 10 plugins
+Plugin needletools-usd-viewer (Needle USD Viewer (Experimental)) excluded due to missing features: ALLOWUNSAFEEVAL
+Skipping plugin needletools-usd-viewer (Needle USD Viewer (Experimental)) due to unmet feature requirements
+PluginRegistry initialized with <n> plugin metadata entries
 ```
 
 ### Best Practices
@@ -845,11 +957,14 @@ const MyViewerComponent: React.FC<ViewerPluginProps> = (props) => {
 | `canFullscreen`              | boolean           | ✅       | Fullscreen support               |
 | `priority`                   | number            | ✅       | Selection priority (1 = highest) |
 | `dependencies`               | string[]          | ✅       | Required libraries               |
-| `loadStrategy`               | "lazy" \| "eager" | ✅       | Loading strategy                 |
+| `loadStrategy`               | "lazy" \| "eager" | ✅       | Not read; loads on first use     |
 | `category`                   | string            | ✅       | Plugin category                  |
 | `requiresPreprocessing`      | boolean           | ❌       | Needs preprocessing              |
 | `isPreviewViewer`            | boolean           | ❌       | Is preview viewer                |
 | `featuresEnabledRestriction` | string[]          | ❌       | Required feature flags           |
+| `customParameters`           | object            | ❌       | Passed to the viewer as a prop   |
+| `enabled`                    | boolean           | ❌       | `false` removes the viewer       |
+| `compareMode`                | object            | ❌       | Compare-mode capability (below)  |
 
 ### ViewerPluginProps Interface
 
@@ -859,13 +974,21 @@ interface ViewerPluginProps {
     databaseId: string; // Database identifier
     assetKey?: string; // Single file key
     multiFileKeys?: string[]; // Multiple file keys
+    multiFiles?: FileInfo[]; // Owning asset and database of each file in multiFileKeys
+    fileInfo?: FileInfo; // The one file of a single-file selection: size and generated preview key
     versionId?: string; // File version
-    viewerMode: string; // Display mode ("wide", "fullscreen")
+    assetVersionId?: string; // Asset version to read files from
+    viewerMode: string; // Display mode ("collapse", "wide", "fullscreen")
     onViewerModeChange: (mode: string) => void;
     onDeletePreview?: () => void;
-    isPreviewFile?: boolean; // Is this a preview file
+    isPreviewFile?: boolean; // Is this a preview file (its entry carries no versionId: a preview is its own S3 object)
+    customParameters?: Record<string, any>; // The entry's customParameters from viewerConfig.json
+    compareMode?: boolean; // Rendered in compare mode: read compareFiles instead of the single-file props
+    compareFiles?: FileInfo[]; // Compare mode only: ordered entries, index 0 is the base ("left") side
 }
 ```
+
+`compareMode` in the plugin configuration (`CompareModeConfig` in `core/types.ts`) offers the viewer in compare mode: `enabled`, `minFiles` and `maxFiles` (the number of entries it compares), `allowSameFileDifferentVersions`, `allowDifferentFiles`, `allowCrossAsset` (entries from different assets, each fetched and authorized under its own asset) and `compareOnly` (never offered for visualizing). A viewer without the block is never offered in compare mode. See `documentation/docusaurus-site/docs/developer/viewer-plugins.md` for the full contract.
 
 ## 🔄 Migration from Old System
 
@@ -1210,7 +1333,7 @@ The plugin system successfully delivers:
 -   ✅ **Configuration-Driven** - Everything controlled by JSON files
 -   ✅ **No Hardcoded Paths** - Complete flexibility through configuration
 -   ✅ **Webpack Compatible** - Proper bundling and code splitting
--   ✅ **8 Viewer Plugins** - Complete conversion of existing viewers
+-   ✅ **Viewer Catalog** - Every viewer in `viewerConfig.json` is described under Available Plugins
 -   ✅ **Performance Optimized** - Efficient lazy loading and chunking
 -   ✅ **Ultra-Maintainable** - 3-step process for adding viewers
 -   ✅ **Production Ready** - Comprehensive testing and validation
@@ -1258,7 +1381,7 @@ To add external API endpoints for your viewer plugins:
 
 ```bash
 cd infra
-cdk deploy --all
+npx cdk deploy --all
 ```
 
 ### CSP Categories for Different API Types

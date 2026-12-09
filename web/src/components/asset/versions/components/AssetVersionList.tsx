@@ -16,13 +16,30 @@ import Modal from "@cloudscape-design/components/modal";
 import Select from "@cloudscape-design/components/select";
 import Toggle from "@cloudscape-design/components/toggle";
 import CollectionPreferences from "@cloudscape-design/components/collection-preferences";
+import Alert from "@cloudscape-design/components/alert";
 import { useNavigate, useParams } from "react-router";
 import { AssetVersionContext, AssetVersion, FileVersion } from "../AssetVersionManager";
 import { fetchAssetVersion, unarchiveAssetVersion } from "../../../../services/AssetVersionService";
 import Synonyms from "../../../../synonyms";
+import { useAssetArchived } from "../../../../context/ArchivedAssetContext";
+import { versionFilePath } from "../versionFilePath";
+import { ROW_ACTIONS_STICKY_COLUMNS } from "../../../compliance/rowActions";
+
+/** The Comment column's minimum width: a wrapped comment stays readable beside the pinned Actions. */
+export const COMMENT_COLUMN_MIN_WIDTH = 220;
 
 interface AssetVersionListProps {
     onRevertVersion: (version: AssetVersion) => void;
+    /** Set when the role may not revert: each Revert button is greyed with this reason. */
+    revertDisabledReason?: string;
+    /** Set when the role may not edit a version: each Edit button is greyed with this reason. */
+    editDisabledReason?: string;
+    /** Set when the role may not download a version's files: each Download button is greyed with this reason. */
+    downloadDisabledReason?: string;
+    /** Set when the role may not archive a version: each Archive button is greyed with this reason. */
+    archiveDisabledReason?: string;
+    /** Set when the role may not unarchive a version: each Unarchive button is greyed with this reason. */
+    unarchiveDisabledReason?: string;
     onVersionSelect: (version: AssetVersion) => void;
     onEditVersion: (version: AssetVersion) => void;
     onArchiveVersion: (version: AssetVersion) => void;
@@ -30,15 +47,23 @@ interface AssetVersionListProps {
 
 export const AssetVersionList: React.FC<AssetVersionListProps> = ({
     onRevertVersion,
+    revertDisabledReason,
+    editDisabledReason,
+    downloadDisabledReason,
+    archiveDisabledReason,
+    unarchiveDisabledReason,
     onVersionSelect,
     onEditVersion,
     onArchiveVersion,
 }) => {
     const { databaseId, assetId } = useParams<{ databaseId: string; assetId: string }>();
     const navigate = useNavigate();
+    const assetArchived = useAssetArchived();
 
     // State for unarchive loading
     const [unarchiveLoading, setUnarchiveLoading] = useState<string | null>(null);
+    // Why the last unarchive failed, shown above the table until dismissed or a later one succeeds
+    const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
 
     // State for download confirmation modal
     const [showDownloadModal, setShowDownloadModal] = useState(false);
@@ -78,6 +103,7 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
         setPageSize,
         setSelectedVersion,
         refreshVersions,
+        onVersionsChanged,
         compareMode,
         versionToCompare,
         // New properties for enhanced functionality
@@ -210,8 +236,8 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                     fileTree.subTree.push({
                         name: fileName,
                         displayName: fileName,
-                        relativePath: file.relativeKey,
-                        keyPrefix: file.relativeKey,
+                        relativePath: versionFilePath(file.relativeKey),
+                        keyPrefix: versionFilePath(file.relativeKey),
                         level: 1,
                         expanded: false,
                         subTree: [],
@@ -227,12 +253,15 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
             setShowDownloadModal(false);
 
             // Navigate to the AssetDownload page
-            navigate(`/databases/${databaseId}/assets/${assetId}/download`, {
-                state: {
-                    assetVersionId: `${downloadVersion.Version}`,
-                    fileTree: fileTree,
-                },
-            });
+            navigate(
+                `/databases/${databaseId}/assets/${encodeURIComponent(String(assetId))}/download`,
+                {
+                    state: {
+                        assetVersionId: `${downloadVersion.Version}`,
+                        fileTree: fileTree,
+                    },
+                }
+            );
         } catch (error) {
             console.error("Error preparing download:", error);
             setShowDownloadModal(false);
@@ -271,6 +300,11 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
             : version.Version;
     };
 
+    const unarchiveFailureMessage = (version: AssetVersion, reason: string): string =>
+        `Version ${formatVersionDisplay(version)} was not unarchived: ${
+            reason || "the request failed. Try again."
+        }`;
+
     // Handle unarchive version
     const handleUnarchiveVersion = async (version: AssetVersion) => {
         setUnarchiveLoading(version.Version);
@@ -282,12 +316,18 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
             });
 
             if (success) {
+                setUnarchiveError(null);
                 refreshVersions();
+                onVersionsChanged?.();
             } else {
                 console.log("Failed to unarchive version:", response);
+                setUnarchiveError(
+                    unarchiveFailureMessage(version, typeof response === "string" ? response : "")
+                );
             }
         } catch (error) {
             console.log("Error unarchiving version:", error);
+            setUnarchiveError(unarchiveFailureMessage(version, (error as any)?.message || ""));
         } finally {
             setUnarchiveLoading(null);
         }
@@ -301,6 +341,12 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
             cell: (item: AssetVersion) => {
                 const isSelected = isVersionSelectedForComparison(item);
                 const selectionIndex = getComparisonSelectionIndex(item);
+                // Each button's name starts with its visible text (WCAG 2.5.3 Label in Name, #1592).
+                const selectText = isSelected
+                    ? selectionIndex > -1
+                        ? `Selected (${selectionIndex + 1})`
+                        : "Selected"
+                    : "Select for Comparison";
 
                 return (
                     <SpaceBetween direction="horizontal" size="xs">
@@ -328,15 +374,11 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                             iconName={isSelected ? "check" : "add-plus"}
                             ariaLabel={
                                 isSelected
-                                    ? `Remove version ${item.Version} from comparison`
-                                    : `Add version ${item.Version} to comparison`
+                                    ? `${selectText}: remove version ${item.Version} from comparison`
+                                    : `${selectText}: version ${item.Version}`
                             }
                         >
-                            {isSelected
-                                ? selectionIndex > -1
-                                    ? `Selected (${selectionIndex + 1})`
-                                    : "Selected"
-                                : "Select for Comparison"}
+                            {selectText}
                         </Button>
                         <Button
                             variant="normal"
@@ -350,7 +392,7 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                                 handleVersionSelectionForComparison(item, true);
                             }}
                             iconName="copy"
-                            ariaLabel={`Compare version ${item.Version} with current files`}
+                            ariaLabel={`Compare with Current: version ${item.Version}`}
                         >
                             Compare with Current
                         </Button>
@@ -374,7 +416,10 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                         <span>
                             v{item.Version}
                             {item.versionAlias && (
-                                <span style={{ color: "#5f6b7a" }}> ({item.versionAlias})</span>
+                                <span style={{ color: "var(--vams-text-secondary)" }}>
+                                    {" "}
+                                    ({item.versionAlias})
+                                </span>
                             )}
                         </span>
                         {item.isCurrent && <Badge color="blue">Current</Badge>}
@@ -385,7 +430,7 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                                 style={{
                                     display: "inline-flex",
                                     alignItems: "center",
-                                    color: "#0972d3",
+                                    color: "var(--vams-color-info)",
                                 }}
                             >
                                 <svg
@@ -422,15 +467,29 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
             header: "Comment",
             cell: (item: AssetVersion) => item.Comment || "-",
             sortingField: "Comment",
+            // The column wraps beside the pinned Actions column; below this width the table scrolls
+            // sideways instead of squeezing a long comment into a very tall, narrow cell.
+            minWidth: COMMENT_COLUMN_MIN_WIDTH,
         },
         {
             id: "actions",
             header: "Actions",
+            // Four labelled buttons sit in this cell, and without a minimum the column only gets
+            // the width the other columns leave - about 110px at 1440px with the navigation open,
+            // which breaks the labels inside their words and makes every row several hundred
+            // pixels tall. This value keeps every label on one line; it is not wide enough for
+            // the widest row (Edit, Download, Revert, Archive), which needs about 457px before
+            // the cell padding, so that set wraps onto two rows of whole buttons instead.
+            minWidth: 420,
             cell: (item: AssetVersion) => (
                 <SpaceBetween direction="horizontal" size="xs">
+                    {/* Each button is greyed with its reason unless the role may call the route
+                        its own action calls; the API still authorizes each request. */}
                     <Button
                         onClick={() => onEditVersion(item)}
                         iconName="edit"
+                        disabled={!!editDisabledReason}
+                        disabledReason={editDisabledReason}
                         ariaLabel={`Edit version ${formatVersionDisplay(item)}`}
                     >
                         Edit
@@ -438,7 +497,8 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                     <Button
                         onClick={() => showDownloadConfirmation(item)}
                         iconName="download"
-                        disabled={item.fileCount === 0}
+                        disabled={item.fileCount === 0 || !!downloadDisabledReason}
+                        disabledReason={item.fileCount === 0 ? undefined : downloadDisabledReason}
                         ariaLabel={
                             item.fileCount > 0
                                 ? `Download ${item.fileCount} ${Synonyms.asset} files`
@@ -449,7 +509,12 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                     </Button>
                     {/* Only show revert button for non-current versions */}
                     {!item.isCurrent && !item.isArchived && (
-                        <Button onClick={() => onRevertVersion(item)} iconName="undo">
+                        <Button
+                            onClick={() => onRevertVersion(item)}
+                            iconName="undo"
+                            disabled={!!revertDisabledReason}
+                            disabledReason={revertDisabledReason}
+                        >
                             Revert
                         </Button>
                     )}
@@ -457,6 +522,8 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                     {!item.isCurrent && !item.isArchived && (
                         <Button
                             onClick={() => onArchiveVersion(item)}
+                            disabled={!!archiveDisabledReason}
+                            disabledReason={archiveDisabledReason}
                             ariaLabel={`Archive version ${formatVersionDisplay(item)}`}
                         >
                             Archive
@@ -467,6 +534,8 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                         <Button
                             onClick={() => handleUnarchiveVersion(item)}
                             loading={unarchiveLoading === item.Version}
+                            disabled={!!unarchiveDisabledReason}
+                            disabledReason={unarchiveDisabledReason}
                             ariaLabel={`Unarchive version ${formatVersionDisplay(item)}`}
                         >
                             Unarchive
@@ -476,6 +545,11 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
             ),
         },
     ];
+    // An archived asset's versions are listed without their comparison and action columns: each
+    // action either writes or reads the files, which need the asset unarchived
+    const tableColumns = assetArchived
+        ? columns.filter((column) => column.id !== "compare" && column.id !== "actions")
+        : columns;
 
     // Handle selection
     const handleSelectionChange = (selectedItems: AssetVersion[]) => {
@@ -507,13 +581,39 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
 
     return (
         <>
+            {unarchiveError && (
+                <Alert
+                    type="error"
+                    dismissible
+                    onDismiss={() => setUnarchiveError(null)}
+                    i18nStrings={{ dismissAriaLabel: "Dismiss unarchive error" }}
+                >
+                    {unarchiveError}
+                </Alert>
+            )}
             <Table
                 trackBy="Version"
-                columnDefinitions={columns}
+                columnDefinitions={tableColumns}
+                // The other columns wrap and the Actions column stays pinned as the last column, so
+                // a long comment cannot push the row's buttons past the table's right edge.
+                wrapLines
+                stickyColumns={
+                    !assetArchived && preferences.visibleContent.includes("actions")
+                        ? ROW_ACTIONS_STICKY_COLUMNS
+                        : undefined
+                }
                 items={versions}
                 loading={loading}
                 loadingText="Loading asset versions"
                 selectionType="single"
+                // The selection column's header and each row's radio name what they select (#1613):
+                // without them the header cell is empty and each radio has no name.
+                ariaLabels={{
+                    selectionGroupLabel: "Version selection",
+                    allItemsSelectionLabel: () => "Select all versions",
+                    itemSelectionLabel: (_selection, item) =>
+                        `Select version ${formatVersionDisplay(item)}`,
+                }}
                 selectedItems={selectedVersion ? [selectedVersion] : []}
                 sortingColumn={sortingColumn}
                 sortingDescending={sortingColumn.isDescending}

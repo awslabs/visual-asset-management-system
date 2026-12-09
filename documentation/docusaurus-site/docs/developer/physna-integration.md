@@ -1,6 +1,6 @@
 # Physna Integration
 
-[Physna](https://physna.com/) is a partner ISV that provides a geometric and semantic search platform for 3D and CAD assets. VAMS integrates with Physna through an optional add-on that performs **one-way synchronization** of supported VAMS files, file metadata, file attributes, and asset metadata into a customer's Physna tenant.
+[Physna](https://physna.com/) is a partner ISV that provides a geometric and semantic search platform for 3D and CAD assets. VAMS integrates with Physna through an optional [add-on](addons-overview.md) that performs **one-way synchronization** of supported VAMS files, file metadata, file attributes, and asset metadata into a customer's Physna tenant.
 
 :::info
 Phase 1 of the Physna integration is VAMS-to-Physna only. Future phases will add two-way synchronization and in-app UI surfaces. The integration does not affect any other VAMS functionality when disabled.
@@ -10,7 +10,7 @@ Phase 1 of the Physna integration is VAMS-to-Physna only. Future phases will add
 
 ## How VAMS integrates with Physna
 
-When the add-on is enabled, VAMS emits events through its existing notification fanout (Amazon SNS topics populated by Amazon DynamoDB Streams and Amazon S3 event notifications). Two new Amazon SQS queues — one subscribed to the file indexer topic and one to the asset indexer topic — feed two new Lambda consumers. Each Lambda authenticates against the Physna API using OAuth2 client credentials, with tokens cached in Lambda memory and refreshed on expiry or on `401` responses.
+When the add-on is enabled, VAMS emits events through its existing notification fanout (Amazon SNS topics populated by Amazon DynamoDB Streams and Amazon S3 event notifications). Two new Amazon SQS queues — one subscribed to the file indexer topic and one to the asset indexer topic — feed two new Lambda consumers. Each Lambda authenticates against the Physna API using OAuth2 client credentials, with tokens cached in Lambda memory and refreshed on expiry or on `401` responses. The client does not follow HTTP redirects: a `3xx` answer from the Physna API or the token endpoint fails the request, so `apiBaseEndpoint` and `authTokenEndpoint` must be URLs that answer directly.
 
 ### Physna data model translation
 
@@ -22,13 +22,15 @@ Physna treats all content as a path-based tree of folders and assets within a te
 | Asset (`assetId`)    | Folder         | `{dbId}/{assetId}/`               |
 | File (relative path) | Asset (file)   | `{dbId}/{assetId}/{relativePath}` |
 
+A file's path keeps its empty segments, because `/x.glb` and `//x.glb` are two files in a VAMS asset: the one leading `/` is dropped, and each empty segment becomes a folder named `%2F` (`//x.glb` is `{dbId}/{assetId}/%2F/x.glb`), so no two files share a Physna path.
+
 Folders are created implicitly when VAMS uploads the first file into each path via the `createMissingFolders=true` parameter on the Physna asset upload endpoint.
 
 ---
 
 ## Configuration
 
-To enable the Physna Sync add-on, set `app.addons.usePhysnaSync.enabled` to `true` in `infra/config/config.json` and provide tenant and authentication details.
+To enable the Physna Sync add-on, set `app.addons.usePhysnaSync.enabled` to `true` in `infra/config/config.json` and provide tenant and authentication details. Supply the OAuth2 client credentials either through an existing AWS Secrets Manager secret (`credentialsSecretArn`, recommended) or inline (`clientId` and `clientSecret`). See [Credentials storage](#credentials-storage) for how the two compare.
 
 ```json
 {
@@ -40,36 +42,46 @@ To enable the Physna Sync add-on, set `app.addons.usePhysnaSync.enabled` to `tru
                 "apiBaseEndpoint": "https://app-api.physna.com/v3/",
                 "authTokenEndpoint": "https://physna-app.auth.us-east-2.amazoncognito.com/oauth2/token",
                 "authType": "cognito",
-                "clientId": "your-physna-client-id",
-                "clientSecret": "your-physna-client-secret"
+                "credentialsSecretArn": "arn:aws:secretsmanager:us-east-1:111122223333:secret:my-vams-physna-credentials-AbCdEf"
             }
         }
     }
 }
 ```
 
-| Field               | Required | Description                                                                                          |
-| ------------------- | -------- | ---------------------------------------------------------------------------------------------------- |
-| `enabled`           | Yes      | Set to `true` to deploy the Physna Sync infrastructure and Lambda consumers.                         |
-| `tenantId`          | Yes      | Physna tenant UUID. All synchronized content is written under this tenant.                           |
-| `apiBaseEndpoint`   | Yes      | Physna REST API base URL. Must end with `/`. Default: `https://app-api.physna.com/v3/`.              |
-| `authTokenEndpoint` | Yes      | OAuth2 token endpoint for Physna's Cognito user pool.                                                |
-| `authType`          | Yes      | Authentication mode. Phase 1 accepts only `cognito`. Future phases will add external IdP support.    |
-| `clientId`          | Yes      | Cognito client ID provisioned for your Physna tenant. Written to AWS Secrets Manager at deploy time. |
-| `clientSecret`      | Yes      | Cognito client secret. Written to AWS Secrets Manager at deploy time.                                |
+| Field                  | Required                                     | Description                                                                                                                                                                                                                                                                                |
+| ---------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`              | Yes                                          | Set to `true` to deploy the Physna Sync infrastructure and Lambda consumers.                                                                                                                                                                                                               |
+| `tenantId`             | Yes                                          | Physna tenant UUID. All synchronized content is written under this tenant.                                                                                                                                                                                                                 |
+| `apiBaseEndpoint`      | Yes                                          | Physna REST API base URL. Must end with `/`. Default: `https://app-api.physna.com/v3/`. Must be an `https` URL that names an external host; see [Physna Sync](../deployment/configuration-reference.md#physna-sync-appaddonsusephysnasync) for the hosts configuration validation refuses. |
+| `authTokenEndpoint`    | Yes                                          | OAuth2 token endpoint for Physna's Cognito user pool. Must be an `https` URL that names an external host, under the same check as `apiBaseEndpoint`.                                                                                                                                       |
+| `authType`             | Yes                                          | Authentication mode. Phase 1 accepts only `cognito`. Future phases will add external IdP support.                                                                                                                                                                                          |
+| `credentialsSecretArn` | Either this or `clientId` and `clientSecret` | Complete ARN of an existing Secrets Manager secret whose value is `{"clientId": "...", "clientSecret": "..."}`. When set, VAMS reads the credentials from this secret and ignores `clientId` and `clientSecret`.                                                                           |
+| `clientId`             | When `credentialsSecretArn` is empty         | Cognito client ID provisioned for your Physna tenant. VAMS writes it to a Secrets Manager secret it creates at deploy time.                                                                                                                                                                |
+| `clientSecret`         | When `credentialsSecretArn` is empty         | Cognito client secret. VAMS writes it to the same Secrets Manager secret at deploy time.                                                                                                                                                                                                   |
 
 :::warning
-When the add-on is enabled, validation in `infra/config/config.ts` enforces that every field is present and well-formed. Deployment will fail with a configuration error if any required field is empty or malformed.
+When the add-on is enabled, validation in `infra/config/config.ts` enforces that every required field is present and well-formed, and that credentials come from either a Secrets Manager secret ARN in `credentialsSecretArn` or both `clientId` and `clientSecret`. Deployment fails with a configuration error otherwise.
 :::
 
 ---
 
 ## Credentials storage
 
-At deploy time, the CDK stack creates a single AWS Secrets Manager secret containing the `clientId` and `clientSecret` values from the configuration. Both Lambda functions read this secret (scoped to the specific secret ARN, not `*`) on cold start and cache the parsed credentials in memory.
+The Physna sync and viewer Lambda functions read the credentials from one Secrets Manager secret, with read access scoped to that secret's ARN rather than `*`. Each function caches the credentials in memory for up to an hour, and reads the secret again sooner when Physna answers `401`, so a credential rotated in Secrets Manager is picked up without a redeploy. Where the secret comes from depends on the configuration:
 
-:::warning[Rotate after deployment]
-Because the secret is created from plaintext values in the configuration file, the first deployment writes the plaintext into the CloudFormation template during synthesis. **Rotate the Physna client secret in Secrets Manager after your first successful deployment** and remove the plaintext from `config.json`. A future phase will support referencing an existing Secrets Manager ARN directly.
+-   **`credentialsSecretArn` (recommended).** Create the secret before you deploy, in the account and Region you deploy VAMS to, with a JSON value of `{"clientId": "...", "clientSecret": "..."}`, and set `credentialsSecretArn` to the complete ARN that Secrets Manager returns, including its six-character suffix. VAMS imports the secret by ARN, so no credential passes through CDK synthesis. Encrypt the secret with the default `aws/secretsmanager` key, or with the VAMS KMS key when the deployment uses one; VAMS grants the functions no `kms:Decrypt` on another customer managed key for this secret.
+
+    ```bash
+    aws secretsmanager create-secret \
+        --name my-vams-physna-credentials \
+        --secret-string '{"clientId":"...","clientSecret":"..."}'
+    ```
+
+-   **Inline `clientId` and `clientSecret`.** VAMS creates the secret and fills it at deploy time through a custom resource whose Lambda deployment package carries the values. The values stay out of the CloudFormation template, but they are readable by any principal with `lambda:GetFunction` on that function, and they remain in the CDK assets bucket after the credential is rotated.
+
+:::warning[Inline credentials leave copies behind]
+Use `credentialsSecretArn` when the credential must be reachable only through Secrets Manager. To move a deployment off inline credentials, create the secret, set `credentialsSecretArn`, clear `clientId` and `clientSecret`, and redeploy; then revoke the old client secret in Physna, because its copy in the CDK assets bucket stays readable. See [Physna Sync](../deployment/configuration-reference.md#physna-sync-appaddonsusephysnasync) in the configuration reference for details.
 :::
 
 ---
@@ -144,10 +156,14 @@ flowchart LR
 ### Event flow
 
 1. **File upload:** S3 `ObjectCreated` event → `fileIndexerSnsTopic` → file sync Lambda → downloads to `/tmp` → `POST /tenants/{tenant}/assets` with merged metadata → cleans up `/tmp`.
-2. **File deletion:** S3 `ObjectRemoved` event → file sync Lambda → `DELETE /tenants/{tenant}/assets`.
+2. **File deletion:** S3 `ObjectRemoved` event → file sync Lambda. The Lambda deletes the Physna copy with `DELETE /tenants/{tenant}/assets` only when Amazon S3 holds no version of the object any more, which is a permanent delete. An archive, which leaves a delete marker and the earlier versions, keeps the Physna copy, because VAMS can still show the file and no upload can rebuild a copy from bytes that are not readable. When the version state cannot be read, the copy is kept and the next asset-level sync prunes a genuine orphan.
 3. **File metadata or attribute change:** DynamoDB stream → file sync Lambda → attempts `PATCH` on Physna asset metadata; if the asset does not exist yet, falls back to the upload flow.
 4. **Asset metadata change:** DynamoDB stream on `assetStorageTable` → asset sync Lambda → lists all Physna assets under `{dbId}/{assetId}/` and rebuilds their metadata; removes Physna assets that no longer have a matching VAMS file.
-5. **Asset permanent deletion or archive:** asset sync Lambda deletes every Physna asset under the VAMS asset folder. The emptied folders themselves stay in the tenant.
+5. **Asset permanent deletion or archive:** an archive or unarchive of an asset keeps its Physna copies, and the asset sync Lambda re-syncs their metadata. Only a permanent delete, when the asset row is gone under both its live and its archived key, makes the asset sync Lambda delete every Physna asset under the VAMS asset folder that its folder-scoped listing returns, and then the asset folder when it is empty; a copy in a nested subfolder can remain, and the database folder stays in the tenant.
+
+### Download controls do not apply to the sync
+
+The sync and the viewer are outside the core download controls by design. The core download paths refuse an asset whose `isDistributable` flag is `false`, refuse a file on the blocked extension or MIME type list, refuse a quarantined asset when `app.compliance.quarantineBlocksDownload` is `true`, and write a download audit record. The Physna sync does none of this: it uploads every supported file of an asset to the deployment's own Physna tenant whatever the asset's `isDistributable` flag, the blocked type lists and the quarantine state say, and it writes no download audit entry (only its own sync action record). The Physna Viewer route (`GET /addon/physna/viewer`) answers a caller who has `GET` on the asset with a viewer token for the synced copies, whatever those flags and the quarantine state say. Enable the add-on only where every asset that can reach Physna may leave VAMS for that tenant, and use the `GET` permission on the asset to control who can open its files in the viewer.
 
 ### Metadata precedence
 
@@ -197,7 +213,7 @@ and sets that URL as the `src` of a plain `<iframe>`. The iframe loads directly 
 :::warning[The viewer token is not scoped to an asset]
 The `viewerToken` returned with a `ready` response carries no asset scope. `POST /viewer/token` accepts no asset parameter, so the token Physna issues is accepted for any asset in the tenant — and every synced database and asset lives under the single tenant configured in `tenantId`. Because the token is handed to the browser, a caller who can reach the Physna viewer surface for one synced asset can reach it for all of them: **VAMS per-asset and per-database object-tier authorization does not constrain what Physna will render for that token.** With the add-on enabled, treat Physna-hosted viewer access as flat across every synced database. Physna is aware of this limitation; per-asset scoping depends on their API.
 
-Two VAMS checks still constrain the surface. The API-tier check on `GET /addon/physna/viewer` decides who can obtain a viewer token at all, so a role without that route gets none. The object-tier check on the requested asset decides whether VAMS mints a token in that call — a user who cannot see any synced asset never receives one. Physna sets the token's lifetime: VAMS does not read or cache an expiry, and mints a fresh token on every `ready` response.
+Two VAMS checks still constrain the surface. The API-tier check on `GET /addon/physna/viewer` decides who can obtain a viewer token at all, so a role without that route gets none. The object-tier check on the requested asset decides whether VAMS mints a token in that call — a user who cannot see any synced asset never receives one. Physna sets the token's lifetime: VAMS does not read or cache an expiry, and mints a fresh token on every `ready` response. The seeded `admin` and `basicReadOnly` roles and the Database Admin, Database User, Database Read-Only, and Global Read-Only permission templates grant that route; to withhold the viewer from a template-built role, remove the `/addon/physna/viewer` criterion from its imported `api` constraint.
 
 Returning the token to the browser is a deliberate simplification: proxying the viewer's HTML and deep JavaScript dependencies through Lambda exceeded the API Gateway response size limit on large assets and broke parts of Physna's script dependency graph when URLs were rewritten. Operators who need per-asset or per-database isolation over Physna-hosted content should leave the add-on disabled.
 :::
@@ -233,6 +249,12 @@ The `GET /addon/physna/viewer` endpoint is documented alongside every other VAMS
 ### Viewer plugin listing
 
 The Physna Viewer plugin is listed in the master viewer table in [File Viewers](../concepts/viewers.md) under the add-on viewers section. Its `featuresEnabledRestriction` value is `PHYSNA_ADDON`, which is also the feature flag that will gate any future Physna add-on frontend features.
+
+---
+
+## Costs
+
+The add-on's only standing charge is the credentials secret: $0.40 per month for the AWS Secrets Manager secret, whether VAMS creates it from inline credentials or the operator creates it for `credentialsSecretArn`, plus $0.05 per 10,000 API calls (the functions cache the credentials for up to an hour). Everything else bills per use: the sync and viewer AWS Lambda functions, Amazon SQS requests at $0.40 per million, and data transfer out to the internet for every file uploaded to the Physna tenant, $0.09 per GB for the first 10 TB a month. The Physna subscription is billed by Physna. Prices are US East (N. Virginia) on-demand prices; see [Cost](../overview/costs.md) for the rest of the deployment.
 
 ---
 

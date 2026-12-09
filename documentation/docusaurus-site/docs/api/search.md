@@ -12,8 +12,8 @@ For asset management, see [Assets](assets.md). For file operations, see [Files](
 -   **Entity Types**: Search results are categorized as either `asset` or `file`. You can filter by entity type.
 -   **AND Query Logic**: The `query`, `metadataQuery`, and `filters` parameters are combined using AND logic. Results must match ALL specified criteria. Within a `metadataQuery`, individual field conditions can use AND or OR (e.g., `"color:red AND size:large"` or `"color:red OR color:blue"`).
 -   **Metadata Search**: Metadata is indexed alongside the core fields, enabling search by metadata keys, values, or both. It is stored differently from a core field -- see [Metadata Fields](#metadata-fields).
--   **Field Prefixes**: The core OpenSearch fields use type prefixes for proper mapping: `str_` (string/keyword), `num_` (number), `date_` (date), `bool_` (boolean), `list_` (array). Metadata keys do not carry one.
--   **Aggregations**: Search responses can include faceted aggregation data (e.g., counts by asset type, file extension, database).
+-   **Field Prefixes**: The core OpenSearch fields use type prefixes for proper mapping: `str_` (text with a keyword subfield), `num_` (number), `date_` (date), `bool_` (boolean), `list_` (array). Metadata keys do not carry one.
+-   **Aggregations**: Search responses can include faceted aggregation data (e.g., counts by asset type, file extension, database). Totals, aggregations and `aggregationTotal` count only records the caller can open; some permission rules make them a lower bound (see [Counts and permissions](#counts-and-permissions)).
 
 ---
 
@@ -41,7 +41,7 @@ Executes a search query across the asset and file indexes with full control over
     "filters": [
         {
             "query_string": {
-                "query": "str_databaseid:my-database"
+                "query": "str_databaseid.keyword:\"my-database\""
             }
         }
     ],
@@ -64,24 +64,26 @@ Executes a search query across the asset and file indexes with full control over
 }
 ```
 
-| Field                     | Type    | Default      | Description                                                                                                                  |
-| ------------------------- | ------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `query`                   | string  | --           | General text search across all fields (AND with filters and metadata query). Max 5,000 characters.                           |
-| `tokens`                  | array   | `[]`         | Accepted for request compatibility but does not affect results. Use `filters` or `metadataQuery` for field-specific queries. |
-| `filters`                 | array   | `[]`         | Additional OpenSearch query_string filters. See [Search Filters](#search-filters).                                           |
-| `sort`                    | array   | `["_score"]` | Sort configuration. See [Sorting](#sorting).                                                                                 |
-| `operation`               | string  | `"AND"`      | Accepted for request compatibility but does not affect results.                                                              |
-| `entityTypes`             | array   | `null`       | Filter by entity type: `["asset"]`, `["file"]`, or `["asset", "file"]`. When `null`, searches both.                          |
-| `includeArchived`         | boolean | `false`      | Include archived items in results.                                                                                           |
-| `aggregations`            | boolean | `true`       | Include aggregation facets in the response.                                                                                  |
-| `metadataQuery`           | string  | --           | Metadata search query (AND with general query and filters). Supports AND/OR within the metadata group. Max 5,000 characters. |
-| `metadataSearchMode`      | string  | `"both"`     | Metadata search scope: `"key"` (search keys only), `"value"` (search values only), or `"both"`.                              |
-| `includeMetadataInSearch` | boolean | `true`       | Include metadata fields in the general `query` search.                                                                       |
-| `explainResults`          | boolean | `false`      | Include match explanations in results.                                                                                       |
-| `includeHighlights`       | boolean | `true`       | Include highlighted matching text in results.                                                                                |
-| `geoSearch`               | object  | --           | Geospatial filter against the `geo_MD_location` field. See [Geospatial Search](#geospatial-search).                          |
-| `from`                    | integer | `0`          | Starting offset for pagination (0-10,000).                                                                                   |
-| `size`                    | integer | `100`        | Number of results to return (1-2,000).                                                                                       |
+| Field                     | Type    | Default      | Description                                                                                                                                                                                                                                                   |
+| ------------------------- | ------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `query`                   | string  | --           | General text search across all fields (AND with filters and metadata query). Max 5,000 characters.                                                                                                                                                            |
+| `tokens`                  | array   | `[]`         | Accepted for request compatibility but does not affect results. Use `filters` or `metadataQuery` for field-specific queries.                                                                                                                                  |
+| `filters`                 | array   | `[]`         | Additional OpenSearch query_string filters. See [Search Filters](#search-filters).                                                                                                                                                                            |
+| `sort`                    | array   | `["_score"]` | Sort configuration. See [Sorting](#sorting).                                                                                                                                                                                                                  |
+| `operation`               | string  | `"AND"`      | Accepted for request compatibility but does not affect results.                                                                                                                                                                                               |
+| `entityTypes`             | array   | `null`       | Filter by entity type: `["asset"]`, `["file"]`, or `["asset", "file"]`. When `null`, searches both.                                                                                                                                                           |
+| `includeArchived`         | boolean | `false`      | Include archived items in results.                                                                                                                                                                                                                            |
+| `aggregations`            | boolean | `true`       | Include aggregation facets in the response.                                                                                                                                                                                                                   |
+| `metadataQuery`           | string  | --           | Metadata search query (AND with general query and filters). Supports AND/OR within the metadata group. Max 5,000 characters.                                                                                                                                  |
+| `metadataSearchMode`      | string  | `"both"`     | Metadata search scope: `"key"` (every term is a key), `"value"` (every term is a value, even one containing `:`), or `"both"` (a `key:value` term addresses one field, a bare term is matched as a value). A `metadataQuery` that yields no term returns 400. |
+| `includeMetadataInSearch` | boolean | `true`       | Include metadata fields in the general `query` search.                                                                                                                                                                                                        |
+| `explainResults`          | boolean | `false`      | Include match explanations in results.                                                                                                                                                                                                                        |
+| `includeHighlights`       | boolean | `true`       | Include highlighted matching text in results. `false` omits the `highlight` field from each hit, unless `explainResults` is `true`, which needs the highlights to build its explanations.                                                                     |
+| `geoSearch`               | object  | --           | Geospatial filter against the `geo_MD_location` field. See [Geospatial Search](#geospatial-search).                                                                                                                                                           |
+| `from`                    | integer | `0`          | Starting offset for pagination (0-10,000).                                                                                                                                                                                                                    |
+| `size`                    | integer | `100`        | Number of results to return (1-2,000).                                                                                                                                                                                                                        |
+
+The `query` text is read as terms. Each word, split at whitespace, matches anywhere inside a value, so `pump` finds `hydraulic-pump-housing`. A span wrapped in one pair of double quotes is a phrase: `"maintenance log"` finds the values that contain those words next to each other, in that order. A record matches when at least one term does, so `"maintenance log" pump` finds a record with the phrase or with `pump`, and `maintenance log` (no quotes) finds a file whose metadata reads `night shift, maintenance log` as well as one whose file name contains `log`. Letter case is ignored in every searched field, metadata and attribute values included, so `notes`, `Notes` and `NOTES` find the same records. Metadata and attribute values are matched on a lower-cased copy that the indexers write (`txt_md_values`, `txt_ab_values`); a deployment upgraded from 2.6 finds a value that differs only in case once the `searchValueCopies` migration step has re-indexed its documents, and keeps today's case-sensitive matches until then. `*`, `?` and the words `AND`, `OR` and `NOT` are matched as literal text. An unbalanced quote, empty quotes (`""`) and a quote inside a word are literal characters. A text with more than 40 distinct terms is refused with `400` (`The search text has more than 40 distinct words or phrases; use 40 or fewer.`); a phrase is one term. `POST /search/simple` reads its `query` the same way. The `metadataValue` "contains" form of `POST /search/simple` and a `value`-mode `metadataQuery` also ignore case; an exact value (`=`, or a value wrapped in double quotes) and a pattern with `*` or `?` stay case-sensitive. The finished query is also held under the search engine's clause limit (1,000 clauses counted by VAMS, against the engine's 1,024): a keyword term uses about 24 clauses on the file index, a metadata value word 4, a `field:value` pair of `metadataQuery` about 1 and each tag about 1, so 40 keyword terms alone are accepted, 40 keyword terms with a few metadata words or tags are accepted, and a request that adds up over the limit answers `400` naming the fields sent, before any search runs.
 
 :::warning[Pagination Limits]
 The combined value of `from` + `size` cannot exceed 10,000. This is an OpenSearch limitation. For deep pagination, use more specific search criteria to narrow results.
@@ -115,7 +117,7 @@ The combined value of `from` + `size` cannot exceed 10,000. This is an OpenSearc
                     "str_databaseid": "my-database",
                     "str_assetid": "asset-001",
                     "str_assetname": "Building Model",
-                    "str_assettype": "ifc",
+                    "str_assettype": ".ifc",
                     "str_description": "Main building 3D model",
                     "list_tags": ["architecture", "building"],
                     "bool_isdistributable": true,
@@ -151,9 +153,9 @@ The combined value of `from` + `size` cannot exceed 10,000. This is an OpenSearc
     "aggregations": {
         "str_assettype": {
             "buckets": [
-                { "key": "ifc", "doc_count": 45 },
-                { "key": "obj", "doc_count": 30 },
-                { "key": "glb", "doc_count": 25 }
+                { "key": ".ifc", "doc_count": 45 },
+                { "key": ".obj", "doc_count": 30 },
+                { "key": ".glb", "doc_count": 25 }
             ]
         },
         "str_fileext": {
@@ -182,12 +184,13 @@ The combined value of `from` + `size` cannot exceed 10,000. This is an OpenSearc
 
 **Error Responses:**
 
-| Status | Description                                                         |
-| ------ | ------------------------------------------------------------------- |
-| `400`  | Invalid search parameters.                                          |
-| `403`  | Not authorized to access search.                                    |
-| `404`  | Search is not available when the OpenSearch feature is not enabled. |
-| `500`  | Internal server error.                                              |
+| Status | Description                                                                                                    |
+| ------ | -------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid search parameters.                                                                                     |
+| `403`  | Not authorized to access search.                                                                               |
+| `404`  | Search is not available when the OpenSearch feature is not enabled.                                            |
+| `503`  | OpenSearch is enabled but cannot be reached now (`Search is temporarily unavailable. Try again in a moment.`). |
+| `500`  | Internal server error.                                                                                         |
 
 ---
 
@@ -205,7 +208,7 @@ Executes a simplified search with basic parameters for easy API integration. The
     "entityTypes": ["asset"],
     "databaseId": "my-database",
     "assetName": "Building",
-    "assetType": "ifc",
+    "assetType": ".ifc",
     "tags": ["architecture"],
     "metadataKey": "material",
     "metadataValue": "concrete",
@@ -232,6 +235,12 @@ Executes a simplified search with basic parameters for easy API integration. The
 | `from`            | integer       | `0`     | Starting offset (0-10,000).                              |
 | `size`            | integer       | `100`   | Number of results (1-2,000).                             |
 
+A field filter narrows the results, so a value of several words asks for every word:
+
+-   `assetName`, `assetId`, `assetType`, `fileKey` and each `tags` entry: a value without `*` or `?` matches the field's exact value. A value with `*` or `?` matches a record whose field contains every word, each word with its own wildcards: `gearbox hous*` finds `gearbox housing`, and `gearbox zzz*` does not find `gearbox`.
+-   `metadataValue`: a value without wildcards matches a record whose metadata (and, on files, attribute) values contain every word, each anywhere inside a value; the words may sit in different keys. A value with wildcards is one pattern for a whole value: `Line 3*` matches a value that starts with `Line 3`.
+-   A value of any of these fields wrapped in one pair of double quotes is matched exactly: `"Line 3"` matches the whole value `Line 3` and not `Line 30` or `Assembly Line 3`, and `*` and `?` inside the quotes are literal characters. A quote that is not part of such a pair is a character of the value.
+
 :::tip[When to Use Simple Search]
 Use simple search when you need basic filtering by known fields. Use [Advanced Search](#advanced-search) when you need structured tokens, custom filters, or fine-grained control over query behavior.
 :::
@@ -242,12 +251,174 @@ Same format as [Advanced Search](#advanced-search).
 
 **Error Responses:**
 
-| Status | Description                                                         |
-| ------ | ------------------------------------------------------------------- |
-| `400`  | Invalid search parameters.                                          |
-| `403`  | Not authorized to access search.                                    |
-| `404`  | Search is not available when the OpenSearch feature is not enabled. |
-| `500`  | Internal server error.                                              |
+| Status | Description                                                                                                    |
+| ------ | -------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid search parameters.                                                                                     |
+| `403`  | Not authorized to access search.                                                                               |
+| `404`  | Search is not available when the OpenSearch feature is not enabled.                                            |
+| `503`  | OpenSearch is enabled but cannot be reached now (`Search is temporarily unavailable. Try again in a moment.`). |
+| `500`  | Internal server error.                                                                                         |
+
+---
+
+### NLP Search
+
+`POST /search/nlp`
+
+Searches by meaning. The query is embedded with the deployment's embedding model and matched against the vector embeddings of the latest, non-archived files in every database the caller may read. The route exists only when `app.vectorSearch.enabled` is set; it does not need OpenSearch. It carries the `VECTORSEARCH` feature switch, so `GET /auth/routes/api` and `GET /auth/routes/api/allowed` list it only while natural-language search is on.
+
+**Request Body:**
+
+```json
+{
+    "query": "drone footage of the harbour crane",
+    "entityTypes": ["file"],
+    "databaseIds": ["site-surveys"],
+    "includeArchived": false,
+    "includeSegments": true,
+    "fileClasses": [],
+    "fileExtensions": [],
+    "size": 25
+}
+```
+
+| Field                | Type          | Default    | Description                                                                                                                                                                                                                                                                                          |
+| -------------------- | ------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `query`              | string        | --         | Natural-language query (1-1,000 characters). Required.                                                                                                                                                                                                                                               |
+| `entityTypes`        | array         | `["file"]` | Exactly one of `["file"]` or `["asset"]`. Asset mode keeps the highest-ranked file hit of each asset.                                                                                                                                                                                                |
+| `databaseIds`        | array[string] | `[]`       | Databases to search (at most 100), intersected with the caller's accessible databases. Empty searches every accessible database.                                                                                                                                                                     |
+| `includeArchived`    | boolean       | `false`    | Include archived files.                                                                                                                                                                                                                                                                              |
+| `includeSegments`    | boolean       | `true`     | Also match video time windows and text chunks. A file found through a segment reports it in `_vector.bestSegment`.                                                                                                                                                                                   |
+| `fileClasses`        | array[string] | `[]`       | File classes to keep, from exactly `image`, `video`, `audio`, `document`, `text`, `data`, `tiles3d`, `raster`, `mesh`, `usd`, `cad`, `pointcloud`, `splat`, `ifc`, `other` (3D models are `mesh`, `usd` or `cad`); any other value is refused with `400`. One value is pushed into the index filter. |
+| `fileExtensions`     | array[string] | `[]`       | Extensions to keep, with or without the leading dot (at most 100, each at most 256 characters).                                                                                                                                                                                                      |
+| `size`               | integer       | `25`       | Hits returned (1-100). There is no pagination: `size` is the whole window.                                                                                                                                                                                                                           |
+| `filters`            | array         | --         | OpenSearch-only: `query_string` filter clauses as on [Advanced Search](#advanced-search), with the same bounds (at most 100).                                                                                                                                                                        |
+| `metadataQuery`      | string        | --         | OpenSearch-only: metadata search text as on Advanced Search.                                                                                                                                                                                                                                         |
+| `metadataSearchMode` | string        | --         | OpenSearch-only: `key`, `value`, or `both`.                                                                                                                                                                                                                                                          |
+| `geoSearch`          | object        | --         | OpenSearch-only: [geospatial filter](#geospatial-search).                                                                                                                                                                                                                                            |
+| `tags`               | array[string] | --         | OpenSearch-only: keep hits carrying any of these tags (at most 500, each at most 256 characters).                                                                                                                                                                                                    |
+| `enrich`             | boolean       | `true`     | When an OpenSearch mode is enabled, merge the file index document (metadata fields, preview key) into a file hit's `_source`; an asset hit gets its asset's location from the asset index.                                                                                                           |
+
+The OpenSearch-only fields are applied, and hits enriched, only when an OpenSearch mode is enabled. They are applied to the index of `entityTypes`, as in [Advanced Search](#advanced-search): the file index for `file`, whose documents hold each file's own metadata and attributes, and the asset index for `asset`, whose documents hold the asset's own metadata, tags and location; an asset metadata filter therefore finds assets in asset mode and matches no file in file mode. In asset mode an enriched hit also carries its asset's location from the asset index, the fields the web app's Map view plots: `geo_MD_location`, and in `MD_` only the `location`, `latitude`, `lat`, `longitude`, `lon` and `long` keys (in any letter case). A file hit carries its own file's location with the rest of the file index document. Without OpenSearch they are ignored and the response carries an `opensearch:fields_ignored` warning. The hits still carry their location, read after the per-hit permission check from the asset's or file's own metadata records: `geo_MD_location` and, in `MD_`, only the `location`, `latitude`, `lat`, `longitude`, `lon` and `long` keys, for the first `size` hits of the answer (one read each, at most 100). A read that fails leaves its hit without a location and adds one `location:unavailable` warning; the geospatial filter (`geoSearch`) stays unavailable. They are validated like the [Advanced Search](#advanced-search) fields, so a malformed value is refused with `400`. When an OpenSearch mode is enabled and the request carries an OpenSearch-only constraint that the index cannot apply (the index cannot be reached, does not answer in time, or the query fails), the request fails with `503` instead of returning hits the constraint was not applied to. The OpenSearch reads are bounded by the same deadline as keyword search, 26.5 seconds after Amazon API Gateway received the request: none starts later than 26 seconds after that, each waits at most the time left for its connection and for its answer, and none is retried. A slow index (the first search after idle time can take 10 to 30 seconds) therefore costs the file details, with the `opensearch:enrichment_failed` warning, or fails a constrained request with `503`, instead of ending the request with API Gateway's `504`.
+
+File-type words in the query (`video`, `footage`, `point cloud`, `pdf`, `3D model`, ...) add a fixed bonus of 0.1 to the ranking value of hits of those file classes, so such a hit moves ahead of a hit of another class that scores less than 0.1 higher; the detected classes are reported in `nlp.classIntent`. The bonus changes the order only: `_score` and `_vector.distance` are the similarity without it. Words that describe content rather than a file type, such as `report` or `manual`, are not type words. This is a soft preference, not a filter; use `fileClasses` to filter.
+
+**Response:**
+
+The OpenSearch-style envelope of [Advanced Search](#advanced-search) with an `nlp` summary and a `warnings` list. Each hit's `_source` carries the same keys as a file hit of the OpenSearch file index; the vector-specific values are under `_vector`.
+
+```json
+{
+    "took": 412,
+    "timed_out": false,
+    "_shards": { "total": 1, "successful": 1, "skipped": 0, "failed": 0 },
+    "hits": {
+        "total": { "value": 3, "relation": "gte" },
+        "max_score": 0.81,
+        "hits": [
+            {
+                "_index": "vams-vectors",
+                "_id": "site-surveys#asset-123#/videos/crane.mp4#3sL9kQ",
+                "_score": 0.81,
+                "_index_type": "file",
+                "_source": {
+                    "str_rectype": "file",
+                    "str_databaseid": "site-surveys",
+                    "str_assetid": "asset-123",
+                    "str_key": "/videos/crane.mp4",
+                    "str_fileext": "mp4",
+                    "str_assetname": "Harbour crane survey",
+                    "str_assettype": "video",
+                    "list_tags": ["survey"],
+                    "bool_archived": false,
+                    "str_s3_version_id": "3sL9kQ",
+                    "num_filesize": 734003200
+                },
+                "_vector": {
+                    "distance": 0.19,
+                    "embeddingModelId": "amazon.titan-embed-text-v2:0",
+                    "sourceModalities": [
+                        "asset-metadata",
+                        "file-identity",
+                        "segment-frames",
+                        "genai-metadata"
+                    ],
+                    "indexedAt": "2026-09-13T10:22:41Z",
+                    "fileClass": "video",
+                    "segmentHits": 2,
+                    "bestSegment": {
+                        "segmentKey": "t0000083456",
+                        "segmentKind": "videoTime",
+                        "segmentLabel": "00:01:23.456–00:01:28.456",
+                        "segmentStartMs": 83456,
+                        "segmentEndMs": 88456
+                    }
+                }
+            }
+        ]
+    },
+    "aggregations": {
+        "str_fileext": {
+            "doc_count_error_upper_bound": 0,
+            "sum_other_doc_count": 0,
+            "buckets": [
+                { "key": "mp4", "doc_count": 2 },
+                { "key": "jpg", "doc_count": 1 }
+            ]
+        },
+        "str_databaseid": {
+            "doc_count_error_upper_bound": 0,
+            "sum_other_doc_count": 0,
+            "buckets": [{ "key": "site-surveys", "doc_count": 3 }]
+        },
+        "list_tags": {
+            "doc_count_error_upper_bound": 0,
+            "sum_other_doc_count": 0,
+            "buckets": [{ "key": "survey", "doc_count": 3 }]
+        }
+    },
+    "aggregationTotal": 3,
+    "nlp": {
+        "query": "drone footage of the harbour crane",
+        "embeddingModelId": "amazon.titan-embed-text-v2:0",
+        "databasesSearched": 1,
+        "candidatesEvaluated": 5,
+        "itemsCollapsed": 2,
+        "classIntent": ["video"],
+        "truncated": false
+    },
+    "warnings": []
+}
+```
+
+-   `_id` is `databaseId#assetId#filePath#versionId` for a file hit and `databaseId#assetId` for an asset hit. `_score` is `1 - distance`, clipped to `[0, 1]`.
+-   Segment items collapse to one hit per file version. `_vector.segmentHits` counts the file's segment items among the candidates; `_vector.bestSegment` names the winning segment when a segment matched better than the whole file, else it is `null`.
+-   `hits.total.value` and `aggregationTotal` count the authorized hits before the `size` cut. `hits.total.relation` is `gte` for every answer with at least one hit: the vector index uses approximate nearest-neighbour (ANN) search ([Using vector indexes in DynamoDB](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/VectorSearch.html)), so a weak match can be left out even when no window filled, and identical requests can differ in their weakest matches. A total of `0` is `eq`, unless `nlp.truncated` is `true`. `nlp.truncated` is `true` when a whole-file result window filled, when the accessible database list was cut, or when a searched database is one the caller may open only in part (see [Vector search](../concepts/vector-search.md#searching)).
+-   `aggregations` carries terms buckets in the shape [Advanced Search](#advanced-search) returns, counted over the same authorized hits before the `size` cut, so the filter counts match `hits.total.value`. File mode returns `str_fileext` (the extension in lower case without the dot; a file without an extension is in no bucket), `str_databaseid`, and `list_tags`; asset mode returns `str_assettype`, `str_databaseid`, and `list_tags`, counting each asset once. Buckets are ordered by `doc_count`, then by `key`, at most 1,000 per aggregation, with the remainder summed in `sum_other_doc_count`. `aggregations` is `{}` when the answer holds no hits.
+-   `nlp.candidatesEvaluated` is the number of distinct vector items of the files the caller may open, after the per-database results were merged; `nlp.itemsCollapsed` is how many of those items folded into another hit of the same file. Neither counts an item of a file the caller cannot open. Both are counted before the OpenSearch-only constraints (`filters`, `metadataQuery`, `geoSearch`, `tags`) are applied, so an answer those constraints empty can still report them above 0.
+
+**Warnings:**
+
+| Code                           | Meaning                                                                                                                                                                                                                                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `truncated:window`             | A whole-file result window filled, or a searched database is one the caller may open only in part (see [Vector search](../concepts/vector-search.md#searching)), so more files may match. `nlp.truncated` is `true`.                                                                     |
+| `truncated:targets`            | The caller can read more than 200 databases and only the first 200 were searched. `nlp.truncated` is `true`.                                                                                                                                                                             |
+| `databases:none_accessible`    | No searchable database is accessible to the caller; the answer is empty, its total is `0` (`eq`), and the query was not embedded.                                                                                                                                                        |
+| `opensearch:fields_ignored`    | OpenSearch-only fields were sent to a deployment without an OpenSearch mode; the message names them.                                                                                                                                                                                     |
+| `opensearch:enrichment_failed` | File details from the OpenSearch file index, or asset locations from the asset index, could not be loaded, or not before the search's deadline; the hits are returned without them. Sent only for a request with no OpenSearch-only constraint (one with a constraint fails with `503`). |
+| `location:unavailable`         | Without an OpenSearch mode: a location the hits of the page carry could not be read from the metadata table, or not within the step's time limit; the hits are returned without it.                                                                                                      |
+| `segments:window_full`         | A segment result window filled while the whole-file windows did not, in databases the caller may open in full, so more segments may match. `nlp.truncated` stays `false`.                                                                                                                |
+
+**Error Responses:**
+
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid search parameters, or the query could not be embedded.                                                                                                                                                                                                                                                                                                                                                                       |
+| `403`  | Not authorized to access search.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `503`  | Retry later. The message is one of `Vector index is being built` (the index is still being created), `The search filters could not be applied. Try again; if it keeps failing, contact your administrator.` (an OpenSearch-only constraint could not be applied, or not before the search's deadline), or `Search is busy right now. Try again in a moment.` (Amazon Bedrock or Amazon DynamoDB throttled or timed out the request). |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                                                                               |
+
+A query longer than 1,000 characters is refused with `400` and the message `The query is <length> characters; the limit is 1000.` A query that is empty or only whitespace is refused with `400` and the message `The query must not be blank.`, before the query is embedded. When the embedding model call fails, the response is `400` with the message `The query could not be prepared for search. Try again; if it keeps failing, contact your administrator.`; the cause is written to the function's log.
 
 ---
 
@@ -271,29 +442,68 @@ The response returns the mappings for both indexes, keyed by `asset_index` and `
         "asset_index": {
             "mappings": {
                 "properties": {
-                    "str_rectype": { "type": "keyword" },
-                    "str_databaseid": { "type": "keyword" },
-                    "str_assetid": { "type": "keyword" },
-                    "str_assetname": { "type": "keyword" },
-                    "str_assettype": { "type": "keyword" },
-                    "str_description": { "type": "keyword" },
+                    "str_rectype": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
+                    "str_databaseid": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
+                    "str_assetid": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
+                    "str_assetname": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
+                    "str_assettype": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
+                    "str_description": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
                     "date_lastmodified": { "type": "date" },
                     "bool_isdistributable": { "type": "boolean" },
-                    "list_tags": { "type": "keyword" }
+                    "list_tags": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    }
                 }
             }
         },
         "file_index": {
             "mappings": {
                 "properties": {
-                    "str_rectype": { "type": "keyword" },
-                    "str_databaseid": { "type": "keyword" },
-                    "str_assetid": { "type": "keyword" },
-                    "str_key": { "type": "keyword" },
-                    "str_fileext": { "type": "keyword" },
+                    "str_rectype": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
+                    "str_databaseid": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
+                    "str_assetid": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
+                    "str_key": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
+                    "str_fileext": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    },
                     "num_filesize": { "type": "long" },
                     "date_lastmodified": { "type": "date" },
-                    "list_tags": { "type": "keyword" }
+                    "list_tags": {
+                        "type": "text",
+                        "fields": { "keyword": { "type": "keyword" } }
+                    }
                 }
             }
         }
@@ -303,11 +513,12 @@ The response returns the mappings for both indexes, keyed by `asset_index` and `
 
 **Error Responses:**
 
-| Status | Description                                                         |
-| ------ | ------------------------------------------------------------------- |
-| `403`  | Not authorized to access search.                                    |
-| `404`  | Search is not available when the OpenSearch feature is not enabled. |
-| `500`  | Internal server error.                                              |
+| Status | Description                                                                                                    |
+| ------ | -------------------------------------------------------------------------------------------------------------- |
+| `403`  | Not authorized to access search.                                                                               |
+| `404`  | Search is not available when the OpenSearch feature is not enabled.                                            |
+| `503`  | OpenSearch is enabled but cannot be reached now (`Search is temporarily unavailable. Try again in a moment.`). |
+| `500`  | Internal server error.                                                                                         |
 
 ---
 
@@ -370,7 +581,7 @@ Filters use OpenSearch query_string syntax for advanced filtering.
 ```json
 {
     "query_string": {
-        "query": "str_databaseid:my-database AND str_assettype:ifc"
+        "query": "str_databaseid.keyword:\"my-database\" AND str_assettype:ifc"
     }
 }
 ```
@@ -407,6 +618,8 @@ The `sort` field accepts an array of sort specifications. Each item can be a str
 :::note[Sort Field Prefixes]
 When sorting by indexed fields, use the prefixed field names (e.g., `str_assetname`, `date_lastmodified`, `num_filesize`). Sorting on non-prefixed or text-analyzed fields may produce unexpected results.
 :::
+
+Records equal on every sort key you give are ordered by their database ID, asset ID, archive state and, for files, file path, all ascending. The search adds these keys after your sort (a key your sort already names keeps your direction), so every record has one place in the order: following `from`/`size` pages lists each record once, also when records are re-indexed between pages without a change to the values they are sorted by. `POST /search/simple` sorts by `_score` with the same keys after it.
 
 ---
 
@@ -487,37 +700,39 @@ Documents indexed before the introduction of `geo_MD_location` will not match ge
 
 ## Available Search Fields
 
+Fields typed `text + keyword` are analyzed text with a `.keyword` subfield that holds the exact value. A filter on the text field matches words: an id is split on hyphens and matched in any letter case. Name the subfield, as in `str_databaseid.keyword:"my-database"`, for an exact, case-sensitive match. A sort on a `str_` or `list_` field is applied to the subfield without the suffix being named.
+
 ### Asset Index Fields
 
-| Field                  | Type      | Description                                                                       |
-| ---------------------- | --------- | --------------------------------------------------------------------------------- |
-| `str_rectype`          | keyword   | Always `"asset"`.                                                                 |
-| `str_databaseid`       | keyword   | Database identifier.                                                              |
-| `str_assetid`          | keyword   | Asset identifier.                                                                 |
-| `str_assetname`        | keyword   | Asset display name.                                                               |
-| `str_assettype`        | keyword   | File type classification.                                                         |
-| `str_description`      | keyword   | Asset description.                                                                |
-| `list_tags`            | keyword   | Asset tags (array).                                                               |
-| `bool_isdistributable` | boolean   | Whether asset can be downloaded.                                                  |
-| `date_lastmodified`    | date      | Last modification date.                                                           |
-| `str_asset_version_id` | keyword   | Current asset version ID.                                                         |
-| `geo_MD_location`      | geo_shape | GeoJSON shape derived from metadata. See [Geospatial Search](#geospatial-search). |
+| Field                  | Type           | Description                                                                       |
+| ---------------------- | -------------- | --------------------------------------------------------------------------------- |
+| `str_rectype`          | text + keyword | Always `"asset"`.                                                                 |
+| `str_databaseid`       | text + keyword | Database identifier.                                                              |
+| `str_assetid`          | text + keyword | Asset identifier.                                                                 |
+| `str_assetname`        | text + keyword | Asset display name.                                                               |
+| `str_assettype`        | text + keyword | File type classification.                                                         |
+| `str_description`      | text + keyword | Asset description.                                                                |
+| `list_tags`            | text + keyword | Asset tags (array).                                                               |
+| `bool_isdistributable` | boolean        | Whether asset can be downloaded.                                                  |
+| `date_lastmodified`    | date           | Last modification date.                                                           |
+| `str_asset_version_id` | text + keyword | Current asset version ID.                                                         |
+| `geo_MD_location`      | geo_shape      | GeoJSON shape derived from metadata. See [Geospatial Search](#geospatial-search). |
 
 ### File Index Fields
 
-| Field               | Type      | Description                                                                       |
-| ------------------- | --------- | --------------------------------------------------------------------------------- |
-| `str_rectype`       | keyword   | Always `"file"`.                                                                  |
-| `str_databaseid`    | keyword   | Database identifier.                                                              |
-| `str_assetid`       | keyword   | Parent asset identifier.                                                          |
-| `str_assetname`     | keyword   | Parent asset name.                                                                |
-| `str_key`           | keyword   | S3 object key (relative file path).                                               |
-| `str_fileext`       | keyword   | File extension.                                                                   |
-| `num_filesize`      | long      | File size in bytes.                                                               |
-| `str_etag`          | keyword   | S3 ETag.                                                                          |
-| `str_s3_version_id` | keyword   | S3 version ID.                                                                    |
-| `date_lastmodified` | date      | Last modification date.                                                           |
-| `geo_MD_location`   | geo_shape | GeoJSON shape derived from metadata. See [Geospatial Search](#geospatial-search). |
+| Field               | Type           | Description                                                                       |
+| ------------------- | -------------- | --------------------------------------------------------------------------------- |
+| `str_rectype`       | text + keyword | Always `"file"`.                                                                  |
+| `str_databaseid`    | text + keyword | Database identifier.                                                              |
+| `str_assetid`       | text + keyword | Parent asset identifier.                                                          |
+| `str_assetname`     | text + keyword | Parent asset name.                                                                |
+| `str_key`           | text + keyword | S3 object key (relative file path).                                               |
+| `str_fileext`       | text + keyword | File extension.                                                                   |
+| `num_filesize`      | long           | File size in bytes.                                                               |
+| `str_etag`          | text + keyword | S3 ETag.                                                                          |
+| `str_s3_version_id` | text + keyword | S3 version ID.                                                                    |
+| `date_lastmodified` | date           | Last modification date.                                                           |
+| `geo_MD_location`   | geo_shape      | GeoJSON shape derived from metadata. See [Geospatial Search](#geospatial-search). |
 
 ### Metadata Fields
 
@@ -538,8 +753,14 @@ One field per index rather than one field per key is what keeps a deployment's m
 Three separate things are worth keeping apart when reading the rest of this page:
 
 -   **What the index stores** — the `MD_` and `AB_` objects above.
--   **What a query addresses internally** — one key as `MD_.{key}` or `AB_.{key}`, and a value-only search as `MD_._value` (plus `AB_._value` on the file index), the `flat_object` subfield holding every value in the object.
+-   **What a query addresses internally** — one key as `MD_.{key}` or `AB_.{key}`, and a value-only search as the object itself, `MD_` (plus `AB_` on the file index), which matches any of its values. A value pattern that is not a prefix (a leading `*`, a `?` or an inner `*`) is sent to the `flat_object` value subfield `MD_._value` / `AB_._value` instead, and a key pattern of that kind to `MD_._valueAndPath` / `AB_._valueAndPath`, because OpenSearch answers such patterns on the object itself with key names and on a key with nothing. An exact value or a prefix (`PRJ-325`, `PRJ*`) matches the whole value. This is the same on Amazon OpenSearch Serverless and on provisioned domains.
 -   **What a request may submit** — see below. The submitted spelling is normalized before the query is built, so it need not match either of the above.
+
+#### Values of Several Words
+
+A `metadataQuery` term is one value. In `both` mode a `key:value` term with a value without wildcards matches that key's exact value (`Plant:Line 3`), and a value with `*` or `?` is one pattern for the key's whole value (`Plant:Line 3*` matches `Line 3` and `Line 30`); a bare term without wildcards matches an exact value. In `value` mode a term without wildcards matches a record whose values contain every word, each anywhere inside a value, and a term with wildcards is one pattern for a whole value. Unlike the general `query`, no word of a value is matched on its own.
+
+A value wrapped in one pair of double quotes is matched exactly, in `both` and `value` mode, as a bare term or as the value of a `key:value` term: `"SBXC-325"` and `ProjectCode:"SBXC-325"` match a value that is exactly `SBXC-325`, and `"Line 3"` matches the whole value `Line 3`. Inside the quotes `*` and `?` are literal characters, and a `:`, `AND` or `OR` belongs to the value. A quote that is not part of such a pair is a character of the value.
 
 #### Metadata Key Spellings a Request May Use
 
@@ -559,20 +780,34 @@ Do not carry the dot of the internal query path into a request. `MD_.product` is
 
 All search endpoints return the same response structure.
 
-| Field                     | Type    | Description                                     |
-| ------------------------- | ------- | ----------------------------------------------- |
-| `took`                    | integer | Time in milliseconds for the search to execute. |
-| `timed_out`               | boolean | Whether the search timed out.                   |
-| `_shards`                 | object  | Shard execution statistics.                     |
-| `hits.total.value`        | integer | Total number of matching documents.             |
-| `hits.total.relation`     | string  | `"eq"` (exact count) or `"gte"` (lower bound).  |
-| `hits.max_score`          | float   | Highest relevance score in results.             |
-| `hits.hits`               | array   | Array of matching documents.                    |
-| `hits.hits[]._index`      | string  | OpenSearch index name.                          |
-| `hits.hits[]._id`         | string  | Document identifier.                            |
-| `hits.hits[]._score`      | float   | Relevance score for this document.              |
-| `hits.hits[]._source`     | object  | The indexed document fields.                    |
-| `hits.hits[].highlight`   | object  | Highlighted matching text (if enabled).         |
-| `hits.hits[].explanation` | object  | Match explanation (if requested).               |
-| `aggregations`            | object  | Faceted aggregation buckets (if requested).     |
-| `aggregationTotal`        | integer | True total from aggregation bucket sums.        |
+| Field                     | Type    | Description                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `took`                    | integer | Time in milliseconds for the search to execute.                                                                                                                                                                                                                                                                                                              |
+| `timed_out`               | boolean | Whether the search timed out.                                                                                                                                                                                                                                                                                                                                |
+| `_shards`                 | object  | Shard execution statistics.                                                                                                                                                                                                                                                                                                                                  |
+| `hits.total.value`        | integer | Number of matching records the caller can open.                                                                                                                                                                                                                                                                                                              |
+| `hits.total.relation`     | string  | `"eq"` (exact count) or `"gte"` (lower bound; see [Counts and permissions](#counts-and-permissions)).                                                                                                                                                                                                                                                        |
+| `hits.max_score`          | float   | Highest relevance score in results.                                                                                                                                                                                                                                                                                                                          |
+| `hits.hits`               | array   | Array of matching documents.                                                                                                                                                                                                                                                                                                                                 |
+| `hits.hits[]._index`      | string  | OpenSearch index name.                                                                                                                                                                                                                                                                                                                                       |
+| `hits.hits[]._id`         | string  | Document identifier.                                                                                                                                                                                                                                                                                                                                         |
+| `hits.hits[]._score`      | float   | Relevance score for this document.                                                                                                                                                                                                                                                                                                                           |
+| `hits.hits[]._source`     | object  | The indexed document fields.                                                                                                                                                                                                                                                                                                                                 |
+| `hits.hits[].highlight`   | object  | Highlighted matching text (if enabled).                                                                                                                                                                                                                                                                                                                      |
+| `hits.hits[].explanation` | object  | Match explanation (if requested).                                                                                                                                                                                                                                                                                                                            |
+| `aggregations`            | object  | Faceted aggregation buckets (if requested). Bucket keys and counts cover only records the caller can open; see [Counts and permissions](#counts-and-permissions).                                                                                                                                                                                            |
+| `aggregationTotal`        | integer | Sum of the `str_databaseid` aggregation buckets (or `str_assetid` when that aggregation is absent), counted the same way as `aggregations`; `null` when no aggregation buckets are returned.                                                                                                                                                                 |
+| `warnings`                | array   | Advisories of an otherwise successful answer, each `{code, message}`; empty for a complete one. `truncated:time`: the search's time bound stopped the per-hit permission checks before the requested page was full, so the page lists fewer records than match and `hits.total.relation` is `"gte"` (see [Counts and permissions](#counts-and-permissions)). |
+
+Each aggregation returns at most 1,000 buckets per index, the values with the most records first, and `sum_other_doc_count`: the number of records whose value is not among the returned buckets, counted the same way as the buckets. It is `0` when every value is listed, so a value above `0` means the bucket list is cut. `aggregationTotal` also counts the records whose database is not among the returned buckets, so a search whose results span more than 1,000 databases is counted whole.
+
+### Counts and permissions
+
+Totals and aggregations honour the caller's asset permission constraints (`databaseId`, `assetName`, `assetType` and `tags` rules, allow and deny), in addition to the database-level access that limits which databases are searched. Each returned hit is still checked against the caller's permissions one by one.
+
+-   **Exact counts.** When every rule that applies to the caller can be expressed as a search filter, `hits.total.value` is the number of matching records the caller can open and `hits.total.relation` is `"eq"`. Rule values made of plain text, `\`-escaped characters and `.` (any character except a line break), optionally ending in `.*`, can be expressed this way, for example `.obj`, `\.obj`, `proj.a` or `proj-.*`. A rule value is a regular expression, so `assetType equals .obj` also matches a type such as `xobj`; write `\.obj` to match only `.obj`.
+-   **Lower bounds.** A rule value that uses other regular-expression syntax (for example `[pP]roj`, `a|b` or `a.*b`) cannot be counted in advance. The response then still lists every record the caller can open, but `hits.total.value` counts only the records known to be readable and `hits.total.relation` is `"gte"`. Each aggregation bucket is the larger of the known-readable count and the number of returned hits with that value, so bucket counts can be low but never include a record the caller cannot open. When OpenSearch returned every candidate record, the total and the buckets are exact and `relation` is `"eq"`.
+-   **Files.** A file hit is checked against its parent asset's current record, which the file index does not hold. Rules that allow any database id (`.*`) or a database prefix give exact file counts. A rule that refuses an asset once it is archived, such as `databaseId equals <id>` in the shipped `database-readonly`, `database-user` and `database-admin` templates, gives file totals as a minimum, as do rules on `assetName`, `assetType` or `tags`.
+-   **No counts.** When the caller's permissions cannot be read as search filters, or the OpenSearch domain refuses the filter (for example when `search.allow_expensive_queries` is disabled), the response carries no aggregations, `aggregationTotal` is `null`, and `hits.total.value` is the number of hits on the current fetch that passed the permission check.
+-   **Paging under lower bounds.** When some hits are refused by the one-by-one check, the search fetches larger sets of candidates until the requested page is full or no candidates remain, so following `from`/`size` pages reaches every record the caller can open. The fetches end when no candidates remain, at 10,000 candidates per index, or after about 10 seconds for the fetches and the checks together, whichever comes first; a first fetch that answers late (the first search after idle time can take 10 to 30 seconds) still gets 5 seconds to check the records of the requested page, and no check runs later than 26.5 seconds after Amazon API Gateway received the request, which keeps the answer inside the API's 29-second limit. A first fetch that answers after that returns no records, with a minimum total and the `truncated:time` warning. A search stopped by the 10,000 or the time limit returns the readable records it reached, in order, and reports `hits.total.relation` `"gte"`; when the time limit stopped the checks before the requested page was full, the response also carries the `truncated:time` warning, which the web search page shows in its Search notice and the CLI prints under the results. Pages of a search over assets and files together list each record once, in the same order as one larger page. Searches for callers whose rules are all exact are answered by one fetch.
+-   Pagination is limited to the first 10,000 records. A total above that reports how many records match, but pages past 10,000 cannot be requested.

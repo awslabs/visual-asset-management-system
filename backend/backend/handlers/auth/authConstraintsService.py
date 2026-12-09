@@ -7,7 +7,7 @@ import base64
 import boto3
 import json
 import uuid
-from datetime import datetime
+from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
@@ -23,13 +23,14 @@ from common.constants import (
     CONSTRAINT_PERMISSION_LABELS,
     CONSTRAINT_PERMISSION_TYPE_LABELS,
 )
+from common.addonFeatures import constraint_object_type_deployed
 from common.apiRoutes import API_AUTH_CONSTRAINT_PERMISSION_OBJECTS
 from common.resourceNames import get_table_name, ResourceKeys
 from common.validators import validate
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_auth_changes
+from customLogging.auditLogging import log_action, log_auth_changes, audited_handler
 from common.dynamodb import validate_pagination_info
 from models.common import (
     validation_error_message,
@@ -43,6 +44,7 @@ from models.roleConstraints import (
     GetConstraintPermissionObjectsResponseModel,
     MAX_CONSTRAINT_LIST_PAGE_SIZE, MAX_LIST_MAX_ITEMS,
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -91,6 +93,34 @@ def _constraint_id_filter(base_constraint_id):
     )
 
 
+def _scan_first_match(filter_expression, consistent_read=False):
+    """Return the first constraints-table item a filtered scan matches, or None
+
+    DynamoDB applies the filter after each page is read, so a page can hold no match
+    while a later page does; the scan continues until a page yields an item or no
+    LastEvaluatedKey is returned.
+
+    Args:
+        filter_expression: The boto3 condition expression selecting the items
+        consistent_read: Read with strong consistency, so items removed by a completed
+            write are not returned
+
+    Returns:
+        The first matching item, or None when no item in the table matches
+    """
+    scan_kwargs = {'FilterExpression': filter_expression}
+    if consistent_read:
+        scan_kwargs['ConsistentRead'] = True
+    while True:
+        response = constraints_table.scan(**scan_kwargs)
+        items = response.get('Items', [])
+        if items:
+            return items[0]
+        if 'LastEvaluatedKey' not in response:
+            return None
+        scan_kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
+
+
 def _transform_to_denormalized_format(constraint_data):
     """Transform constraint data to denormalized table format
     Creates one item per UNIQUE group/user for efficient GSI queries
@@ -115,10 +145,10 @@ def _transform_to_denormalized_format(constraint_data):
         'groupPermissions': json.dumps(constraint_data.get('groupPermissions', [])),
         'userPermissions': json.dumps(constraint_data.get('userPermissions', [])),
         # Metadata
-        'dateCreated': constraint_data.get('dateCreated', datetime.utcnow().isoformat()),
-        'dateModified': datetime.utcnow().isoformat(),
-        'createdBy': constraint_data.get('createdBy', 'SYSTEM_USER'),
-        'modifiedBy': constraint_data.get('modifiedBy', 'SYSTEM_USER'),
+        'dateCreated': constraint_data.get('dateCreated', utc_now().isoformat()),
+        'dateModified': utc_now().isoformat(),
+        'createdBy': constraint_data.get('createdBy', SYSTEM_USER_ID),
+        'modifiedBy': constraint_data.get('modifiedBy', SYSTEM_USER_ID),
     }
     
     # Create one item per UNIQUE groupId (not per permission)
@@ -242,16 +272,11 @@ def get_constraint_details(constraint_id):
         # denormalized IDs carrying a #group#/#user# suffix
         logger.info(f"Scanning for constraint with ID: {constraint_id}")
 
-        response = constraints_table.scan(
-            FilterExpression=_constraint_id_filter(constraint_id)
-        )
+        item = _scan_first_match(_constraint_id_filter(constraint_id))
         
-        items = response.get('Items', [])
-        logger.info(f"Scan found {len(items)} items for constraint {constraint_id}")
-        
-        if items:
+        if item is not None:
             logger.debug(f"Retrieved constraint {constraint_id}")
-            return _transform_from_new_format(items[0])
+            return _transform_from_new_format(item)
         
         logger.warning(f"No items found for constraint {constraint_id}")
         return None
@@ -401,19 +426,24 @@ def create_or_update_constraint(constraint_data, claims_and_roles):
         logger.info(f"Creating/updating constraint {constraint_id}")
         
         # Add metadata
-        now = datetime.utcnow().isoformat()
-        username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else "SYSTEM_USER"
+        now = utc_now().isoformat()
+        username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else SYSTEM_USER_ID
         constraint_data['dateModified'] = now
         constraint_data['modifiedBy'] = username
         if 'dateCreated' not in constraint_data:
             constraint_data['dateCreated'] = now
             constraint_data['createdBy'] = username
         
-        # Delete existing denormalized items for this constraint (if updating)
-        try:
-            _delete_denormalized_items(constraint_id)
-        except Exception as delete_error:
-            logger.warning(f"Error deleting old denormalized items: {delete_error}")
+        # Delete existing denormalized items for this constraint (if updating). A row left behind
+        # would keep granting, so the new items are written only once the old ones are gone.
+        existing_items = _delete_denormalized_items(constraint_id)
+        if existing_items is None:
+            raise VAMSGeneralErrorResponse("Error creating/updating constraint - existing items could not be removed")
+        
+        # An update keeps the creation metadata of the rows it replaces
+        if existing_items:
+            constraint_data['dateCreated'] = existing_items[0].get('dateCreated', constraint_data['dateCreated'])
+            constraint_data['createdBy'] = existing_items[0].get('createdBy', constraint_data['createdBy'])
         
         # Transform to denormalized format (returns array of items)
         denormalized_items = _transform_to_denormalized_format(constraint_data)
@@ -426,7 +456,7 @@ def create_or_update_constraint(constraint_data, claims_and_roles):
         logger.info(f"Successfully wrote {len(denormalized_items)} denormalized items for constraint {constraint_id}")
         
         # Determine if this was a create or update operation
-        operation = "update" if 'dateCreated' in constraint_data and constraint_data['dateCreated'] != now else "create"
+        operation = "update" if existing_items else "create"
         
         # Return success response
         return ConstraintOperationResponseModel(
@@ -448,14 +478,20 @@ def _delete_denormalized_items(base_constraint_id):
     
     Args:
         base_constraint_id: The base constraint ID (without #group# or #user# suffix)
+    
+    Returns:
+        The items found and deleted for the constraint (an empty list when none existed),
+        or None when the scan or the batch delete failed
     """
     try:
         logger.info(f"Scanning for items to delete for constraint: {base_constraint_id}")
 
         # Scan for the constraint's own items only - the base constraintId and its
-        # #group#/#user# denormalized items
+        # #group#/#user# denormalized items - reading with strong consistency so a row
+        # written moments earlier is not missed
         response = constraints_table.scan(
-            FilterExpression=_constraint_id_filter(base_constraint_id)
+            FilterExpression=_constraint_id_filter(base_constraint_id),
+            ConsistentRead=True
         )
         
         items_to_delete = response.get('Items', [])
@@ -465,6 +501,7 @@ def _delete_denormalized_items(base_constraint_id):
         while 'LastEvaluatedKey' in response:
             response = constraints_table.scan(
                 FilterExpression=_constraint_id_filter(base_constraint_id),
+                ConsistentRead=True,
                 ExclusiveStartKey=response['LastEvaluatedKey']
             )
             items_to_delete.extend(response.get('Items', []))
@@ -478,9 +515,11 @@ def _delete_denormalized_items(base_constraint_id):
             logger.info(f"Successfully deleted {len(items_to_delete)} denormalized items for constraint {base_constraint_id}")
         else:
             logger.warning(f"No items found to delete for constraint {base_constraint_id}")
+        return items_to_delete
     except Exception as e:
         logger.exception(f"Error deleting denormalized items: {e}")
         # Don't raise - allow delete to continue even if cleanup fails
+        return None
 
 
 def delete_constraint(constraint_id, claims_and_roles):
@@ -505,13 +544,13 @@ def delete_constraint(constraint_id, claims_and_roles):
         # This handles eventual consistency issues and is more efficient
         _delete_denormalized_items(constraint_id)
         
-        # Check if any items were actually deleted by doing a quick scan
-        check_response = constraints_table.scan(
-            FilterExpression=_constraint_id_filter(constraint_id),
-            Limit=1
+        # Check that none of the constraint's items remain anywhere in the table, reading
+        # with strong consistency so items the batch delete removed are not returned
+        remaining_item = _scan_first_match(
+            _constraint_id_filter(constraint_id), consistent_read=True
         )
         
-        if len(check_response.get('Items', [])) > 0:
+        if remaining_item is not None:
             # Items still exist, deletion may have failed
             logger.warning(f"Items still exist after deletion attempt for constraint {constraint_id}")
             raise VAMSGeneralErrorResponse("Error deleting constraint - items may still exist")
@@ -519,7 +558,7 @@ def delete_constraint(constraint_id, claims_and_roles):
         logger.info(f"Successfully deleted all items for constraint {constraint_id}")
         
         # Return success response
-        now = datetime.utcnow().isoformat()
+        now = utc_now().isoformat()
         return ConstraintOperationResponseModel(
             success=True,
             message=f"Constraint {constraint_id} deleted successfully",
@@ -540,7 +579,11 @@ def delete_constraint(constraint_id, claims_and_roles):
 
 def get_constraint_permission_objects(event):
     """Return the constraint permission objects: object types (with their valid
-    fields), operators, permissions, and permission types."""
+    fields), operators, permissions, and permission types.
+
+    An add-on object type is listed only when this deployment enabled its add-on
+    (``common/addonFeatures.py``), so the constraint editor offers no type a deployment cannot use.
+    """
     object_types = [
         {
             "label": CONSTRAINT_OBJECT_TYPE_FIELDS[object_type]["label"],
@@ -548,7 +591,7 @@ def get_constraint_permission_objects(event):
             "fields": CONSTRAINT_OBJECT_TYPE_FIELDS[object_type]["fields"],
         }
         for object_type in ALLOWED_CONSTRAINT_OBJECT_TYPES
-        if object_type in CONSTRAINT_OBJECT_TYPE_FIELDS
+        if object_type in CONSTRAINT_OBJECT_TYPE_FIELDS and constraint_object_type_deployed(object_type)
     ]
     response_model = GetConstraintPermissionObjectsResponseModel(
         objectTypes=object_types,
@@ -601,6 +644,7 @@ def handle_get_request(event):
             # Note: Constraints don't have object-level authorization in Casbin
             # Only API-level authorization is checked in the lambda_handler
             if constraint:
+                log_action(event, "constraintGet", constraintId=constraint_id)
                 # Convert to ConstraintResponseModel for consistent response format
                 try:
                     response_model = ConstraintResponseModel(**constraint)
@@ -643,6 +687,9 @@ def handle_get_request(event):
                     # Fall back to raw item if conversion fails
                     formatted_items.append(item)
             
+            log_action(event, "constraintList", item_count=len(formatted_items),
+                       request_parameters=dict(query_params))
+
             # Build response
             response = {"message": {"Items": formatted_items}}
             if 'NextToken' in constraints_result:
@@ -720,7 +767,7 @@ def handle_post_request(event):
             "objectType": request_model.objectType,
             "groupPermissions": request_model.groupPermissions,
             "userPermissions": request_model.userPermissions
-        })
+        }, entity_id=result.constraintId, changes=request_model.dict(exclude_unset=True))
         
         # Return success response with constraint data
         response_body = result.dict()
@@ -788,6 +835,7 @@ def handle_delete_request(event):
         return internal_error(event=event)
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for auth constraints service APIs"""
     global claims_and_roles

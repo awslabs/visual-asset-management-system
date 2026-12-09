@@ -159,7 +159,7 @@ def test_generate_download_urls_bulk_is_the_bulk_method_not_the_single_one(mock_
     # The bulk tool sits in the unconditional read gate beside generate_download_url and hands out
     # N bearer credentials per call, so its docstring must carry the same disclosure, and must tell
     # the agent that a successful call can still have skipped files.
-    ["bearer credential", "presignedUrlTimeoutSeconds", "24 hours", "transcript",
+    ["bearer credential", "presignedUrlTimeoutSeconds", "24 hours", "at most", "transcript",
      "generate_download_url", "success", "SKIPPED"],
 )
 def test_generate_download_urls_bulk_docstring_names_the_exposure_and_partial_success(fragment):
@@ -253,3 +253,22 @@ def test_the_readme_security_note_names_the_bulk_tool_with_the_single_one():
     assert len(bullets) == 1, f"expected exactly one presigned-URL security bullet, found {len(bullets)}"
     assert "`generate_download_urls_bulk`" in bullets[0]
     assert "`generate_download_url`" in bullets[0]
+
+
+def test_list_allowed_api_routes_without_scope_sends_none(mock_client):
+    mock_client.api.list_allowed_api_routes.return_value = {"routes": [], "userId": "u1"}
+    server.list_allowed_api_routes()
+    mock_client.api.list_allowed_api_routes.assert_called_once_with(database_id=None, asset_id=None)
+
+
+def test_list_allowed_api_routes_forwards_the_scope(mock_client):
+    scoped = {"routes": [], "userId": "u1", "scope": {"databaseId": "db1", "assetId": "a1"}}
+    mock_client.api.list_allowed_api_routes.return_value = scoped
+    assert server.list_allowed_api_routes(database_id="db1", asset_id="a1") == scoped
+    mock_client.api.list_allowed_api_routes.assert_called_once_with(database_id="db1", asset_id="a1")
+
+
+def test_list_allowed_api_routes_asset_without_database_is_an_error(mock_client):
+    result = server.list_allowed_api_routes(asset_id="a1")
+    assert "asset_id requires database_id" in result["error"]
+    assert not mock_client.api.list_allowed_api_routes.called

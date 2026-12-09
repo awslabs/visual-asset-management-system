@@ -70,7 +70,9 @@ class TestKeysAndDates:
 
     def test_normalize_file_key_single_leading_slash(self):
         assert er.normalize_file_key("a/b.txt") == "/a/b.txt"
-        assert er.normalize_file_key("///a/b.txt") == "/a/b.txt"
+        # Repeated leading slashes are kept: '//a/b.txt' names the key with an empty segment after the
+        # asset's folder, another file than '/a/b.txt' (#1977)
+        assert er.normalize_file_key("///a/b.txt") == "///a/b.txt"
         assert er.normalize_file_key("") == "/"
 
     def test_iso_now_format(self):
@@ -303,7 +305,8 @@ class TestOutputBuilders:
             pipeline_execution_id="P1", target_file_path="/x.glb", metadata_key="color",
             metadata_value="red", source_metadata_file_relative_path="x.glb.metadata.json",
         )
-        assert rec["targetFilePath:metadataKey"] == "/x.glb:color"
+        assert rec["targetFilePath:metadataKey"] == "/x.glb:metadata:color"
+        assert rec["metadataType"] == "metadata"
         assert rec["metadataValue"] == "red"
 
     def test_output_result_record_truncates(self):
@@ -456,13 +459,44 @@ class TestOutputBuilders:
         # Default: location 'asset', empty ids, '/' extension (no extra path).
         default = er.build_manifest_output_target()
         assert default == {"locationType": "asset", "assetId": "", "databaseId": "",
-                           "fileBaseExecutionPathExtension": "/"}
+                           "assetRootS3Key": "", "fileBaseExecutionPathExtension": "/"}
         # Populated: identity + a sub-folder extension.
         populated = er.build_manifest_output_target(
             location_type="asset", asset_id="a1", database_id="db",
             file_base_execution_path_extension="/exec-2026/")
         assert populated["assetId"] == "a1" and populated["databaseId"] == "db"
         assert populated["fileBaseExecutionPathExtension"] == "/exec-2026/"
+
+    @pytest.mark.parametrize("stored, expected", [
+        ("scans/", "scans/"),
+        ("/scans/", "scans/"),          # a stored leading slash is not part of the key (#2270)
+        ("proj/model.glb", "proj/model.glb"),  # a single-file asset's location is its object
+        ("", ""), (None, ""),           # a results-only run has no output asset
+    ])
+    def test_manifest_output_target_carries_the_output_asset_root_key(self, stored, expected):
+        # #2292: the block had no assetRootS3Key, so {{outputTargetAssetRootS3Key}} rendered "".
+        # It takes the form an input entry's assetRootS3Key takes, so the two agree for one asset.
+        target = er.build_manifest_output_target(
+            asset_id="a1", database_id="db", asset_root_s3_key=stored)
+        assert target["assetRootS3Key"] == expected
+        if stored:
+            entry = er.build_manifest_entry(
+                relative_path="/x.glb", bucket="b", key="k", asset_root_s3_key=stored)
+            assert entry["assetRootS3Key"] == target["assetRootS3Key"]
+
+    def test_output_target_root_key_tag_renders_the_manifest_value(self):
+        # The tag reads the block build_manifest_output_target builds, with nothing set by hand.
+        import json
+        from backend.backend.common.workflows import templateRender as tr
+        manifest = er.build_manifest_envelope(
+            input_files=[], input_metadata_s3_location="", outputs={},
+            aux_bucket="", aux_temp_prefix="", aux_preview_pipeline_suffix="",
+            output_target=er.build_manifest_output_target(
+                asset_id="xidOut", database_id="db", asset_root_s3_key="/scans/out/"))
+        rendered = tr.render_config(
+            '{"root": "{{outputTargetAssetRootS3Key}}", "id": "{{outputTargetAssetId}}"}',
+            manifest, {})
+        assert json.loads(rendered) == {"root": "scans/out/", "id": "xidOut"}
 
     def test_manifest_envelope_includes_output_target(self):
         env = er.build_manifest_envelope(

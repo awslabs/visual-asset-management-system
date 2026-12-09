@@ -3,7 +3,7 @@
 
 import boto3
 import json
-import datetime
+from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config
@@ -14,7 +14,11 @@ from common.resourceNames import get_table_name, ResourceKeys
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_auth_changes
+from customLogging.auditLogging import log_action, log_auth_changes, audited_handler
+from common.pagingToken import (
+    bind_request, issue_token, read_optional_token, InvalidPagingTokenError,
+    PagingTokenUnavailableError,
+)
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2,
@@ -309,7 +313,7 @@ def create_user_roles(request_model: CreateUserRolesRequestModel, claims_and_rol
         {
             'userId': user_id,
             'roleName': role,
-            'createdOn': datetime.datetime.utcnow().isoformat()
+            'createdOn': utc_now().isoformat()
         }
         for role in role_names
     ]
@@ -320,7 +324,7 @@ def create_user_roles(request_model: CreateUserRolesRequestModel, claims_and_rol
             for item in items_to_insert:
                 batch.put_item(Item=item)
         
-        timestamp = datetime.datetime.utcnow().isoformat()
+        timestamp = utc_now().isoformat()
         return UserRoleOperationResponseModel(
             success=True,
             message="User roles created successfully",
@@ -408,7 +412,7 @@ def update_user_roles(request_model: UpdateUserRolesRequestModel, claims_and_rol
         if role in roles_to_create_set:
             user_roles_to_create.append(dict(
                 named_user_role,
-                createdOn=datetime.datetime.utcnow().isoformat()
+                createdOn=utc_now().isoformat()
             ))
 
     # Prepare roles to delete with authorization checks
@@ -442,7 +446,7 @@ def update_user_roles(request_model: UpdateUserRolesRequestModel, claims_and_rol
             message=USER_ROLE_UPDATE_NO_CHANGES_MESSAGE,
             userId=user_id,
             operation="update",
-            timestamp=datetime.datetime.utcnow().isoformat()
+            timestamp=utc_now().isoformat()
         )
 
     # Perform batch operations
@@ -453,7 +457,7 @@ def update_user_roles(request_model: UpdateUserRolesRequestModel, claims_and_rol
             for keys in user_roles_to_delete:
                 batch.delete_item(Key=keys)
 
-        timestamp = datetime.datetime.utcnow().isoformat()
+        timestamp = utc_now().isoformat()
         return UserRoleOperationResponseModel(
             success=True,
             message="User roles updated successfully",
@@ -517,7 +521,7 @@ def delete_user_roles(request_model: DeleteUserRolesRequestModel, claims_and_rol
             message=USER_ROLE_DELETE_NO_CHANGES_MESSAGE,
             userId=user_id,
             operation="delete",
-            timestamp=datetime.datetime.utcnow().isoformat()
+            timestamp=utc_now().isoformat()
         )
 
     # Delete all user roles
@@ -526,7 +530,7 @@ def delete_user_roles(request_model: DeleteUserRolesRequestModel, claims_and_rol
             for keys in items_to_delete:
                 batch.delete_item(Key=keys)
         
-        timestamp = datetime.datetime.utcnow().isoformat()
+        timestamp = utc_now().isoformat()
         return UserRoleOperationResponseModel(
             success=True,
             message="User roles deleted successfully",
@@ -539,15 +543,42 @@ def delete_user_roles(request_model: DeleteUserRolesRequestModel, claims_and_rol
         raise VAMSGeneralErrorResponse(f"Error deleting user roles.")
 
 
+def _read_user_roles_cursor(starting_token):
+    """The (createdOn, userId) of the last user a previous page returned, or None for page one.
+
+    The startingToken is a sealed token (common.pagingToken) this listing issued to this caller;
+    anything else, or a sealed cursor of another shape, raises InvalidPagingTokenError (400).
+    """
+    cursor = read_optional_token(starting_token)
+    if cursor is None:
+        return None
+    if not (isinstance(cursor, list) and len(cursor) == 2 and all(isinstance(part, str) for part in cursor)):
+        logger.warning("Refused a pagination token: not a user-role cursor")
+        raise InvalidPagingTokenError()
+    return tuple(cursor)
+
+
 def get_user_roles(query_params):
     """Get all user roles with pagination
-    
+
+    The listing is built in memory: every row the caller may GET, grouped per user and sorted by
+    (createdOn, userId). A page is the next `maxItems` users after the cursor; `pageSize` does not
+    apply. The NextToken seals the (createdOn, userId) of the page's last user, and the next page
+    starts strictly after it, so users that share a createdOn are each returned once.
+
+    shortcut: a user's createdOn is that of the first of its rows the scan returns, so a user whose
+    rows change during a walk can move in the order and appear twice or not at all in that walk;
+    a stored per-user sort key would remove this.
+
     Args:
         query_params: Query parameters for pagination
         
     Returns:
         Dictionary with Items and optional NextToken
     """
+    # Read the token before any table read: a refused token answers 400 Invalid pagination token.
+    cursor = _read_user_roles_cursor(query_params.get("startingToken"))
+
     deserializer = TypeDeserializer()
     paginator = dynamodb_client.get_paginator('scan')
     
@@ -600,44 +631,33 @@ def get_user_roles(query_params):
                         grouped_data["Items"].append({
                             "userId": deserialized_document["userId"],
                             "roleName": [deserialized_document["roleName"]],
-                            # createdOn is also the pagination token below, so a row stored
-                            # without it takes a CONSTANT default. A computed one (a timestamp
-                            # of now) differs on every request, so the token a client received
-                            # for one page would match nothing on the next and the page would
-                            # come back empty.
+                            # A row stored without createdOn (pre-V2 or hand-inserted) sorts
+                            # first, under a constant default, and never fails the sort.
                             "createdOn": deserialized_document.get("createdOn") or ""
                         })
 
-        # Sort the list results by createdOn for pagination. createdOn is not unique -- the
-        # grouping keeps the first row's value per userId -- so userId breaks the tie and makes
-        # the order total, which is what keeps the page boundaries identical between requests.
-        grouped_data["Items"].sort(key=lambda x: (x["createdOn"], x["userId"]))
-        
-        # Custom pagination
-        if "startingToken" in query_params and query_params["startingToken"]:
-            for item in grouped_data["Items"][:]:
-                if item["createdOn"] != query_params["startingToken"]:
-                    grouped_data["Items"].remove(item)
-                else:
-                    break
-        
-        # Prepare records for next page
-        next_is_token = False
-        start_removing_records = False
-        record_count = 0
-        for item in grouped_data["Items"][:]:
-            record_count += 1
-            if next_is_token:
-                grouped_data['NextToken'] = item["createdOn"]
-                next_is_token = False
-                start_removing_records = True
-            if start_removing_records:
-                grouped_data["Items"].remove(item)
-            if record_count == int(query_params["maxItems"]):
-                next_is_token = True
-        
-        return grouped_data
-        
+        # Sort by createdOn. createdOn is not unique -- the grouping keeps the first row's value
+        # per userId -- so userId breaks the tie and makes the order total, which is what keeps
+        # the page boundaries identical between requests.
+        users = sorted(grouped_data["Items"], key=lambda x: (x["createdOn"], x["userId"]))
+
+        # Resume strictly after the last user the previous page returned. That user need not
+        # still exist: the walk continues with the users that follow it in the order.
+        if cursor is not None:
+            users = [user for user in users if (user["createdOn"], user["userId"]) > cursor]
+
+        max_items = int(query_params["maxItems"])
+        result = {"Items": users[:max_items]}
+        if len(users) > max_items:
+            last = result["Items"][-1]
+            result["NextToken"] = issue_token([last["createdOn"], last["userId"]])
+
+        return result
+
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        # A token that cannot be issued is a server error; the catch-all below would turn it
+        # into a 400.
+        raise
     except Exception as e:
         logger.exception(f"Error getting user roles: {e}")
         raise VAMSGeneralErrorResponse(f"Error retrieving user roles.")
@@ -671,6 +691,8 @@ def handle_get_request(event):
         
         # Get user roles
         user_roles_result = get_user_roles(query_params)
+        log_action(event, "userRoleList", item_count=len(user_roles_result.get("Items", [])),
+                   request_parameters=query_params)
         
         # Return success response
         return success(body={"message": user_roles_result})
@@ -719,7 +741,8 @@ def handle_post_request(event):
             "userId": result.userId,
             "operation": "create",
             "roleNames": request_model.roleName
-        })
+        }, entity_id=result.userId, ids={"targetUserId": result.userId},
+            changes={"roleNames": request_model.roleName})
         
         # Return success response
         return success(body=result.dict())
@@ -778,7 +801,8 @@ def handle_put_request(event):
             "operation": "update",
             "roleNames": request_model.roleName,
             "changed": result.message != USER_ROLE_UPDATE_NO_CHANGES_MESSAGE
-        })
+        }, entity_id=result.userId, ids={"targetUserId": result.userId},
+            changes={"roleNames": request_model.roleName})
         
         # Return success response
         return success(body=result.dict())
@@ -834,7 +858,7 @@ def handle_delete_request(event):
             "userId": result.userId,
             "operation": "delete",
             "changed": result.message != USER_ROLE_DELETE_NO_CHANGES_MESSAGE
-        })
+        }, entity_id=result.userId, ids={"targetUserId": result.userId})
         
         # Return success response
         return success(body=result.dict())
@@ -852,10 +876,12 @@ def handle_delete_request(event):
         return internal_error(event=event)
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for user roles service APIs"""
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

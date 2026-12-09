@@ -53,8 +53,13 @@ const albHybrid = (c: any) => {
     c.app.useAlb.usePublicSubnet = false;
     c.app.useAlb.addAlbS3SpecialVpcEndpoint = true;
     c.app.useAlb.domainHost = "vams-t1-alb.example.com";
-    c.app.useAlb.certificateArn =
-        "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+    c.app.useAlb.certificateArn = `arn:${
+        c.env.region.startsWith("us-gov")
+            ? "aws-us-gov"
+            : c.env.region.startsWith("eusc")
+            ? "aws-eusc"
+            : "aws"
+    }:acm:${c.env.region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
     c.app.useAlb.optionalHostedZoneId = "";
     c.app.useGlobalVpc.enabled = true;
 };
@@ -116,16 +121,18 @@ function webDeployments(s: SynthResult): Deployment[] {
 /**
  * How many web-bundle deployments each shape emits.
  *
- * TWO, not one. Both constructs upload the built bundle twice: the main deployment excludes `*.mjs`, and a
- * second one uploads only `*.mjs` with an explicit `text/javascript` Content-Type. `BucketDeployment`
- * applies `contentType` to every object in a deployment, so an extension needing its own type can only be
- * handled by a deployment of its own — left to the uploader's own guess, `.mjs` becomes `text/plain` and a
- * browser refuses it as a module script, which is what broke the PDF viewer's worker.
+ * FOUR, not one. Both constructs upload the built bundle through `deployWebAppBundle`, which splits it by
+ * key set because `BucketDeployment` applies one Content-Type and one Cache-Control to every object it
+ * writes: the content-hashed `assets/*` (cached as immutable), the `*.mjs` modules (typed
+ * `text/javascript` — left to the uploader's own guess `.mjs` becomes `text/plain` and a browser refuses
+ * it as a module script, which is what broke the PDF viewer's worker), everything else (revalidated on
+ * every load), and a final pass that prunes the previous release's `assets/*` once the new `index.html`
+ * is stored. `webAppCacheHeaders.test.ts` asserts the split and the order.
  *
- * Both expand the SAME asset, so both need the raised /tmp budget this file is about, and the assertions
- * below check every one rather than a representative.
+ * All four expand the SAME asset, so all need the raised /tmp budget this file is about, and the
+ * assertions below check every one rather than a representative.
  */
-const WEB_DEPLOYMENTS_PER_SHAPE = 2;
+const WEB_DEPLOYMENTS_PER_SHAPE = 4;
 
 /**
  * Every web-bundle deployment in a synth, with the count asserted.
@@ -140,7 +147,7 @@ function webBundleDeployments(s: SynthResult): Deployment[] {
         const total = s.countOfType(BUCKET_DEPLOYMENT);
         throw new Error(
             `expected exactly ${WEB_DEPLOYMENTS_PER_SHAPE} web-bundle BucketDeployments in the ` +
-                `StaticWeb stack (the bundle, and the ES-module pass that types *.mjs), found ` +
+                `StaticWeb stack (hashed assets, *.mjs, the rest, and the hashed-asset prune), found ` +
                 `${found.length} (${total} bucket deployments across the whole assembly). An ` +
                 `assertion on their /tmp budget would prove nothing.`
         );
@@ -276,7 +283,7 @@ describe("the web bundle uploader gets more /tmp than the Lambda default", () =>
         // chosen against today's footprint, rather than letting the next viewer plugin fail a deployment.
         const distMiB = webDistBytes() / MIB;
         const tmpMiB = tmpBudget(webDeployment(S.cloudFront()));
-        // eslint-disable-next-line no-console
+
         console.log(
             `[T1 web deploy] web/dist ${distMiB.toFixed(0)} MiB, uploader /tmp ${tmpMiB} MiB`
         );

@@ -30,10 +30,15 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { ADDON_PIPELINES } from "../support/addonPipelines";
 
 const REPO = path.join(__dirname, "..", "..", "..");
 const PIPELINES = path.join(REPO, "backendPipelines");
 const BUILDERS = path.join(REPO, "infra", "lib", "nestedStacks", "pipelines");
+/** Add-on pipelines' builder directories, by their `backendPipelines` path, which theirs do not mirror. */
+const ADDON_PIPELINE_BUILDERS: Record<string, string> = Object.fromEntries(
+    ADDON_PIPELINES.map((p) => [p.backendPipelinesPath, p.dir])
+);
 
 /** Recursively collect files matching a predicate, skipping build and cache directories. */
 function walk(dir: string, keep: (name: string) => boolean): string[] {
@@ -54,6 +59,17 @@ function walk(dir: string, keep: (name: string) => boolean): string[] {
 }
 
 /**
+ * Whether a module's source references the boto3 `send_task_failure` client method.
+ *
+ * Matches the attribute reference rather than the bare name, so both `sfn.send_task_failure(...)` and a
+ * method passed to a wrapper (`_send(sfn.send_task_failure, ...)`) count, while a module that only names
+ * the method in a docstring or comment, such as RapidPipeline EKS `taskFailureBounds.py`, does not.
+ */
+function callsSendTaskFailure(text: string): boolean {
+    return /\.send_task_failure\b/.test(text);
+}
+
+/**
  * Handler module names (the `.py` stem) that call SendTaskFailure, per pipeline directory.
  *
  * Keyed on the STEM because that is what a CDK builder names in its `handler:` property, which is the
@@ -67,7 +83,7 @@ function handlersReportingFailure(): Map<string, Set<string>> {
         if (!rel.includes("/lambda/")) continue;
         if (rel.includes("/tests/")) continue;
         const text = fs.readFileSync(file, "utf-8");
-        if (!/send_task_failure/.test(text)) continue;
+        if (!callsSendTaskFailure(text)) continue;
         const pipeline = rel.split("/lambda/")[0];
         const stem = path.basename(file, ".py");
         if (!byPipeline.has(pipeline)) byPipeline.set(pipeline, new Set());
@@ -146,7 +162,9 @@ function grantedHandlerStems(builderText: string): Set<string> {
 
 describe("pipeline task-token failure grants", () => {
     const reporting = handlersReportingFailure();
-    const builderFiles = walk(BUILDERS, (n) => n.endsWith(".ts"));
+    const builderFiles = [BUILDERS, ...Object.values(ADDON_PIPELINE_BUILDERS)].flatMap((dir) =>
+        walk(dir, (n) => n.endsWith(".ts"))
+    );
     const allBuilderText = builderFiles.map((f) => fs.readFileSync(f, "utf-8")).join("\n");
 
     it("finds pipeline handlers that report a task-token failure", () => {
@@ -187,6 +205,23 @@ export function buildTemplatedFunction(scope) {
         expect(/SendTaskFailure/.test(synthetic)).toBe(true); // a file-level grep WOULD pass
     });
 
+    it("the caller detector counts client-method references, not mentions of the name", () => {
+        // Control for the detector. A helper that names the method only in prose has no Lambda function
+        // of its own, so counting it demands a grant no builder can give.
+        expect(
+            callsSendTaskFailure("sfn_client.send_task_failure(taskToken=t, error=e, cause=c)")
+        ).toBe(true);
+        expect(callsSendTaskFailure("_send(sfn.send_task_failure, taskToken=t, error=e)")).toBe(
+            true
+        );
+        expect(
+            callsSendTaskFailure('"""Each `send_task_failure` call takes its error from here."""')
+        ).toBe(false);
+        expect(callsSendTaskFailure("# send_task_failure is bounded in taskFailureBounds")).toBe(
+            false
+        );
+    });
+
     it("every handler that reports a failure is granted states:SendTaskFailure BY ITS OWN builder", () => {
         // Paired PER PIPELINE, not globally. The first version of this test matched stems across every
         // builder file, and a mutation removing a real grant did not fail it -- because `constructPipeline`
@@ -196,7 +231,10 @@ export function buildTemplatedFunction(scope) {
         // directory serving four pipeline variants, so the match is on prefix rather than equality.
         const missing: string[] = [];
         for (const [pipeline, stems] of reporting) {
+            const addonBuilderDir = ADDON_PIPELINE_BUILDERS[pipeline];
             const owningBuilders = builderFiles.filter((file) => {
+                if (addonBuilderDir !== undefined)
+                    return file.startsWith(addonBuilderDir + path.sep);
                 const rel = path
                     .relative(BUILDERS, file)
                     .split(path.sep)

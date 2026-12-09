@@ -47,6 +47,9 @@ class TestUserRoleListCommand:
         assert result.exit_code == 0
         assert 'List all user role assignments' in result.output
         assert '--page-size' in result.output
+        # GET /user-roles pages on maxItems only, so the option is documented as having no effect
+        assert 'has no effect on this command' in " ".join(result.output.split())
+        assert '--page-size 200' not in result.output
         assert '--auto-paginate' in result.output
         assert '--json-output' in result.output
 
@@ -591,7 +594,7 @@ class TestUserRoleDeleteCommand:
             assert 'Confirmation required' in result.output
             assert 'Use --confirm flag' in result.output
 
-    def test_delete_cancelled_at_prompt(self, cli_runner, user_role_command_mocks):
+    def test_delete_cancelled_at_prompt(self, cli_runner, user_role_command_mocks, interactive_stdin):
         """Test user role delete cancelled at confirmation prompt."""
         with user_role_command_mocks as mocks:
             result = cli_runner.invoke(cli, [

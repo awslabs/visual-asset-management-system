@@ -26,6 +26,7 @@ from typing import Dict, Optional, Tuple
 from urllib.parse import urlparse
 
 from inference import INFERENCE_SAMPLE_NAME, generate_preview_gif, run_inference
+import manifest_io
 from manifest_io import fetch_input_configuration, InputConfigurationError
 from model_manager import S3_HF_CACHE_PREFIX, ensure_models_cached
 
@@ -53,6 +54,20 @@ OUTPUT_DIR = Path("/tmp/output")
 HF_CACHE_BASE = f"/mnt/efs/cosmos-models/hf_cache/{S3_HF_CACHE_PREFIX.split('/')[0]}"
 
 
+def describe_definition_source(definition_source: str) -> str:
+    """How the pipeline definition was passed, for the job log: inline JSON or a file path, and its
+    length. The text itself is not logged."""
+    kind = "inline JSON" if definition_source.lstrip().startswith("{") else "file path"
+    return f"{kind}, {len(definition_source)} characters"
+
+
+def describe_definition(definition) -> str:
+    """The parsed pipeline definition as the job log shows it: its top-level keys, not their values."""
+    if isinstance(definition, dict):
+        return f"keys {list(definition)}"
+    return f"a JSON {type(definition).__name__}"
+
+
 def load_pipeline_definition() -> Dict:
     """
     Load pipeline definition from command line argument or environment variable.
@@ -78,7 +93,7 @@ def load_pipeline_definition() -> Dict:
     else:
         raise ValueError("No pipeline definition provided via command line or PIPELINE_DEFINITION env var")
 
-    logger.info(f"Loading pipeline definition from: {definition_source[:100]}...")
+    logger.info(f"Loading pipeline definition: {describe_definition_source(definition_source)}")
 
     # Try parsing as JSON string first
     try:
@@ -92,10 +107,15 @@ def load_pipeline_definition() -> Dict:
         if definition_path.exists():
             with open(definition_path, "r") as f:
                 return json.load(f)
+    except OSError as e:
+        # An OSError names the path it was given, which here can be the inline text.
+        logger.warning(f"Failed to load as file: {e.strerror or type(e).__name__}")
     except Exception as e:
         logger.warning(f"Failed to load as file: {e}")
 
-    raise ValueError(f"Could not parse pipeline definition as JSON or load from file: {definition_source}")
+    raise ValueError(
+        f"Could not parse pipeline definition as JSON or load from file "
+        f"({describe_definition_source(definition_source)})")
 
 
 def parse_s3_uri(s3_uri: str) -> Tuple[str, str]:
@@ -114,7 +134,24 @@ def parse_s3_uri(s3_uri: str) -> Tuple[str, str]:
     return bucket, key
 
 
-def download_from_s3(s3_uri: str, local_path: Path) -> None:
+# The error text the AWS CLI prints when the requested version no longer exists: NoSuchVersion on a
+# GET, 404/405 for a deleted key or a delete marker. Any other failure (a 400 such as a wrong Region
+# or a 403) is reported with the CLI's own message.
+_MISSING_VERSION_MARKERS = ("NoSuchVersion", "NoSuchKey", "(404)", "(405)", "MethodNotAllowed")
+
+
+def input_download_command(s3_uri: str, local_path: Path, version_id: str = "") -> list:
+    """The AWS CLI command that downloads the input file. With a version it reads that exact version
+    (`aws s3 cp` cannot take one); without one it is the plain copy of the current object. The key is
+    everything after the bucket, exactly as `aws s3 cp` reads it."""
+    if not version_id:
+        return ["aws", "s3", "cp", s3_uri, str(local_path), *manifest_io.s3_region_args(s3_uri)]
+    bucket, _, key = s3_uri[len("s3://"):].partition("/")
+    return ["aws", "s3api", "get-object", "--bucket", bucket, "--key", key, "--version-id", version_id,
+            str(local_path), *manifest_io.s3_region_args(s3_uri)]
+
+
+def download_from_s3(s3_uri: str, local_path: Path, version_id: str = "") -> None:
     """
     Download file from S3 using AWS CLI.
 
@@ -126,10 +163,14 @@ def download_from_s3(s3_uri: str, local_path: Path) -> None:
 
     logger.info(f"Downloading from S3: {s3_uri} -> {local_path}")
     result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-        ["aws", "s3", "cp", s3_uri, str(local_path)],
+        input_download_command(s3_uri, local_path, version_id),
         capture_output=True, text=True
     ) # nosemgrep: dangerous-subprocess-use-audit
     if result.returncode != 0:
+        if version_id and any(marker in (result.stderr or "") for marker in _MISSING_VERSION_MARKERS):
+            raise RuntimeError(
+                f"The input file {s3_uri} at version {version_id} no longer exists; it was deleted "
+                f"after the run started.")
         raise RuntimeError(f"S3 download failed: {result.stderr}")
     logger.info(f"Downloaded {local_path.stat().st_size} bytes from S3")
 
@@ -144,7 +185,7 @@ def upload_to_s3(local_path: Path, s3_uri: str) -> None:
     """
     logger.info(f"Uploading to S3: {local_path} -> {s3_uri}")
     result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-        ["aws", "s3", "cp", str(local_path), s3_uri],
+        ["aws", "s3", "cp", str(local_path), s3_uri, *manifest_io.s3_region_args(s3_uri)],
         capture_output=True, text=True
     ) # nosemgrep: dangerous-subprocess-use-audit
     if result.returncode != 0:
@@ -152,11 +193,14 @@ def upload_to_s3(local_path: Path, s3_uri: str) -> None:
     logger.info(f"Uploaded {local_path.stat().st_size} bytes to S3")
 
 
-def compute_relative_subdir(input_s3_path: str, asset_id: str) -> str:
+def compute_relative_subdir(input_s3_path: str, asset_id: str, relative_path: str = "") -> str:
     """
-    Extract relative path between assetId and filename in S3 key.
+    The input's subdirectory within its asset: the folder of its manifest ``relativePath`` when the
+    definition names one, else the key segments between the asset ID and the filename.
 
     Example:
+        relative_path: /test/pump.mp4 -> "test/"
+    Example (no relative_path):
         input_s3_path: s3://bucket/xd130a6d6.../test/pump.mp4
         asset_id: xd130a6d6...
         -> "test/"
@@ -164,10 +208,16 @@ def compute_relative_subdir(input_s3_path: str, asset_id: str) -> str:
     Args:
         input_s3_path: Full S3 URI of input file
         asset_id: Asset ID
+        relative_path: The input's manifest relativePath ("" when the definition names none)
 
     Returns:
         Relative subdirectory path (with trailing slash, or empty string)
     """
+    # Only the first '/' is removed: '//clip.mp4' is its own file in the empty-named folder ('/').
+    relative = str(relative_path or "")
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
+    if relative:
+        return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
     _, key = parse_s3_uri(input_s3_path)
     parts = key.split("/")
 
@@ -253,7 +303,9 @@ def main():
         logger.info("=" * 80)
 
         definition = load_pipeline_definition()
-        logger.info(f"Pipeline definition loaded: {json.dumps(definition, indent=2)}")
+        # Each asset bucket's Region, so every S3 command below addresses the bucket where it is.
+        manifest_io.register_bucket_regions(definition.get("bucketRegions"))
+        logger.info(f"Pipeline definition loaded: {describe_definition(definition)}")
 
         # Extract required fields
         model_type = definition.get("modelType")  # "text2world" or "video2world"
@@ -263,6 +315,8 @@ def main():
         cosmos_prompt = definition.get("cosmosPrompt")
         input_parameters_prompt = definition.get("inputParametersPrompt")
         input_s3_asset_file_path = definition.get("inputS3AssetFilePath")
+        # The S3 version the input file is read at, recorded at launch; "" reads the current object.
+        input_version_id = definition.get("inputVersionId") or ""
         output_s3_asset_files_path = definition.get("outputS3AssetFilesPath")
         asset_id = definition.get("assetId")
 
@@ -346,10 +400,18 @@ def main():
         logger.info("Step 1: Ensuring models are cached")
         logger.info("=" * 80)
 
+        # The repository this run needs, so the cache check can tell a warm cache for THIS variant
+        # from a warm cache for another one. Serving several variants from a single cache directory,
+        # a check that only asks whether any weights are present reports a hit on the wrong variant,
+        # skips the restore from S3, and downloads the right weights during inference instead.
+        # A distilled variant ships inside its base size's repository under a subpath, so the
+        # size's leading token is what names the repository.
+        model_repo = f"nvidia/Cosmos-Predict2.5-{model_size.split('-')[0]}"
         ensure_models_cached(
             hf_home=hf_home,
             s3_bucket=s3_model_bucket,
-            invalidate=invalidate_models
+            invalidate=invalidate_models,
+            repos=(model_repo,)
         )
 
         # Step 2: Download input file (for video2world)
@@ -367,7 +429,7 @@ def main():
             input_filename = Path(parse_s3_uri(input_s3_asset_file_path)[1]).name
             input_file_path = INPUT_DIR / input_filename
 
-            download_from_s3(input_s3_asset_file_path, input_file_path)
+            download_from_s3(input_s3_asset_file_path, input_file_path, input_version_id)
 
         # Step 3: Run inference
         logger.info("=" * 80)
@@ -417,7 +479,8 @@ def main():
 
         if model_type == "video2world":
             # Preserve relative path and input filename from the input file
-            relative_subdir = compute_relative_subdir(input_s3_asset_file_path, asset_id)
+            relative_subdir = compute_relative_subdir(input_s3_asset_file_path, asset_id,
+                                                      definition.get("inputRelativePath") or "")
             input_filename_stem = Path(parse_s3_uri(input_s3_asset_file_path)[1]).stem
 
             output_filename = f"{input_filename_stem}_CosmosPredictV2Video2World_{timestamp}.mp4"
@@ -474,7 +537,7 @@ def main():
         logger.info("=" * 80)
         try:
             from model_manager import backup_cache_to_s3
-            backup_cache_to_s3(hf_home=hf_home, s3_bucket=s3_model_bucket)
+            backup_cache_to_s3(hf_home=hf_home, s3_bucket=s3_model_bucket, repos=(model_repo,))
         except Exception as backup_err:
             logger.warning(f"Failed to backup HF cache to S3 (non-fatal): {backup_err}")
 

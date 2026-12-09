@@ -29,12 +29,12 @@ GET /database/{databaseId}/assets/{assetId}/getVersions
 
 ### Query parameters
 
-| Parameter       | Type    | Required | Default | Description                                       |
-| --------------- | ------- | -------- | ------- | ------------------------------------------------- |
-| `maxItems`      | number  | No       | `1000`  | Maximum number of items to return. Maximum `1000` |
-| `pageSize`      | number  | No       | `1000`  | Number of items per page. Maximum `1000`          |
-| `startingToken` | string  | No       | `null`  | Pagination token from a previous response         |
-| `showArchived`  | boolean | No       | `false` | Include archived versions                         |
+| Parameter       | Type    | Required | Default | Description                                                                |
+| --------------- | ------- | -------- | ------- | -------------------------------------------------------------------------- |
+| `maxItems`      | number  | No       | `1000`  | Maximum number of items to return. Maximum `1000`                          |
+| `pageSize`      | number  | No       | `1000`  | Number of items per page. Maximum `1000`                                   |
+| `startingToken` | string  | No       | `null`  | Pagination token from a previous response                                  |
+| `showArchived`  | boolean | No       | `false` | Include archived versions, and also list the versions of an archived asset |
 
 A `maxItems` or `pageSize` above `1000` is rejected with `400`. For the token pattern, see
 [Pagination](overview.md#pagination).
@@ -62,6 +62,15 @@ A `maxItems` or `pageSize` above `1000` is rejected with `400`. For the token pa
 }
 ```
 
+### Error responses
+
+| Status | Description                                    |
+| ------ | ---------------------------------------------- |
+| `400`  | Invalid parameters                             |
+| `403`  | Not authorized to view versions for this asset |
+| `404`  | Asset not found                                |
+| `500`  | Internal server error                          |
+
 ---
 
 ## Get a specific asset version
@@ -80,9 +89,24 @@ GET /database/{databaseId}/assets/{assetId}/getVersion/{assetVersionId}
 | `assetId`        | string | Yes      | Asset identifier    |
 | `assetVersionId` | string | Yes      | Version identifier  |
 
+### Query parameters
+
+| Parameter      | Type    | Required | Default | Description                              |
+| -------------- | ------- | -------- | ------- | ---------------------------------------- |
+| `showArchived` | boolean | No       | `false` | Also find a version of an archived asset |
+
 ### Response
 
-Returns a single version object with full details including file listings.
+Returns a single version object with full details including file listings. Each file's `relativeKey` is its path in the stored form, whichever form the version was created with: the path without its leading `/` for a plain path (`models/a.glb` for `/models/a.glb`), and the path as it is for a path that starts with `//` (`//x.glb`).
+
+### Error responses
+
+| Status | Description                              |
+| ------ | ---------------------------------------- |
+| `400`  | Invalid parameters, or version not found |
+| `403`  | Not authorized to view this version      |
+| `404`  | Asset not found                          |
+| `500`  | Internal server error                    |
 
 ---
 
@@ -110,7 +134,7 @@ POST /database/{databaseId}/assets/{assetId}/createVersion
 | `files`          | array   | No       | Explicit list of files and their S3 versions to include. Required unless `useLatestFiles` is `true`. |
 | `versionAlias`   | string  | No       | Human-readable version alias (up to 64 characters).                                                  |
 
-Provide either `useLatestFiles` set to `true` or a non-empty `files` list; the two are mutually exclusive. Each entry in `files` is an object with `relativeKey`, `versionId` (S3 version ID), and an optional `isArchived` flag.
+Provide either `useLatestFiles` set to `true` or a non-empty `files` list; the two are mutually exclusive. Each entry in `files` is an object with `relativeKey`, `versionId` (S3 version ID), and an optional `isArchived` flag. A `relativeKey` is the file's path in the asset, with or without its leading `/` (`/models/a.glb` and `models/a.glb` name the same file). The version stores the path without that `/`, so its file list shows `models/a.glb`. A path that starts with `//` names the file whose key has an empty segment after the asset's folder (`//x` is `{location}/x`, another file than `/x`), and the version stores it as `//x`. A request whose `files` name the same file twice (with and without the slash) or name a path made only of `/` answers `400`.
 
 ### Request body example
 
@@ -134,6 +158,14 @@ Provide either `useLatestFiles` set to `true` or a non-empty `files` list; the t
     "timestamp": "2026-03-15T10:30:00Z"
 }
 ```
+
+### Error responses
+
+| Status | Description           |
+| ------ | --------------------- |
+| `400`  | Invalid parameters    |
+| `403`  | Not authorized        |
+| `500`  | Internal server error |
 
 ---
 
@@ -181,6 +213,14 @@ PUT /database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}
     "timestamp": "2026-03-15T10:30:00Z"
 }
 ```
+
+### Error responses
+
+| Status | Description           |
+| ------ | --------------------- |
+| `400`  | Invalid parameters    |
+| `403`  | Not authorized        |
+| `500`  | Internal server error |
 
 ---
 
@@ -248,6 +288,14 @@ Same as [Archive an asset version](#archive-an-asset-version).
 }
 ```
 
+### Error responses
+
+| Status | Description           |
+| ------ | --------------------- |
+| `400`  | Invalid parameters    |
+| `403`  | Not authorized        |
+| `500`  | Internal server error |
+
 ---
 
 ## Revert to an asset version
@@ -268,10 +316,10 @@ POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
 
 ### Request body
 
-| Field            | Type    | Required | Description                                                                        |
-| ---------------- | ------- | -------- | ---------------------------------------------------------------------------------- |
-| `comment`        | string  | Yes      | Comment for the new version created by the revert (1-256 characters).              |
-| `revertMetadata` | boolean | No       | When `true`, also revert the asset's metadata and attributes. Defaults to `false`. |
+| Field            | Type    | Required | Description                                                                                                                                                                                                                                                                                                                                             |
+| ---------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comment`        | string  | Yes      | Comment for the new version created by the revert (1-256 characters).                                                                                                                                                                                                                                                                                   |
+| `revertMetadata` | boolean | No       | When `true`, also revert the asset's metadata and the metadata and attributes of the files the revert restores; other files keep theirs. Requires the metadata delete permission (the `DELETE` method on the asset's metadata route, and on its file metadata route when the version holds files, and delete access to the asset). Defaults to `false`. |
 
 ### Request body example
 

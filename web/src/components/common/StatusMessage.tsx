@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, createContext, useContext, ReactNode } from "react";
 import { Alert, AlertProps } from "@cloudscape-design/components";
+import LiveRegion from "@cloudscape-design/components/live-region";
 
 interface StatusMessageProps {
     message: ReactNode;
@@ -82,6 +83,8 @@ export const StatusMessageProvider: React.FC<StatusMessageProviderProps> = ({ ch
                 <Alert
                     type={currentMessage.type}
                     dismissible={currentMessage.dismissible}
+                    // A message can stay until dismissed, so its close button needs a name.
+                    i18nStrings={{ dismissAriaLabel: "Dismiss message" }}
                     onDismiss={() => {
                         clearMessage();
                         if (currentMessage.onDismiss) {
@@ -89,7 +92,11 @@ export const StatusMessageProvider: React.FC<StatusMessageProviderProps> = ({ ch
                         }
                     }}
                 >
-                    {currentMessage.message}
+                    {/* Cloudscape's Alert is not a live region: announce the message to assistive
+                        technology, an error assertively. */}
+                    <LiveRegion assertive={currentMessage.type === "error"}>
+                        {currentMessage.message}
+                    </LiveRegion>
                 </Alert>
             )}
             {children}

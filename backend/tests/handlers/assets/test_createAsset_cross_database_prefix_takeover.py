@@ -228,9 +228,10 @@ def _wire(m, bucket_records=None, owned_records=(), prefix_exists=False, key_exi
     else:
         _stub_s3_versions(m, s3_entries)
     m.check_s3_key_exists = MagicMock(return_value=key_exists)
+    # Nothing at the key means nothing under it either, so a folder import cannot apply.
+    m.check_s3_folder_has_objects = MagicMock(return_value=key_exists)
     m.create_prefix_folder = MagicMock(return_value=True)
     m.create_initial_version_record = MagicMock(return_value="v0")
-    m.create_sns_topic_for_asset = MagicMock(return_value="arn:sns")
     m.save_asset_details = MagicMock()
     m.update_asset_count = MagicMock()
     m.write_asset_history_record = MagicMock()
@@ -262,7 +263,6 @@ def _assert_nothing_persisted(m):
     m.save_asset_details.assert_not_called()
     m.create_prefix_folder.assert_not_called()
     m.create_initial_version_record.assert_not_called()
-    m.create_sns_topic_for_asset.assert_not_called()
 
 
 @pytest.mark.unit
@@ -292,11 +292,12 @@ class TestArchivedPrefixTakeoverDenied:
         # under the prefix for the S3 layer to see.
         m.check_s3_prefix_exists.assert_not_called()
 
-        # The pre-persist existence check really is blind to the victim's partition,
-        # which is why the ownership query is the only thing that can catch this.
-        m.asset_table.get_item.assert_called_once_with(
-            Key={"databaseId": _OWN_DB, "assetId": _VICTIM_ASSET_ID}
-        )
+        # The pre-persist existence check reads only the caller's own database (its live and its
+        # archived partition), so it really is blind to the victim's partition, which is why the
+        # ownership query is the only thing that can catch this.
+        read_keys = [c.kwargs["Key"] for c in m.asset_table.get_item.call_args_list]
+        assert {"databaseId": _OWN_DB, "assetId": _VICTIM_ASSET_ID} in read_keys
+        assert all(key["databaseId"] in (_OWN_DB, f"{_OWN_DB}#deleted") for key in read_keys)
 
         lookups = _ownership_lookup_calls(m)
         assert len(lookups) == 1
@@ -469,8 +470,8 @@ class TestOrdinaryCreatesStillSucceed:
             _request_model(m, asset_id="brand-new-asset"), {"tokens": ["user1"]})
 
         assert response.assetId == "brand-new-asset"
-        m.create_prefix_folder.assert_called_once_with(
-            _BUCKET_NAME, _BASE_PREFIX + "brand-new-asset/")
+        m.create_prefix_folder.assert_called_once()
+        assert m.create_prefix_folder.call_args.args[:2] == (_BUCKET_NAME, _BASE_PREFIX + "brand-new-asset/")
         m.save_asset_details.assert_called_once()
         saved = m.save_asset_details.call_args.args[0]
         assert saved["bucketId"] == _OWN_BUCKET_ID
@@ -516,7 +517,8 @@ class TestOrdinaryCreatesStillSucceed:
         response = m.create_asset(_request_model(m), {"tokens": ["user1"]})
 
         assert response.assetId == _VICTIM_ASSET_ID
-        m.create_prefix_folder.assert_called_once_with(_BUCKET_NAME, _VICTIM_KEY)
+        m.create_prefix_folder.assert_called_once()
+        assert m.create_prefix_folder.call_args.args[:2] == (_BUCKET_NAME, _VICTIM_KEY)
 
     def test_same_asset_id_at_a_non_overlapping_location_is_permitted(self):
         m = _load(fresh=True)
@@ -533,7 +535,8 @@ class TestOrdinaryCreatesStillSucceed:
         response = m.create_asset(_request_model(m), {"tokens": ["user1"]})
 
         assert response.assetId == _VICTIM_ASSET_ID
-        m.create_prefix_folder.assert_called_once_with(_BUCKET_NAME, _VICTIM_KEY)
+        m.create_prefix_folder.assert_called_once()
+        assert m.create_prefix_folder.call_args.args[:2] == (_BUCKET_NAME, _VICTIM_KEY)
 
 
 @pytest.mark.unit
@@ -799,15 +802,15 @@ class TestBucketExistingKeyBranchUnchanged:
         _wire(m, owned_records=[])
 
         m.create_asset(
-            _request_model(m, bucket_existing_key="other-root/file.txt"),
+            _request_model(m, bucket_existing_key="other-root/files/"),
             {"tokens": ["user1"]},
         )
 
         saved = m.save_asset_details.call_args.args[0]
-        assert saved["assetLocation"]["Key"] == _BASE_PREFIX + "other-root/file.txt"
+        assert saved["assetLocation"]["Key"] == _BASE_PREFIX + "other-root/files/"
         # And the ownership check saw the resolved key, not the raw input.
         assert m.check_s3_key_exists.call_args.args == (
-            _BUCKET_NAME, _BASE_PREFIX + "other-root/file.txt")
+            _BUCKET_NAME, _BASE_PREFIX + "other-root/files/")
 
     def test_missing_key_in_s3_is_rejected(self):
         m = _load(fresh=True)
@@ -831,7 +834,7 @@ class TestFolderMarkerFailureIsFatal:
         m.s3_client.put_object.side_effect = RuntimeError("AccessDenied")
 
         with pytest.raises(m.VAMSGeneralErrorResponse):
-            m.create_prefix_folder(_BUCKET_NAME, _VICTIM_KEY)
+            m.create_prefix_folder(_BUCKET_NAME, _VICTIM_KEY, _OWN_DB, _VICTIM_ASSET_ID)
 
     def test_create_is_abandoned_when_the_folder_marker_fails(self):
         m = _load(fresh=True)
@@ -1052,8 +1055,8 @@ class TestNonDerivedVictimKeyIsRejected:
             _request_model(m, asset_id="unrelated"), {"tokens": ["user1"]})
 
         assert response.assetId == "unrelated"
-        m.create_prefix_folder.assert_called_once_with(
-            _BUCKET_NAME, _BASE_PREFIX + "unrelated/")
+        m.create_prefix_folder.assert_called_once()
+        assert m.create_prefix_folder.call_args.args[:2] == (_BUCKET_NAME, _BASE_PREFIX + "unrelated/")
 
     def test_a_lookalike_sibling_prefix_still_creates(self):
         m = _load(fresh=True)
@@ -1071,8 +1074,8 @@ class TestNonDerivedVictimKeyIsRejected:
             _request_model(m, asset_id="legacy"), {"tokens": ["user1"]})
 
         assert response.assetId == "legacy"
-        m.create_prefix_folder.assert_called_once_with(
-            _BUCKET_NAME, _BASE_PREFIX + "legacy/")
+        m.create_prefix_folder.assert_called_once()
+        assert m.create_prefix_folder.call_args.args[:2] == (_BUCKET_NAME, _BASE_PREFIX + "legacy/")
 
     @pytest.mark.xfail(
         strict=True,
@@ -1424,11 +1427,11 @@ class TestAnAssetMayNotOwnThePrefixRoot:
         _assert_nothing_persisted(m)
 
     @pytest.mark.parametrize("supplied,resolves_to,why", [
-        ("assets", _BASE_PREFIX + "assets",
+        ("assets", _BASE_PREFIX + "assets/",
          "normalize_s3_path PREPENDS the base when the key does not already start with it, so the "
          "root's own name asks for a folder NAMED assets beneath the root, which is legitimate"),
         ("supplied/", _BASE_PREFIX + "supplied/", "an ordinary folder under the root"),
-        ("assetsOther/model.glb", _BASE_PREFIX + "assetsOther/model.glb",
+        ("assetsOther/models/", _BASE_PREFIX + "assetsOther/models/",
          "shares the root's leading characters but is not the root; the comparison is equality on "
          "prefix-folder semantics, not a string prefix"),
     ])
@@ -1441,6 +1444,10 @@ class TestAnAssetMayNotOwnThePrefixRoot:
         """
         m = _load(fresh=True)
         _wire(m, owned_records=[])
+        if not supplied.endswith("/"):
+            # A folder given without its '/': nothing is stored at the key, objects are under it
+            m.check_s3_key_exists = MagicMock(return_value=False)
+            m.check_s3_folder_has_objects = MagicMock(return_value=True)
 
         response = m.create_asset(
             _request_model(m, bucket_existing_key=supplied), {"tokens": ["user1"]})
@@ -1457,8 +1464,8 @@ class TestAnAssetMayNotOwnThePrefixRoot:
         response = m.create_asset(_request_model(m), {"tokens": ["user1"]})
 
         assert response.assetId == _VICTIM_ASSET_ID
-        m.create_prefix_folder.assert_called_once_with(
-            _BUCKET_NAME, _BASE_PREFIX + _VICTIM_ASSET_ID + "/")
+        m.create_prefix_folder.assert_called_once()
+        assert m.create_prefix_folder.call_args.args[:2] == (_BUCKET_NAME, _BASE_PREFIX + _VICTIM_ASSET_ID + "/")
 
     def test_an_empty_supplied_key_is_refused_by_the_request_model(self):
         """An empty `bucketExistingKey` never reaches this rule, or either branch.
@@ -1491,8 +1498,8 @@ class TestAnAssetMayNotOwnThePrefixRoot:
         _wire(m, owned_records=[], base_prefix="")
 
         response = m.create_asset(
-            _request_model(m, bucket_existing_key="model.glb"), {"tokens": ["user1"]})
+            _request_model(m, bucket_existing_key="models/"), {"tokens": ["user1"]})
 
         saved = m.save_asset_details.call_args.args[0]
-        assert saved["assetLocation"]["Key"] == "model.glb", (
+        assert saved["assetLocation"]["Key"] == "models/", (
             "a key under an empty root must still be accepted")

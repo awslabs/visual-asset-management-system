@@ -200,6 +200,42 @@ class TestAssetCreateCommand:
             assert '✗ Asset Already Exists' in result.output
             assert 'vamscli assets get' in result.output
     
+    def test_create_help_says_bucket_key_names_a_folder(self, cli_runner):
+        """--bucket-key takes an existing folder; a file key is refused by the API."""
+        result = cli_runner.invoke(cli, ['assets', 'create', '--help'])
+        assert result.exit_code == 0
+        help_text = ' '.join(result.output.split())
+        assert "--bucket-key TEXT [OPTIONAL] Existing S3 folder key (ending in '/') to create the asset on;" in help_text
+        assert 'a key that names a file is refused' in help_text
+
+    def test_create_with_bucket_key_sends_it_as_bucket_existing_key(self, cli_runner, assets_command_mocks):
+        with assets_command_mocks as mocks:
+            mocks['api_client'].create_asset.return_value = {'assetId': 'scan-asset', 'message': 'Asset created'}
+
+            result = cli_runner.invoke(cli, [
+                'assets', 'create', '-d', 'test-database', '--name', 'Scan', '--description', 'Site scan',
+                '--distributable', '--bucket-key', 'projects/site-7/'
+            ])
+
+            assert result.exit_code == 0, result.output
+            call_args = mocks['api_client'].create_asset.call_args[0][0]
+            assert call_args['bucketExistingKey'] == 'projects/site-7/'
+
+    def test_create_with_a_file_bucket_key_prints_the_refusal(self, cli_runner, assets_command_mocks):
+        message = ("The specified bucketExistingKey names a file. It must name a folder (a key ending in /) "
+                   "that holds the asset's files.")
+        with assets_command_mocks as mocks:
+            mocks['api_client'].create_asset.side_effect = InvalidAssetDataError(f"Invalid asset data: {message}")
+
+            result = cli_runner.invoke(cli, [
+                'assets', 'create', '-d', 'test-database', '--name', 'Scan', '--description', 'Site scan',
+                '--distributable', '--bucket-key', 'projects/site-7/scan.e57'
+            ])
+
+            assert result.exit_code == 1
+            assert '✗ Invalid Asset Data' in result.output
+            assert message in ' '.join(result.output.split())
+
     def test_create_database_not_found(self, cli_runner, assets_command_mocks):
         """Test asset creation with database not found."""
         with assets_command_mocks as mocks:
@@ -1014,7 +1050,7 @@ class TestAssetDeleteCommand:
             mocks['api_client'].delete_asset_permanent.assert_not_called()
     
     @patch('click.confirm')
-    def test_delete_user_cancels(self, mock_confirm, cli_runner, assets_command_mocks):
+    def test_delete_user_cancels(self, mock_confirm, cli_runner, assets_command_mocks, interactive_stdin):
         """Test delete command when user cancels confirmation."""
         with assets_command_mocks as mocks:
             mock_confirm.return_value = False  # User cancels deletion
@@ -1151,6 +1187,38 @@ class TestAssetDeleteCommand:
             assert result.exit_code == 1
             assert '✗ Deletion Error' in result.output
             assert 'Deletion confirmation required' in result.output
+
+    REFUSED = ("Invalid delete operation: VAMS General Error: Error permanently deleting asset: the asset's "
+               "storage could not be fully deleted. The asset and its remaining files were kept.")
+
+    @patch('click.confirm')
+    def test_delete_refused_by_the_api_names_the_cause(self, mock_confirm, cli_runner, assets_command_mocks):
+        """A 400 the API answers for a delete it refused (InvalidAssetDataError) is a delete error, not an
+        unexpected error, and the output says the asset was kept."""
+        with assets_command_mocks as mocks:
+            mocks['api_client'].delete_asset_permanent.side_effect = InvalidAssetDataError(self.REFUSED)
+            mock_confirm.return_value = True
+
+            result = cli_runner.invoke(cli, ['assets', 'delete', 'test-asset', '-d', 'test-database', '--confirm'])
+
+            assert result.exit_code == 1
+            assert '✗ Delete Refused' in result.output
+            assert "the asset's storage could not be fully deleted" in result.output
+            assert 'The asset was not deleted' in result.output
+            assert 'Unexpected error' not in result.output
+
+    def test_delete_refused_by_the_api_json_output_carries_the_error_type(self, cli_runner, assets_command_mocks):
+        """With --json-output the refusal is one JSON object with error_type, the shape the MCP server and the
+        connectors read."""
+        with assets_command_mocks as mocks:
+            mocks['api_client'].delete_asset_permanent.side_effect = InvalidAssetDataError(self.REFUSED)
+
+            result = cli_runner.invoke(cli, ['assets', 'delete', 'test-asset', '-d', 'test-database', '--confirm',
+                                             '--json-output'])
+
+            assert result.exit_code == 1
+            payload = json.loads(result.output)
+            assert payload == {"error": self.REFUSED, "error_type": "InvalidAssetDataError"}
 
 
 class TestAssetDownloadCommand:
@@ -1473,6 +1541,8 @@ class TestAssetDownloadCommand:
                 ]
             }
             
+            # The server names the file's preview (issue #1310)
+            mocks['api_client'].get_file_info.return_value = {'previewFile': '/model.gltf.previewFile.png'}
             # Mock download URLs (main file + preview)
             mocks['api_client'].download_asset_file.side_effect = [
                 {'downloadUrl': 'https://s3.amazonaws.com/bucket/model.gltf', 'expiresIn': 86400},
@@ -1621,6 +1691,48 @@ class TestAssetDownloadCommand:
             assert '✓ Download completed successfully!' in result.output
     
     @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    def test_download_long_file_name_fails_that_file_only(self, mock_asyncio_run, cli_runner, assets_command_mocks, tmp_path):
+        """Issue #2471: a name over 255 bytes on a non-streamed route is reported per file, not as a raw Errno 36."""
+        long_name = 'a' * 300 + '.txt'
+        with assets_command_mocks as mocks:
+            mocks['api_client'].list_asset_files.return_value = {
+                'items': [{'relativePath': f'/{long_name}', 'isFolder': False, 'size': 3}]
+            }
+            mocks['api_client'].download_asset_file.return_value = {
+                'downloadUrl': 'https://s3.amazonaws.com/bucket/long', 'expiresIn': 86400
+            }
+            mock_asyncio_run.return_value = {
+                'overall_success': False,
+                'total_files': 1,
+                'successful_files': 0,
+                'failed_files': 1,
+                'total_size': 0,
+                'total_size_formatted': '0 B',
+                'download_duration': 0.1,
+                'average_speed': 0,
+                'average_speed_formatted': '0 B/s',
+                'successful_downloads': [],
+                'failed_downloads': [{
+                    'relative_key': f'/{long_name}',
+                    'error': 'File name too long (255 bytes at most, 255 UTF-16 units on Windows)'
+                }]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'assets', 'download', str(tmp_path),
+                '-d', 'test-database',
+                '-a', 'test-asset',
+                '--file-key', f'/{long_name}',
+                '--json-output'
+            ])
+
+            assert 'Errno 36' not in result.output
+            assert 'Download failed:' not in result.output
+            assert result.exit_code != 0
+            assert 'File name too long' in result.output
+            assert '"failed_files": 1' in result.output
+
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
     def test_download_json_output(self, mock_asyncio_run, cli_runner, assets_command_mocks):
         """Test download with JSON output."""
         with assets_command_mocks as mocks:
@@ -1707,6 +1819,26 @@ class TestAssetDownloadCommand:
             assert '✓ Shareable links generated successfully!' in result.output
             assert 'Files (2):' in result.output
     
+    def test_download_shareable_link_passes_version_id(self, cli_runner, assets_command_mocks):
+        """--version-id must reach the API for a single file with --shareable-links-only."""
+        with assets_command_mocks as mocks:
+            mocks['api_client'].download_asset_file.return_value = {
+                'downloadUrl': 'https://example.com/download/url',
+                'expiresIn': 86400
+            }
+
+            result = cli_runner.invoke(cli, [
+                'assets', 'download',
+                '-d', 'test-database',
+                '-a', 'test-asset',
+                '--file-key', '/model.glb',
+                '--version-id', 'v-first',
+                '--shareable-links-only'
+            ])
+
+            assert result.exit_code == 0
+            assert mocks['api_client'].download_asset_file.call_args.kwargs['version_id'] == 'v-first'
+
     def test_download_asset_preview_only(self, cli_runner, assets_command_mocks):
         """Test download command for asset preview only."""
         with assets_command_mocks as mocks:
@@ -1777,7 +1909,7 @@ class TestAssetDownloadCommand:
             assert 'Expires: in 24 hours' in result.output
             
             # Verify API call
-            mocks['api_client'].download_asset_file.assert_called_once_with('test-database', 'test-asset', '/model.gltf', asset_version_id=None, asset_version_alias=None)
+            mocks['api_client'].download_asset_file.assert_called_once_with('test-database', 'test-asset', '/model.gltf', version_id=None, asset_version_id=None, asset_version_alias=None)
 
     def test_download_shareable_links_whole_asset(self, cli_runner, assets_command_mocks):
         """Test download command with shareable links for whole asset."""
@@ -1942,7 +2074,7 @@ class TestAssetDownloadCommand:
             assert '✓ Shareable links generated successfully!' in result.output
             
             # Verify API call uses JSON data
-            mocks['api_client'].download_asset_file.assert_called_once_with('json-database', 'json-asset', '/json-model.gltf', asset_version_id=None, asset_version_alias=None)
+            mocks['api_client'].download_asset_file.assert_called_once_with('json-database', 'json-asset', '/json-model.gltf', version_id=None, asset_version_id=None, asset_version_alias=None)
     
     def test_download_json_output(self, cli_runner, assets_command_mocks):
         """Test download command with JSON output."""

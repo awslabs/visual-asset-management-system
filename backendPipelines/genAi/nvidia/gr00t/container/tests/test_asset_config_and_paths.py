@@ -273,16 +273,42 @@ class TestDatasetPathContainment:
         assert calls["uploads"] == []
 
     def test_an_escape_is_rejected_even_when_its_target_exists(self, monkeypatch, tmp_path):
-        """The one that does not rest on the error message. `/mnt/efs/gr00t-models/hf_cache` does not
-        exist on a test machine, so the existence check alone would stop it there and hide whether
-        containment is enforced at all — in the container that path DOES exist. Pointed at a real
-        directory outside the download folder, the unfixed code hands it to training and reports
-        success; this asserts it is refused."""
+        """The realpath-containment branch, reached with a target that exists. `/mnt/efs/gr00t-models/
+        hf_cache` does not exist on a test machine, so the existence check alone would stop it there
+        and hide whether containment is enforced at all — in the container that path DOES exist. The
+        download directory is ``tmp_path / "input"``, so ``../shared-efs/hf_cache`` is a relative value
+        that passes the shape checks in ``_reject_unusable_relative_path`` and resolves to a real
+        directory one level above it; only the containment comparison can refuse it. The unfixed code
+        hands that directory to training and reports success."""
+        (tmp_path / "shared-efs" / "hf_cache").mkdir(parents=True)
+        calls = _stage_run(monkeypatch, tmp_path,
+                           asset_file_config={"datasetPath": "../shared-efs/hf_cache"})
+        with pytest.raises(ValueError, match="resolves outside the asset") as exc:
+            container.main()
+        assert str(tmp_path) not in str(exc.value)
+        assert calls["training"] == []
+        assert calls["uploads"] == []
+
+    def test_a_missing_dataset_folder_is_named_by_its_asset_path_not_the_container_path(
+            self, monkeypatch, tmp_path):
+        """The message reaches the user: it names the folder as the asset has it (finding 8, the #1779
+        rule), never the scratch directory the asset was downloaded to."""
+        calls = _stage_run(monkeypatch, tmp_path,
+                           asset_file_config={"datasetPath": "no-such-folder"})
+        with pytest.raises(ValueError, match="'no-such-folder' was not found in the asset") as exc:
+            container.main()
+        assert str(tmp_path) not in str(exc.value) and "/tmp/input" not in str(exc.value)
+        assert calls["training"] == []
+
+    def test_an_absolute_path_is_refused_before_containment_is_consulted(self, monkeypatch, tmp_path):
+        """The other refusal route. An absolute value is rejected on shape alone, with its own message,
+        before the containment comparison runs — pinned here so the two routes cannot drift apart
+        again without a test saying which one fired."""
         outside = tmp_path / "shared-efs" / "hf_cache"
         outside.mkdir(parents=True)
         calls = _stage_run(monkeypatch, tmp_path,
                            asset_file_config={"datasetPath": outside.as_posix()})
-        with pytest.raises(ValueError, match="outside the asset directory"):
+        with pytest.raises(ValueError, match="is an absolute path"):
             container.main()
         assert calls["training"] == []
         assert calls["uploads"] == []
@@ -387,8 +413,9 @@ class TestIncrementalOutputUpload:
         calls = _stage_run(monkeypatch, tmp_path)
         monkeypatch.setattr(container, "run_training",
                             lambda **kwargs: calls["training"].append(kwargs))
-        with pytest.raises(RuntimeError, match="no files"):
+        with pytest.raises(RuntimeError, match="no output files") as exc:
             container.main()
+        assert str(tmp_path) not in str(exc.value) and "/tmp/output" not in str(exc.value)
         assert calls["uploads"] == []
 
     def test_an_ordinary_run_still_uploads_once(self, monkeypatch, tmp_path):

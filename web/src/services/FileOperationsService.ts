@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from "./apiClient";
+import { isNetworkFailure, WRITE_OUTCOME_UNKNOWN_MESSAGE } from "./networkFailure";
 
 export interface MoveFileRequest {
     sourcePath: string;
@@ -62,6 +63,17 @@ export interface PresignedUrlResult {
 }
 
 /**
+ * The error a file operation throws. Each operation is a write, so a request that got no reply
+ * stays a `TypeError`, which `isNetworkFailure` checks, and carries `WRITE_OUTCOME_UNKNOWN_MESSAGE`:
+ * the API may have carried it out. Any other failure keeps its message, or `fallback` when it has
+ * none.
+ */
+const operationError = (error: any, fallback: string): Error =>
+    isNetworkFailure(error)
+        ? new TypeError(WRITE_OUTCOME_UNKNOWN_MESSAGE)
+        : new Error(error?.message || fallback);
+
+/**
  * Move a file within an asset
  */
 export const moveFile = async (
@@ -82,7 +94,7 @@ export const moveFile = async (
         }
     } catch (error: any) {
         console.error("Error moving file:", error);
-        throw new Error(error?.message || "Failed to move file");
+        throw operationError(error, "Failed to move file");
     }
 };
 
@@ -107,7 +119,7 @@ export const copyFile = async (
         }
     } catch (error: any) {
         console.error("Error copying file:", error);
-        throw new Error(error?.message || "Failed to copy file");
+        throw operationError(error, "Failed to copy file");
     }
 };
 
@@ -135,7 +147,7 @@ export const unarchiveFile = async (
         }
     } catch (error: any) {
         console.error("Error unarchiving file:", error);
-        throw new Error(error?.message || "Failed to unarchive file");
+        throw operationError(error, "Failed to unarchive file");
     }
 };
 
@@ -163,7 +175,7 @@ export const archiveFile = async (
         }
     } catch (error: any) {
         console.error("Error archiving file:", error);
-        throw new Error(error?.message || "Failed to archive file");
+        throw operationError(error, "Failed to archive file");
     }
 };
 
@@ -188,7 +200,7 @@ export const deleteAssetPreview = async (
         }
     } catch (error: any) {
         console.error("Error deleting asset preview:", error);
-        throw new Error(error?.message || "Failed to delete asset preview");
+        throw operationError(error, "Failed to delete asset preview");
     }
 };
 

@@ -16,10 +16,12 @@ interface FileVersionsModalProps {
     databaseId: string;
     assetId: string;
     filePath: string;
+    linkFilePath?: string; // How a file page link names the file (its path in the asset); defaults to filePath
     fileName: string;
     currentVersionId?: string; // For ViewFile context
     onVersionRevert?: () => void; // Refresh callback
     assetVersionId?: string; // Current asset version context for highlighting
+    isDistributable?: boolean; // False disables Download in the table (see FileVersionsTable)
 }
 
 interface RevertConfirmationModalProps {
@@ -81,10 +83,12 @@ export const FileVersionsModal: React.FC<FileVersionsModalProps> = ({
     databaseId,
     assetId,
     filePath,
+    linkFilePath,
     fileName,
     currentVersionId,
     onVersionRevert,
     assetVersionId,
+    isDistributable,
 }) => {
     const navigate = useNavigate();
 
@@ -106,12 +110,15 @@ export const FileVersionsModal: React.FC<FileVersionsModalProps> = ({
                 databaseId={databaseId}
                 assetId={assetId}
                 filePath={filePath}
+                linkFilePath={linkFilePath}
                 fileName={fileName}
                 currentVersionId={currentVersionId}
                 onVersionRevert={onVersionRevert}
                 displayMode="modal"
                 visible={visible}
                 assetVersionId={assetVersionId}
+                onNavigateAway={onDismiss}
+                isDistributable={isDistributable}
             />
         </Modal>
     );

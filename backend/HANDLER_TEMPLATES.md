@@ -108,9 +108,10 @@ def handle_get(event):
 def handle_list(event):
     """External paging: one page plus an opaque NextToken (see backend/CLAUDE.md Rule 15).
 
-    The token is Base64 so it is a string the request model can accept back, and opaque so
-    callers cannot depend on its interior. Returning the raw LastEvaluatedKey dict here caps
-    the listing at page one with no error anywhere.
+    The token comes from common.pagingToken: a string the request model can accept back,
+    opaque, tied to the caller and the request, and short-lived. Returning the raw
+    LastEvaluatedKey dict here caps the listing at page one with no error anywhere. The
+    handler calls bind_request(event, claims_and_roles) right after request_to_claims.
     """
     query_params = event.get('queryStringParameters', {}) or {}
     max_items = int(query_params.get('maxItems', str(DEFAULT_PAGE_SIZE)))
@@ -121,9 +122,7 @@ def handle_list(event):
         'Limit': max_items,
     }
     if starting_token:
-        query_kwargs['ExclusiveStartKey'] = json.loads(
-            base64.b64decode(starting_token).decode('utf-8')
-        )
+        query_kwargs['ExclusiveStartKey'] = read_token(starting_token)
 
     response = table.query(**query_kwargs)
 
@@ -137,9 +136,7 @@ def handle_list(event):
 
     result = {'Items': allowed}
     if 'LastEvaluatedKey' in response:
-        result['NextToken'] = base64.b64encode(
-            json.dumps(response['LastEvaluatedKey']).encode('utf-8')
-        ).decode('utf-8')
+        result['NextToken'] = issue_token(response['LastEvaluatedKey'])
     return success(body=result)
 
 
@@ -175,7 +172,8 @@ def handle_delete(event):
 ```
 
 The `handle_list` and `_all_rows_for_database` helpers above need these imports added to the
-header block: `import base64`, `import json`, `from boto3.dynamodb.conditions import Key`, and a
+header block: `import json`, `from boto3.dynamodb.conditions import Key`,
+`from common.pagingToken import bind_request, issue_token, read_token`, and a
 `DEFAULT_PAGE_SIZE` module constant.
 
 ---
@@ -190,25 +188,26 @@ from typing import Dict, List, Optional
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator, ValidationError
 from customLogging.logger import safeLogger
-from common.validators import validate, id_pattern, object_name_pattern
+from common.validators import validate, trim_name, id_pattern, object_name_pattern
 
-logger = safeLogger(service_name="CHANGE_ME_Models")
+logger = safeLogger()  # shared module: logs under the calling handler's service name
 
 
 class CreateItemRequestModel(BaseModel, extra='ignore'):
     """Request model for creating a new item"""
     # `regex=` is the Pydantic v1 spelling. `pattern=` is v2 and is SILENTLY SWALLOWED into
     # FieldInfo.extra — the model imports cleanly, every test passes, and the field is
-    # unconstrained. Same for `strip_whitespace=` on Field(): it is a Config/constr option,
-    # not a field constraint, so use the Config below when a value must be stripped.
-    databaseId: str = Field(min_length=4, max_length=256, regex=id_pattern)
+    # unconstrained. Same for `strip_whitespace=` on Field(). Names, ids and request free text
+    # trim through the `trim_name` validators below; a `class Config` with `anystr_strip_whitespace`
+    # strips every string on the model, including S3 keys and paths.
+    databaseId: str = Field(min_length=4, max_length=63, regex=id_pattern)
     itemName: str = Field(min_length=1, max_length=256, regex=object_name_pattern)
     description: str = Field(min_length=4, max_length=256)
 
-    class Config:
-        anystr_strip_whitespace = True
+    _trim_names = validator('databaseId', 'itemName', pre=True, allow_reuse=True)(trim_name)
+    _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         logger.info("Validating custom parameters")
         # Add custom validation here
@@ -227,14 +226,12 @@ class UpdateItemRequestModel(BaseModel, extra='ignore'):
     itemName: Optional[str] = Field(None, min_length=1, max_length=256, regex=object_name_pattern)
     description: Optional[str] = Field(None, min_length=4, max_length=256)
 
-    class Config:
-        anystr_strip_whitespace = True
+    _trim_names = validator('itemName', pre=True, allow_reuse=True)(trim_name)
+    _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 ```
 
-`tests/models/test_no_dead_field_kwargs.py` fails on any swallowed `pattern=`, so scaffolding a
-model with the v2 spelling breaks the suite rather than shipping an unconstrained field. That test
-also holds a hard count of the pre-existing inert `strip_whitespace=` declarations, so adding one
-more from a template would fail it too — which is why the template no longer carries any.
+`tests/models/test_no_dead_field_kwargs.py` fails on any swallowed `pattern=` or `strip_whitespace=`,
+so scaffolding either breaks the suite rather than shipping an unconstrained field.
 
 ---
 

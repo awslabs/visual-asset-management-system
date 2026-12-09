@@ -1,6 +1,7 @@
 """Role management commands for VamsCLI."""
 
 import json
+import re
 import click
 from typing import Dict, Any, Optional
 
@@ -8,6 +9,7 @@ from ..constants import API_ROLES, API_ROLE_BY_ID, API_CONSTRAINTS, API_CONSTRAI
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
 from ..utils.json_output import output_status, output_result, output_error
+from ..utils.confirmation import confirm_destructive_action
 from ..utils.exceptions import (
     RoleNotFoundError, RoleAlreadyExistsError, RoleDeletionError, InvalidRoleDataError,
     ConstraintNotFoundError, ConstraintAlreadyExistsError, ConstraintDeletionError, InvalidConstraintDataError,
@@ -149,6 +151,10 @@ def list(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
             # Extract items from message wrapper (backend wraps response in message field)
             message_data = page_result.get('message', page_result)
             items = message_data.get('Items', [])
+            remaining_slots = max_total_items - total_fetched
+            page_had_more = len(items) > remaining_slots
+            if page_had_more:
+                items = items[:remaining_slots]
             all_items.extend(items)
             total_fetched += len(items)
             
@@ -158,6 +164,7 @@ def list(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
             
             # Check if we should continue
             next_token = message_data.get('NextToken')
+            has_more_items = page_had_more or bool(next_token)
             if not next_token or total_fetched >= max_total_items:
                 break
         
@@ -169,7 +176,7 @@ def list(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
             'pageCount': page_count
         }
         
-        if total_fetched >= max_total_items and next_token:
+        if total_fetched >= max_total_items and has_more_items:
             result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
         
     else:
@@ -498,7 +505,7 @@ def delete(ctx: click.Context, role_name: str, confirm: bool, json_output: bool)
             click.secho(f"⚠️  You are about to delete role '{role_name}'", fg='red', bold=True)
             click.echo("This action cannot be undone!")
             
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 click.echo("Deletion cancelled.")
                 return None
         
@@ -698,6 +705,10 @@ def list_constraints(ctx: click.Context, page_size: Optional[int], max_items: Op
             
             # Get items
             items = page_result.get('Items', [])
+            remaining_slots = max_total_items - total_fetched
+            page_had_more = len(items) > remaining_slots
+            if page_had_more:
+                items = items[:remaining_slots]
             all_items.extend(items)
             total_fetched += len(items)
             
@@ -707,6 +718,7 @@ def list_constraints(ctx: click.Context, page_size: Optional[int], max_items: Op
             
             # Check if we should continue
             next_token = page_result.get('NextToken')
+            has_more_items = page_had_more or bool(next_token)
             if not next_token or total_fetched >= max_total_items:
                 break
         
@@ -718,7 +730,7 @@ def list_constraints(ctx: click.Context, page_size: Optional[int], max_items: Op
             'pageCount': page_count
         }
         
-        if total_fetched >= max_total_items and next_token:
+        if total_fetched >= max_total_items and has_more_items:
             result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
         
     else:
@@ -1103,7 +1115,7 @@ def delete_constraint(ctx: click.Context, constraint_id: str, confirm: bool, jso
             click.secho(f"⚠️  You are about to delete constraint '{constraint_id}'", fg='red', bold=True)
             click.echo("This action cannot be undone!")
             
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 click.echo("Deletion cancelled.")
                 return None
         
@@ -1251,7 +1263,7 @@ role.add_command(user)
 
 
 @user.command('list')
-@click.option('--page-size', type=int, help='Number of items per page')
+@click.option('--page-size', type=int, help='Accepted, but has no effect on this command')
 @click.option('--max-items', type=int, help='Maximum total items to fetch (only with --auto-paginate, default: 10000)')
 @click.option('--starting-token', help='Token for pagination (manual pagination)')
 @click.option('--auto-paginate', is_flag=True, help='Automatically fetch all items')
@@ -1276,12 +1288,8 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
         # Auto-pagination with custom limit
         vamscli role user list --auto-paginate --max-items 5000
         
-        # Auto-pagination with custom page size
-        vamscli role user list --auto-paginate --page-size 500
-        
-        # Manual pagination with page size
-        vamscli role user list --page-size 200
-        vamscli role user list --starting-token "token123" --page-size 200
+        # Manual pagination with the NextToken of a previous response
+        vamscli role user list --starting-token "token123"
         
         # JSON output
         vamscli role user list --json-output
@@ -1328,6 +1336,10 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             
             # Get items
             items = page_result.get('Items', [])
+            remaining_slots = max_total_items - total_fetched
+            page_had_more = len(items) > remaining_slots
+            if page_had_more:
+                items = items[:remaining_slots]
             all_items.extend(items)
             total_fetched += len(items)
             
@@ -1337,6 +1349,7 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             
             # Check if we should continue
             next_token = page_result.get('NextToken')
+            has_more_items = page_had_more or bool(next_token)
             if not next_token or total_fetched >= max_total_items:
                 break
         
@@ -1348,7 +1361,7 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             'pageCount': page_count
         }
         
-        if total_fetched >= max_total_items and next_token:
+        if total_fetched >= max_total_items and has_more_items:
             result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
         
     else:
@@ -1645,7 +1658,7 @@ def delete_user_roles(ctx: click.Context, user_id: str, confirm: bool, json_outp
             click.secho(f"⚠️  You are about to delete ALL roles for user '{user_id}'", fg='red', bold=True)
             click.echo("This action cannot be undone!")
             
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 click.echo("Deletion cancelled.")
                 return None
         
@@ -1712,13 +1725,32 @@ def template():
 constraint.add_command(template)
 
 
+_TEMPLATE_VARIABLE_KEY = re.compile(r'^\w+$')
+
+
+def _parse_template_variables(variables) -> Dict[str, str]:
+    """Parse repeated KEY=VALUE options; the key is a word (letters, digits, underscore)."""
+    parsed: Dict[str, str] = {}
+    for pair in variables or ():
+        key, separator, value = pair.partition('=')
+        if not separator or not _TEMPLATE_VARIABLE_KEY.match(key):
+            raise click.UsageError(f"Invalid --var '{pair}': expected KEY=VALUE where KEY is letters, digits or underscore")
+        parsed[key] = value
+    return parsed
+
+
 @template.command('import')
 @click.option('--json-input', '-j', required=True,
               help='Template JSON data as a string or path to a JSON file')
+@click.option('--var', 'variables', multiple=True, metavar='KEY=VALUE',
+              help='Template variable, repeatable (for example --var DATABASE_ID=my-db). '
+                   'Overrides the same key in the template file')
+@click.option('--role-name', help='Role name for the template (sets the ROLE_NAME variable)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-def template_import(ctx: click.Context, json_input: str, json_output: bool):
+def template_import(ctx: click.Context, json_input: str, variables: tuple, role_name: Optional[str],
+                    json_output: bool):
     """
     Import constraints from a permission template.
 
@@ -1736,6 +1768,9 @@ def template_import(ctx: click.Context, json_input: str, json_output: bool):
         # Import from inline JSON
         vamscli role constraint template import -j '{"variableValues": {"ROLE_NAME": "my-admin", "DATABASE_ID": "db1"}, "constraints": [...]}'
 
+        # Fill the variables from the command line, no edited copy of the file needed
+        vamscli role constraint template import -j ./database-admin.json --role-name my-admin --var DATABASE_ID=db1
+
         # Import with JSON output
         vamscli role constraint template import -j ./database-admin.json --json-output
     """
@@ -1747,6 +1782,14 @@ def template_import(ctx: click.Context, json_input: str, json_output: bool):
     try:
         # Parse JSON input (handles both JSON strings and file paths)
         template_data = parse_json_input(json_input)
+
+        # --var and --role-name win over the file's variableValues (same names as
+        # tools/permissionsSetup/apply_template.py). A malformed pair is a usage error.
+        overrides = _parse_template_variables(variables)
+        if role_name:
+            overrides['ROLE_NAME'] = role_name
+        if overrides and isinstance(template_data, dict) and template_data:
+            template_data['variableValues'] = {**(template_data.get('variableValues') or {}), **overrides}
 
         if not template_data:
             output_error(

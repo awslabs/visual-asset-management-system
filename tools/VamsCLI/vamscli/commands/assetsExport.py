@@ -25,8 +25,30 @@ from ..utils.exceptions import (
 )
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration,
-    parse_remote_timestamp
+    parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision, hint_lines,
+    quoted_name, shell_quote, cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE, path_argument,
+    confined_local_path, UNPLACEABLE_ASSET_ID_SENTENCE, file_folder_collision,
 )
+
+
+def layout_target(layout: str, asset_id: str, file: Dict[str, Any]) -> str:
+    """The path under the local path at which a download writes ``file`` of ``asset_id`` in ``layout``:
+    ``flatten`` (--flatten-downloads), ``organize`` (--organize-by-asset) or ``default`` (the asset paths)."""
+    if layout == 'flatten':
+        return file['fileName']
+    if layout == 'organize':
+        return f"{asset_id}/{file['fileName']}"
+    # Preserve full structure
+    return f"{asset_id}/{file['relativePath'].lstrip('/')}"
+
+
+def layout_places_every_file(local_path: Path, candidates: List[tuple]) -> bool:
+    """Whether a download of ``candidates`` (asset id, file, target) writes every file: each target gets a local
+    path of its own (``confined_local_paths``, the rule the download applies) and no file's path is also a folder
+    of another's (``file_folder_collision``)."""
+    placements = confined_local_paths(local_path, [(file['relativePath'], target) for _, file, target in candidates])
+    return (all(path is not None for path, _ in placements)
+            and file_folder_collision([target for _, _, target in candidates]) is None)
 
 
 def parse_json_input(json_input: str) -> Dict[str, Any]:
@@ -240,7 +262,8 @@ async def download_export_files(
     parallel_downloads: int,
     download_timeout: int,
     hide_progress: bool,
-    json_output: bool
+    json_output: bool,
+    nested: bool = False
 ) -> Dict[str, Any]:
     """
     Download files from export result using presigned URLs.
@@ -254,13 +277,20 @@ async def download_export_files(
         download_timeout: Timeout per file
         hide_progress: Hide progress display
         json_output: Whether JSON output mode is enabled
+        nested: The export runs under another command, whose user cannot set this command's layout options,
+            so a refusal names only the `assets download` commands
     
     Returns:
         Download results dictionary
     """
     # Extract download info from export result
     download_files = []
+    # Files whose path would put them outside local_path, or at the local path of another file of this
+    # download: reported as failed, never written.
+    refused_files = []
     skipped_unauthorized = 0
+    # (asset id, file, path under local_path) of every file with a download URL, in export order
+    candidates = []
     
     for asset in export_result.get('assets', []):
         # Skip unauthorized assets (they don't have file data)
@@ -280,24 +310,97 @@ async def download_export_files(
                 continue
             
             # Determine local path based on organization strategy
-            if flatten_downloads:
-                file_local_path = local_path / Path(file['fileName'])
-            elif organize_by_asset:
-                file_local_path = local_path / asset_id / Path(file['fileName'])
-            else:
-                # Preserve full structure
-                relative_path = file['relativePath'].lstrip('/')
-                file_local_path = local_path / asset_id / relative_path
-            
-            download_files.append(DownloadFileInfo(
-                relative_key=f"{asset_id}/{file['relativePath']}",
-                local_path=file_local_path,
-                download_url=presigned_url,
-                file_size=file.get('size'),
-                last_modified=parse_remote_timestamp(file.get('dateCreatedCurrentVersion'))
-            ))
+            layout = 'flatten' if flatten_downloads else 'organize' if organize_by_asset else 'default'
+            candidates.append((asset_id, file, layout_target(layout, asset_id, file)))
+
+    # Before any file is written: keeping the asset paths, no asset may hold a file and a folder of one name,
+    # such as '/model.glb' and '/model.glb/notes.txt', which no local folder can hold both (#2070). A
+    # flattened or per-asset download writes no folders, so it has no such pair.
+    if not flatten_downloads and not organize_by_asset:
+        paths_by_asset: Dict[str, List[str]] = {}
+        database_of: Dict[str, str] = {}
+        for asset_id, file, _ in candidates:
+            paths_by_asset.setdefault(asset_id, []).append(file['relativePath'])
+        for asset in export_result.get('assets', []):
+            database_of.setdefault(asset.get('assetid'), asset.get('databaseid') or '<database-id>')
+        # Every asset is checked before the refusal, so it names each asset that holds such a pair; with more
+        # than one, the export options that cover them all are named once, before the assets
+        refused_assets = [(asset_id, paths) for asset_id, paths in paths_by_asset.items()
+                          if file_folder_collision(paths)]
+        several = len(refused_assets) > 1
+        # A layout option is offered only when that layout gives every file of the export a local path of its
+        # own, as the download then places them (confined_local_paths), so following it downloads every file
+        options = "" if nested or not refused_assets else " or ".join(
+            option for option, layout in (("--flatten-downloads", 'flatten'), ("--organize-by-asset", 'organize'))
+            if layout_places_every_file(local_path, [(asset_id, file, layout_target(layout, asset_id, file))
+                                                     for asset_id, file, _ in candidates]))
+        # With neither layout option offered, the export stays refused while the pair exists, so the refusal
+        # says how to download the rest (#2161)
+        no_layout_works = bool(refused_assets) and not nested and not options
+        rest_sentence = ("Neither --flatten-downloads nor --organize-by-asset gives every file its own local path. "
+                         "Download the other assets with `vamscli assets download`, and this asset's other folders "
+                         "with `--file-key <folder>/ --recursive`.")
+        refusals: List[str] = []
+        for asset_id, paths in refused_assets:
+            def hint(file_path, folder, asset_id=asset_id):
+                flags = f"Export with {options}. " if options and not several else ""
+                if cli_cannot_name_asset(asset_id):
+                    # Every command that downloads one asset names its id, which the CLI would refuse to send,
+                    # so only the export options that need no such command are offered
+                    return f"{flags}{UNREQUESTABLE_ASSET_ID_SENTENCE}"
+                # The default layout writes the asset's files under the folder of its id, so the commands download
+                # into that folder; an id that names no folder inside the local path gets no command
+                asset_dir = confined_local_path(Path(local_path), asset_id)
+                if asset_dir is None:
+                    return f"{flags}{UNPLACEABLE_ASSET_ID_SENTENCE}"
+                relative = asset_dir.relative_to(Path(local_path))
+                # Under another command the local path is that command's own working folder, so the commands
+                # name the folder of the id in the current directory instead
+                download_to = f"./{relative.as_posix()}" if nested else Path(local_path) / relative
+                download = (f"vamscli assets download {path_argument(download_to)} "
+                            f"-d {shell_quote(database_of.get(asset_id, '<database-id>'))} "
+                            f"-a {shell_quote(asset_id)} --file-key")
+                sentence = (f"Export with {options}, or download the file or the folder on its own:"
+                            if options and not several else "Download the file or the folder on its own:")
+                if no_layout_works and not several:
+                    sentence = f"{rest_sentence} {sentence}"
+                return hint_lines(sentence, f"{download} {shell_quote(file_path)}",
+                                  f"{download} {shell_quote(folder)} --recursive")
+            try:
+                check_no_file_folder_collision(paths, hint=hint)
+            except FileDownloadError as e:
+                # The id as the refusal names its paths, so an id holding a control character prints escaped
+                refusals.append(f"Asset {quoted_name(asset_id)}: {e}")
+        if refusals:
+            if several and not nested:
+                way_out = (f"Export with {options}, or download" if options else "Download")
+                refusals.insert(0, "These assets each hold a file and a folder of the same name, which no local folder "
+                                   f"can hold both. {rest_sentence + ' ' if no_layout_works else ''}"
+                                   f"{way_out} the file or the folder of each asset on its own:")
+            raise FileDownloadError("\n".join(refusals))
+
+    # No two files share a local path (confined_local_paths): '/x' and '//x' of one asset, or two files of
+    # one name in a flattened or per-asset download, never replace each other on disk.
+    placements = confined_local_paths(
+        local_path, [(file['relativePath'], target) for _, file, target in candidates])
+    for (asset_id, file, _), (file_local_path, refusal) in zip(candidates, placements):
+        if file_local_path is None:
+            refused_files.append({
+                "relative_key": f"{asset_id}/{file['relativePath']}",
+                "local_path": "",
+                "error": refusal,
+            })
+            continue
+
+        download_files.append(DownloadFileInfo(
+            relative_key=f"{asset_id}/{file['relativePath']}",
+            local_path=file_local_path,
+            download_url=file.get('presignedFileDownloadUrl'),
+            file_size=file.get('size'),
+            last_modified=parse_remote_timestamp(file.get('dateCreatedCurrentVersion'))
+        ))
     
-    if not download_files:
+    if not download_files and not refused_files:
         message = 'No files to download'
         if skipped_unauthorized > 0:
             message += f' ({skipped_unauthorized} unauthorized asset(s) skipped)'
@@ -325,12 +428,18 @@ async def download_export_files(
         progress_callback=progress_callback
     ) as manager:
         result = await manager.download_files(download_files)
-        
-        # Add unauthorized asset count to result
-        if skipped_unauthorized > 0:
-            result['skipped_unauthorized_assets'] = skipped_unauthorized
-        
-        return result
+
+    if refused_files:
+        result['failed_downloads'] = [*(result.get('failed_downloads') or []), *refused_files]
+        result['failed_files'] = result.get('failed_files', 0) + len(refused_files)
+        result['total_files'] = result.get('total_files', 0) + len(refused_files)
+        result['overall_success'] = False
+
+    # Add unauthorized asset count to result
+    if skipped_unauthorized > 0:
+        result['skipped_unauthorized_assets'] = skipped_unauthorized
+
+    return result
 
 
 def combine_download_results(download_results: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -775,7 +884,9 @@ def export_command(
             if not has_urls:
                 output_warning(
                     "No presigned URLs found in export result. Files cannot be downloaded. "
-                    "Ensure --generate-presigned-urls is enabled.",
+                    "Ensure --generate-presigned-urls is enabled and the exported assets are "
+                    "distributable: download URLs are withheld for an asset whose "
+                    "isdistributable is false.",
                     json_output
                 )
             else:
@@ -789,7 +900,8 @@ def export_command(
                         parallel_downloads,
                         download_timeout,
                         hide_download_progress,
-                        json_output
+                        json_output,
+                        nested=invoked_from_another_command(ctx)
                     )
                 )
                 
@@ -852,4 +964,8 @@ def export_command(
             error_type="API Error",
             helpful_message="The export operation failed. Please try again or contact support if the issue persists."
         )
+        raise click.ClickException(str(e))
+    except FileDownloadError as e:
+        # Refused before any file was written (a file and a folder of one name, #2070)
+        output_error(e, json_output, error_type="File Download Error")
         raise click.ClickException(str(e))

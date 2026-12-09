@@ -17,6 +17,7 @@ import math
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+from common.constants import SYSTEM_USER_ID
 
 # DynamoDB rejects an item over 400 KB, so every variable-size field of one item — free-form text
 # bodies, tag lists, config snapshots, entity lists — shares ONE byte budget, with a reserve left
@@ -43,20 +44,63 @@ METADATA_SCHEMA_VERSION_GROUPED = 2
 # Constant PK for the by-date global-list GSI (newest-first query, not a table scan).
 ALL_EXECUTIONS_LIST_PARTITION = "execution"
 
+# Payload-safety budget for the /details/results endpoint, which returns the FULL concatenated
+# result text of a run, counted in bytes AS SENT (after JSON escaping, where one CJK character costs
+# 7 bytes and a quote 4), not raw UTF-8. The AWS Lambda-proxy synchronous response limit is 6 MB; 5 MiB
+# leaves headroom for the JSON envelope so an oversized multi-row result is cut server-side and flagged
+# rather than overflowing the proxy limit as an opaque 502. This is NOT a UX preview cap — a normal
+# result is returned whole; the cut only guards the pathological many/large-row case.
+EXECUTION_RESULT_RESPONSE_MAX_BYTES = 5 * 1024 * 1024
+
+# The output kinds a finished execution can have produced, in the stable order they are surfaced
+# (File -> Metadata -> Result). Stored as a subset on the execution configuration row's outputTypes
+# attribute and read by both execution-list paths; a row written before this attribute existed
+# resolves to [] everywhere (no migration).
+EXECUTION_OUTPUT_TYPE_FILE = "File"
+EXECUTION_OUTPUT_TYPE_METADATA = "Metadata"
+EXECUTION_OUTPUT_TYPE_RESULT = "Result"
+EXECUTION_OUTPUT_TYPES = (
+    EXECUTION_OUTPUT_TYPE_FILE,
+    EXECUTION_OUTPUT_TYPE_METADATA,
+    EXECUTION_OUTPUT_TYPE_RESULT,
+)
+
+
+def derive_output_types(has_file: bool, has_metadata: bool, has_result: bool) -> list:
+    """The outputTypes subset for a finished execution, in EXECUTION_OUTPUT_TYPES order.
+
+    Pure and AWS-free so both write points (the end-state lambda and the error lambda) derive the
+    value identically through this one helper and cannot diverge. An execution that produced nothing
+    (or a failed run with no output rows) yields []."""
+    present = {
+        EXECUTION_OUTPUT_TYPE_FILE: bool(has_file),
+        EXECUTION_OUTPUT_TYPE_METADATA: bool(has_metadata),
+        EXECUTION_OUTPUT_TYPE_RESULT: bool(has_result),
+    }
+    return [output_type for output_type in EXECUTION_OUTPUT_TYPES if present[output_type]]
+
 # The value a systemConfig's metadataInputs map carries for a key it OMITS. A stored map may be
 # partial two ways: a record written before a key existed cannot carry it, and the API stores
 # systemConfig wholesale, so a client that sends only the keys it cares about persists exactly those.
 # Every reader resolves an omitted key through this table rather than through plain truthiness, which
 # would read a partial map as opting OUT of everything it does not mention.
 #
-# All four default ON, matching build_pipeline_system_config / build_workflow_system_config: a
-# configuration that says nothing about a metadata type gets it. Add a new key here in the same change
-# that adds it to the builders, and the readers stay correct for every record written before it.
+# The four metadata TYPES default ON, matching build_pipeline_system_config /
+# build_workflow_system_config: a configuration that says nothing about a metadata type gets it. The two
+# OPT-IN keys default OFF, because they add content the envelope never carried before they existed —
+# assetFileMetadata expands a whole-asset or folder selection into one record per file under it, and
+# metadataSchema adds the involved databases' metadata schemas. Defaulting them off is what keeps every
+# record written before they existed, and every run that does not ask, producing exactly the envelope it
+# produced before. Add a new key here in the same change that adds it to the builders, and the readers
+# stay correct for every record written before it.
+METADATA_INPUT_OPT_IN_KEYS = ("assetFileMetadata", "metadataSchema")
 METADATA_INPUT_DEFAULTS = {
     "assetMetadata": True,
     "fileMetadata": True,
     "fileAttributes": True,
     "databaseMetadata": True,
+    "assetFileMetadata": False,
+    "metadataSchema": False,
 }
 
 
@@ -91,10 +135,28 @@ def iso_seconds_since(iso_timestamp: str) -> float:
 
 
 def normalize_file_key(file_key: str) -> str:
-    """Return an asset-relative key with exactly one leading slash."""
+    """Return an asset-relative key with a leading slash, adding one only when it has none.
+
+    One leading ``/`` marks a path in the asset (``common.assetLocations.object_key_for_request``), so
+    ``//x`` is the path of the key with an empty segment right after the asset's location (``A1//x``) and
+    ``/x`` the path of ``A1/x``. Repeated slashes are kept, so the two files keep their own input rows,
+    manifest entries and metadata records (#1977). Mirrored by the web wizard's
+    ``laterStepSelectionEntries`` (``assetFilePath``) and by the pipelines' vendored
+    ``manifestHelper._normalize_file_key``."""
     if not file_key:
         return "/"
-    return "/" + file_key.lstrip("/")
+    return file_key if file_key.startswith("/") else "/" + file_key
+
+
+def output_file_record_path(file_path: str) -> str:
+    """The relativeFilePath a workflow output is recorded and keyed under, for its path in the asset.
+
+    The path without its leading ``/`` (``/a/x.glb`` is ``a/x.glb``), the form output rows have always
+    used, except a path with an empty segment right after the asset's location (``//x.glb``), which is
+    kept whole: without its first ``/`` it would read as ``/x.glb``, another file. ``normalize_file_key``
+    gives back the path in the asset for every value this returns (#2126)."""
+    path = normalize_file_key(file_path)
+    return path if path.startswith("//") else path[1:]
 
 
 def workflow_composite_key(workflow_database_id: str, workflow_id: str) -> str:
@@ -112,11 +174,63 @@ def input_file_composite_key(database_id: str, asset_id: str, file_key: str) -> 
     return f"{database_id}:{asset_id}:{normalize_file_key(file_key)}"
 
 
+def workflow_input_sort_key(database_id: str, asset_id: str, file_key: str, version_id: str = "") -> str:
+    """WorkflowExecutionInputs sort key: 'databaseId:assetId:/normalizedFileKey', plus '#versionId' when
+    the run resolved a version, so one launch over two versions of a file records two rows.
+
+    A versionless input (folder, whole asset, unversioned bucket) keeps the bare composite, which is also
+    the shape rows written before the version was part of the key carry; readers use the row's
+    inputAssetFileKey and versionId attributes, never the sort key, so both shapes read alike. The suffix
+    cannot be confused with a key: an S3 VersionId never contains '#', and a versionless input in a
+    versioned bucket is a folder or whole-asset key ending in '/'."""
+    composite = input_file_composite_key(database_id, asset_id, file_key)
+    return f"{composite}#{version_id}" if version_id else composite
+
+
 def orchestration_event_prefix(event_source_prefix: str, execution_id: str,
                                pipeline_execution_id: str) -> str:
     """Per-execution+pipeline EventBridge source prefix a pipeline reports sub-process ARNs
     under: '<eventSourcePrefix>.execution.<executionId>.pipeline.<pipelineExecutionId>'."""
     return f"{event_source_prefix}.execution.{execution_id}.pipeline.{pipeline_execution_id}"
+
+
+# DetailType of the orchestration-bus event emitted once a workflow execution's main row holds a
+# terminal status. Consumers (the compliance workflow callback) match on this detail type and on
+# `Source` under the deployment's event source prefix.
+WORKFLOW_EXECUTION_COMPLETED_DETAIL_TYPE = "workflow.execution.completed"
+
+
+def workflow_execution_completed_source(event_source_prefix: str, execution_id: str) -> str:
+    """EventBridge `Source` of a completion event: '<eventSourcePrefix>.execution.<executionId>'."""
+    return f"{event_source_prefix}.execution.{execution_id}"
+
+
+def workflow_execution_completed_event(
+    event_bus_arn: str, event_source_prefix: str, execution_id: str, workflow_database_id: str,
+    workflow_id: str, status: str, started_at: str, completed_at: str, execution_group_id: str = "",
+) -> dict:
+    """One `put_events` entry announcing a workflow execution's terminal status.
+
+    `status` is the terminal status string stored on the main execution row (SUCCEEDED / FAILED /
+    ABORTED / TIMED_OUT); the timestamps are ISO-8601 UTC. The detail carries identifiers only —
+    no template bodies, tag values, or file locations.
+    """
+    detail = {
+        "executionId": execution_id,
+        "workflowDatabaseId": workflow_database_id,
+        "workflowId": workflow_id,
+        "status": status,
+        "startedAt": started_at or "",
+        "completedAt": completed_at or "",
+    }
+    if execution_group_id:
+        detail["executionGroupId"] = execution_group_id
+    return {
+        "EventBusName": event_bus_arn,
+        "Source": workflow_execution_completed_source(event_source_prefix, execution_id),
+        "DetailType": WORKFLOW_EXECUTION_COMPLETED_DETAIL_TYPE,
+        "Detail": json.dumps(detail),
+    }
 
 
 # Reserved S3 prefix literals (mirror common/s3PathPatterns.py; duplicated here
@@ -139,8 +253,9 @@ def normalize_base_prefix(base_prefix: str) -> str:
     else names a folder within the bucket, so the run I/O of a bucket registered under a prefix stays
     inside it rather than at the bucket root.
     """
-    trimmed = (base_prefix or "").strip("/")
-    return f"{trimmed}/" if trimmed else ""
+    # The one shared normalizer; imported here so this module keeps no AWS dependency at import.
+    from common.assetLocations import normalize_base_prefix as shared_normalize_base_prefix
+    return shared_normalize_base_prefix(base_prefix)
 
 
 def run_bucket_key(base_prefix: str, key: str) -> str:
@@ -173,6 +288,29 @@ def pipeline_output_prefixes(first_pipeline_name: str, first_job_name: str, exec
         "metadata": base + _PIPELINE_OUTPUT_METADATA_SEGMENT + "/",
         "results": base + _PIPELINE_OUTPUT_RESULTS_SEGMENT + "/",
     }
+
+
+# Ceiling on the {{jobName}} tag value: the stored step job name's own cap, which is also the Step
+# Functions execution-name limit, so a template can name a sub-execution or an AWS Batch job with it.
+RUN_JOB_NAME_MAX_LENGTH = 80
+
+
+def run_job_name(step_job_name: str, pipeline_execution_id: str) -> str:
+    """The value the {{jobName}} template tag renders for one step of one execution:
+    '{stepJobName}-{pipelineExecutionId}', at most RUN_JOB_NAME_MAX_LENGTH characters.
+
+    step_job_name is the uuid-prefixed name the workflow's deploy stored in its jobNames. It is fixed
+    across runs, and two steps that share a pipeline or a job name usually carry the same one (one
+    deploy generates every step's uuid fragment within the same instant), so the pipeline execution
+    id, minted per step per run, is what makes the value distinct for every step of every execution.
+    The step job name is trimmed to fit, never the id. Both parts carry only the id character set
+    (letters, digits, '-', '_'), so the value is a single path segment with no '/', ':' or
+    whitespace.
+
+    The run-bucket output prefixes keep the stored step job name (pipeline_output_prefixes), because
+    the deployed state machine bakes that name into them."""
+    suffix = f"-{pipeline_execution_id}"
+    return step_job_name[:max(RUN_JOB_NAME_MAX_LENGTH - len(suffix), 0)] + suffix
 
 
 def aux_pipeline_prefix(pipeline_name: str, execution_id: str) -> str:
@@ -240,52 +378,91 @@ def pipeline_input_manifest_key(execution_id: str, pipeline_index: int) -> str:
 
 def build_manifest_entry(relative_path: str, bucket: str, key: str, version_id: str = "",
                          database_id: str = "", asset_id: str = "",
-                         asset_root_s3_key: str = "", aux_preview_prefix: str = "") -> dict:
+                         asset_root_s3_key: str = "", aux_preview_prefix: str = "",
+                         bucket_id: str = "", bucket_region: str = "",
+                         bucket_account_id: str = "", asset_root_bucket: str = "",
+                         exclude_locations=None) -> dict:
     """One self-locating input-manifest entry: an asset-relative path mapped to the S3
     location (bucket/key/versionId) and asset identity a pipeline reads for that path.
 
     Locations are carried as relative keys plus the file's own bucket (never a pre-built
-    s3:// URI): `assetRootS3Key` is this file's asset-root prefix within `bucket`, and
+    s3:// URI): `assetRootS3Key` is the asset-root prefix of this file's asset within
+    `assetRootBucket`, the asset's own bucket. That is `bucket` for a file read from its asset
+    (the default when `asset_root_bucket` is not given) and the asset bucket, not the run bucket,
+    for an entry an earlier step's output shadows; both are empty for an entry no asset owns.
+    The prefix is the asset's location without a stored leading '/', the form its keys take, so
+    a location stored as '/scans/' is 'scans/' and a path joined to it names the file's key.
     `auxPreviewPrefix` is this file's unique auxiliary-bucket preview prefix. Downstream
-    consumers reconstruct s3:// as needed from `bucket` + the relevant relative key."""
-    return {
+    consumers reconstruct s3:// as needed from `bucket` + the relevant relative key.
+    `bucketId` is the asset bucket's registration id (the asset-buckets table key), carried
+    beside the bucket NAME for a consumer that resolves the registration row -- its name and
+    baseAssetsPrefix -- from the manifest alone; empty when the writer has no asset row.
+    `bucketRegion` is the Region the file's bucket is in, which a pipeline uses to build the
+    client that reads the file; a consumer treats an empty value as the deployment Region.
+    `bucketAccountId` is the bucket's owning account when it is not the deployment account.
+    `excludeLocations`, present only when not empty, lists the stored locations of other assets nested in
+    the input asset's location under a folder input: the keys they hold are those assets' files, so a
+    pipeline that lists the folder leaves them out. Every step's entry carries it (the interim step
+    recomputes it for steps 2+, `fileAttribution.folder_input_exclude_locations`)."""
+    from common.assetLocations import normalize_location
+    asset_root = normalize_location(asset_root_s3_key)
+    entry = {
         "relativePath": normalize_file_key(relative_path),
         "databaseId": database_id or "",
         "assetId": asset_id or "",
-        "assetRootS3Key": asset_root_s3_key or "",
+        "assetRootS3Key": asset_root,
+        "assetRootBucket": (asset_root_bucket or bucket or "") if asset_root else "",
         "auxPreviewPrefix": aux_preview_prefix or "",
         "bucket": bucket,
+        "bucketId": bucket_id or "",
+        "bucketRegion": bucket_region or "",
+        "bucketAccountId": bucket_account_id or "",
         "key": key,
         "versionId": version_id or "",
     }
+    if exclude_locations:
+        entry["excludeLocations"] = sorted(exclude_locations)
+    return entry
 
 
 def build_manifest_output_target(location_type="asset", asset_id="", database_id="",
-                                 file_base_execution_path_extension="/"):
+                                 file_base_execution_path_extension="/", asset_root_s3_key=""):
     """outputTarget block for the manifest envelope: where the execution's outputs are written.
     location_type is 'asset' today (outputs go onto an asset); asset_id/database_id identify
     that asset. The end-state process-output lambda uses this rather than assuming the output
     target equals the input asset.
 
-    fileBaseExecutionPathExtension is inserted between the output asset's location key and each
-    output file's relative path (final key = assetLocationKey + extension + relativePath). It
-    defaults to '/' (no extra path segment); a value like '/exec-2026/' writes all outputs under
-    that sub-folder of the asset."""
+    assetRootS3Key is the output asset's location within its own bucket, in the form an input
+    entry's `assetRootS3Key` takes (build_manifest_entry): no stored leading '/', so a location
+    stored as '/scans/' is 'scans/'. It is empty for a results-only run, which has no output asset.
+    The {{outputTargetAssetRootS3Key}} template tag renders it.
+
+    fileBaseExecutionPathExtension is inserted into each output file's relative path immediately
+    before its final filename (see common.workflows.outputPathExtension), so the pipeline's own
+    folder structure is kept and the extension names the file's parent folder: with '/exec-2026/',
+    a pipeline output 'checkpoints/model_99.pt' lands at 'checkpoints/exec-2026/model_99.pt' on the
+    asset. It defaults to '/' (no extra path segment)."""
+    from common.assetLocations import normalize_location
     return {
         "locationType": location_type or "asset",
         "assetId": asset_id or "",
         "databaseId": database_id or "",
+        "assetRootS3Key": normalize_location(asset_root_s3_key),
         "fileBaseExecutionPathExtension": file_base_execution_path_extension or "/",
     }
 
 
-def build_manifest_outputs(bucket="", files="", previews="", metadata="", results=""):
+def build_manifest_outputs(bucket="", files="", previews="", metadata="", results="",
+                           bucket_region=""):
     """outputs block for the manifest envelope: a single output `bucket` plus bucket-relative
     prefixes for each output kind (no pre-built s3:// URIs). Downstream consumers reconstruct
     s3://{bucket}/{prefix} as needed, so each prefix is a FULL key in `bucket` — a run-I/O prefix
-    passes through run_bucket_key first, the same way each input entry's `key` is a full key."""
+    passes through run_bucket_key first, the same way each input entry's `key` is a full key.
+    `bucketRegion` is the output bucket's Region (the default asset bucket is in the deployment
+    Region); a consumer treats an empty value as the deployment Region."""
     return {
         "bucket": bucket or "",
+        "bucketRegion": bucket_region or "",
         "files": files or "",
         "previews": previews or "",
         "metadata": metadata or "",
@@ -296,7 +473,8 @@ def build_manifest_outputs(bucket="", files="", previews="", metadata="", result
 def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
                             aux_bucket, aux_temp_prefix,
                             system_config=None, output_target=None,
-                            aux_preview_pipeline_suffix=""):
+                            aux_preview_pipeline_suffix="", asset_nested_locations=None,
+                            input_assets=None, custom_template_override_used=None):
     """The per-pipeline manifest envelope (schemaVersion-stamped): resolved input files plus
     the metadata, output, and auxiliary-bucket locations, the output-target identity, and the
     systemConfig block.
@@ -305,13 +483,21 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
     `auxBucket` is the auxiliary bucket NAME only, and `auxTempPrefix` is a bucket-relative
     temporary working prefix. Per-input-file aux preview locations live on each input file entry
     (`auxPreviewPrefix`); `auxPreviewPipelineSuffix` is a per-pipeline viewer subfolder (e.g.
-    '/PotreeViewer', empty by default) a pipeline appends to its input file's preview prefix."""
-    return {
+    '/PotreeViewer', empty by default) a pipeline appends to its input file's preview prefix.
+    `assetNestedLocations` (`fileAttribution.manifest_asset_nested_locations`, written only when given)
+    names, per input asset root, the stored locations of other assets nested in it; a pipeline that reads
+    a file of the run's asset named by a run setting refuses one they hold, and refuses any such file when
+    the key is absent. `inputAssets` (`manifest_input_assets`, written only when given) carries each input
+    asset's name and whether VAMS would hand out its content. `customTemplateOverrideUsed` (written only
+    when given) says whether the step's configuration is a caller-supplied override body rather than the
+    pipeline's saved template, so a pipeline can take a setting from the saved template only."""
+    envelope = {
         "schemaVersion": MANIFEST_SCHEMA_VERSION,
         "inputFiles": input_files or [],
         "inputMetadataS3Location": input_metadata_s3_location or "",
         "outputs": build_manifest_outputs(
             bucket=(outputs or {}).get("bucket", ""),
+            bucket_region=(outputs or {}).get("bucketRegion", ""),
             files=(outputs or {}).get("files", ""),
             previews=(outputs or {}).get("previews", ""),
             metadata=(outputs or {}).get("metadata", ""),
@@ -323,6 +509,60 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
         "auxPreviewPipelineSuffix": aux_preview_pipeline_suffix or "",
         "systemConfig": system_config or {},
     }
+    if asset_nested_locations is not None:
+        envelope["assetNestedLocations"] = asset_nested_locations
+    if input_assets is not None:
+        envelope["inputAssets"] = input_assets
+    if custom_template_override_used is not None:
+        envelope["customTemplateOverrideUsed"] = bool(custom_template_override_used)
+    return envelope
+
+
+def manifest_input_assets(input_files, read_asset, read_quarantine_blocked, warn=None):
+    """The manifest's `inputAssets`: one record per distinct (databaseId, assetId) among `input_files`
+    entries that name both, in entry order, `{"databaseId", "assetId", "assetName", "isDistributable",
+    "quarantineBlocked"}`. A pipeline reads the asset's name and whether VAMS would hand out its content
+    from here, never from a VAMS table.
+
+    `read_asset(database_id, asset_id)` returns the live asset record or None; an asset it does not find
+    has no record. `read_quarantine_blocked(database_id, asset_id)` answers whether the deployment's
+    quarantine block refuses the asset's content (`quarantineGuard.quarantine_blocks_asset`, False while
+    the block is off). A reader that raises leaves its values None, and the launch or step carries on:
+    a pipeline that needs them refuses on None. `warn` receives one line per failed read."""
+    records, seen = [], set()
+    for entry in input_files or ():
+        database_id = (entry or {}).get("databaseId") or ""
+        asset_id = (entry or {}).get("assetId") or ""
+        if not database_id or not asset_id or (database_id, asset_id) in seen:
+            continue
+        seen.add((database_id, asset_id))
+        try:
+            asset = read_asset(database_id, asset_id)
+            if asset is not None and not isinstance(asset, dict):
+                raise TypeError("not an asset record")
+        except Exception as e:
+            if warn:
+                warn(f"The input asset record could not be read for the manifest: {type(e).__name__}")
+            records.append({"databaseId": database_id, "assetId": asset_id, "assetName": None,
+                            "isDistributable": None, "quarantineBlocked": None})
+            continue
+        if not asset:
+            continue
+        try:
+            blocked = bool(read_quarantine_blocked(database_id, asset_id))
+        except Exception as e:
+            if warn:
+                warn(f"The input asset's quarantine state could not be read for the manifest: "
+                     f"{type(e).__name__}")
+            blocked = None
+        records.append({
+            "databaseId": database_id,
+            "assetId": asset_id,
+            "assetName": asset.get("assetName") if isinstance(asset.get("assetName"), str) else "",
+            "isDistributable": bool(asset.get("isDistributable", False)),
+            "quarantineBlocked": blocked,
+        })
+    return records
 
 
 def build_manifest_system_config(orchestration_bus_arn="", orchestration_event_prefix=""):
@@ -344,30 +584,106 @@ def build_metadata_envelope(metadata):
     }
 
 
-def build_metadata_file_record(file_key, metadata=None, attributes=None):
+def build_metadata_file_record(file_key, metadata=None, attributes=None, expanded=False):
     """One uniform file/asset record for the v2 grouped metadata envelope.
 
     file_key '/' is the asset-level record; '/name.ext' a file; '/folder/' a folder (folders carry
     metadata=None). 'attributes' (file attributes) is omitted when None so asset/folder records stay
-    minimal. metadata is preserved verbatim (the VAMS-scoped dict) or None."""
+    minimal. metadata is preserved verbatim (the VAMS-scoped dict) or None.
+
+    'expanded' marks a record the run added by expanding a whole-asset or folder selection
+    (metadataInputs.assetFileMetadata) rather than one for a file the caller selected. The key is
+    written only on such a record, so every other record keeps exactly the shape it always had; it is
+    what lets a step whose own gate does not ask for the expansion receive the selection's records
+    without the expanded ones (narrow_metadata_envelope)."""
     record = {
         "fileKey": normalize_file_key(file_key),
         "metadata": metadata if metadata is not None else None,
     }
     if attributes is not None:
         record["attributes"] = attributes
+    if expanded:
+        record["expanded"] = True
     return record
 
 
-def build_metadata_asset_group(database_id, asset_id, asset_data=None, files=None):
+def build_metadata_asset_group(database_id, asset_id, asset_data=None, files=None,
+                               file_expansion=None):
     """One assets[] entry for the v2 grouped metadata envelope: asset identity + assetData + its
-    ordered file/asset records (each from build_metadata_file_record)."""
-    return {
+    ordered file/asset records (each from build_metadata_file_record).
+
+    'file_expansion' (build_metadata_file_expansion) describes the whole-asset or folder expansion the
+    run performed for this asset; the key is present only on a group the run expanded, so a reader can
+    tell a complete file list from a capped one without the execute response."""
+    group = {
         "databaseId": database_id or "",
         "assetId": asset_id or "",
         "assetData": asset_data or {},
         "files": files or [],
     }
+    if file_expansion is not None:
+        group["fileExpansion"] = file_expansion
+    return group
+
+
+def build_metadata_file_expansion(selections, expanded_file_count, omitted_file_count=0,
+                                  omitted_file_count_exact=True):
+    """The 'fileExpansion' block of an expanded asset group.
+
+    - selections: the asset-relative selection keys the run expanded ('/' for the whole asset, or
+      folder keys ending in '/'), in selection order.
+    - expandedFileCount: how many file records the expansion added to the group's 'files'.
+    - omittedFileCount: how many current files under those selections the expansion left out at its
+      caps; 0 when it took every file.
+    - omittedFileCountExact: False when the listing itself stopped at its scan bound, so the omitted
+      count is a lower bound rather than the exact number."""
+    return {
+        "selections": [normalize_file_key(s) for s in selections or []],
+        "expandedFileCount": int(expanded_file_count or 0),
+        "omittedFileCount": int(omitted_file_count or 0),
+        "omittedFileCountExact": bool(omitted_file_count_exact),
+    }
+
+
+def build_metadata_schema_entry(database_id, restrict_metadata_outside_schemas=False,
+                                asset_metadata=None, file_metadata=None, file_attributes=None):
+    """One metadataSchemas[] entry for the v2 grouped metadata envelope: the aggregated metadata schema
+    fields (the database's own schemas and the GLOBAL ones) that apply in one database, per entity
+    type, plus the database's restrictMetadataOutsideSchemas flag.
+
+    Each field list holds build_metadata_schema_field(...) dicts. An entity type with no schema field
+    is an empty list, so an entry always names all three types."""
+    return {
+        "databaseId": database_id or "",
+        "restrictMetadataOutsideSchemas": bool(restrict_metadata_outside_schemas),
+        "assetMetadata": list(asset_metadata or []),
+        "fileMetadata": list(file_metadata or []),
+        "fileAttributes": list(file_attributes or []),
+    }
+
+
+def build_metadata_schema_field(field_name, definition, file_key_type_restriction=None):
+    """One field of a metadataSchemas[] entry, from an aggregated schema field definition
+    (metadataSchemaValidation.aggregate_schema_fields).
+
+    Carries what a pipeline needs to fill the field rather than invent a key beside it: the name, the
+    value type, whether it is required, its controlled-list values, its default value, and (file entity
+    types only, so file_key_type_restriction is None for asset metadata) the file extensions it applies
+    to, an empty list meaning every file. A field that several schemas define differently is reported
+    with VAMS's conflict resolution (string, optional, no default) and the conflict flag set."""
+    definition = definition or {}
+    field = {
+        "metadataFieldKeyName": field_name,
+        "metadataFieldValueType": definition.get("metadataFieldValueType") or "string",
+        "required": bool(definition.get("required", False)),
+        "controlledListKeys": list(definition.get("controlledListKeys") or []),
+        "defaultMetadataFieldValue": definition.get("defaultMetadataFieldValue"),
+        "metadataSchemaMultiFieldConflict": bool(
+            definition.get("metadataSchemaMultiFieldConflict", False)),
+    }
+    if file_key_type_restriction is not None:
+        field["fileKeyTypeRestriction"] = list(file_key_type_restriction)
+    return field
 
 
 def build_metadata_database_group(database_id, metadata=None):
@@ -380,7 +696,7 @@ def build_metadata_database_group(database_id, metadata=None):
     }
 
 
-def build_grouped_metadata_envelope(assets, databases=None):
+def build_grouped_metadata_envelope(assets, databases=None, metadata_schemas=None):
     """The v2 grouped-by-asset input-metadata file envelope (schemaVersion-stamped). 'assets' is a
     list of build_metadata_asset_group(...) dicts — one per involved asset. Asset-level metadata is
     the fileKey '/' record within an asset group; file metadata/attributes are per-file records.
@@ -389,14 +705,31 @@ def build_grouped_metadata_envelope(assets, databases=None):
     of 'assets' (database metadata belongs to no asset) — one per database the run captured metadata
     from. The key is present only when the list is non-empty, exactly as it would be for an empty
     'assets', so its absence — rather than an empty list — means the run captured no database
-    metadata."""
+    metadata.
+
+    'metadataSchemas' is a list of build_metadata_schema_entry(...) dicts, one per involved database
+    whose schema the run read (metadataInputs.metadataSchema). Present only when non-empty, on the same
+    rule as 'databases': a run that did not ask for schemas, or could read none, carries no key."""
     envelope = {
         "schemaVersion": METADATA_SCHEMA_VERSION_GROUPED,
         "assets": assets or [],
     }
     if databases:
         envelope["databases"] = list(databases)
+    if metadata_schemas:
+        envelope["metadataSchemas"] = list(metadata_schemas)
     return envelope
+
+
+def _envelope_carries_file_expansion(envelope):
+    """True when any asset group of a v2 envelope carries a whole-asset or folder expansion."""
+    for group in (envelope or {}).get("assets", []) or []:
+        if "fileExpansion" in (group or {}):
+            return True
+        for record in (group or {}).get("files", []) or []:
+            if (record or {}).get("expanded"):
+                return True
+    return False
 
 
 def narrow_metadata_envelope(envelope, metadata_inputs):
@@ -417,7 +750,16 @@ def narrow_metadata_envelope(envelope, metadata_inputs):
     fileMetadata/fileAttributes clear the per-file records, and databaseMetadata drops the top-level
     'databases' key entirely (its absence is what a run with no database metadata already looks
     like). Asset identity, assetData, and the file-record skeleton are preserved so a reader still
-    resolves the same subjects. Returns the envelope unchanged when every type is enabled."""
+    resolves the same subjects.
+
+    The two opt-in keys remove whole sections rather than clearing content, because the section IS
+    the opt-in: assetFileMetadata off removes the records a whole-asset or folder expansion added
+    (those marked 'expanded') and each group's 'fileExpansion' block, keeping the records of the files
+    the caller selected; metadataSchema off drops the top-level 'metadataSchemas' key. Both default off,
+    so a step whose gate does not name them never receives them — and an envelope that carries neither
+    section is not narrowed on their account.
+
+    Returns the envelope unchanged when the gate removes nothing from it."""
     body = envelope or {}
     if not isinstance(body, dict):
         return body
@@ -425,15 +767,24 @@ def narrow_metadata_envelope(envelope, metadata_inputs):
     want_file = metadata_input_enabled(metadata_inputs, "fileMetadata")
     want_attr = metadata_input_enabled(metadata_inputs, "fileAttributes")
     want_database = metadata_input_enabled(metadata_inputs, "databaseMetadata")
-    if want_asset and want_file and want_attr and want_database:
+    drop_expansion = (not metadata_input_enabled(metadata_inputs, "assetFileMetadata")
+                      and _envelope_carries_file_expansion(body))
+    drop_schemas = (not metadata_input_enabled(metadata_inputs, "metadataSchema")
+                    and "metadataSchemas" in body)
+    if (want_asset and want_file and want_attr and want_database
+            and not drop_expansion and not drop_schemas):
         return body
 
     narrowed = dict(body)
     assets = []
     for group in body.get("assets", []) or []:
         group_copy = dict(group or {})
+        if drop_expansion:
+            group_copy.pop("fileExpansion", None)
         files = []
         for record in group_copy.get("files", []) or []:
+            if drop_expansion and (record or {}).get("expanded"):
+                continue
             record_copy = dict(record or {})
             is_asset_level = normalize_file_key(record_copy.get("fileKey")) == "/"
             if is_asset_level:
@@ -450,6 +801,8 @@ def narrow_metadata_envelope(envelope, metadata_inputs):
     narrowed["assets"] = assets
     if not want_database:
         narrowed.pop("databases", None)
+    if drop_schemas:
+        narrowed.pop("metadataSchemas", None)
     return narrowed
 
 
@@ -652,14 +1005,25 @@ def build_workflow_execution_record(
     execution_id, workflow_database_id, workflow_id, workflow_arn,
     workflow_execution_arn, execution_start_date, execution_status,
     triggered_by_user_id, trigger_type, execution_log_group_arn,
-    last_sfn_sync_check_date="", execution_group_id="",
+    last_sfn_sync_check_date="", execution_group_id="", workflow_version_arn="",
+    system_execution_context="",
+    is_system=False,
 ):
     """Main WorkflowExecutionsStorageTableV2 row (workflow-keyed; no asset coupling).
+
+    system_execution_context is the serialized server-only context of a system-pipeline run
+    (common.workflows.systemPipelines). It is written only when set, so every other row keeps its
+    existing shape, and no list or details projection reads it.
 
     execution_group_id groups executions launched together (bulk / re-run). When set it is the PK of
     the WorkflowExecutionsByGroupGSI (SK executionStartDate), so abort-by-group can enumerate a group's
     executions. Empty when the execution is not part of a group (the attribute is omitted so it stays
     out of the sparse GSI).
+
+    is_system is the launched workflow's stored isSystem flag, copied onto the row at launch so the
+    execution lists can hide system runs by default without reading the workflow table per row. Only
+    an exact boolean True marks the run as system; a row written before the flag existed has no
+    attribute and lists as a user run (see execution_row_is_system).
     """
     record = {
         "workflowExecutionId": execution_id,  # PK
@@ -675,7 +1039,7 @@ def build_workflow_execution_record(
         # SYSTEM_USER is the reserved identity for a system-initiated action, and the only value the
         # user/user-roles tables and the triggeredByUserId filter resolve; a variant such as
         # "system" matches no user and no filter.
-        "triggeredByUserId": triggered_by_user_id or "SYSTEM_USER",
+        "triggeredByUserId": triggered_by_user_id or SYSTEM_USER_ID,
         "triggerType": trigger_type,
         "executionLogGroupArn": execution_log_group_arn or "",
         # Timestamp of the last Step Functions describe_execution poll for this
@@ -690,12 +1054,134 @@ def build_workflow_execution_record(
         # Both empty at launch.
         "executionError": "",
         "executionLog": "",
+        # Whether the run was launched from a system workflow (isSystem on the workflow row). The
+        # execution lists hide these unless the caller asks for them (includeSystem).
+        "isSystem": is_system is True,
     }
     # executionGroupId is a sparse GSI PK: set it only when the execution belongs to a group, so
     # ungrouped executions do not populate the WorkflowExecutionsByGroupGSI.
     if execution_group_id:
         record["executionGroupId"] = execution_group_id
+    # The published state machine version the execution was started on: the exact definition it ran.
+    # Absent for an execution started on the unqualified state machine ARN.
+    if workflow_version_arn:
+        record["workflowVersionArn"] = workflow_version_arn
+    if system_execution_context:
+        record["systemExecutionContext"] = system_execution_context
     return record
+
+
+def execution_row_is_system(main_item) -> bool:
+    """True only when an execution main row carries isSystem as the boolean True.
+
+    A missing attribute (a row written before the flag existed), False, or any non-boolean value reads
+    as a user run, so a row the launch did not stamp stays visible rather than hidden."""
+    return isinstance(main_item, dict) and main_item.get("isSystem") is True
+# A fileUpload trigger launch refused by the workflow's concurrency restriction is recorded as ONE
+# SKIPPED execution per blocking run and lock key, however many launches that run refuses: the record
+# counts them (skippedLaunchCount) and lists the files they named, up to MAX_SKIP_RECORD_INPUT_ROWS input
+# rows. SKIPPED is terminal from the moment it is written: the record has no state machine, no pipeline
+# rows and no locks, so no abort, reconcile, log capture or terminal writer ever acts on it.
+EXECUTION_STATUS_SKIPPED = "SKIPPED"
+# The statuses a main or pipeline execution row ends in, the one set every handler reads (abort,
+# reconcile, error handler, slot reclaim, system workflow launcher). A status added here reaches all of
+# them; a handler keeps no copy of its own.
+TERMINAL_EXECUTION_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", EXECUTION_STATUS_SKIPPED)
+MAX_SKIP_RECORD_INPUT_ROWS = 100
+# How many of the skipped files the details view's `skip` block names; the rest are read through the
+# details files route (collection=input), which pages the same input rows.
+MAX_SKIP_DETAIL_FILES = 20
+# Fixed namespace of the skip-record id (uuid5), so every writer derives the same id for one blocking
+# run and lock key: concurrent skips and SQS redeliveries land on the same record.
+SKIP_RECORD_ID_NAMESPACE = uuid.UUID("6f1c0d52-8a7e-4b9a-9b51-3c0f6e7a9d24")
+# The main-row attributes only a skip record carries. A row without them is not a skip record, and
+# every read path treats their absence as "not skipped".
+SKIP_RECORD_ATTRIBUTES = ("skippedLaunchCount", "lastSkippedDate", "skipScope", "skipReason",
+                          "blockingExecutionId")
+
+
+def skip_record_execution_id(lock_key: str, holder_execution_id: str) -> str:
+    """The execution id of the skip record for one lock key and the run holding it (32 lowercase hex
+    characters, the same shape new_guid emits, so the GUID validator and every key builder accept it).
+    A uuid5 never equals a uuid4, so the id cannot collide with a real execution."""
+    return uuid.uuid5(SKIP_RECORD_ID_NAMESPACE, f"{lock_key}|{holder_execution_id}").hex
+
+
+def is_skip_record(main_item) -> bool:
+    """True for a main row written by the skip writer."""
+    return (main_item or {}).get("executionStatus", "") == EXECUTION_STATUS_SKIPPED
+
+
+def build_skip_record_update(execution_id, workflow_database_id, workflow_id, workflow_arn,
+                             skipped_at, skip_scope, skip_reason, blocking_execution_id,
+                             first_skipped_at=None, is_system=False):
+    """The UpdateItem arguments (minus the table) that create or extend a skip record's main row.
+
+    One atomic call: every attribute a launched run's main row carries is SET only if absent
+    (if_not_exists), so the first skip fixes the record's identity, start and stop date, while
+    lastSkippedDate is overwritten and skippedLaunchCount is ADDed to on every skip. The row is created
+    when missing, so two concurrent writers on one id both land on one record with a count of two.
+    ReturnValues ALL_NEW hands back the row as it now stands (the first-skip date the input rows reuse,
+    and the count that decides whether this skip's files are still listed).
+
+    first_skipped_at is the start and stop date the record keeps (the date its configuration and input
+    rows were first written with, so all of the record's rows agree); skipped_at, the time of THIS
+    refusal, is lastSkippedDate. It defaults to skipped_at.
+
+    is_system is the refused workflow's stored isSystem flag, recorded as a launched run's main row
+    records it (build_workflow_execution_record), so the lists hide a system workflow's skipped launches
+    with its runs. Like the record's identity, the first skip sets it."""
+    first_skipped_at = first_skipped_at or skipped_at
+    base = build_workflow_execution_record(
+        execution_id=execution_id, workflow_database_id=workflow_database_id, workflow_id=workflow_id,
+        workflow_arn=workflow_arn or "", workflow_execution_arn="", execution_start_date=first_skipped_at,
+        execution_status=EXECUTION_STATUS_SKIPPED, triggered_by_user_id=SYSTEM_USER_ID,
+        trigger_type="File-Upload", execution_log_group_arn="", is_system=is_system)
+    # Terminal from the first write: the stop date is the first skip, like the start date.
+    base["executionStopDate"] = first_skipped_at
+    base["skipScope"] = skip_scope or ""
+    base["skipReason"] = skip_reason or ""
+    base["blockingExecutionId"] = blocking_execution_id or ""
+    key_names = ("workflowExecutionId", "workflowDatabaseId:workflowId")
+    names, values, sets = {}, {}, []
+    for index, (attribute, value) in enumerate(
+            (a, v) for a, v in base.items() if a not in key_names):
+        names[f"#a{index}"] = attribute
+        values[f":a{index}"] = value
+        sets.append(f"#a{index} = if_not_exists(#a{index}, :a{index})")
+    names["#lastSkipped"] = "lastSkippedDate"
+    values[":lastSkipped"] = skipped_at
+    sets.append("#lastSkipped = :lastSkipped")
+    names["#count"] = "skippedLaunchCount"
+    values[":one"] = 1
+    return {
+        "Key": {name: base[name] for name in key_names},
+        "UpdateExpression": "SET " + ", ".join(sets) + " ADD #count :one",
+        "ExpressionAttributeNames": names,
+        "ExpressionAttributeValues": values,
+        "ReturnValues": "ALL_NEW",
+    }
+
+
+def skip_list_fields(main_item) -> dict:
+    """The optional list-item fields of a skip record: the count, the lock scope and the fixed reason.
+    Empty for any other row, so an execution recorded before skip records existed lists unchanged. The
+    blocking run's id is deliberately not listed (the details view gates it on its own read check)."""
+    if not is_skip_record(main_item):
+        return {}
+    return {
+        "skippedLaunchCount": stored_int(main_item.get("skippedLaunchCount")),
+        "skipScope": main_item.get("skipScope", "") or "",
+        "skipReason": main_item.get("skipReason", "") or "",
+    }
+
+
+def stored_int(value) -> int:
+    """A stored DynamoDB number (Decimal) as an int; 0 for anything absent or unreadable."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def build_pipeline_execution_record(
@@ -704,9 +1190,15 @@ def build_pipeline_execution_record(
     input_metadata_file_prefix, input_config_file_prefix, aux_temp_prefix,
     aux_preview_prefix, pipeline_execution_type, wait_for_callback,
     pipeline_resource_arn, from_pipeline_execution_id="",
-    orchestration_bus_event_prefix="",
+    orchestration_bus_event_prefix="", s3_asset_bucket_id="", s3_asset_bucket_base_prefix="",
 ):
-    """PipelineExecutionsStorageTable row (one per pipeline in the workflow)."""
+    """PipelineExecutionsStorageTable row (one per pipeline in the workflow).
+
+    `s3_asset_bucket` is the run bucket's name, handed to the pipeline. `s3_asset_bucket_id` is the
+    run bucket's registration (`bucketId`, its identity inside VAMS) and `s3_asset_bucket_base_prefix`
+    the area VAMS owns in it (its normalized `baseAssetsPrefix`, '' at the bucket root); the recorded
+    full keys are relative to the bucket, so a key relative to the registration is the key without that
+    prefix. Both are written only when given, so a row recorded before they existed reads as unknown."""
     rec = {
         "pipelineExecutionId": pipeline_execution_id,  # PK
         "workflowExecutionId": workflow_execution_id,  # SK + GSI1/2/3 PK
@@ -738,9 +1230,11 @@ def build_pipeline_execution_record(
         "credentialVendingState": "notVended",
         # EventBridge source prefix the pipeline reports sub-process ARNs/logs under, plus the
         # typed lists it registers. Each registeredSubExecutions entry is typed by resourceType
-        # ('stepFunctionsExecution' today; 'batchJob'/'ecsTask'/... later) so the abort path knows
-        # how to stop it; each registeredLogs entry is {logGroupArn, logGroupName, logStreamName,
-        # logStreamPrefix} so full-mode logs can pull from the right CloudWatch location.
+        # ('stepFunctionsExecution', 'batchJob', 'deadlineCloudJob', ...) so the abort path knows
+        # how to stop it, with optional stageName/label; each registeredLogs entry is {logGroupArn,
+        # logGroupName, logStreamName, logStreamPrefix, stageName, label, sourceType}, unique by
+        # location (group, stream, prefix), so the execution view can list log sources per stage
+        # and full-mode logs can pull from the right CloudWatch location.
         "orchestrationBusEventPrefix": orchestration_bus_event_prefix or "",
         "registeredSubExecutions": [],
         "registeredLogs": [],
@@ -750,6 +1244,9 @@ def build_pipeline_execution_record(
     # (a sparse GSI — first/unchained pipelines are simply absent from the chain index).
     if from_pipeline_execution_id:
         rec["from_pipeline_execution_id"] = from_pipeline_execution_id
+    if s3_asset_bucket_id:
+        rec["S3AssetPipelineBucketId"] = s3_asset_bucket_id
+        rec["S3AssetPipelineBucketBasePrefix"] = s3_asset_bucket_base_prefix or ""
     return rec
 
 
@@ -772,7 +1269,7 @@ def build_pipeline_input_file_record(
 def build_workflow_execution_input_record(
     workflow_execution_id, database_id, asset_id, input_asset_file_key,
     execution_start_date, workflow_id, workflow_database_id,
-    s3_bucket="", asset_root_s3_key="", version_id="",
+    s3_bucket="", asset_root_s3_key="", version_id="", version_pinned=False,
 ):
     """WorkflowExecutionInputsStorageTable row (asset-scoped GET source of truth).
 
@@ -784,11 +1281,16 @@ def build_workflow_execution_input_record(
 
     versionId is the concrete S3 VersionId the run read for this file (resolved at launch), captured
     so the execution's history shows the exact version used, not the time-relative "latest". Empty
-    for folder/whole-asset selections (no single version)."""
+    for folder/whole-asset selections (no single version). It is part of the sort key when set
+    (workflow_input_sort_key), so two versions of one file are two rows.
+
+    versionPinned records whether the caller named that version: a re-run reads a pinned version
+    again and takes the file's current version otherwise. Rows written before the attribute existed
+    lack it and read as not pinned."""
     return {
         "workflowExecutionId": workflow_execution_id,  # PK
-        "databaseId:assetId:inputAssetFileKey": input_file_composite_key(
-            database_id, asset_id, input_asset_file_key),  # SK
+        "databaseId:assetId:inputAssetFileKey": workflow_input_sort_key(
+            database_id, asset_id, input_asset_file_key, version_id or ""),  # SK
         "databaseId:assetId": f"{database_id}:{asset_id}",  # GSI PK
         "assetId": asset_id,
         "databaseId": database_id,
@@ -796,6 +1298,7 @@ def build_workflow_execution_input_record(
         "s3Bucket": s3_bucket,
         "assetRootS3Key": asset_root_s3_key,
         "versionId": version_id or "",
+        "versionPinned": bool(version_pinned and version_id),
         "executionStartDate": execution_start_date,  # GSI SK
         "workflowId": workflow_id,
         "workflowDatabaseId": workflow_database_id,
@@ -853,7 +1356,7 @@ def metadata_envelope_rows(envelope):
                 attributes = (record or {}).get("attributes")
                 if not metadata and not attributes:
                     continue
-                yield {
+                row = {
                     "databaseId": database_id,
                     "assetId": asset_id,
                     "filePath": (record or {}).get("fileKey", "/"),
@@ -861,6 +1364,10 @@ def metadata_envelope_rows(envelope):
                     "attributes": attributes or {},
                     "scope": "asset",
                 }
+                # Only an expansion record carries the flag, so every other row keeps its shape.
+                if (record or {}).get("expanded"):
+                    row["expanded"] = True
+                yield row
         return
     # Legacy flat shape: {"VAMS": {"assetMetadata": {...}}} carries asset metadata only.
     legacy = (payload.get("VAMS") or {}).get("assetMetadata") or {}
@@ -894,15 +1401,24 @@ def pipeline_metadata_envelope_rows(envelope, pipeline_inputs, metadata_source_a
         the databases of a pipeline's own files would under-report what the step can read.
       - An asset row naming no asset (the legacy flat envelope's single row) belongs to every pipeline:
         it is attributable to no asset, so no per-pipeline input set can include or exclude it.
+      - An EXPANDED per-file row (a file a whole-asset or folder selection was expanded into) belongs
+        to the pipeline that received the selection covering it: the asset's '/' selection, or a folder
+        selection the file's path sits under. That pipeline was handed the file's record through the
+        expansion even though the file itself is not one of its inputs.
     """
     received_files = set()
     received_assets = set()
+    # (databaseId, assetId) -> the whole-asset/folder selection keys this pipeline received, which
+    # decide which expanded rows describe something it read.
+    received_selections = {}
     for item in pipeline_inputs or []:
         database_id = (item or {}).get("databaseId", "")
         asset_id = (item or {}).get("assetId", "")
         received_assets.add((database_id, asset_id))
-        received_files.add(
-            (database_id, asset_id, normalize_file_key((item or {}).get("relativeFileKey", "/"))))
+        file_key = normalize_file_key((item or {}).get("relativeFileKey", "/"))
+        received_files.add((database_id, asset_id, file_key))
+        if file_key.endswith("/"):
+            received_selections.setdefault((database_id, asset_id), []).append(file_key)
     source_assets = {((s or {}).get("databaseId", ""), (s or {}).get("assetId", ""))
                      for s in metadata_source_assets or []}
 
@@ -928,13 +1444,23 @@ def pipeline_metadata_envelope_rows(envelope, pipeline_inputs, metadata_source_a
             continue
         if (row["databaseId"], row["assetId"], row["filePath"]) in received_files:
             yield row
+            continue
+        if row.get("expanded") and any(
+                row["filePath"].startswith(selection)
+                for selection in received_selections.get(entity, ())):
+            yield row
 
 
 def build_input_metadata_record(
     pipeline_execution_id, database_id, asset_id, file_path, metadata,
-    source_input_metadata_file_s3_key, scope="asset", attributes=None,
+    source_input_metadata_file_s3_key, scope="asset", attributes=None, expanded=False,
 ):
     """PipelineExecutionInputMetadataStorageTable row ('/' filePath = asset-level).
+
+    expanded marks a file record metadataInputs.assetFileMetadata added by expanding a whole-asset or
+    folder selection (metadata_envelope_rows sets it): context for the step, not one of its input
+    files. It is stored only on such a row, so every other row keeps its shape, and a reader treats a
+    row without it (including every row written before the flag existed) as not expanded.
 
     scope discriminates what the metadata describes: 'asset' for an asset/file row, 'database' for the
     metadata-source database's own metadata (empty assetId, '/' filePath, so its SK is
@@ -955,7 +1481,7 @@ def build_input_metadata_record(
      (attributes_body, attributes_truncated)) = truncate_collection_budget(
         [to_dynamodb_numerics(metadata or {}), to_dynamodb_numerics(attributes or {})],
         total_limit=MAX_TEXT_FIELD_BYTES)
-    return {
+    record = {
         "pipelineExecutionId": pipeline_execution_id,  # PK
         "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{fp}",  # SK
         "assetId": asset_id,
@@ -968,6 +1494,9 @@ def build_input_metadata_record(
         "attributesTruncated": attributes_truncated,
         "sourceInputMetadataFileS3Key": source_input_metadata_file_s3_key or "",
     }
+    if expanded:
+        record["expanded"] = True
+    return record
 
 
 def build_input_configuration_record(
@@ -1041,10 +1570,18 @@ def build_input_configuration_record(
 
 def build_output_file_record(
     pipeline_execution_id, file_type, relative_file_path, s3_bucket, s3_key,
-    file_size, content_type, s3_version_id,
+    file_size, content_type, s3_version_id, ingestion_status="", asset_file_version_id="",
 ):
-    """PipelineExecutionOutputFilesStorageTable row (file_type in {file, preview})."""
-    return {
+    """PipelineExecutionOutputFilesStorageTable row (file_type in {file, preview}).
+
+    ingestion_status is set only for a file a large object copy job ingested (its outcome; s3Key and
+    s3VersionId stay the staged object's locator, as for every other row). Rows without it read as
+    before.
+
+    asset_file_version_id is the S3 VersionId of the asset file the output became (#1929), set only when the
+    write-back knew it; s3Key/s3Bucket/s3VersionId always name the staging object. A row without it
+    (every row written before it existed) has an unknown asset version."""
+    row = {
         "pipelineExecutionId": pipeline_execution_id,  # PK
         "fileType:relativeFilePath": f"{file_type}:{relative_file_path}",  # SK
         "fileType": file_type,
@@ -1055,21 +1592,93 @@ def build_output_file_record(
         "contentType": content_type or "",
         "s3VersionId": s3_version_id or "",
     }
+    if ingestion_status:
+        row["ingestionStatus"] = ingestion_status
+    if asset_file_version_id:
+        row["assetFileVersionId"] = asset_file_version_id
+    return row
+
+
+OUTPUT_METADATA_TYPE_METADATA = "metadata"
+OUTPUT_METADATA_TYPE_ATTRIBUTE = "attribute"
+OUTPUT_METADATA_TYPES = (OUTPUT_METADATA_TYPE_METADATA, OUTPUT_METADATA_TYPE_ATTRIBUTE)
 
 
 def build_output_metadata_record(
     pipeline_execution_id, target_file_path, metadata_key, metadata_value,
-    source_metadata_file_relative_path,
+    source_metadata_file_relative_path, metadata_type=OUTPUT_METADATA_TYPE_METADATA,
 ):
-    """PipelineExecutionOutputMetadataStorageTable row ('/' target = asset-level)."""
+    """PipelineExecutionOutputMetadataStorageTable row ('/' target = asset-level).
+
+    The sort-key value names the metadata type, so a key written to one file as both file metadata and
+    a file attribute is two rows. Rows recorded before that carry 'targetFilePath:metadataKey' as the
+    value and no metadataType; read their type with output_metadata_type()."""
+    if metadata_type not in OUTPUT_METADATA_TYPES:
+        raise ValueError(f"metadata_type must be one of {OUTPUT_METADATA_TYPES}")
     return {
         "pipelineExecutionId": pipeline_execution_id,  # PK
-        "targetFilePath:metadataKey": f"{target_file_path}:{metadata_key}",  # SK
+        "targetFilePath:metadataKey": f"{target_file_path}:{metadata_type}:{metadata_key}",  # SK
         "targetFilePath": target_file_path,
         "metadataKey": metadata_key,
         "metadataValue": metadata_value,
+        "metadataType": metadata_type,
         "sourceMetadataFileRelativePath": source_metadata_file_relative_path or "",
     }
+
+
+def output_metadata_type(row):
+    """The metadata type of a stored output-metadata row. A row recorded before the type was stored is
+    read from its source file name: attributes only ever come from '<file>.attribute.json'."""
+    stored = row.get("metadataType") or ""
+    if stored:
+        return stored
+    source = row.get("sourceMetadataFileRelativePath") or ""
+    if source.endswith(".attribute.json"):
+        return OUTPUT_METADATA_TYPE_ATTRIBUTE
+    return OUTPUT_METADATA_TYPE_METADATA
+
+
+def is_legacy_output_metadata_row(row):
+    """True for an output-metadata row recorded before the type was part of its sort key."""
+    return not (row.get("metadataType") or "")
+
+
+def typed_output_metadata_row_key(row):
+    """The primary key the typed row for the same (targetFilePath, metadataKey, type) carries, for any
+    output-metadata row. For a legacy row this is the key of the row a newer write of the same entry
+    would have recorded."""
+    return {
+        "pipelineExecutionId": row.get("pipelineExecutionId", ""),
+        "targetFilePath:metadataKey": (f"{row.get('targetFilePath', '')}:"
+                                       f"{output_metadata_type(row)}:{row.get('metadataKey', '')}"),
+    }
+
+
+def drop_superseded_output_metadata_rows(rows, typed_row_exists=None):
+    """`rows` without the legacy rows a typed row of the same entry supersedes.
+
+    An output-processing step retried across the upgrade records one entry twice: the old code's row
+    (no type in its sort key) and the new code's typed row. The typed row is always the newer write, so
+    it is kept and the legacy row dropped. The twin is looked for in `rows` first; `typed_row_exists`,
+    when given, answers for the legacy rows whose twin is not in `rows`: it receives those rows and
+    returns the (pipelineExecutionId, sort-key value) pairs of their typed twins that exist, as
+    typed_output_metadata_row_key builds them. Legacy rows without a typed
+    twin, which is every row of an execution recorded wholly before the upgrade, are kept."""
+    typed_present = {
+        (row.get("pipelineExecutionId", ""), row.get("targetFilePath:metadataKey", ""))
+        for row in rows if not is_legacy_output_metadata_row(row)
+    }
+
+    def _twin(row):
+        key = typed_output_metadata_row_key(row)
+        return key["pipelineExecutionId"], key["targetFilePath:metadataKey"]
+
+    unmatched = [row for row in rows
+                 if is_legacy_output_metadata_row(row) and _twin(row) not in typed_present]
+    if unmatched and typed_row_exists is not None:
+        typed_present |= set(typed_row_exists(unmatched) or ())
+    return [row for row in rows
+            if not (is_legacy_output_metadata_row(row) and _twin(row) in typed_present)]
 
 
 def build_output_result_record(
@@ -1121,8 +1730,13 @@ def build_workflow_configuration_record(
     input_metadata_file_s3_key="",
     execution_start_date="",
     metadata_source_assets=None, metadata_source_databases=None,
+    output_types=None, pipeline_execution_parameters=None,
 ):
     """WorkflowExecutionConfigurationStorageTable row (SK='configuration').
+
+    pipeline_execution_parameters is set only on a SKIPPED record's row: the per-pipeline template
+    parameters the refused trigger launch named (the trigger's defaultTemplateIds), which a re-run
+    replays because the record has no pipeline rows to read them from. Absent on every other row.
 
     metadata_source_assets is the run's resolved [{databaseId, assetId}] metadata-source selection and
     input_metadata_database_id the source database the CALLER named — the selection a re-run replays.
@@ -1182,7 +1796,14 @@ def build_workflow_configuration_record(
         # them (the input rows carry no database-metadata provenance).
         "metadataSourceDatabases": source_databases,
         "metadataSourceDatabasesTruncated": source_databases_truncated,
+        # The output kinds the run produced (subset of EXECUTION_OUTPUT_TYPES, File->Metadata->Result
+        # order). Written [] at launch and UPDATEd to the derived subset at completion/failure via
+        # update_execution_output_types; both execution-list paths read it. A row written before this
+        # attribute existed resolves to [] everywhere (no migration).
+        "outputTypes": list(output_types or []),
     }
+    if pipeline_execution_parameters:
+        record["pipelineExecutionParameters"] = to_dynamodb_numerics(pipeline_execution_parameters)
     # GSI partition for WorkflowExecConfigByOutputAssetGSI, written ONLY for an asset-targeted run
     # with a resolved destination. Omitting the attribute keeps the row out of the index entirely
     # (DynamoDB indexes sparsely), so results-only executions never appear in an asset's history and
@@ -1191,3 +1812,23 @@ def build_workflow_configuration_record(
         record["outputDatabaseId:outputAssetId"] = output_asset_partition_key(
             output_database_id, output_asset_id)
     return record
+
+
+def update_execution_output_types(dynamo, config_table_name, workflow_execution_id, output_types):
+    """UPDATE the execution configuration row's outputTypes attribute to the derived subset.
+
+    The configuration row is created at LAUNCH by executeWorkflow (build_workflow_configuration_record
+    writes outputTypes=[]), so completion and failure UPDATE the existing row rather than rebuilding
+    it. Both write points call this one helper so the stored value cannot diverge between them. No
+    terminal guard is needed: it is written once at finalization and an idempotent re-write is
+    harmless. A missing write leaves the launch-time [] in place, which every reader treats as "no
+    output types".
+
+    `dynamo` is a boto3 DynamoDB resource (passed in to keep this module AWS-free at import).
+    """
+    table = dynamo.Table(config_table_name)
+    return table.update_item(
+        Key={"workflowExecutionId": workflow_execution_id, "recordType": "configuration"},
+        UpdateExpression="SET outputTypes = :t",
+        ExpressionAttributeValues={":t": list(output_types or [])},
+    )

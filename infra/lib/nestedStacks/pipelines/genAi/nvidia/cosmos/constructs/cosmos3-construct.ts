@@ -29,6 +29,7 @@ import { CfnOutput } from "aws-cdk-lib";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import * as ServiceHelper from "../../../../../../helper/service-helper";
 import { Service } from "../../../../../../helper/service-helper";
+import { jobDefinitionNameFromRef } from "../../../../../../helper/batchJobLogGroup";
 import * as s3AssetBuckets from "../../../../../../helper/s3AssetBuckets";
 import * as Config from "../../../../../../../config/config";
 import {
@@ -36,10 +37,21 @@ import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    suppressCdkNagEcrAuthTokenWildcard,
+    addRoleDefaultPolicySuppressionsByPath,
+    addIamNagSuppressions,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
-import { populateHuggingFaceTokenSecret } from "../../customResources/populateHuggingFaceTokenSecret";
+import {
+    pipelineJobTags,
+    suppressBatchJobTaggingNag,
+    TaggedBatchSubmitJob,
+    VAMS_PIPELINE_TAG_VALUES,
+} from "../../../../constructs/pipelineJobTags";
+import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
+import { NVIDIA_BATCH_ATTEMPT_DURATION, NVIDIA_HF_CACHE_STALE_ENV } from "../../hfCacheStale";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
+import { stateMachineLogs } from "../../../../../../helper/stateMachineLogging";
 
 export interface Cosmos3ConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -74,7 +86,6 @@ export class Cosmos3Construct extends Construct {
         props = { ...defaultProps, ...props };
 
         const region = Stack.of(this).region;
-        const account = Stack.of(this).account;
         const cosmosConfig = props.config.app.pipelines.useNvidiaCosmos3;
 
         /**
@@ -84,38 +95,15 @@ export class Cosmos3Construct extends Construct {
          * resource that carries the token in its code asset, so the token never lands in the
          * synthesized CloudFormation template.
          */
-        const hfTokenSecret = new secretsmanager.Secret(this, "CosmosHfTokenSecret", {
+        const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaCosmos3", {
+            secretId: "CosmosHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
+            populateId: "CosmosHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading NVIDIA Cosmos models",
-            // Imported by ARN, not passed as the key object: the grants CDK derives from
-            // grantRead/grantWrite then land only on each grantee's own policy. Passing the object
-            // writes those grantees into the key's resource policy, which makes the storage stack
-            // that owns the key reference this pipeline stack and forms a circular dependency.
-            encryptionKey: props.storageResources.encryption.kmsKey
-                ? kms.Key.fromKeyArn(
-                      this,
-                      "HfTokenSecretKmsKeyRef",
-                      props.storageResources.encryption.kmsKey.keyArn
-                  )
-                : undefined,
+            literalToken: cosmosConfig.huggingFaceToken,
+            secretArn: cosmosConfig.huggingFaceTokenSecretArn,
+            kmsKeyArn: props.storageResources.encryption.kmsKey?.keyArn,
         });
-
-        populateHuggingFaceTokenSecret(
-            this,
-            "CosmosHfTokenSecretPopulate",
-            hfTokenSecret,
-            cosmosConfig.huggingFaceToken
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            hfTokenSecret,
-            [
-                {
-                    id: "AwsSolutions-SMG4",
-                    reason: "HuggingFace API token is externally managed by the user. Automatic rotation is not applicable as the token lifecycle is controlled by the HuggingFace account holder, not AWS.",
-                },
-            ],
-            true
-        );
+        const hfTokenSecret = hfToken.secret;
 
         /**
          * Shared Cosmos resources (provided by CosmosCommonConstruct)
@@ -224,7 +212,7 @@ export class Cosmos3Construct extends Construct {
         });
 
         // Grant execution role access to read the HF token secret (required for Batch secrets injection)
-        hfTokenSecret.grantRead(containerExecutionRole);
+        hfToken.grantRead(containerExecutionRole);
 
         const efsClientPolicy = new iam.PolicyDocument({
             statements: [
@@ -336,6 +324,7 @@ yum install -y amazon-efs-utils
 mkdir -p /mnt/efs/cosmos-models
 mount -t efs -o tls ${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models
 echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >> /etc/fstab
+chown -R 10000:10000 /mnt/efs/cosmos-models
 
 --==MYBOUNDARY==--
 `;
@@ -494,6 +483,7 @@ yum install -y amazon-efs-utils
 mkdir -p /mnt/efs/cosmos-models
 mount -t efs -o tls ${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models
 echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >> /etc/fstab
+chown -R 10000:10000 /mnt/efs/cosmos-models
 
 --==MYBOUNDARY==--
 `;
@@ -624,6 +614,7 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                     streamPrefix: "batch-temp",
                 }),
             });
+            suppressCdkNagEcrAuthTokenWildcard(tempTaskDef);
             containerImageName = container.imageName;
         }
 
@@ -682,7 +673,11 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                 jobRoleArn: containerJobRole.roleArn,
                 executionRoleArn: containerExecutionRole.roleArn,
                 command: ["python", "__main__.py"],
-                privileged: true,
+                // Not privileged, and no device list (#2196, as #1840 for GR00T): the GPU resource
+                // requirement gives a job its cards through the ECS GPU AMI's NVIDIA runtime, which maps
+                // the devices of the cards Batch assigned. A privileged container sees every card of the
+                // host, and a fixed /dev/nvidia0 mapping names the first card whichever one the job was
+                // given, so two jobs on a multi-GPU instance ran on the same card.
                 resourceRequirements: [
                     {
                         type: "GPU",
@@ -691,22 +686,6 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                 ],
                 linuxParameters: {
                     sharedMemorySize: 32768,
-                    devices: Array.from({ length: gpuCount }, (_, i) => ({
-                        hostPath: `/dev/nvidia${i}`,
-                        containerPath: `/dev/nvidia${i}`,
-                        permissions: ["READ", "WRITE", "MKNOD"],
-                    })).concat([
-                        {
-                            hostPath: "/dev/nvidiactl",
-                            containerPath: "/dev/nvidiactl",
-                            permissions: ["READ", "WRITE", "MKNOD"],
-                        },
-                        {
-                            hostPath: "/dev/nvidia-uvm",
-                            containerPath: "/dev/nvidia-uvm",
-                            permissions: ["READ", "WRITE", "MKNOD"],
-                        },
-                    ]),
                 },
                 environment: [
                     { name: "MODEL_VARIANT", value: variant },
@@ -770,7 +749,8 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                 {
                     name: "NVIDIA_DRIVER_CAPABILITIES",
                     value: "compute,utility,graphics",
-                }
+                },
+                NVIDIA_HF_CACHE_STALE_ENV
             );
 
             const batchJobDefinition = new batch.CfnJobDefinition(this, `BatchJobDef-${modelKey}`, {
@@ -781,7 +761,7 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                     attempts: 1,
                 },
                 timeout: {
-                    attemptDurationSeconds: 28800, // 8 hours
+                    attemptDurationSeconds: NVIDIA_BATCH_ATTEMPT_DURATION.toSeconds(),
                 },
             });
 
@@ -835,7 +815,8 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                 resultPath: "$.error",
             });
 
-            const batchJob = new tasks.BatchSubmitJob(this, `CosmosBatchJob-${modelKey}`, {
+            const batchJob = new TaggedBatchSubmitJob(this, `CosmosBatchJob-${modelKey}`, {
+                jobTags: pipelineJobTags(props.config, VAMS_PIPELINE_TAG_VALUES.nvidiaCosmos3),
                 jobName: sfn.JsonPath.stringAt("$.jobName"),
                 jobDefinitionArn: batchJobDefinition.attrJobDefinitionArn,
                 jobQueueArn: jobQueue.ref,
@@ -888,15 +869,12 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                     // task fail on its own terms and reach the callback. Matches the four sibling GPU
                     // pipelines, which all use 9 hours against the same 8-hour attempt.
                     timeout: Duration.hours(9),
-                    logs: {
-                        destination: stateMachineLogGroup,
-                        includeExecutionData: true,
-                        level: sfn.LogLevel.ALL,
-                    },
+                    logs: stateMachineLogs(stateMachineLogGroup),
                     tracingEnabled: true,
                 }
             );
 
+            suppressBatchJobTaggingNag(pipelineStateMachine);
             // Step Functions cancels the submitted Batch job when the execution stops, which needs
             // TerminateJob. Without it an abort leaves the GPU job running to its attempt limit — eight
             // hours on a g6e or p5 instance — and the execution reports stopped while the compute is
@@ -928,6 +906,10 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                 props.pipelineSubnets,
                 props.storageResources.eventBridge.orchestrationBus,
                 stateMachineLogGroup,
+                {
+                    jobDefinitionName: jobDefinitionNameFromRef(batchJobDefinition.ref),
+                    batchStateName: batchJob.startState.stateId,
+                },
                 props.storageResources.encryption.kmsKey,
                 modelKey // Use modelKey (unique per model, e.g., "nano16B") not variant
             );
@@ -970,6 +952,10 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                         "cosmos",
                         "3",
                         "vamsSchema",
+                        // Synth-time path built from __dirname and the deployment config's typed
+                        // model selection; CDK resolves it on the operator's machine, never from
+                        // request input.
+                        // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
                         variant
                     ),
                     resourceOverrides: {
@@ -1083,6 +1069,7 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
             this.pipelineCosmos3SuperText2Image64BVamsLambdaFunctionName =
                 t2i.vamsExecuteFunction.functionName;
 
+            // pragma: allowlist nextline secret
             new CfnOutput(this, "Cosmos3SuperText2Image64BLambdaFunctionName", {
                 value: t2i.vamsExecuteFunction.functionName,
                 description:
@@ -1114,6 +1101,7 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
             this.pipelineCosmos3SuperImage2Video64BVamsLambdaFunctionName =
                 i2v.vamsExecuteFunction.functionName;
 
+            // pragma: allowlist nextline secret
             new CfnOutput(this, "Cosmos3SuperImage2Video64BLambdaFunctionName", {
                 value: i2v.vamsExecuteFunction.functionName,
                 description:
@@ -1124,124 +1112,76 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
         /**
          * CDK Nag Suppressions
          */
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-SQS3",
-                    reason: "Intended not to use DLQs for these types of SQS events. Re-drives should come from re-executing workflows.",
-                },
-            ],
-            true
-        );
-
         const reason =
             "Cosmos 3 pipeline Lambdas read asset objects whose keys are created after deployment, so the S3 resource cannot be enumerated at synthesis.";
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: reason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*openPipeline/ServiceRole/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(this, [
+            {
+                id: "AwsSolutions-IAM5",
+                reason: reason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*openPipeline/ServiceRole/.*/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: reason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*Cosmos3.*StateMachine/Role/.*/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: reason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*pipelineEnd/ServiceRole/.*/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: reason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*vamsExecuteCosmos.*Pipeline/ServiceRole/.*/g",
+                    },
+                ],
+            },
+        ]);
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: reason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*Cosmos3.*StateMachine/Role/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(containerExecutionRole, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "ECS Containers require access to objects in asset buckets and model cache bucket for Cosmos inference",
+            },
+        ]);
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: reason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*pipelineEnd/ServiceRole/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(containerJobRole, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "ECS Containers require access to objects in asset buckets, model cache, and EFS for Cosmos model weights",
+            },
+        ]);
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: reason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*vamsExecuteCosmos.*Pipeline/ServiceRole/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            containerExecutionRole,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
-                },
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: "ECS Containers require access to objects in asset buckets and model cache bucket for Cosmos inference",
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            containerJobRole,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
-                },
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: "ECS Containers require access to objects in asset buckets, model cache, and EFS for Cosmos model weights",
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            instanceRole,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: "The ECS Instance Role for EC2 Batch Compute Environment requires AmazonEC2ContainerServiceforEC2Role managed policy",
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(instanceRole, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "The ECS Instance Role for EC2 Batch Compute Environment requires AmazonEC2ContainerServiceforEC2Role managed policy",
+            },
+        ]);
 
         // State machine role suppressions for each enabled model
         const modelKeys = [];
@@ -1253,7 +1193,7 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
             modelKeys.push("superImage2Video64B");
 
         for (const modelKey of modelKeys) {
-            NagSuppressions.addResourceSuppressionsByPath(
+            addRoleDefaultPolicySuppressionsByPath(
                 Stack.of(this),
                 `/${this.toString()}/Cosmos3-${modelKey}-StateMachine/Role/DefaultPolicy/Resource`,
                 [
@@ -1263,7 +1203,9 @@ echo "${cosmosEfs.fileSystemId}:/ /mnt/efs/cosmos-models efs _netdev,tls 0 0" >>
                         appliesTo: [
                             "Resource::*",
                             "Action::kms:GenerateDataKey*",
-                            `Resource::arn:<AWS::Partition>:batch:${region}:${account}:job-definition/*`,
+                            {
+                                regex: "/^Resource::arn:<AWS::Partition>:batch:(?:[a-z0-9-]+|<AWS::Region>):(?:\\d{12}|<AWS::AccountId>):job-definition\\/\\*$/g",
+                            },
                             {
                                 regex: "/^Resource::<.*Function.*.Arn>:.*$/g",
                             },

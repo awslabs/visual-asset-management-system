@@ -25,7 +25,7 @@ const FileUploadTableColumnDefinitions = [
             <ProgressBar
                 label={item.relativePath}
                 value={item.progress}
-                additionalInfo={" Time Remaining: " + getTimeRemaining(item)}
+                additionalInfo={timeRemainingInfo(item)}
             />
         ),
         sortingField: "progress",
@@ -56,7 +56,9 @@ const FileUploadTableColumnDefinitions = [
         cell: (item: FileUploadTableItem) => (
             <StatusIndicator type={getStatusIndicator(item.status)}>
                 {" "}
-                {item.status}{" "}
+                {item.status}
+                {/* A failed file says why, e.g. the reason the server refused it at completion. */}
+                {item.status === "Failed" && item.error ? `: ${item.error}` : ""}{" "}
             </StatusIndicator>
         ),
         sortingField: "status",
@@ -70,6 +72,8 @@ interface FileUploadTableProps {
     allItems: FileUploadTableItem[];
     onRetry?: () => void;
     onRetryItem?: (index: number) => void;
+    // Whether a Failed row's retry can do anything; without it every Failed row offers a retry.
+    canRetryItem?: (index: number) => boolean;
     onCancelItem?: (index: number) => void;
     cancelConfirmFileIndex?: number | null;
     onConfirmCancel?: (index: number) => void;
@@ -155,6 +159,17 @@ function formatTime(remainingTime: number) {
 
     return formattedTime;
 }
+
+/**
+ * The progress bar's "Time Remaining" line. A finished file (complete, failed, cancelled, or at 100%)
+ * has no time remaining, so it shows none rather than "Unknown".
+ */
+export const timeRemainingInfo = (item: FileUploadTableItem): string | undefined => {
+    if (item.progress >= 100 || ["Completed", "Failed", "Cancelled"].includes(item.status)) {
+        return undefined;
+    }
+    return " Time Remaining: " + getTimeRemaining(item);
+};
 
 const getTimeRemaining = (item: FileUploadTableItem) => {
     if (
@@ -275,6 +290,7 @@ export const FileUploadTable = ({
     allItems,
     onRetry,
     onRetryItem,
+    canRetryItem,
     onCancelItem,
     cancelConfirmFileIndex,
     onConfirmCancel,
@@ -349,6 +365,17 @@ export const FileUploadTable = ({
                 // Fallback: add to the end if status column not found
                 customColumnDefinitions.push(finalDownloadPathColumn, versionColumn);
             }
+
+            // The download table is wider than the page: its Status column, with a failed file's reason, comes
+            // first so the reason shows without scrolling sideways (#2074)
+            const downloadStatusIndex = customColumnDefinitions.findIndex(
+                (col) => col.id === "status"
+            );
+            if (downloadStatusIndex > 0) {
+                customColumnDefinitions.unshift(
+                    ...customColumnDefinitions.splice(downloadStatusIndex, 1)
+                );
+            }
         }
 
         // Add actions column if we need retry, cancel, or removal functionality
@@ -358,14 +385,16 @@ export const FileUploadTable = ({
                 header: "Actions",
                 cell: (item: FileUploadTableItem) => (
                     <SpaceBetween direction="horizontal" size="xs">
-                        {item.status === "Failed" && onRetryItem && (
-                            <Button
-                                iconName="refresh"
-                                variant="icon"
-                                onClick={() => onRetryItem(item.index)}
-                                ariaLabel={`Retry ${item.name}`}
-                            />
-                        )}
+                        {item.status === "Failed" &&
+                            onRetryItem &&
+                            (!canRetryItem || canRetryItem(item.index)) && (
+                                <Button
+                                    iconName="refresh"
+                                    variant="icon"
+                                    onClick={() => onRetryItem(item.index)}
+                                    ariaLabel={`Retry ${item.name}`}
+                                />
+                            )}
                         {(item.status === "Queued" || item.status === "In Progress") &&
                             onCancelItem &&
                             onConfirmCancel &&
@@ -476,6 +505,8 @@ export const FileUploadTable = ({
                         </Header>
                     }
                     columnDefinitions={columnDefinitions}
+                    // A failed download's reason wraps in its cell instead of widening the table
+                    wrapLines={mode === "Download"}
                     visibleColumns={preferences.visibleContent}
                     items={items}
                     sortingDescending={collectionProps.sortingDescending}

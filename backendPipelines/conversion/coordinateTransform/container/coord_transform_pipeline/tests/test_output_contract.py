@@ -415,9 +415,10 @@ def test_an_object_key_without_the_asset_id_keeps_the_old_layout(
     "object_key,asset_id,expected",
     [
         (f"{ASSET_ID}/cloud.laz", ASSET_ID, ""),
-        (f"{ASSET_ID}/scans/cloud.laz", ASSET_ID, "scans"),
-        (f"{ASSET_ID}/scans/room1/cloud.laz", ASSET_ID, "scans/room1"),
-        (f"prefix/{ASSET_ID}/scans/cloud.laz", ASSET_ID, "scans"),
+        (f"{ASSET_ID}/scans/cloud.laz", ASSET_ID, "scans/"),
+        (f"{ASSET_ID}/scans/room1/cloud.laz", ASSET_ID, "scans/room1/"),
+        (f"prefix/{ASSET_ID}/scans/cloud.laz", ASSET_ID, "scans/"),
+        (f"{ASSET_ID}//cloud.laz", ASSET_ID, "/"),
         ("scans/cloud.laz", "", ""),
         ("scans/cloud.laz", "not-in-the-key", ""),
     ],
@@ -426,6 +427,69 @@ def test_relative_subdir_is_sliced_at_the_threaded_asset_id(
     object_key, asset_id, expected
 ):
     assert core._relative_subdir_from_object_key(object_key, asset_id) == expected
+
+
+# --- the subfolder comes from the input's manifest relativePath ------------------------------------
+
+CUSTOM_ROOT = "projects/site-a"
+CHAINED_PREFIX = "pipelines/convert/J/output/exec-0/files"
+
+
+def _manifest_input(relative_path, root=f"{CUSTOM_ROOT}/"):
+    return {"relativePath": relative_path, "assetRootS3Key": root, "assetRootBucket": "asset-bucket"}
+
+
+def test_an_asset_on_an_existing_bucket_folder_keeps_its_subdirectory(transform, uploads, callbacks):
+    """The key does not contain the asset ID. Positive control: without the manifest entry the output
+    collapses to the output prefix root."""
+    transform(written_names=("cloud_EPSG_27700.laz",))
+
+    core.run(_definition(f"{CUSTOM_ROOT}/scans/room1/cloud.laz"))
+    assert uploads.keys_under(FILES_PREFIX) == [f"{FILES_PREFIX}/cloud_EPSG_27700.laz"]
+    uploads.calls.clear()
+
+    core.run(_definition(f"{CUSTOM_ROOT}/scans/room1/cloud.laz"),
+             input_asset=_manifest_input("/scans/room1/cloud.laz"))
+    assert [kind for kind, _ in callbacks] == ["success", "success"]
+    assert uploads.keys_under(FILES_PREFIX) == [f"{FILES_PREFIX}/scans/room1/cloud_EPSG_27700.laz"]
+
+
+def test_a_chained_input_keeps_its_subdirectory(transform, uploads, callbacks):
+    """An earlier step's output, keyed under the run's output folder by its asset-relative path."""
+    transform(written_names=("cloud_EPSG_27700.laz",))
+
+    core.run(_definition(f"{CHAINED_PREFIX}/scans/cloud.laz"),
+             input_asset=_manifest_input("/scans/cloud.laz", f"{ASSET_ID}/"))
+
+    assert uploads.keys_under(FILES_PREFIX) == [f"{FILES_PREFIX}/scans/cloud_EPSG_27700.laz"]
+
+
+def test_same_named_custom_root_inputs_in_two_folders_do_not_collide(transform, uploads, callbacks):
+    transform(written_names=("cloud_EPSG_27700.laz",))
+
+    core.run(_definition(f"{CUSTOM_ROOT}/scanA/cloud.laz"), input_asset=_manifest_input("/scanA/cloud.laz"))
+    first = uploads.keys_under(FILES_PREFIX)
+    uploads.calls.clear()
+    core.run(_definition(f"{CUSTOM_ROOT}/scanB/cloud.laz"), input_asset=_manifest_input("/scanB/cloud.laz"))
+    second = uploads.keys_under(FILES_PREFIX)
+
+    assert first == [f"{FILES_PREFIX}/scanA/cloud_EPSG_27700.laz"]
+    assert second == [f"{FILES_PREFIX}/scanB/cloud_EPSG_27700.laz"]
+
+
+@pytest.mark.parametrize(
+    "object_key,relative_path,expected",
+    [
+        (f"{CUSTOM_ROOT}/cloud.laz", "/cloud.laz", ""),
+        (f"{CUSTOM_ROOT}/scans/room1/cloud.laz", "/scans/room1/cloud.laz", "scans/room1/"),
+        (f"{CHAINED_PREFIX}/scans/cloud.laz", "/scans/cloud.laz", "scans/"),
+        (f"{ASSET_ID}/scans/cloud.laz", "", "scans/"),
+        (f"{CUSTOM_ROOT}//cloud.laz", "//cloud.laz", "/"),
+        (f"{CUSTOM_ROOT}/a//cloud.laz", "/a//cloud.laz", "a//"),
+    ],
+)
+def test_relative_subdir_comes_from_the_manifest_relative_path(object_key, relative_path, expected):
+    assert core._relative_subdir_from_object_key(object_key, ASSET_ID, relative_path) == expected
 
 
 # --- sidecars are metadata, not asset files ---------------------------------------------------------
@@ -543,3 +607,79 @@ def test_the_report_field_the_completeness_check_reads_still_exists():
     assert "output_files" in source, (
         "PipelineReport.output_files is the field core.py checks before publishing"
     )
+
+
+# --- an empty segment in the input's path is kept -----------------------------------------------------
+#
+# The workflow's output step writes a file staged at `files/<p>` to the asset path `/<p>`. `//cloud.laz` is
+# its own file (an empty segment after the asset's folder), so its outputs and sidecars are staged at
+# `files//...` and `metadata//...`; staging them at `files/...` would write them onto the other file
+# `/cloud.laz`'s folder. An internal empty segment (`/a//cloud.laz`) is kept the same way.
+
+
+@pytest.mark.parametrize(
+    "relative_path,below",
+    [
+        ("/cloud.laz", ""),
+        ("//cloud.laz", "/"),
+        ("///cloud.laz", "//"),
+        ("/a//cloud.laz", "a//"),
+        ("/sub/cloud.laz", "sub/"),
+    ],
+)
+def test_outputs_and_sidecars_keep_every_empty_segment(transform, uploads, callbacks, relative_path, below):
+    transform(written_names=("cloud_EPSG_27700.laz", "cloud_camera.json"))
+
+    core.run(_definition(f"{CUSTOM_ROOT}/{relative_path[1:]}"), input_asset=_manifest_input(relative_path))
+
+    assert [kind for kind, _ in callbacks] == ["success"]
+    assert uploads.keys_under(FILES_PREFIX) == [f"{FILES_PREFIX}/{below}cloud_EPSG_27700.laz"]
+    assert uploads.keys_under(METADATA_PREFIX) == [f"{METADATA_PREFIX}/{below}cloud_camera.json"]
+
+
+def test_a_double_slash_input_beside_its_single_slash_neighbour_keeps_apart(transform, uploads, callbacks):
+    transform(written_names=("cloud_EPSG_27700.laz",))
+
+    core.run(_definition(f"{CUSTOM_ROOT}//cloud.laz"), input_asset=_manifest_input("//cloud.laz"))
+    core.run(_definition(f"{CUSTOM_ROOT}/cloud.laz"), input_asset=_manifest_input("/cloud.laz"))
+
+    assert uploads.keys_under(FILES_PREFIX) == sorted(
+        [f"{FILES_PREFIX}//cloud_EPSG_27700.laz", f"{FILES_PREFIX}/cloud_EPSG_27700.laz"])
+
+
+# --- colorDepth reaches the transform configuration (#1406, review D2) ---------------------------------
+
+
+@pytest.mark.parametrize("parameters, expected", [
+    ('{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700"}', "auto"),
+    ('{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700","colorDepth":"auto"}', "auto"),
+    ('{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700","colorDepth":"8"}', "8"),
+    ('{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700","colorDepth":16}', "16"),
+])
+def test_the_color_depth_setting_reaches_the_transform_config(
+        transform, uploads, callbacks, monkeypatch, parameters, expected):
+    transform(written_names=("cloud_EPSG_27700.laz",))
+    module = sys.modules["coord_xform.pipeline"]
+    installed = module.run_pipeline
+    seen = []
+
+    def run_pipeline(config, inputs):
+        seen.append(config.transform.color_depth.value)
+        return installed(config, inputs)
+
+    monkeypatch.setattr(module, "run_pipeline", run_pipeline, raising=False)
+
+    core.run(dict(_definition(f"{ASSET_ID}/cloud.laz"), inputParameters=parameters))
+
+    assert seen == [expected]
+    assert [kind for kind, _ in callbacks] == ["success"]
+
+
+def test_an_unusable_color_depth_fails_the_run_and_names_the_setting(transform, uploads, callbacks):
+    transform(written_names=("cloud_EPSG_27700.laz",))
+    parameters = '{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700","colorDepth":"12"}'
+
+    core.run(dict(_definition(f"{ASSET_ID}/cloud.laz"), inputParameters=parameters))
+
+    assert [kind for kind, _ in callbacks] == ["failure"]
+    assert "colorDepth" in callbacks[0][1]

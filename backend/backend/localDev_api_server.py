@@ -3,6 +3,7 @@ from flask import Flask, Blueprint, request, redirect, url_for, make_response
 import jwt as pyjwt
 
 from handlers.auth import routes as routes_api
+from common.apiRoutes import get_public_api_routes
 
 from localMockData.mockRoles import mockRoles
 
@@ -50,9 +51,21 @@ def secureConfig():
     'bucket': 'TODO'
   }
 
+def _allow_all_routes():
+  return os.environ.get('ALLOW_ALL_ROUTES', 'true').lower() in ('1', 'true', 'yes')
+
 @vams.route('/auth/routes/api/allowed', methods=['GET'])
 def allowedApiRoutes():
-  # Local-dev: report no specific allowed-API-routes restriction.
+  # Local-dev default: report every public API route as allowed, matching the POST /auth/routes
+  # mock, so capability-gated UI renders. ALLOW_ALL_ROUTES=false reports none.
+  if _allow_all_routes():
+    return {
+      'routes': [
+        {'path': route.path, 'methods': list(route.methods), 'category': route.category}
+        for route in get_public_api_routes()
+      ],
+      'userId': 'vams-test-user',
+    }
   return {'routes': []}
 
 @vams.route('/auth/loginProfile/<userId>', methods=['POST'])
@@ -73,8 +86,8 @@ def routes():
 
   # FIXME Issue with accessing header outside of route.
   access_token = request.headers['Authorization'].split()[1]
-  header = pyjwt.get_unverified_header(access_token) # nosemgrep: unverified-jwt-decode
-  claims = pyjwt.decode(access_token, options={ 'verify_signature': False }) # nosemgrep: unverified-jwt-decode
+  header = pyjwt.get_unverified_header(access_token) # nosemgrep: unverified-jwt-decode -- local development server run by hand, never deployed as a server: reads the developer's own mock sign-in token
+  claims = pyjwt.decode(access_token, options={ 'verify_signature': False }) # nosemgrep: unverified-jwt-decode -- local development server run by hand, never deployed as a server: reads the developer's own mock sign-in token
   print('header', header)
   print('claims', claims)
 
@@ -86,7 +99,7 @@ def routes():
   # Local-dev default: allow every requested web route so all pages render
   # (the mock test user has no Casbin roles, which would otherwise gate every
   # page out). Set ALLOW_ALL_ROUTES=false to delegate to the real handler.
-  if os.environ.get('ALLOW_ALL_ROUTES', 'true').lower() in ('1', 'true', 'yes'):
+  if _allow_all_routes():
     requested = (routes or {}).get('routes', [])
     return {'allowedRoutes': requested}
 
@@ -112,8 +125,8 @@ def routes():
 def decode_access_token(access_token):
   print('access_token', access_token)
 
-  header = pyjwt.get_unverified_header(access_token)  # nosemgrep: unverified-jwt-decode
-  claims = pyjwt.decode(access_token, options={ 'verify_signature': False })  # nosemgrep: unverified-jwt-decode
+  header = pyjwt.get_unverified_header(access_token)  # nosemgrep: unverified-jwt-decode -- local development server run by hand, never deployed as a server: reads the developer's own mock sign-in token
+  claims = pyjwt.decode(access_token, options={ 'verify_signature': False })  # nosemgrep: unverified-jwt-decode -- local development server run by hand, never deployed as a server: reads the developer's own mock sign-in token
   print('header', header)
   print('claims', claims)
 
@@ -164,6 +177,10 @@ def roles():
 
 if __name__ == '__main__':
   app = Flask(__name__)
-  app.secret_key = 'development'
+  app.secret_key = 'development'  # pragma: allowlist secret - session key of the local dev server, not a deployed secret
   app.register_blueprint(vams)
-  app.run(debug=True, port=8002, host='0.0.0.0') # nosec B201
+  # Local-development server only: a developer starts it by hand, and app.run runs only under __main__.
+  # The file ships in the backend Lambda code asset, but no handler imports it and Flask is not installed there.
+  # It listens on 127.0.0.1 only; from another machine, use an SSH tunnel (ssh -L 8002:127.0.0.1:8002 <host>).
+  # nosemgrep: python.flask.security.audit.debug-enabled.debug-enabled -- local dev server run by hand and listening on 127.0.0.1 only; the debugger is for the dev loop
+  app.run(debug=True, port=8002, host='127.0.0.1') # nosec B201 - local dev server run by hand under __main__, listening on 127.0.0.1 only

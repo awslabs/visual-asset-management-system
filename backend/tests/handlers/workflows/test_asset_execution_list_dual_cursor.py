@@ -11,12 +11,13 @@ asset association is the output GSI) stays reachable.
 
 executionService resolves its table names at import (mirrors test_executionService_wb53.py)."""
 
-import base64
 import json
 import os
 
 import pytest
 from unittest.mock import MagicMock, patch
+
+from backend.tests.pagingTokenAssertions import cursor_of, token_for
 
 os.environ.setdefault("ASSET_STORAGE_TABLE_NAME", "t-assets")
 os.environ.setdefault("WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME", "t-exec-v2")
@@ -131,7 +132,9 @@ def _run(input_pages, cfg_pages, query_params=None, probe_hits=None, echo_items=
 
 
 def _decode(token):
-    return json.loads(base64.b64decode(token).decode("utf-8"))
+    """The cursor inside an opaque listing token (common.pagingToken), read under the default
+    test binding the listing issued it for."""
+    return cursor_of(token)
 
 
 @pytest.mark.unit
@@ -234,7 +237,8 @@ class TestInputDirectionCapKeepsItsOwnCursor:
         assert inputs_table.query.call_args.kwargs["ExclusiveStartKey"] == expected
 
     def test_a_legacy_single_cursor_token_still_resumes_the_inputs_query(self):
-        token = base64.b64encode(json.dumps({"k": "in"}).encode("utf-8")).decode("utf-8")
+        # The single-cursor form (a bare inputs key, no direction fields) inside a current token.
+        token = token_for({"k": "in"})
         _message, inputs_table, _cfg = _run(
             [{"Items": _input_rows(2)}], [{"Items": []}],
             query_params={"startingToken": token})

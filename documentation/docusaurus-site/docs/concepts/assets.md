@@ -18,18 +18,18 @@ Each asset acts as a container that groups related files under a single identity
 
 To create an asset, provide the following fields:
 
-| Field               | Required | Description                                                                                                                                     |
-| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `databaseId`        | Yes      | The database this asset belongs to. 4-256 characters, must match an existing database.                                                          |
-| `assetId`           | No       | Unique identifier within the database. If omitted, VAMS generates one. ASCII characters only, cannot contain forward slashes, 2-255 characters. |
-| `assetName`         | Yes      | Human-readable display name. 1-256 characters, alphanumeric plus `-`, `_`, `.`, and spaces.                                                     |
-| `description`       | Yes      | Describes the asset. 4-256 characters.                                                                                                          |
-| `isDistributable`   | Yes      | Boolean flag controlling whether files in this asset can be downloaded.                                                                         |
-| `tags`              | No       | Array of string tags for categorization. Each tag up to 256 characters.                                                                         |
-| `bucketExistingKey` | No       | Optional. Points to an existing key in the database's Amazon S3 bucket to register as the asset's location without uploading new files.         |
+| Field               | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`        | Yes      | The database this asset belongs to. 4-63 characters, must match an existing database.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `assetId`           | No       | Unique identifier within the database. If omitted, VAMS generates one. ASCII characters only, cannot contain forward slashes or two dots in a row (`..`), 2-255 characters.                                                                                                                                                                                                                                                                                                                                                               |
+| `assetName`         | Yes      | Human-readable display name. 1-256 characters, alphanumeric plus `-`, `_`, `.`, and spaces.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `description`       | Yes      | Describes the asset. 4-256 characters.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `isDistributable`   | Yes      | Boolean flag controlling whether files in this asset can be downloaded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `tags`              | No       | Array of string tags for categorization. Each tag up to 256 characters.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `bucketExistingKey` | No       | Optional. Points to an existing folder in the database's Amazon S3 bucket to register as the asset's location without uploading new files. A key that names a file is refused. On a bucket with the `{databaseId}/{assetId}` layout, the folder must be inside the database's own folder. The key is refused when another asset of the same database already holds a key in it in a different bucket (for example after the database was moved to another bucket), because the preview and viewer data of both would share the same keys. |
 
 :::info[Asset ID restrictions]
-The `assetId` cannot contain forward slashes (`/`) because it is used as an Amazon S3 prefix component. If you provide a custom `assetId`, choose a value that is unique within the database and made up of ASCII characters — two identifiers that render identically but differ in a non-ASCII character are two separate assets, which an operator reading an asset listing or an audit record cannot tell apart. The restriction applies where you name a new asset; an identifier already stored stays valid everywhere it is used, and an asset VAMS discovers in an external Amazon S3 bucket takes its identifier from the folder name it is found under.
+The `assetId` cannot contain forward slashes (`/`) or two dots in a row (`..`) because it is used as an Amazon S3 prefix component. If you provide a custom `assetId`, choose a value that is unique within the database and made up of ASCII characters — two identifiers that render identically but differ in a non-ASCII character are two separate assets, which an operator reading an asset listing or an audit record cannot tell apart. The restriction applies where you name a new asset; an identifier already stored stays valid everywhere it is used, and an asset VAMS discovers in an external Amazon S3 bucket takes its identifier from the folder name it is found under.
 :::
 
 ### Example: creating an asset
@@ -46,11 +46,16 @@ The `assetId` cannot contain forward slashes (`/`) because it is used as an Amaz
 
 ## Asset location in Amazon S3
 
-Each asset's files are stored under a unique prefix within the database's Amazon S3 bucket:
+Each asset's files are stored under a unique prefix within the database's Amazon S3 bucket by default. The folder follows the layout of the bucket's registration (`assetLayout`):
 
 ```
-s3://{bucketName}/{baseAssetsPrefix}{assetId}/
+s3://{bucketName}/{baseAssetsPrefix}{assetId}/                  # layout {assetId}
+s3://{bucketName}/{baseAssetsPrefix}{databaseId}/{assetId}/     # layout {databaseId}/{assetId}
 ```
+
+A bucket registered before 2.7.0 uses `{assetId}`, and a bucket added from 2.7.0 on uses `{databaseId}/{assetId}` unless its configuration sets otherwise. With `{databaseId}/{assetId}`, two databases on one bucket may each hold an asset with the same ID. See [Asset layouts](../deployment/configuration-reference.md#asset-layouts).
+
+![Asset layouts and location resolution: bucket registrations, stored locations, the location index and bucket sync](/img/assetLayouts_locationResolution.png)
 
 The asset record stores this location in the `assetLocation.Key` field. For example, an asset with ID `scan-001` in a database using prefix `assets/` would have its files stored at:
 
@@ -60,6 +65,30 @@ s3://vams-assets-bucket/assets/scan-001/
     scan-001/textures/diffuse.png
     scan-001/textures/normal.png
 ```
+
+An asset created from a single object key before v2.7 (a `bucketExistingKey` that named a file, which v2.7 refuses), until the upgrade step `assetLocationFileToFolder` converts it to a folder asset, holds that object at `/{file name}`, its companion folder `{key}/` and its previews; see [Files](../api/files.md#list-files).
+
+A file belongs to the deepest stored location that contains it. Creating an asset whose location sits inside
+another asset's folder is refused, but a deployment can still hold such a pair (the `assetLocationIndex`
+migration step reports them as `review.nestedLocation`). The files under that inner location are the inner asset's, whatever its database: the containing asset does not
+list, show, download, zip, archive, unarchive, delete, version, move or overwrite them, does not serve their
+viewer data, and does not count them in its asset type. A Zip Archive workflow run over a folder of the
+containing asset leaves them out too, and so do an asset export (file listing and presigned links) and a
+compliance evaluation (the files its rules judge), and a path of the containing asset that leads into the inner location
+answers as a file the containing asset does not have. Each asset's own permissions decide who may act on its
+files.
+
+Two assets can also hold exactly the same location, which creating an asset refuses as well (the step reports
+them as `review.sharedLocation`). Archiving or permanently deleting
+one of them leaves the shared files, and every version of them, to the other asset, and deleting, archiving
+or moving one of those files through either asset is refused. No file is written into such a location: an
+upload, a workflow output, a new folder, a copy into either asset, and a revert, unarchive or primary-file change
+of a file there are refused until one of the assets is archived (see "Bucket Sync Rejected-Record Queue Holds
+Messages" in the troubleshooting guide). An archived asset is not unarchived, through the API or by a file
+written into its folder, while another live asset is stored at exactly its location, so the location is not
+shared again; an asset nested in another asset's folder, or holding one, is unarchived as usual. Until the `assetLocationIndex` migration step
+has run after an upgrade, only archiving, unarchiving and permanently deleting an asset, and deleting,
+archiving or moving a file or folder, look for nested or shared assets; a write into a shared location is not refused.
 
 ## Updating an asset
 
@@ -103,7 +132,7 @@ Each version requires a `comment` (1-256 characters) and supports an optional `v
 
 ### Reverting to a previous version
 
-You can revert an asset to a previous version by specifying the target `assetVersionId`. This creates a **new** version (not an in-place modification) that restores the file state from the target version. The `revertMetadata` flag controls whether metadata and attributes are also reverted.
+You can revert an asset to a previous version by specifying the target `assetVersionId`. This creates a **new** version (not an in-place modification) that restores the file state from the target version. The `revertMetadata` flag controls whether metadata and attributes are also reverted. A revert with `revertMetadata` also requires the metadata delete permission, on the file metadata route as well when the version holds files; without it the request is refused with 403.
 
 ```json
 {
@@ -127,8 +156,8 @@ Each asset can have a **preview image** that serves as a visual thumbnail or rep
 
 -   Preview images are uploaded separately from asset files, using the `assetPreview` upload type.
 -   Exactly one file is uploaded per preview operation.
--   Allowed preview formats include `.png`, `.jpg`, `.jpeg`, `.svg`, and `.gif`.
--   Processing pipelines (such as the 3D thumbnail pipeline) can automatically generate preview images for assets.
+-   Allowed preview formats include `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, and `.bmp`.
+-   Processing pipelines (such as the 3D thumbnail pipeline and the optional media preview pipeline) can automatically generate preview images for assets. An image under 5 MiB in an allowed preview format is shown as its own preview.
 -   Previews can be deleted independently of the asset's files.
 
 ## The isDistributable flag
@@ -138,7 +167,7 @@ The `isDistributable` boolean controls whether the content of an asset's files l
 -   When `true`, users with appropriate permissions can generate download URLs for the asset's files, stream them, and view them in the visualizer.
 -   When `false`, the API refuses every operation that serves file content -- download URL generation, file streaming, and the auxiliary preview stream -- regardless of the user's role permissions.
 
-This flag provides content-level distribution control independent of the permission system.
+This flag provides content-level distribution control independent of the permission system. The API and the web interface both treat an asset record without the flag as not distributable.
 
 The flag governs file **content**, not the asset's existence. An asset marked as not distributable still appears in listings and search results, and its metadata, file listing, version history, and comments remain readable to users whose permissions allow it.
 
@@ -202,27 +231,27 @@ When an asset is archived:
 
 ### Unarchiving an asset
 
-Unarchiving reverses the process:
+Unarchiving restores the asset record. By default the asset's files stay archived:
 
-1. Amazon S3 delete markers are removed, restoring access to the latest file versions.
-2. The preview file delete marker is removed.
-3. The asset record is moved back from `{databaseId}#deleted` to `{databaseId}`.
-4. Archive metadata fields are removed and unarchive metadata is recorded.
-5. The asset count is updated and notifications are sent.
+1. The asset record is moved back from `{databaseId}#deleted` to `{databaseId}`.
+2. Archive metadata fields are removed and unarchive metadata is recorded.
+3. The asset count is updated and notifications are sent.
+
+When the request sets `unarchiveFiles` to `true`, VAMS first removes the Amazon S3 delete markers that the asset archive created (matched by `assetArchive` provenance in the file version history), restoring access to those files' latest versions, and removes the preview file's delete marker. Files archived individually before the asset archive keep their delete markers and stay archived; restore them with [Unarchive File](../api/files.md#unarchive-file). An asset archived before provenance tracking has no restorable file set, so no files are restored for it. An asset whose database has been deleted cannot be unarchived until a database with the same ID is created again.
 
 :::note[Viewing archived assets]
-Use the `showArchived=true` query parameter when listing or getting assets to include archived assets in results.
+Use the `showArchived=true` query parameter when listing or getting assets to include archived assets in results. A role reaches an archived asset only when its constraints match both `{databaseId}#deleted` and `{databaseId}`; see [Permissions Model: Archived records](permissions-model.md#archived-records).
 :::
 
 ## Permanent deletion
 
-Permanent deletion is an irreversible operation that removes all traces of an asset. It requires explicit confirmation via `confirmPermanentDelete: true`.
+Permanent deletion is an irreversible operation that removes an asset and the data listed below. It requires explicit confirmation via `confirmPermanentDelete: true`.
 
 When an asset is permanently deleted, the following are removed:
 
 | Component                | Details                                                                               |
 | ------------------------ | ------------------------------------------------------------------------------------- |
-| Amazon S3 files          | All objects and all versions under the asset prefix, plus auxiliary files.            |
+| Amazon S3 files          | All versions of every object under the asset prefix and of its auxiliary files.       |
 | Amazon S3 preview        | All versions of the preview file.                                                     |
 | Asset record             | Both active and archived records in Amazon DynamoDB.                                  |
 | Metadata                 | All asset-level and file-level metadata and attributes.                               |
@@ -231,8 +260,10 @@ When an asset is permanently deleted, the following are removed:
 | Comments                 | All comments associated with this asset.                                              |
 | Version records          | All asset version records and file version snapshots.                                 |
 | Metadata version records | All versioned metadata snapshots.                                                     |
-| Amazon SNS topic         | The asset's subscription notification topic.                                          |
+| Amazon SNS topic         | The asset's subscription notification topic, created on the first subscription.       |
 | Subscription records     | Subscription records for this asset.                                                  |
+
+Auxiliary files are the previews and viewer data derived from the asset's files. Temporary working files that a workflow execution writes to the auxiliary bucket under `pipelines/{pipelineName}/{executionId}/`, and staged export payloads under `vams.assetExports/`, belong to the execution or the export request rather than the asset, and permanent deletion does not remove them. Staged export payloads expire on their own 8 days after they are written.
 
 :::warning[Permanent deletion cannot be undone]
 Unlike archiving, permanent deletion removes all Amazon S3 object versions. The data cannot be recovered after this operation completes.

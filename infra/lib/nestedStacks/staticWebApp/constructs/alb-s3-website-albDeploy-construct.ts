@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import * as s3deployment from "aws-cdk-lib/aws-s3-deployment";
 import * as cdk from "aws-cdk-lib";
 import { Duration, NestedStack } from "aws-cdk-lib";
 import { Construct } from "constructs";
@@ -11,6 +10,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import {
     requireTLSAndAdditionalPolicyAddToResourcePolicy,
     suppressCdkNagLambda,
+    suppressCdkNagUnscopableResourceWildcard,
 } from "../../../helper/security";
 import { aws_wafv2 as wafv2 } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
@@ -28,31 +28,7 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as path from "path";
 import { LAMBDA_PYTHON_RUNTIME } from "../../../../config/config";
-
-// The /tmp budget of the CDK BucketDeployment Lambda that uploads the built web bundle. That
-// function downloads the bundle archive into /tmp and expands it there, holding the archive and the
-// extracted tree at once — roughly twice the size of web/dist, which is ~255 MB (about half of it
-// viewer plugins) and so already near the 512 MiB Lambda default. 4 GiB carries several times the
-// current bundle and needs raising only once web/dist grows past ~2 GB (10 GiB is the Lambda
-// maximum); ephemeral storage is billed per GB-second of the function's own runtime, so one upload
-// per deployment costs a fraction of a cent. The CloudFront path deploys the same bundle — keep
-// this equal to the constant in cloudfront-s3-website-construct.ts.
-const WEB_DEPLOYMENT_EPHEMERAL_STORAGE = cdk.Size.gibibytes(4);
-
-// Content-Type for the bundle's `.mjs` files, which the main deployment cannot set.
-//
-// `BucketDeployment` applies `contentType` to EVERY object in that deployment, so the extension can
-// only be handled by a deployment of its own. Left to the default, the uploader derives the type from
-// the extension using Python's `mimetypes`, which has no `.mjs` entry and falls back to `text/plain`.
-// Browsers enforce strict MIME checking on module scripts and the bucket also sends
-// `X-Content-Type-Options: nosniff`, so such a file is refused with "Failed to load module script"
-// however valid its contents.
-//
-// This path is affected exactly as the CloudFront one is: the ALB forwards to an S3 VPC endpoint
-// rather than rewriting anything, so the object's stored Content-Type is what reaches the browser.
-// Keep this equal to the constant in cloudfront-s3-website-construct.ts, where the full reasoning is
-// recorded.
-const ES_MODULE_CONTENT_TYPE = "text/javascript";
+import { deployWebAppBundle } from "../../../helper/webAppDeployment";
 
 // Elastic Load Balancing caps a listener attribute value at 1 KB ("The value for the attribute can
 // not exceed 1K bytes in size"), and the whole Content-Security-Policy is delivered as one such
@@ -105,6 +81,21 @@ const ALB_SECURITY_HEADERS: Record<string, string> = {
     // "frame-ancestors 'self'" directive generated in security.ts.
     "routing.http.response.x_frame_options.header_value": "SAMEORIGIN",
 };
+
+/** Elastic Load Balancing limit on a load balancer name. */
+const ALB_NAME_MAX_LENGTH = 32;
+
+/**
+ * The web ALB's name: `<name>-core-<baseStackName>-WebAppALB`, cut to the 32-character limit.
+ *
+ * A name must not end with a hyphen, and the cut can land on one (for example right after the
+ * `baseStackName`), so trailing hyphens left by the cut are dropped. Names that fit are unchanged.
+ */
+export function albLoadBalancerName(configName: string, baseStackName: string): string {
+    return `${configName}-core-${baseStackName}-WebAppALB`
+        .substring(0, ALB_NAME_MAX_LENGTH)
+        .replace(/-+$/, "");
+}
 
 export interface AlbS3WebsiteAlbDeployConstructProps extends cdk.StackProps {
     /**
@@ -164,9 +155,10 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
 
         // Create an ALB
         const alb = new elbv2.ApplicationLoadBalancer(this, "WebAppDistroALB", {
-            loadBalancerName: `${
-                props.config.name + "-core-" + props.config.app.baseStackName
-            }-WebAppALB`.substring(0, 32),
+            loadBalancerName: albLoadBalancerName(
+                props.config.name,
+                props.config.app.baseStackName
+            ),
             internetFacing: props.config.app.useAlb.usePublicSubnet,
             vpc: props.vpc,
             vpcSubnets: { subnets: props.albSubnets },
@@ -232,13 +224,14 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             //TODO: Figure out why this policy is not working and still letting requests through for other bucket names (use ALB dns name to test)
             //TODO?: Specifically add a deny policy for anything outside of bucket
             //Add policy to VPC endpoint to only allow access to the specific S3 Bucket
+            //Object reads only: serving the web app is a GET or HEAD of an object, both of which are
+            //s3:GetObject, so the anonymous grant names no bucket-level resource and no other action.
+            //Without s3:ListBucket, a request for a key that does not exist is answered 403, not 404.
+            //Kept in step with the web app bucket policy statement in staticWebBuilder-nestedStack.ts.
             s3VPCEndpoint.addToPolicy(
                 new iam.PolicyStatement({
-                    resources: [
-                        props.webAppBucket.arnForObjects("*"),
-                        props.webAppBucket.bucketArn,
-                    ],
-                    actions: ["s3:Get*", "s3:List*"],
+                    resources: [props.webAppBucket.arnForObjects("*")],
+                    actions: ["s3:GetObject"],
                     principals: [new iam.AnyPrincipal()],
                 })
             );
@@ -271,6 +264,12 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             );
 
             suppressCdkNagLambda(getVpcEndpointIpsFunction);
+            suppressCdkNagUnscopableResourceWildcard(
+                getVpcEndpointIpsFunction,
+                "ec2:DescribeNetworkInterfaces is read-only and supports no resource-level " +
+                    "permissions, so Resource must be '*'. It reads the interfaces of the S3 VPC " +
+                    "endpoint, whose ids the custom resource passes."
+            );
 
             // Create custom resource provider
             const getVpcEndpointIpsProvider = new customResources.Provider(
@@ -482,35 +481,11 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             );
         }
 
-        // ES module workers, uploaded on their own so their Content-Type can be declared. See
-        // ES_MODULE_CONTENT_TYPE for why this cannot be folded into the main deployment.
-        const esModuleDeployment = new s3deployment.BucketDeployment(this, "DeployEsModules", {
-            sources: [s3deployment.Source.asset(props.webSiteBuildPath)],
-            destinationBucket: props.webAppBucket,
-            contentType: ES_MODULE_CONTENT_TYPE,
-            exclude: ["*"],
-            include: ["*.mjs"],
-            prune: false,
-            memoryLimit: Config.LAMBDA_MEMORY_SIZE,
-            ephemeralStorageSize: WEB_DEPLOYMENT_EPHEMERAL_STORAGE,
+        // Uploads the bundle. The ALB has no edge cache, so there is nothing to invalidate.
+        deployWebAppBundle(this, {
+            webSiteBuildPath: props.webSiteBuildPath,
+            webAppBucket: props.webAppBucket,
         });
-
-        //Deploy website to Bucket
-        const mainDeployment = new s3deployment.BucketDeployment(this, "DeployWithInvalidation", {
-            sources: [s3deployment.Source.asset(props.webSiteBuildPath)],
-            destinationBucket: props.webAppBucket,
-            memoryLimit: Config.LAMBDA_MEMORY_SIZE,
-            ephemeralStorageSize: WEB_DEPLOYMENT_EPHEMERAL_STORAGE,
-            exclude: ["*.mjs"],
-        });
-
-        // The two deployments write disjoint key sets and the only one that prunes excludes `*.mjs`,
-        // which per BucketDeployment's `exclude` contract also protects those objects from its
-        // `--delete` pass — so neither can remove the other's files whichever order they run in.
-        // Ordering them anyway keeps that outcome from depending on that subtlety, and stops two
-        // Lambdas expanding the same multi-hundred-MB bundle concurrently. Mirrors the CloudFront
-        // construct, where the order additionally has to precede the `/*` invalidation.
-        mainDeployment.node.addDependency(esModuleDeployment);
 
         // assign public properties
         this.endPointURL = `https://${props.config.app.useAlb.domainHost}`;

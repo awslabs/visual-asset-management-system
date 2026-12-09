@@ -126,10 +126,13 @@ $env:HTTPS_PROXY = "http://proxy.company.com:8080"
 $env:NO_PROXY = "localhost,127.0.0.1"
 ```
 
-If the proxy is also required to install VamsCLI, pass it to pip:
+If the proxy is also required to install VamsCLI, pass it to pip. `python -m build` uses the `HTTPS_PROXY` set above:
 
 ```bash
-pip install --proxy http://proxy.company.com:8080 .
+cd tools/VamsCLI
+pip install --proxy http://proxy.company.com:8080 build
+python -m build --wheel
+pip install --proxy http://proxy.company.com:8080 dist/vamscli-*-py3-none-any.whl
 ```
 
 ### Proxy Authentication Required
@@ -277,7 +280,7 @@ The profile's configuration file is missing or corrupted.
 
 **Resolution:**
 
-Re-run setup to rewrite the configuration. Add `--profile <name>` to target a non-default profile:
+Re-run setup to rewrite the configuration. To target a non-default profile, put `--profile <name>` before the command (`vamscli --profile <name> setup <your-api-gateway-url> --force`):
 
 ```bash
 vamscli setup <your-api-gateway-url> --force

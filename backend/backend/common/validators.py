@@ -7,6 +7,7 @@ import json
 import unicodedata
 from datetime import datetime
 
+from common.constants import SYSTEM_USER_ID
 from common.s3PathPatterns import PIPELINES_PREFIX, PIPELINE_OUTPUT_PREFIX
 
 #Define patterns as global constants
@@ -28,9 +29,24 @@ email_pattern = r'^[\w\-\.\+]+@([\w-]+\.)+[\w-]{2,4}$'
 
 file_type_pattern = '^[\\.]([a-zA-Z0-9]){1,7}$'
 filename_pattern = r'^(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[^.\s]$'
+# A NEW asset id must use the same character set in every position: its last
+# character is not the broader [^.\s] the shared pattern keeps. It also holds no
+# two dots in a row, so the asset's location never carries a '..' sequence that
+# the location-key checks and the file-path validators refuse. The shared
+# pattern is still used by ASSET_ID on every read path, so an id an earlier
+# release stored (for example one ending in '#', or '..x') stays addressable;
+# this pattern is used only where a caller or bucket sync names a new asset.
+# The two-dot lookahead uses [\s\S], not '.', so a line break before the dots
+# does not hide them.
+new_asset_id_pattern = r'^(?![\s\S]*\.\.)(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[\w.,\'-]$'
 
 relative_file_path_pattern = r'^\/.*$'
 bucket_existing_key_pattern = r'^[a-zA-Z0-9._\-/]{1,1024}$'
+# Amazon S3 caps an object key at 1024 bytes of UTF-8, not 1024 characters: a 350-character path of
+# 3-byte characters is over the limit. Every path validator below measures the encoded length against
+# this, so an over-long key is refused with a 400 here instead of reaching S3, whose ClientError the
+# stream/download handlers would otherwise report as a 500.
+MAX_S3_OBJECT_KEY_BYTES = 1024
 # S3 bucket name: 3-63 chars, lowercase letters/digits/hyphens/dots, must start
 # and end with a letter or digit.
 s3_bucket_name_pattern = r'^[a-z0-9][a-z0-9\.\-]{1,61}[a-z0-9]$'
@@ -94,6 +110,15 @@ cloudwatch_log_group_arn_pattern = (r'^arn:(' + aws_partition_group +
 cloudwatch_log_group_name_pattern = r'^[a-zA-Z0-9\-\._/#]{1,512}$'
 # CloudWatch log stream name / prefix: 1-512 chars; ':' and '*' are not allowed by CloudWatch.
 log_stream_name_pattern = r'^[^:*]{1,512}$'
+# Step Functions state name: 1-80 printable characters. ASL bounds state names at 80 and allows
+# spaces and punctuation (a Choice state in this repository is named 'Job Complete?'), so only
+# control characters are refused.
+sfn_state_name_pattern = r'^[^\x00-\x1f\x7f]{1,80}$'
+# Display label a pipeline attaches to a registered sub-process or log location: same class, 1-128.
+display_label_pattern = r'^[^\x00-\x1f\x7f]{1,128}$'
+# Kind of resource a registered log location belongs to. Closed set; the registration lambda stores
+# an unrecognised value as 'custom'.
+LOG_SOURCE_TYPES = ("stateMachine", "lambda", "batch", "ecs", "container", "custom")
 
 #Define local regexes that use the patterns
 id_regex = re.compile(id_pattern)
@@ -107,6 +132,7 @@ email_regex = re.compile(email_pattern)
 file_type_regex = re.compile(file_type_pattern)
 filename_regex = re.compile(filename_pattern)
 asset_id_regex = re.compile(filename_pattern)
+new_asset_id_regex = re.compile(new_asset_id_pattern)
 
 relative_file_path_regex = re.compile(relative_file_path_pattern)
 asset_path_regex = re.compile(asset_path_pattern)
@@ -125,6 +151,8 @@ arn_regex = re.compile(arn_pattern)
 cloudwatch_log_group_arn_regex = re.compile(cloudwatch_log_group_arn_pattern)
 cloudwatch_log_group_name_regex = re.compile(cloudwatch_log_group_name_pattern)
 log_stream_name_regex = re.compile(log_stream_name_pattern)
+sfn_state_name_regex = re.compile(sfn_state_name_pattern)
+display_label_regex = re.compile(display_label_pattern)
 
 
 def validate_id(name, value):
@@ -149,13 +177,32 @@ def validate_guid(name, value):
         return (False, name + " is invalid. Must follow the regexp "+execution_id_pattern)
     return (True, '')
 
+
+def exceeds_s3_object_key_limit(value, limit=MAX_S3_OBJECT_KEY_BYTES):
+    """True when the UTF-8 encoding of value is longer than an S3 object key may be, or than
+    `limit` bytes when a caller holds a key to a lower bound derived from that limit (upload
+    initialize: common/s3PathPatterns.max_uploaded_file_key_bytes).
+
+    The one predicate for the S3 object-key limit. The path validators below apply it to the
+    asset-relative part a request carries; the asset handlers (stream, download, upload initialize,
+    createFolder, move, copy) apply it again to the RESOLVED key once the asset prefix has been
+    added, before their first S3 call. Measured in bytes, not characters: a 350-character key of
+    3-byte characters is over the limit.
+    """
+    return len(value.encode('utf-8')) > limit
+
+def _s3_object_key_limit_message(name):
+    return name + " exceeds the maximum S3 object key length of " + str(MAX_S3_OBJECT_KEY_BYTES) + " bytes"
+
 def validate_relative_file_path(name, value):
     if not relative_file_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+relative_file_path_pattern)
     elif value.count('..') > 0:
         return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
-    elif len(value) < 3:
-        return (False, name + " is invalid. Must be at least 3 characters long.")
+    elif len(value) < 2:
+        return (False, name + " is invalid. Must be at least 2 characters long.")
+    elif exceeds_s3_object_key_limit(value):
+        return (False, _s3_object_key_limit_message(name))
     return (True, '')
 
 def validate_relative_file_path_array(name, values):
@@ -172,8 +219,9 @@ def validate_download_key_array(name, values):
 
     Accepts both asset-relative keys (leading '/', e.g. '/dir/file.txt') and
     full asset-prefixed keys (e.g. 'assetId/dir/file.txt'), matching the forms
-    the single-file download key accepts. Rejects empty keys, non-strings, and
-    '..' path traversal.
+    the single-file download key accepts. Rejects empty keys, non-strings,
+    any '..' (two dots in a row anywhere, not only a '..' path segment), and a
+    key over the S3 object key byte limit.
     """
     if not isinstance(values, list):
         return (False, name + " must be an array of file keys")
@@ -181,7 +229,9 @@ def validate_download_key_array(name, values):
         if not isinstance(value, str) or not value.strip():
             return (False, name + " entries must be non-empty strings")
         if '..' in value:
-            return (False, name + " is invalid. Cannot contain '..' path segments.")
+            return (False, name + " is invalid. Cannot contain '..'.")
+        if exceeds_s3_object_key_limit(value):
+            return (False, _s3_object_key_limit_message(name))
     return (True, '')
 
 def validate_asset_path(name, value, isFolder):
@@ -197,15 +247,31 @@ def validate_asset_path(name, value, isFolder):
         return (False, name + " is invalid. Must be at least 4 characters long.")
     elif isFolder and '//' in value:
         return (False, name + " is invalid. Cannot contain consecutive forward slashes (//).")
+    elif exceeds_s3_object_key_limit(value):
+        return (False, _s3_object_key_limit_message(name))
     return (True, '')
+
+def _auxiliarypreview_empty_segments_allowed(value):
+    """Whether the '//' in an auxiliary preview path, if any, is the one shape a file path may have: a single
+    empty segment, at the start of a path in the asset ('//x/preview/...', the path of the key '{location}/x')
+    or inside a full key ('A1//x/preview/...'). The stream handler checks that a full key's empty segment sits
+    right after the asset's location; '///' and a second '//' are refused here."""
+    if '//' not in value:
+        return True
+    if '///' in value or value.count('//') > 1:
+        return False
+    # A path in the asset has its empty segment only right after the leading '/'
+    return not value.startswith('/') or value.startswith('//')
 
 def validate_asset_auxiliarypreview_path(name, value):
     if not asset_auxiliarypreview_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+asset_auxiliarypreview_path_pattern)
     elif value.count('..') > 0:
         return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
-    elif '//' in value:
+    elif not _auxiliarypreview_empty_segments_allowed(value):
         return (False, name + " is invalid. Cannot contain consecutive forward slashes (//).")
+    elif exceeds_s3_object_key_limit(value):
+        return (False, _s3_object_key_limit_message(name))
     
     # Check for minimum length requirements
     preview_parts = value.split('/preview/', 1)
@@ -316,7 +382,7 @@ def validate_userid_array(name, values):
 
 def validate_string_max_length(name, value, max_length):
     if len(value) > max_length:
-        return (False, name + " must be lower than " + str(max_length) + " characters")
+        return (False, name + " must be at most " + str(max_length) + " characters")
     return (True, '')
 
 def validate_string_max_length_30(name, value):
@@ -350,6 +416,33 @@ def validate_email(name, value):
     if not email_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+email_pattern)
     return (True, '')
+
+def is_reserved_system_identity(value):
+    """True when value is the reserved system identity (SYSTEM_USER) or a spelling that reads as it.
+
+    The id is reduced the way a stored id is (NFKC), stripped of whitespace, control and format
+    characters (zero-width joiners and the like), folded for the Cyrillic and Greek lookalikes
+    (confusable_skeleton) and compared without regard to letter case. A non-string is not the
+    identity (the caller's own type check reports it)."""
+    if not isinstance(value, str):
+        return False
+    reduced = ''.join(
+        ch for ch in confusable_skeleton(value)
+        if not ch.isspace() and unicodedata.category(ch) not in ('Cc', 'Cf')
+    )
+    return reduced.casefold() == SYSTEM_USER_ID.casefold()
+
+
+def validate_identity_userid(name, value):
+    """A user id for a person, a role assignment or an API key: the USERID rule, and never the
+    reserved system identity. The cross-call paths (change provenance, executing user) keep USERID."""
+    (valid, message) = validate_userid(name, value)
+    if not valid:
+        return (valid, message)
+    if is_reserved_system_identity(value):
+        return (False, "The system identity cannot be used or removed as a " + name + ".")
+    return (True, '')
+
 
 def validate_userid(name, value):
     if not userid_regex.fullmatch(value):
@@ -455,7 +548,10 @@ backreference_pattern = r'\\[1-9]|\\g<|\(\?P='
 backreference_regex = re.compile(backreference_pattern)
 
 # The longest subject a stored rule is matched against: OBJECT_NAME permits 256 characters, and the
-# entity name / category fields the Casbin rule builder compares against are bounded by it.
+# entity name / category fields the Casbin rule builder compares against are bounded by it. It is
+# the default subject length of the backtracking estimate; a caller whose patterns run against
+# longer values passes its own (`validate_regex(subject_length=...)`, or `subjectLength` in a
+# `REGEX` spec), as a compliance path pattern does for an S3 key (MAX_S3_OBJECT_KEY_BYTES).
 MAX_REGEX_SUBJECT_LENGTH = 256
 # Ceiling on the estimated worst-case backtracking search space of a criterion value, measured rather
 # than guessed. Against a 256-character subject, three unbounded quantifiers separated by literals
@@ -465,11 +561,54 @@ MAX_REGEX_SUBJECT_LENGTH = 256
 # The clause is re-evaluated per policy line per authorization decision, so the budget is set where
 # one evaluation stays in the tens of milliseconds.
 MAX_REGEX_SEARCH_SPACE = 10 * 1000 * 1000
-# comb() peaks at half the subject length and falls away after it, so the quantifier count is clamped
-# there — an even longer chain must not estimate LOWER than the peak.
-_MAX_COUNTED_QUANTIFIERS = MAX_REGEX_SUBJECT_LENGTH // 2
 
 _QUANTIFIER_BRACE = re.compile(r'\{(\d*)(,?)(\d*)\}')
+# A global inline-flag group at the start of a pattern, e.g. '(?i)'.
+_LEADING_INLINE_FLAGS = re.compile(r'\(\?([aiLmsux]+)\)')
+
+
+def _anchored_at_start(pattern):
+    """Whether every match of `pattern` must begin at the start of the subject, so `re.search` tries
+    no other start position.
+
+    True when, after any leading global inline-flag groups, the pattern opens with '^' or '\\A' and
+    has no '|' outside a group or character class (an alternative that could start anywhere).
+    Conservative: MULTILINE ('m', under which '^' also matches after a newline) and VERBOSE ('x',
+    whose comments this walk does not read) count as unanchored, as does any shape not shown to be
+    anchored."""
+    i = 0
+    while True:
+        flags = _LEADING_INLINE_FLAGS.match(pattern, i)
+        if not flags:
+            break
+        if 'm' in flags.group(1) or 'x' in flags.group(1):
+            return False
+        i = flags.end()
+    if not (pattern.startswith('^', i) or pattern.startswith('\\A', i)):
+        return False
+    depth = 0
+    while i < len(pattern):
+        character = pattern[i]
+        if character == '\\':
+            i += 2
+            continue
+        if character == '[':
+            # A ']' first in the class (after an optional '^') is a literal, not its end.
+            i += 1
+            if pattern.startswith('^', i):
+                i += 1
+            if pattern.startswith(']', i):
+                i += 1
+            while i < len(pattern) and pattern[i] != ']':
+                i += 2 if pattern[i] == '\\' else 1
+        elif character == '(':
+            depth += 1
+        elif character == ')':
+            depth -= 1
+        elif character == '|' and depth == 0:
+            return False
+        i += 1
+    return True
 
 
 def _quantifier_at(pattern, index):
@@ -500,15 +639,18 @@ def _quantifier_at(pattern, index):
     return width, max(1, int(high) - int(low or 0) + 1)
 
 
-def _backtracking_search_space(pattern):
-    """Estimated worst-case number of ways a subject can be divided among a pattern's quantifiers.
+def _backtracking_search_space(pattern, subject_length=MAX_REGEX_SUBJECT_LENGTH, searched=False):
+    """Estimated worst-case number of ways a subject of `subject_length` characters can be divided
+    among a pattern's quantifiers.
 
     Unbounded quantifiers share one subject, so k of them contribute comb(subject_length, k) — the
     ways to choose where each hands off to the next. A bounded quantifier contributes its own
-    repetition range. Walks the pattern rather than matching it, so an escaped metacharacter, a
-    character class, a group-extension marker and a lazy or possessive modifier are not read as
-    structure."""
-    unbounded = 0
+    repetition range. A `searched` pattern (`re.search`) is retried at every start position unless it
+    is anchored there (`_anchored_at_start`), and the start position divides the subject like one
+    more unbounded quantifier. Walks the pattern rather than matching it, so an escaped
+    metacharacter, a character class, a group-extension marker and a lazy or possessive modifier are
+    not read as structure."""
+    unbounded = 1 if searched and not _anchored_at_start(pattern) else 0
     bounded_product = 1
     ceiling = MAX_REGEX_SEARCH_SPACE + 1
     in_class = False
@@ -544,7 +686,9 @@ def _backtracking_search_space(pattern):
             i += 1
         if bounded_product > MAX_REGEX_SEARCH_SPACE:
             return ceiling
-    shared = math.comb(MAX_REGEX_SUBJECT_LENGTH, min(unbounded, _MAX_COUNTED_QUANTIFIERS))
+    # comb() peaks at half the subject length and falls away after it, so the quantifier count is
+    # clamped there — an even longer chain must not estimate LOWER than the peak.
+    shared = math.comb(subject_length, min(unbounded, subject_length // 2))
     return min(shared * bounded_product, ceiling)
 
 
@@ -596,7 +740,12 @@ def _repeats_a_repeating_group(pattern):
     return False
 
 
-def validate_regex(name, value):
+def validate_regex(name, value, subject_length=MAX_REGEX_SUBJECT_LENGTH, searched=False):
+    """Check `value` as a regular expression a stored rule evaluates against values of at most
+    `subject_length` characters: it compiles, repeats no group that itself repeats or alternates,
+    uses no backreference, and stays within MAX_REGEX_SEARCH_SPACE at that subject length — counting
+    the start positions `re.search` tries when `searched` (a Casbin criterion is matched, anchored
+    by the rule builder, so it is not)."""
     try:
         re.compile(value)
     except re.error:
@@ -604,7 +753,7 @@ def validate_regex(name, value):
     if backreference_regex.search(value) or _repeats_a_repeating_group(value):
         return (False, name + " is invalid. Cannot repeat a group that itself repeats or"
                               " alternates, and cannot use a backreference.")
-    if _backtracking_search_space(value) > MAX_REGEX_SEARCH_SPACE:
+    if _backtracking_search_space(value, subject_length, searched) > MAX_REGEX_SEARCH_SPACE:
         return (False, name + " is invalid. Too many open-ended quantifiers (*, +, ?, {n,}) to"
                               " evaluate safely; simplify the expression.")
     return (True, '')
@@ -690,6 +839,21 @@ def validate_log_stream_name(name, value):
         return (False, name + " is invalid. Must be 1-512 characters and may not contain ':' or '*'.")
     return (True, '')
 
+def validate_sfn_state_name(name, value):
+    if not sfn_state_name_regex.fullmatch(value):
+        return (False, name + " is invalid. Must be 1-80 characters with no control characters.")
+    return (True, '')
+
+def validate_display_label(name, value):
+    if not display_label_regex.fullmatch(value):
+        return (False, name + " is invalid. Must be 1-128 characters with no control characters.")
+    return (True, '')
+
+def validate_log_source_type(name, value):
+    if value not in LOG_SOURCE_TYPES:
+        return (False, name + " is invalid. Must be one of " + ", ".join(LOG_SOURCE_TYPES) + ".")
+    return (True, '')
+
 def validate_s3_bucket_name(name, value):
     if not s3_bucket_name_regex.fullmatch(value):
         return (False, name + " is invalid. Must be a valid S3 bucket name (3-63 lowercase letters, digits, hyphens or dots, starting and ending with a letter or digit).")
@@ -731,7 +895,9 @@ _VALIDATOR_DISPATCH = {
     'OBJECT_NAME_ARRAY': lambda k, v: validate_objectName_array(k, v['value']),
     'EMAIL': lambda k, v: validate_email(k, v['value']),
     'USERID': lambda k, v: validate_userid(k, v['value']),
-    'REGEX': lambda k, v: validate_regex(k, v['value']),
+    'IDENTITY_USERID': lambda k, v: validate_identity_userid(k, v['value']),
+    'REGEX': lambda k, v: validate_regex(k, v['value'], _spec_subject_length(v, k),
+                                         _spec_bool_flag(v, 'searched', k)),
     'NUMBER': lambda k, v: validate_number(k, v['value']),
     'BOOL': lambda k, v: validate_bool(k, v['value']),
     'ISO8601_UTC': lambda k, v: validate_iso8601_utc(k, v['value']),
@@ -743,6 +909,9 @@ _VALIDATOR_DISPATCH = {
     'CLOUDWATCH_LOG_GROUP_ARN': lambda k, v: validate_cloudwatch_log_group_arn(k, v['value']),
     'CLOUDWATCH_LOG_GROUP_NAME': lambda k, v: validate_cloudwatch_log_group_name(k, v['value']),
     'LOG_STREAM_NAME': lambda k, v: validate_log_stream_name(k, v['value']),
+    'SFN_STATE_NAME': lambda k, v: validate_sfn_state_name(k, v['value']),
+    'DISPLAY_LABEL': lambda k, v: validate_display_label(k, v['value']),
+    'LOG_SOURCE_TYPE': lambda k, v: validate_log_source_type(k, v['value']),
     'S3_BUCKET_NAME': lambda k, v: validate_s3_bucket_name(k, v['value']),
     'ASSET_PATH': lambda k, v: validate_asset_path(k, v['value'],
                                                    _spec_bool_flag(v, 'isFolder', k)),
@@ -756,6 +925,19 @@ def _spec_bool_flag(spec, flag, name):
     if not isinstance(spec[flag], bool):
         raise Exception("The " + flag + " field in validator for " + name + " field must be of type bool")
     return spec[flag]
+
+
+def _spec_subject_length(spec, name):
+    """Read a REGEX spec's optional `subjectLength` — the longest value the pattern is evaluated
+    against — defaulting to MAX_REGEX_SUBJECT_LENGTH, and reject a value that is not a positive int
+    the way validate() rejects a malformed modifier."""
+    if 'subjectLength' not in spec:
+        return MAX_REGEX_SUBJECT_LENGTH
+    subject_length = spec['subjectLength']
+    if isinstance(subject_length, bool) or not isinstance(subject_length, int) or subject_length < 1:
+        raise Exception("The subjectLength field in validator for " + name
+                        + " field must be a positive integer")
+    return subject_length
 
 
 def validate(values):
@@ -836,3 +1018,37 @@ def validate(values):
             return (valid, message)
 
     return (True, "")
+
+
+SHOW_ARCHIVED_INVALID_MESSAGE = "showArchived parameter must be a valid boolean value (true/false)"
+
+
+def parse_show_archived(query_params):
+    """The showArchived query parameter as a bool, accepting the values the asset GET accepts.
+
+    Absent, empty, false, 0 and no read as False; true, 1 and yes as True (case-insensitive).
+    Any other value returns None, and the caller answers 400 with SHOW_ARCHIVED_INVALID_MESSAGE,
+    which names no input.
+    """
+    value = (query_params or {}).get('showArchived')
+    if value is None or isinstance(value, bool):
+        return bool(value)
+    normalized = str(value).strip().lower()
+    if normalized in ('true', '1', 'yes'):
+        return True
+    if normalized in ('false', '0', 'no', ''):
+        return False
+    return None
+
+
+def show_archived_model_value(cls, value):
+    """Pydantic pre-validator body for a request model's showArchived field.
+
+    Parses with parse_show_archived, so a model accepts exactly the values the asset GET accepts,
+    and raises ValueError(SHOW_ARCHIVED_INVALID_MESSAGE) for any other. Attach it with
+    ``validator('showArchived', pre=True, allow_reuse=True)(show_archived_model_value)``.
+    """
+    parsed = parse_show_archived({'showArchived': value})
+    if parsed is None:
+        raise ValueError(SHOW_ARCHIVED_INVALID_MESSAGE)
+    return parsed

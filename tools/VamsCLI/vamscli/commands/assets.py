@@ -12,13 +12,14 @@ import click
 
 from ..constants import (
     API_DATABASE_ASSETS, API_ASSETS, API_ASSET_EXPORT, DEFAULT_PARALLEL_DOWNLOADS, 
-    DEFAULT_DOWNLOAD_RETRY_ATTEMPTS, DEFAULT_DOWNLOAD_TIMEOUT
+    DEFAULT_DOWNLOAD_RETRY_ATTEMPTS, DEFAULT_DOWNLOAD_TIMEOUT, BUCKET_STATUS_ACTIVE
 )
 from ..utils.decorators import (
     requires_setup_and_auth, get_profile_manager_from_context, invoked_from_another_command
 )
-from ..utils.api_client import APIClient
+from ..utils.api_client import APIClient, route_path
 from ..utils.json_output import output_status, output_result, output_error, output_warning, output_info
+from ..utils.confirmation import confirm_destructive_action
 from ..utils.exceptions import (
     AssetNotFoundError, AssetAlreadyExistsError, DatabaseNotFoundError,
     InvalidAssetDataError, AssetAlreadyArchivedError, AssetNotArchivedError, AssetDeletionError,
@@ -28,7 +29,9 @@ from ..utils.exceptions import (
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, StreamingDownloadProgress,
     FileTreeBuilder, AssetTreeTraverser, format_file_size, format_duration,
-    parse_remote_timestamp, generate_presigned_urls
+    parse_remote_timestamp, generate_presigned_urls, confined_local_path, confined_local_paths,
+    DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision, quoted_name,
+    cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE, hint_lines, shell_quote, path_argument,
 )
 
 
@@ -63,6 +66,48 @@ def build_list_files_params(asset_version_id: Optional[str] = None,
     if asset_version_id:
         params['assetVersionId'] = asset_version_id
     return params
+
+
+def _fetch_preview_download(api_client, database: str, asset: str, preview_path, file_key: str,
+                            file_local_path: Path, skipped_previews: List[Dict[str, str]],
+                            asset_version_id, asset_version_alias, json_output: bool):
+    """The download of one file's preview for `--file-previews`, or None when it has none or cannot be fetched.
+
+    `preview_path` is the server's `previewFile` for the file (its relative path, `<file>.previewFile.<ext>`).
+    The preview is saved beside its file under its own name, so it never replaces the file. A file without a
+    preview, or a preview that cannot be presigned, is added to `skipped_previews` and warned about.
+    """
+    if not preview_path:
+        skipped_previews.append({'relative_key': file_key, 'reason': 'no preview file'})
+        output_warning(f"No preview file for {file_key}", json_output)
+        return None
+    try:
+        preview_response = api_client.download_asset_file(
+            database, asset, preview_path,
+            asset_version_id=asset_version_id, asset_version_alias=asset_version_alias)
+        download_url = preview_response.get('downloadUrl')
+    except Exception as e:
+        skipped_previews.append({'relative_key': file_key, 'reason': f"preview not available: {e}"})
+        output_warning(f"Skipping the preview of {file_key}: {e}", json_output)
+        return None
+    if not download_url:
+        skipped_previews.append({'relative_key': file_key, 'reason': 'no download URL for the preview'})
+        output_warning(f"Skipping the preview of {file_key}: no download URL", json_output)
+        return None
+    # Beside the file, under the preview's own file name (a base name: no separators to escape the target).
+    # A name that is empty or a dot segment (a trailing-slash `previewFile`) names no file.
+    preview_name = Path(str(preview_path)).name
+    if preview_name in ('', '.', '..') or str(preview_path).endswith('/'):
+        skipped_previews.append({'relative_key': file_key, 'reason': 'the preview path names no file'})
+        output_warning(f"Skipping the preview of {file_key}: the preview path names no file", json_output)
+        return None
+    preview_local_path = file_local_path.with_name(preview_name)
+    return DownloadFileInfo(
+        relative_key=preview_path,
+        local_path=preview_local_path,
+        download_url=download_url,
+        file_size=None
+    )
 
 
 def list_all_asset_files(api_client, database_id: str, asset_id: str, params: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
@@ -117,7 +162,13 @@ def format_asset_output(asset_data: Dict[str, Any], json_output: bool = False) -
         if current_version.get('Comment'):
             output_lines.append(f"  Version Comment: {current_version.get('Comment')}")
     
-    # Asset location
+    # Bucket registration state: 'disconnected' means file and workflow actions answer 409
+    bucket_status = asset_data.get('bucketStatus')
+    if bucket_status and bucket_status != BUCKET_STATUS_ACTIVE:
+        output_lines.append(f"  Bucket Status: {bucket_status} (file and workflow actions are refused until the bucket is registered again)")
+
+    # Asset location. Note: in asset output 'assetLocation.Key' is a key from the bucket root; in
+    # sync results 'assetLocation' is a path INSIDE the asset.
     asset_location = asset_data.get('assetLocation')
     if asset_location and asset_location.get('Key'):
         output_lines.append(f"  S3 Location: {asset_location.get('Key')}")
@@ -233,7 +284,9 @@ def assets():
 @click.option('--description', help='[REQUIRED unless using --json-input] Asset description')
 @click.option('--distributable/--no-distributable', default=None, help='[REQUIRED unless using --json-input] Whether the asset is distributable')
 @click.option('--tags', multiple=True, help='[OPTIONAL] Asset tags (can be used multiple times)')
-@click.option('--bucket-key', help='[OPTIONAL] Existing S3 bucket key to use')
+@click.option('--bucket-key', help="[OPTIONAL] Existing S3 folder key (ending in '/') to create the asset on; "
+                                   "a key that names a file is refused. On a {databaseId}/{assetId} bucket, "
+                                   "the folder is inside the database's own folder")
 @click.option('--json-input', help='[OPTIONAL] JSON input file path or JSON string with all asset data')
 @click.option('--json-output', is_flag=True, help='[OPTIONAL] Output raw JSON response')
 @click.pass_context
@@ -406,6 +459,9 @@ def archive(ctx: click.Context, asset_id: str, database: str, reason: Optional[s
         
         return result
         
+    except InvalidAssetDataError as e:
+        output_error(e, json_output, error_type="Invalid Asset Data")
+        raise click.ClickException(str(e))
     except AssetNotFoundError as e:
         output_error(
             e,
@@ -507,6 +563,9 @@ def unarchive(ctx: click.Context, asset_id: str, database: str, reason: Optional
 
         return result
 
+    except InvalidAssetDataError as e:
+        output_error(e, json_output, error_type="Invalid Asset Data")
+        raise click.ClickException(str(e))
     except AssetNotFoundError as e:
         output_error(
             e,
@@ -608,7 +667,7 @@ def delete(ctx: click.Context, asset_id: str, database: str, reason: Optional[st
             output_warning(f"⚠️  You are about to permanently delete asset '{asset_id}' from database '{database}'", False)
             output_warning("This action cannot be undone!", False)
             
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 output_info("Deletion cancelled.", False)
                 return None
         
@@ -660,6 +719,15 @@ def delete(ctx: click.Context, asset_id: str, database: str, reason: Optional[st
             json_output,
             error_type="Database Not Found",
             helpful_message="Use 'vamscli database list' to see available databases."
+        )
+        raise click.ClickException(str(e))
+    except InvalidAssetDataError as e:
+        output_error(
+            e,
+            json_output,
+            error_type="Delete Refused",
+            helpful_message=("The asset was not deleted. Follow the message above, then run the delete again; "
+                             f"'vamscli assets get -d {database} {asset_id} --show-archived' shows the asset.")
         )
         raise click.ClickException(str(e))
 
@@ -875,7 +943,7 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
             max_items = None
         
         if database_id:
-            endpoint = API_DATABASE_ASSETS.format(databaseId=database_id)
+            endpoint = route_path(API_DATABASE_ASSETS, databaseId=database_id)
             status_msg = f"Listing assets in database '{database_id}'..."
         else:
             endpoint = API_ASSETS
@@ -911,6 +979,10 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
                 
                 # Aggregate items
                 items = page_result.get('Items', [])
+                remaining_slots = max_total_items - total_fetched
+                page_had_more = len(items) > remaining_slots
+                if page_had_more:
+                    items = items[:remaining_slots]
                 all_items.extend(items)
                 total_fetched += len(items)
                 
@@ -920,6 +992,7 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
                 
                 # Check if we should continue
                 next_token = page_result.get('NextToken')
+                has_more_items = page_had_more or bool(next_token)
                 if not next_token or total_fetched >= max_total_items:
                     break
             
@@ -931,7 +1004,7 @@ def list(ctx: click.Context, database_id: Optional[str], show_archived: bool, pa
                 'pageCount': page_count
             }
             
-            if total_fetched >= max_total_items and next_token:
+            if total_fetched >= max_total_items and has_more_items:
                 result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
             
         else:
@@ -1086,6 +1159,10 @@ def history(ctx: click.Context, database: str, asset: str, page_size: int,
 
                 # Aggregate items
                 items = page_result.get('Items', [])
+                remaining_slots = max_total_items - total_fetched
+                page_had_more = len(items) > remaining_slots
+                if page_had_more:
+                    items = items[:remaining_slots]
                 all_items.extend(items)
                 total_fetched += len(items)
 
@@ -1095,6 +1172,7 @@ def history(ctx: click.Context, database: str, asset: str, page_size: int,
 
                 # Check if we should continue
                 next_token = page_result.get('NextToken')
+                has_more_items = page_had_more or bool(next_token)
                 if not next_token or total_fetched >= max_total_items:
                     break
 
@@ -1106,7 +1184,7 @@ def history(ctx: click.Context, database: str, asset: str, page_size: int,
                 'pageCount': page_count
             }
 
-            if total_fetched >= max_total_items and next_token:
+            if total_fetched >= max_total_items and has_more_items:
                 result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
 
         else:
@@ -1363,6 +1441,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     if file_key:
                         download_response = api_client.download_asset_file(
                             database, asset, file_key,
+                            version_id=version_id,
                             asset_version_id=asset_version_id,
                             asset_version_alias=asset_version_alias
                         )
@@ -1445,6 +1524,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                 # `output_warning` alone is suppressed under --json-output, so a JSON consumer saw a
                 # wholly-empty transfer reported as a complete success.
                 unavailable_downloads: List[Dict[str, str]] = []
+                skipped_previews: List[Dict[str, str]] = []
 
                 if asset_preview:
                     # Download asset preview only
@@ -1475,26 +1555,69 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     
                     assets_to_download = asyncio.run(traverse_tree_async())
                     
-                    # For each asset in tree, get its files
+                    # For each asset in tree, get its files. Every linked asset is listed and checked before any
+                    # download link is requested, so a refusal names each asset that holds a file and a folder of
+                    # one name (#2070)
+                    listed_assets = []
+                    refusals: List[str] = []
                     for asset_info in assets_to_download:
                         asset_db = asset_info['databaseId']
                         asset_id = asset_info['assetId']
                         depth = asset_info['depth']
                         
                         # Create subdirectory for this asset
-                        asset_dir = Path(local_path) / asset_id
+                        asset_dir = confined_local_path(Path(local_path), asset_id)
+                        if asset_dir is None:
+                            output_warning(f"Skipping asset {asset_id}: {DOWNLOAD_PATH_OUTSIDE_TARGET_REASON}",
+                                           json_output)
+                            unavailable_downloads.append({
+                                'relative_key': asset_id, 'error': DOWNLOAD_PATH_OUTSIDE_TARGET_REASON})
+                            continue
                         
                         # Get files for this asset (with pagination)
                         asset_files = list_all_asset_files(api_client, asset_db, asset_id, {
                             'includeArchived': 'false'
                         })
                         target_files = [f for f in asset_files if not f.get('isFolder')]
-                        
-                        # Generate download info for each file
-                        for file_item in target_files:
+                        # Before any file is written: a file and a folder of one name (#2070)
+                        # A tree download takes no --file-key, so the way out is a download of this asset alone,
+                        # into the folder the tree gives it; an asset whose id no request can carry gets none
+                        def tree_hint(file_path, folder, asset_db=asset_db, asset_id=asset_id, asset_dir=asset_dir):
+                            # Today the file listing above refuses such an id first; this guards a change in that order
+                            if cli_cannot_name_asset(asset_id):
+                                return UNREQUESTABLE_ASSET_ID_SENTENCE
+                            download = (f"vamscli assets download {path_argument(asset_dir)} "
+                                        f"-d {shell_quote(asset_db)} -a {shell_quote(asset_id)} --file-key")
+                            return hint_lines("Download the file or the folder of this asset on its own:",
+                                              f"{download} {shell_quote(file_path)}",
+                                              f"{download} {shell_quote(folder)} --recursive")
+                        try:
+                            check_no_file_folder_collision(
+                                [f.get('relativePath', '') for f in target_files], hint=tree_hint)
+                        except FileDownloadError as e:
+                            # The id as the refusal names its paths, so an id holding a control character
+                            # prints escaped and the message keeps its lines
+                            refusals.append(f"Asset {quoted_name(asset_id)}: {e}")
+                            continue
+                        listed_assets.append((asset_db, asset_id, asset_dir, target_files))
+                    if refusals:
+                        raise FileDownloadError("\n".join(refusals))
+
+                    for asset_db, asset_id, asset_dir, target_files in listed_assets:
+                        # Generate download info for each file. No two files share a local path
+                        # (confined_local_paths), so '/x' and '//x' never replace each other on disk.
+                        placements = confined_local_paths(
+                            asset_dir, [(f.get('relativePath', ''),) * 2 for f in target_files])
+                        for file_item, (file_local_path, refusal) in zip(target_files, placements):
                             relative_path = file_item.get('relativePath', '')
-                            file_local_path = asset_dir / relative_path.lstrip('/')
-                            
+                            if file_local_path is None:
+                                output_warning(
+                                    f"Skipping file {relative_path} from asset {asset_id}: {refusal}",
+                                    json_output)
+                                unavailable_downloads.append({
+                                    'relative_key': f"{asset_id}/{relative_path}", 'error': refusal})
+                                continue
+
                             try:
                                 download_response = api_client.download_asset_file(asset_db, asset_id, relative_path)
                                 files_to_download.append(DownloadFileInfo(
@@ -1527,6 +1650,9 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                         # Handle flattening
                         if flatten_download_tree:
                             target_files = FileTreeBuilder.flatten_file_list(target_files)
+                        else:
+                            # Before any file is written: a file and a folder of one name (#2070)
+                            check_no_file_folder_collision([f.get('relativePath', '') for f in target_files])
 
                         use_streaming = not flatten_download_tree and not file_previews
                         if use_streaming:
@@ -1550,10 +1676,13 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                                             asset_version_id=asset_version_id,
                                             asset_version_alias=asset_version_alias
                                         )
-                                        for file_item in target_files:
+                                        placements = confined_local_paths(
+                                            Path(local_path), [(f.get('relativePath', ''),) * 2 for f in target_files])
+                                        for file_item, (lp, refusal) in zip(target_files, placements):
                                             rp = file_item.get('relativePath', '')
-                                            lp = Path(local_path) / rp.lstrip('/')
                                             url_entry = url_map.get(rp, {})
+                                            if lp is None:
+                                                url_entry = {'error': refusal}
                                             if not url_entry.get('downloadUrl'):
                                                 reason = url_entry.get('error', 'URL generation failed')
                                                 output_warning(f"Skipping file {rp}: {reason}", json_output)
@@ -1592,15 +1721,20 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                                 asset_version_id=asset_version_id,
                                 asset_version_alias=asset_version_alias
                             )
-                            for file_item in target_files:
+                            placements = confined_local_paths(Path(local_path), [
+                                (f.get('relativePath', ''),
+                                 Path(f.get('relativePath', '')).name if flatten_download_tree
+                                 else f.get('relativePath', ''))
+                                for f in target_files])
+                            # A preview is saved at its file's local path, so a file not placed takes none
+                            placed = {f.get('relativePath', '') for f, (lp, _) in zip(target_files, placements)
+                                      if lp is not None}
+                            for file_item, (file_local_path, refusal) in zip(target_files, placements):
                                 relative_path = file_item.get('relativePath', '')
 
-                                if flatten_download_tree:
-                                    file_local_path = Path(local_path) / Path(relative_path).name
-                                else:
-                                    file_local_path = Path(local_path) / relative_path.lstrip('/')
-
                                 url_entry = url_map.get(relative_path, {})
+                                if file_local_path is None:
+                                    url_entry = {'error': refusal}
                                 if not url_entry.get('downloadUrl'):
                                     reason = url_entry.get('error', 'URL generation failed')
                                     output_warning(f"Skipping file {relative_path}: {reason}", json_output)
@@ -1615,41 +1749,34 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                                 ))
 
                             if file_previews:
-                                for file_item in target_files:
+                                for file_item, (file_local_path, _refusal) in zip(target_files, placements):
                                     relative_path = file_item.get('relativePath', '')
-                                    try:
-                                        preview_response = api_client.download_asset_file(
-                                            database, asset, f"{relative_path}_preview",
-                                            asset_version_id=asset_version_id,
-                                            asset_version_alias=asset_version_alias
-                                        )
-
-                                        if flatten_download_tree:
-                                            preview_local_path = Path(local_path) / Path(relative_path).name
-                                        else:
-                                            preview_local_path = Path(local_path) / relative_path.lstrip('/')
-
-                                        files_to_download.append(DownloadFileInfo(
-                                            relative_key=f"{relative_path}_preview",
-                                            local_path=preview_local_path,
-                                            download_url=preview_response.get('downloadUrl'),
-                                            file_size=None
-                                        ))
-                                    except Exception:
-                                        pass
+                                    if relative_path not in placed:
+                                        # Its file is already reported as not downloaded.
+                                        continue
+                                    # The server names the file's newest preview (`previewFile`); VAMS
+                                    # stores it as `<file>.previewFile.<ext>`, never `<file>_preview`.
+                                    preview_item = _fetch_preview_download(
+                                        api_client, database, asset, file_item.get('previewFile'),
+                                        relative_path, file_local_path, skipped_previews,
+                                        asset_version_id, asset_version_alias, json_output)
+                                    if preview_item is not None:
+                                        files_to_download.append(preview_item)
                     else:
                         # Download single file
+                        if flatten_download_tree:
+                            file_local_path = confined_local_path(Path(local_path), Path(file_key).name)
+                        else:
+                            file_local_path = confined_local_path(Path(local_path), file_key)
+                        if file_local_path is None:
+                            raise FileDownloadError(f"{DOWNLOAD_PATH_OUTSIDE_TARGET_REASON}: {file_key}")
+
                         download_response = api_client.download_asset_file(
                             database, asset, file_key,
                             version_id=version_id,
                             asset_version_id=asset_version_id,
                             asset_version_alias=asset_version_alias
                         )
-
-                        if flatten_download_tree:
-                            file_local_path = Path(local_path) / Path(file_key).name
-                        else:
-                            file_local_path = Path(local_path) / file_key.lstrip('/')
 
                         files_to_download.append(DownloadFileInfo(
                             relative_key=file_key,
@@ -1658,24 +1785,18 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                             file_size=None
                         ))
 
-                        # Download file preview if requested
+                        # Download file preview if requested: the preview the server names for this
+                        # file, saved beside it under its own name (never over the file itself).
                         if file_previews:
-                            try:
-                                preview_response = api_client.download_asset_file(
-                                    database, asset, f"{file_key}_preview",
-                                    asset_version_id=asset_version_id,
-                                    asset_version_alias=asset_version_alias
-                                )
-                                
-                                files_to_download.append(DownloadFileInfo(
-                                    relative_key=f"{file_key}_preview",
-                                    local_path=file_local_path,  # Same name as source file
-                                    download_url=preview_response.get('downloadUrl'),
-                                    file_size=None
-                                ))
-                            except Exception:
-                                # Preview doesn't exist, skip silently
-                                pass
+                            file_info_response = api_client.get_file_info(
+                                database, asset, {'filePath': file_key})
+                            preview_item = _fetch_preview_download(
+                                api_client, database, asset,
+                                (file_info_response or {}).get('previewFile'),
+                                file_key, file_local_path, skipped_previews,
+                                asset_version_id, asset_version_alias, json_output)
+                            if preview_item is not None:
+                                files_to_download.append(preview_item)
                 else:
                     # Download all files from asset (with pagination)
                     output_status("Fetching all files from asset...", json_output)
@@ -1686,6 +1807,8 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     
                     if not target_files:
                         raise FileDownloadError(f"Asset '{asset}' currently has no files to download")
+                    # Before any file is written: a file and a folder of one name (#2070)
+                    check_no_file_folder_collision([f.get('relativePath', '') for f in target_files])
 
                     # Stream: generate presigned URLs and download in parallel
                     output_status(f"Downloading {len(target_files)} file(s) (streaming)...", json_output)
@@ -1707,10 +1830,13 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                                     asset_version_id=asset_version_id,
                                     asset_version_alias=asset_version_alias
                                 )
-                                for file_item in target_files:
+                                placements = confined_local_paths(
+                                    Path(local_path), [(f.get('relativePath', ''),) * 2 for f in target_files])
+                                for file_item, (lp, refusal) in zip(target_files, placements):
                                     rp = file_item.get('relativePath', '')
-                                    lp = Path(local_path) / rp.lstrip('/')
                                     url_entry = url_map.get(rp, {})
+                                    if lp is None:
+                                        url_entry = {'error': refusal}
                                     if not url_entry.get('downloadUrl'):
                                         reason = url_entry.get('error', 'URL generation failed')
                                         output_warning(f"Skipping file {rp}: {reason}", json_output)
@@ -1867,6 +1993,10 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     result['total_files'] = result.get('total_files', 0) + len(unavailable_downloads)
                     result['overall_success'] = False
 
+                if skipped_previews:
+                    # Not failures: a file without a preview is a normal case, but it is reported.
+                    result['skipped_previews'] = skipped_previews
+
                 # Verify downloaded files (skip for streamed downloads — already verified by manager)
                 verified_files = []
                 verification_failures = []
@@ -1875,8 +2005,14 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     verified_files = [d['local_path'] for d in result.get('successful_downloads', [])]
 
                 for file_info in ([] if streamed_download_done else files_to_download):
-                    if file_info.local_path.exists():
-                        actual_size = file_info.local_path.stat().st_size
+                    # A local name the file system cannot represent (for example over 255 bytes) makes
+                    # exists()/stat() raise OSError (Errno 36) instead of answering. Treat it as "not
+                    # saved" so that one file is reported on its own and the rest of the batch result survives.
+                    try:
+                        actual_size = file_info.local_path.stat().st_size if file_info.local_path.exists() else None
+                    except OSError:
+                        actual_size = None
+                    if actual_size is not None:
                         expected_size = file_info.file_size
                         
                         if expected_size is None or actual_size == expected_size:

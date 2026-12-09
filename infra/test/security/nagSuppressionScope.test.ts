@@ -28,6 +28,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { CORE_PIPELINES_DIR, PIPELINE_SOURCE_DIRS } from "../support/addonPipelines";
 
 const read = (relative: string) =>
     fs.readFileSync(path.resolve(__dirname, "..", relative), "utf-8");
@@ -63,26 +64,32 @@ function isCatchAllResourceRegex(regex: string): boolean {
 }
 
 describe("no suppression is a catch-all over Resource wildcards", () => {
-    const FILES = [
-        "../lib/helper/security.ts",
-        "../lib/nestedStacks/storage/storageBuilder-nestedStack.ts",
-    ];
+    // Every stack/construct file under infra/lib that declares a suppression regex is checked, so a
+    // catch-all added or widened anywhere (nested stack, pipeline, add-on) fails here.
+    const FILES = sourceFiles()
+        .filter((file) => suppressionRegexes(fs.readFileSync(file, "utf-8")).length > 0)
+        .map((file) => path.relative(LIB_DIR, file));
 
-    test.each(FILES)("%s declares suppression regexes to check", (file) => {
-        // The control. "None is a catch-all" is satisfied by a file with no suppressions at all, and
-        // security.ts is where they live — so a refactor that moved them elsewhere must fail here
+    test("the walk finds the files that carry suppression regexes", () => {
+        // The control: "none is a catch-all" is satisfied by an empty file list.
+        expect(FILES).toContain("helper/security.ts");
+        expect(FILES).toContain("nestedStacks/apiLambda/apiBuilder2-nestedStack.ts");
+        expect(FILES.length).toBeGreaterThan(5);
+    });
+
+    test("security.ts declares suppression regexes and the storage stack delegates to it", () => {
+        // security.ts is where the shared shapes live, so a refactor that moved them must fail here
         // rather than silently stop the check.
-        const regexes = suppressionRegexes(read(file));
-        if (file.includes("storageBuilder")) {
-            // This one now delegates, so it declares none of its own; the delegation is asserted below.
-            expect(read(file)).toContain("suppressCdkNagErrorsByGrantReadWrite(this)");
-        } else {
-            expect(regexes.length).toBeGreaterThan(4);
-        }
+        expect(suppressionRegexes(read("../lib/helper/security.ts")).length).toBeGreaterThan(4);
+        expect(read("../lib/nestedStacks/storage/storageBuilder-nestedStack.ts")).toContain(
+            "suppressCdkNagErrorsByGrantReadWrite(this)"
+        );
     });
 
     test.each(FILES)("%s has no catch-all Resource regex", (file) => {
-        const offenders = suppressionRegexes(read(file)).filter(isCatchAllResourceRegex);
+        const offenders = suppressionRegexes(
+            fs.readFileSync(path.join(LIB_DIR, file), "utf-8")
+        ).filter(isCatchAllResourceRegex);
         expect(offenders).toEqual([]);
     });
 
@@ -121,8 +128,8 @@ describe("no suppression is a catch-all over Resource wildcards", () => {
         // escape — so the regex cdk-nag receives becomes `::*`, meaning "zero or more colons", and
         // matches nothing. Measured: three suppressions written that way silently applied to nothing
         // and the synth kept failing on findings they were meant to cover.
-        for (const file of FILES.concat([
-            "../lib/nestedStacks/pipelines/genAi/metadata3dLabeling/lambdaBuilder/metadata3dLabelingFunctions.ts",
+        for (const file of FILES.map((f) => "../lib/" + f).concat([
+            "../lib/nestedStacks/pipelines/system/genAiMetadata/lambdaBuilder/systemGenAiMetadataFunctions.ts",
         ])) {
             for (const regex of suppressionRegexes(read(file))) {
                 // Every `*` intended literally is preceded by a backslash in the resolved string.
@@ -151,7 +158,8 @@ describe("no suppression is a catch-all over Resource wildcards", () => {
 describe("the per-asset SNS topic grant is pinned to this deployment", () => {
     const SITES = [
         "../lib/lambdaBuilder/assetFunctions.ts",
-        "../lib/lambdaBuilder/searchIndexBucketSyncFunctions.ts",
+        "../lib/lambdaBuilder/complianceFunctions.ts",
+        "../lib/lambdaBuilder/indexingFunctions.ts",
         "../lib/lambdaBuilder/sendEmailFunctions.ts",
         "../lib/lambdaBuilder/subscriptionFunctions.ts",
     ];
@@ -393,15 +401,14 @@ describe("every appliesTo regex is wrapped in slashes", () => {
  * by path, so the ban is scoped to the pipelines tree.
  */
 describe("no pipeline stack suppresses findings at stack level", () => {
-    const PIPELINES_DIR = path.join(LIB_DIR, "nestedStacks", "pipelines");
-
-    const pipelineFiles = sourceFiles(PIPELINES_DIR);
+    // The core pipelines tree and each add-on pipeline's directory.
+    const pipelineFiles = PIPELINE_SOURCE_DIRS.flatMap((dir) => sourceFiles(dir));
 
     test("[control] the pipelines tree was walked", () => {
         expect(pipelineFiles.length).toBeGreaterThan(20);
     });
 
-    test("no file under lib/nestedStacks/pipelines calls addStackSuppressions", () => {
+    test("no pipeline file (lib/nestedStacks/pipelines, add-on pipelines) calls addStackSuppressions", () => {
         const offenders = pipelineFiles
             .filter((file) => {
                 // Comment lines stripped: the EKS stack explains the removal in prose that names the
@@ -422,7 +429,7 @@ describe("no pipeline stack suppresses findings at stack level", () => {
         // ban above while breaking synthesis for any deployment that enables the EKS pipeline.
         const eksStack = fs.readFileSync(
             path.join(
-                PIPELINES_DIR,
+                CORE_PIPELINES_DIR,
                 "multi",
                 "rapidPipelineEKS",
                 "rapidPipelineEKS-nestedStack.ts"
@@ -445,5 +452,150 @@ describe("no pipeline stack suppresses findings at stack level", () => {
         // run, so "no L1 finding appeared" does not establish that L1 never fires — only that the
         // stack-level L1 entry added nothing those path entries did not already cover. An earlier draft
         // asserted L1 was absent and failed on exactly those pre-existing entries.
+    });
+});
+
+/**
+ * AwsSolutions-SQS3 suppressions sit on dead-letter queues, not on a whole stack or construct.
+ *
+ * Every VAMS source queue redrives to a dead-letter queue
+ * (`test/storage/sqsQueueRedrivePolicy.test.ts` sweeps the emitted templates for that), so a reason
+ * saying the queues use no dead-letter queue contradicts the constructs beside it. Read from source
+ * for the reason given at the top of this file: `templateSynth` runs no Nag rule. Comment lines are
+ * stripped first, as in the pipelines describe above.
+ */
+describe("AwsSolutions-SQS3 suppressions sit on dead-letter queues", () => {
+    /** A source file with its comment lines removed. */
+    const code = (file: string): string =>
+        fs
+            .readFileSync(file, "utf-8")
+            .split("\n")
+            .filter((line) => !/^\s*(?:\/\/|\/\*|\*)/.test(line))
+            .join("\n");
+
+    const files = sourceFiles();
+    const relative = (file: string): string =>
+        path.relative(LIB_DIR, file).split(path.sep).join("/");
+
+    test("no source under infra/lib says its queues are not to use DLQs", () => {
+        // Control: the ban is vacuous if the walk or the comment filter drops every SQS3 entry.
+        const withSqs3 = files.filter((file) => /id:\s*"AwsSolutions-SQS3"/.test(code(file)));
+        expect(withSqs3.length).toBeGreaterThanOrEqual(6);
+        const offenders = files.filter((file) => /not to use DLQs/i.test(code(file))).map(relative);
+        expect(offenders).toEqual([]);
+    });
+
+    test("the API builder and Garnet stacks suppress AwsSolutions-SQS3 on their dead-letter queues", () => {
+        const apiBuilder = code(
+            path.join(LIB_DIR, "nestedStacks", "apiLambda", "apiBuilder-nestedStack.ts")
+        );
+        const garnet = code(
+            path.join(
+                LIB_DIR,
+                "nestedStacks",
+                "addon",
+                "garnetFramework",
+                "garnetFrameworkBuilder-nestedStack.ts"
+            )
+        );
+        const sqs3On = (target: string): RegExp =>
+            new RegExp(
+                String.raw`addResourceSuppressions\(\s*` +
+                    target +
+                    String.raw`\s*,\s*\[\s*\{\s*id:\s*"AwsSolutions-SQS3"`
+            );
+        expect(apiBuilder).toMatch(sqs3On("largeFileProcessingDlq"));
+        expect(garnet).toMatch(
+            sqs3On(
+                String.raw`\[\s*garnetDatabaseIndexerSqsDlq\s*,\s*garnetAssetIndexerSqsDlq\s*,\s*garnetFileIndexerSqsDlq\s*,?\s*\]`
+            )
+        );
+        // Neither stack applies it to its whole scope.
+        for (const source of [apiBuilder, garnet]) {
+            expect(source).not.toMatch(sqs3On("this"));
+        }
+    });
+});
+
+/**
+ * A role's default policy is suppressed through `addRoleDefaultPolicySuppressionsByPath`, never by a raw
+ * cdk-nag path call (#2170).
+ *
+ * With pre-created VAMS stack roles (`app.iamRoleConfig.useCustomVamsStackRoles`), AWS CDK creates no
+ * role `DefaultPolicy`, so `NagSuppressions.addResourceSuppressionsByPath` on
+ * `.../DefaultPolicy/Resource` matches nothing and stops the synth, in both `generateReportOnly` modes.
+ * The helper (`lib/helper/security.ts`) skips that case. Read from source for the reason given at the
+ * top of this file, and because the failure shows only in a synth with customized roles and that
+ * pipeline on, which no default template has for most of these pipelines.
+ */
+describe("role default policies are suppressed through addRoleDefaultPolicySuppressionsByPath", () => {
+    const HELPER = "addRoleDefaultPolicySuppressionsByPath";
+    const CALL =
+        /\b(addRoleDefaultPolicySuppressionsByPath|addResourceSuppressionsByPath|addResourceSuppressions|addStackSuppressions)\s*\(/g;
+
+    /** A source file with its comment lines removed. */
+    const code = (file: string): string =>
+        fs
+            .readFileSync(file, "utf-8")
+            .split("\n")
+            .filter((line) => !/^\s*(?:\/\/|\/\*|\*)/.test(line))
+            .join("\n");
+
+    /** Every `.../DefaultPolicy/Resource` path in code, with the suppression call it is an argument of. */
+    function defaultPolicyPaths(source: string): Array<{ call: string | undefined; line: number }> {
+        const found: Array<{ call: string | undefined; line: number }> = [];
+        for (const match of source.matchAll(/DefaultPolicy\/Resource/g)) {
+            const before = source.slice(0, match.index);
+            const calls = [...before.matchAll(CALL)];
+            found.push({
+                call: calls.length ? calls[calls.length - 1][1] : undefined,
+                line: before.split("\n").length,
+            });
+        }
+        return found;
+    }
+
+    const security = path.join(LIB_DIR, "helper", "security.ts");
+    const uses = sourceFiles()
+        .filter((file) => file !== security)
+        .flatMap((file) =>
+            defaultPolicyPaths(code(file)).map((use) => ({
+                ...use,
+                file: path.relative(LIB_DIR, file).split(path.sep).join("/"),
+            }))
+        );
+
+    test("[control] the walk finds the pipeline default policy suppressions", () => {
+        // 25 on 2026-12-01, in 19 files. Fewer means the walk or the comment filter lost them.
+        expect(uses.length).toBeGreaterThanOrEqual(25);
+        expect(new Set(uses.map((use) => use.file)).size).toBeGreaterThanOrEqual(19);
+    });
+
+    test("every DefaultPolicy/Resource path is an argument of the helper", () => {
+        const offenders = uses
+            .filter((use) => use.call !== HELPER)
+            .map((use) => `${use.file}:${use.line} (${use.call ?? "no suppression call"})`);
+        expect(offenders).toEqual([]);
+    });
+
+    test("the detector reports a raw cdk-nag call and accepts the helper", () => {
+        const raw = [
+            "NagSuppressions.addResourceSuppressionsByPath(",
+            "    Stack.of(this),",
+            "    `/${this.toString()}/X-StateMachine/Role/DefaultPolicy/Resource`,",
+            "    [],",
+            ");",
+        ].join("\n");
+        expect(defaultPolicyPaths(raw)).toEqual([
+            { call: "addResourceSuppressionsByPath", line: 3 },
+        ]);
+        const wrapped = raw.replace("NagSuppressions.addResourceSuppressionsByPath", HELPER);
+        expect(defaultPolicyPaths(wrapped)).toEqual([{ call: HELPER, line: 3 }]);
+        // The EKS stack's array form.
+        expect(
+            defaultPolicyPaths(
+                "NagSuppressions.addResourceSuppressionsByPath(this, [`${p}/Role/DefaultPolicy/Resource`], []);"
+            )
+        ).toEqual([{ call: "addResourceSuppressionsByPath", line: 1 }]);
     });
 });

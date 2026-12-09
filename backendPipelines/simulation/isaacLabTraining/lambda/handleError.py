@@ -22,8 +22,17 @@ logger = safeLogger(service="HandleErrorIsaacLab")
 sfn = boto3.client("stepfunctions", config=retry_config)
 
 
+# The state machine's heartbeatTimeout (isaacLabTraining-construct.ts, 45 minutes) ends a job that sent no
+# heartbeat. The window starts when the job is submitted, so it also ends a job that waited for GPU
+# capacity (RUNNABLE) and never started: the message names both causes (#1305).
+HEARTBEAT_TIMEOUT_MESSAGE = (
+    "The job sent no progress heartbeat within 45 minutes. It may have waited for GPU capacity and "
+    "never started, or the container may have crashed (out of memory) or hung."
+)
+
+
 def lambda_handler(event, context):
-    logger.info(f"Handling error event: {event}")
+    logger.info("Handling error event", event=event)
 
     external_task_token = event.get("externalSfnTaskToken")
     job_name = event.get("jobName", "unknown")
@@ -35,7 +44,7 @@ def lambda_handler(event, context):
     
     # Build error message
     if "Timeout" in error_type:
-        error_message = f"Job '{job_name}' failed: Heartbeat timeout - container may have crashed (OOM) or hung"
+        error_message = f"Job '{job_name}' failed: {HEARTBEAT_TIMEOUT_MESSAGE}"
     elif "TaskFailed" in error_type:
         error_message = f"Job '{job_name}' failed: {error_cause}"
     else:

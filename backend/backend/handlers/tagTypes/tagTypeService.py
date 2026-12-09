@@ -3,7 +3,7 @@
 
 import boto3
 import json
-from datetime import datetime
+from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeDeserializer
 from aws_lambda_powertools.utilities.typing import LambdaContext
@@ -14,7 +14,12 @@ from common.resourceNames import get_table_name, ResourceKeys
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler, log_action
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import (
+    bind_request, issue_token, read_optional_token, InvalidPagingTokenError,
+    PagingTokenUnavailableError,
+)
 from common.tagScope import GLOBAL_SCOPE, normalize_scope
 
 # GSI on the tag-type table's name attribute, used for cross-scope name lookups.
@@ -94,6 +99,9 @@ def get_tag_types(query_params: dict, claims_and_roles: dict) -> dict:
     try:
         requested_database_id = query_params.get('databaseId')
         scope = query_params.get('scope')  # 'global' | 'all' | None
+        # Read before choosing a branch: the scoped branches return their whole partition and issue
+        # no token, so a token sent with them was issued for another request and is refused.
+        starting_token = read_optional_token(query_params.get('startingToken'))
 
         deserializer = TypeDeserializer()
         paginator = dynamodb_client.get_paginator('scan')
@@ -108,12 +116,13 @@ def get_tag_types(query_params: dict, claims_and_roles: dict) -> dict:
         elif scope == 'global':
             raw_tag_type_items = _query_all_in_partition(tag_type_table, GLOBAL_SCOPE)
         else:
+            # The startingToken carries the paginator's own NextToken, sealed (common.pagingToken).
             page_iterator_tag_types = paginator.paginate(
                 TableName=tag_type_table_name,
                 PaginationConfig={
                     'MaxItems': int(query_params['maxItems']),
                     'PageSize': int(query_params['pageSize']),
-                    'StartingToken': query_params.get('startingToken')
+                    'StartingToken': starting_token
                 }
             ).build_full_result()
             raw_tag_type_items = [
@@ -121,7 +130,7 @@ def get_tag_types(query_params: dict, claims_and_roles: dict) -> dict:
                 for tt in page_iterator_tag_types.get("Items", [])
             ]
             if 'NextToken' in page_iterator_tag_types:
-                tag_type_next_token = page_iterator_tag_types['NextToken']
+                tag_type_next_token = issue_token(page_iterator_tag_types['NextToken'])
 
         # Get all tags (no pagination needed for tags lookup)
         raw_tag_items = []
@@ -196,6 +205,10 @@ def get_tag_types(query_params: dict, claims_and_roles: dict) -> dict:
 
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        # A refused pagination token carries its own caller-facing message, and a token that cannot
+        # be issued or read is a server error; the catch-all below would replace either.
+        raise
     except Exception as e:
         logger.exception(f"Error getting tag types: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving tag types")
@@ -295,7 +308,7 @@ def delete_tag_type(tag_type_name: str, claims_and_roles: dict, database_id: str
         )
         
         # Return success response
-        timestamp = datetime.utcnow().isoformat()
+        timestamp = utc_now().isoformat()
         return TagTypeOperationResponseModel(
             success=True,
             message=f"Tag type '{tag_type_name}' deleted successfully",
@@ -362,7 +375,10 @@ def handle_get_request(event):
         response = {"Items": formatted_items}
         if 'NextToken' in result:
             response['NextToken'] = result['NextToken']
-        
+
+        log_action(event, "tagTypeList", item_count=len(formatted_items),
+                   request_parameters={key: value for key, value in query_params.items() if value is not None})
+
         return success(body={"message": response})
         
     except VAMSGeneralErrorResponse as v:
@@ -409,7 +425,8 @@ def handle_delete_request(event):
 
         # Delete tag type
         result = delete_tag_type(tag_type_name, claims_and_roles, database_id)
-        
+        log_action(event, "tagTypeDelete", tagTypeId=tag_type_name, database_id=database_id)
+
         return success(body=result.dict())
         
     except VAMSGeneralErrorResponse as v:
@@ -419,10 +436,13 @@ def handle_delete_request(event):
         logger.exception(f"Error handling DELETE request: {e}")
         return internal_error(event=event)
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for tag type service operations (GET, DELETE)"""
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

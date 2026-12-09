@@ -6,7 +6,9 @@
 import os
 import boto3
 import json
-from datetime import datetime
+import secrets
+import string
+from common.timestamps import utc_now
 from botocore.exceptions import ClientError
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
@@ -16,7 +18,7 @@ from common.validators import validate, normalize_userid, find_confusable_userid
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_auth_changes
+from customLogging.auditLogging import log_action, log_auth_changes, audited_handler
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2, internal_error, success,
@@ -42,6 +44,11 @@ logger = safeLogger(service_name="CognitoUserService")
 
 # Largest page Cognito's ListUsers accepts.
 COGNITO_LIST_USERS_PAGE_SIZE = 60
+
+# Random password set during a reset; long enough for any pool minimum and the 256 maximum.
+UNUSABLE_PASSWORD_LENGTH = 64
+# Symbols from the set Cognito counts as special characters.
+UNUSABLE_PASSWORD_SYMBOLS = "^$*.[]{}()?!@#%&/,><:;|_~"  # nosec B105 - character set for random generation, not a password
 
 # Global variables for claims and roles
 claims_and_roles = {}
@@ -116,8 +123,22 @@ def extract_user_attributes(user):
         'enabled': user.get('Enabled', True),
         'userCreateDate': user.get('UserCreateDate').isoformat() if user.get('UserCreateDate') else None,
         'userLastModifiedDate': user.get('UserLastModifiedDate').isoformat() if user.get('UserLastModifiedDate') else None,
-        'mfaEnabled': attributes.get('mfa_enabled', 'false') == 'true'
     }
+
+
+def get_user_mfa_enabled(username):
+    """Whether a Cognito user has an MFA method set up (a non-empty UserMFASettingList).
+
+    ListUsers does not report MFA settings, so each user takes one AdminGetUser call. A user
+    that no longer exists has none; any other error propagates.
+    """
+    try:
+        response = cognito_client.admin_get_user(UserPoolId=user_pool_id, Username=username)
+    except ClientError as e:
+        if e.response['Error']['Code'] == 'UserNotFoundException':
+            return False
+        raise
+    return bool(response.get('UserMFASettingList'))
 
 
 #######################
@@ -156,10 +177,13 @@ def list_cognito_users(starting_token=None, max_results=60):
         for user in response.get('Users', []):
             try:
                 user_data = extract_user_attributes(user)
-                users.append(user_data)
             except Exception as e:
                 logger.warning(f"Error extracting user data: {e}")
                 continue
+            # Outside the per-user guard: a failed lookup fails the request rather than
+            # dropping the user or reporting MFA as off
+            user_data['mfaEnabled'] = get_user_mfa_enabled(user_data['userId'])
+            users.append(user_data)
         
         result = {'users': users}
         
@@ -241,7 +265,7 @@ def create_cognito_user(user_data, claims_and_roles):
         
         logger.info(f"Successfully created Cognito user {user_id}")
         
-        now = datetime.utcnow().isoformat()
+        now = utc_now().isoformat()
         return CognitoUserOperationResponseModel(
             success=True,
             message=f"User {user_id} created successfully. A welcome email with temporary password has been sent to their email.",
@@ -326,7 +350,7 @@ def update_cognito_user(user_id, update_data, claims_and_roles):
         
         logger.info(f"Successfully updated Cognito user {user_id}")
         
-        now = datetime.utcnow().isoformat()
+        now = utc_now().isoformat()
         return CognitoUserOperationResponseModel(
             success=True,
             message=f"User {user_id} updated successfully",
@@ -372,7 +396,7 @@ def delete_cognito_user(user_id, claims_and_roles):
         
         logger.info(f"Successfully deleted Cognito user {user_id}")
         
-        now = datetime.utcnow().isoformat()
+        now = utc_now().isoformat()
         return CognitoUserOperationResponseModel(
             success=True,
             message=f"User {user_id} deleted successfully",
@@ -393,14 +417,35 @@ def delete_cognito_user(user_id, claims_and_roles):
         raise VAMSGeneralErrorResponse("Error deleting user")
 
 
+def generate_unusable_password():
+    """Return a random password that satisfies the user pool password policy.
+
+    It is set on the account only so that the account moves to FORCE_CHANGE_PASSWORD; it is
+    never returned, logged or sent, and the invitation resend replaces it with the temporary
+    password Cognito generates.
+    """
+    required = [
+        secrets.choice(string.ascii_lowercase),
+        secrets.choice(string.ascii_uppercase),
+        secrets.choice(string.digits),
+        secrets.choice(UNUSABLE_PASSWORD_SYMBOLS),
+    ]
+    alphabet = string.ascii_letters + string.digits + UNUSABLE_PASSWORD_SYMBOLS
+    rest = [secrets.choice(alphabet) for _ in range(UNUSABLE_PASSWORD_LENGTH - len(required))]
+    characters = required + rest
+    secrets.SystemRandom().shuffle(characters)
+    return "".join(characters)
+
+
 def reset_user_password(user_id, claims_and_roles):
     """Reset a Cognito user's password
 
-    Starts the Cognito password reset flow with admin_reset_user_password, which puts the
-    account into RESET_REQUIRED state and emails the user a password reset code. An account
-    that has never completed a first sign-in has no password to reset, so for those Cognito
-    resends the invitation message with a new temporary password. The account itself is left
-    in place on both paths, along with its email, phone and other attributes.
+    Replaces the user's password with a new temporary password and emails it with the user
+    pool's invitation message. admin_set_user_password with Permanent=False puts the account
+    into FORCE_CHANGE_PASSWORD with a random password nobody holds, and admin_create_user with
+    MessageAction RESEND then has Cognito generate a temporary password and email it. The user
+    must set a new password at their next sign-in. The account itself is left in place, along
+    with its sub, email, phone and other attributes.
 
     Args:
         user_id: The user ID to reset password for
@@ -414,38 +459,33 @@ def reset_user_password(user_id, claims_and_roles):
 
         logger.info(f"Resetting password for Cognito user {user_id}")
 
-        try:
-            cognito_client.admin_reset_user_password(
-                UserPoolId=user_pool_id,
-                Username=user_id
-            )
-            logger.info(f"Started the password reset flow for user {user_id}")
-            delivery_detail = "A password reset code has been sent to their email."
-        except ClientError as e:
-            error_code = e.response['Error']['Code']
-            if error_code == 'UserNotFoundException':
-                raise VAMSGeneralErrorResponse("User not found")
-            if error_code not in ('NotAuthorizedException', 'InvalidParameterException'):
-                raise
+        cognito_client.admin_set_user_password(
+            UserPoolId=user_pool_id,
+            Username=user_id,
+            Password=generate_unusable_password(),
+            Permanent=False
+        )
+        logger.info(f"Replaced the password of user {user_id}; the account requires a password change")
 
-            # The reset code flow needs an account that has completed its first sign-in and
-            # has a verified email or phone; otherwise the invitation message is resent
-            logger.info(f"Password reset flow unavailable for user {user_id} ({error_code}), resending invitation")
+        try:
             cognito_client.admin_create_user(
                 UserPoolId=user_pool_id,
                 Username=user_id,
                 MessageAction='RESEND',
                 DesiredDeliveryMediums=['EMAIL']
             )
-            logger.info(f"Resent the invitation message for user {user_id}")
-            delivery_detail = "A new temporary password has been sent to their email."
+        except ClientError as e:
+            logger.exception(f"Cognito error sending the temporary password: {e.response['Error']['Code']}")
+            raise VAMSGeneralErrorResponse(
+                "The password was reset but the temporary password email could not be sent. "
+                "Reset the password again to resend it."
+            )
+        logger.info(f"Sent a temporary password to user {user_id}")
 
-        logger.info(f"Successfully reset password for Cognito user {user_id}")
-
-        now = datetime.utcnow().isoformat()
+        now = utc_now().isoformat()
         return CognitoUserOperationResponseModel(
             success=True,
-            message=f"Password reset successfully for user {user_id}. {delivery_detail}",
+            message=f"Password reset successfully for user {user_id}. A new temporary password has been sent to their email.",
             userId=user_id,
             operation="resetPassword",
             timestamp=now
@@ -514,6 +554,11 @@ def handle_get_request(event):
                 # Fall back to raw user data if conversion fails
                 formatted_users.append(user)
         
+        log_action(event, "cognitoUserList", item_count=len(formatted_users), request_parameters={
+            "startingToken": query_params.get('starting_token'),
+            "pageSize": query_params.get('max_results'),
+        })
+
         response = {'users': formatted_users}
         if 'NextToken' in result:
             response['NextToken'] = result['NextToken']
@@ -594,10 +639,11 @@ def handle_post_request(event):
             result = reset_user_password(user_id, claims_and_roles)
             
             # AUDIT LOG: Password reset
+            # The temporary password is never recorded.
             log_auth_changes(event, "cognitoUserPasswordReset", {
                 "userId": result.userId,
                 "operation": "resetPassword"
-            })
+            }, entity_id=result.userId, ids={"targetUserId": result.userId})
             
             return success(body=result.dict())
         
@@ -635,6 +681,10 @@ def handle_post_request(event):
                 "operation": "create",
                 "email": request_model.email,
                 "phone": request_model.phone
+            }, entity_id=result.userId, ids={"targetUserId": result.userId}, changes={
+                "userId": result.userId,
+                "email": request_model.email,
+                "phone": request_model.phone,
             })
             
             return success(body=result.dict())
@@ -752,6 +802,9 @@ def handle_put_request(event):
             "email": audit_email,
             "phone": audit_phone,
             "clearPhone": clear_phone
+        }, entity_id=result.userId, ids={"targetUserId": result.userId}, changes={
+            "email": audit_email,
+            "phone": "" if clear_phone else audit_phone,
         })
         
         return success(body=result.dict())
@@ -805,7 +858,7 @@ def handle_delete_request(event):
         log_auth_changes(event, "cognitoUserDelete", {
             "userId": result.userId,
             "operation": "delete"
-        })
+        }, entity_id=result.userId, ids={"targetUserId": result.userId})
         
         return success(body=result.dict())
     
@@ -817,6 +870,7 @@ def handle_delete_request(event):
         return internal_error(event=event)
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for Cognito user service APIs"""
     global claims_and_roles

@@ -20,6 +20,7 @@ import {
     FileOperationResult,
 } from "../../../services/FileOperationsService";
 import { addFiles } from "../utils/FileManagerUtils";
+import Synonyms from "../../../synonyms";
 import "./MoveFilesModal.css";
 
 export interface MoveFilesModalProps {
@@ -30,6 +31,9 @@ export interface MoveFilesModalProps {
     databaseId: string;
     fileTreeData: FileTree;
     onSuccess: (operation: "move" | "copy", results: FileOperationResult[]) => void;
+    // Whether the role may call the move and copy routes; a refused operation cannot be chosen.
+    canMove?: boolean;
+    canCopy?: boolean;
 }
 
 type OperationMode = "move" | "copy";
@@ -43,9 +47,12 @@ export function MoveFilesModal({
     databaseId,
     fileTreeData,
     onSuccess,
+    canMove = true,
+    canCopy = true,
 }: MoveFilesModalProps) {
+    const initialMode: OperationMode = canMove || !canCopy ? "move" : "copy";
     // State management
-    const [operationMode, setOperationMode] = useState<OperationMode>("move");
+    const [operationMode, setOperationMode] = useState<OperationMode>(initialMode);
     const [copyTarget, setCopyTarget] = useState<CopyTarget>("same");
     const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
     const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(["/"]));
@@ -64,7 +71,7 @@ export function MoveFilesModal({
     // Reset state when modal opens/closes
     useEffect(() => {
         if (visible) {
-            setOperationMode("move");
+            setOperationMode(initialMode);
             setCopyTarget("same");
             setSelectedFolder(null);
             setExpandedFolders(new Set(["/"]));
@@ -86,7 +93,7 @@ export function MoveFilesModal({
             }
             setFileNameError("");
         }
-    }, [visible, selectedFiles]);
+    }, [visible, selectedFiles, initialMode]);
 
     // Handle folder selection
     const handleFolderSelect = (folderPath: string) => {
@@ -248,6 +255,7 @@ export function MoveFilesModal({
 
         const successCount = operationResults.filter((r) => r.success).length;
         const failureCount = operationResults.filter((r) => !r.success).length;
+        const pastTense = operationMode === "copy" ? "copied" : "moved";
 
         return (
             <Container header={<Header variant="h3">Operation Results</Header>}>
@@ -273,9 +281,9 @@ export function MoveFilesModal({
                     {successCount > 0 && (
                         <Alert
                             type="success"
-                            header={`Successfully ${operationMode}d ${successCount} file(s)`}
+                            header={`Successfully ${pastTense} ${successCount} file(s)`}
                         >
-                            Files have been {operationMode}d to: {selectedFolder}
+                            Files have been {pastTense} to: {selectedFolder}
                             {operationMode === "copy" &&
                                 copyTarget === "different" &&
                                 selectedAsset && (
@@ -368,8 +376,18 @@ export function MoveFilesModal({
                             setOperationMode(detail.selectedId as OperationMode)
                         }
                         options={[
-                            { text: "Move", id: "move" },
-                            { text: "Copy", id: "copy" },
+                            {
+                                text: "Move",
+                                id: "move",
+                                disabled: !canMove,
+                                disabledReason: `Your role does not allow moving files of this ${Synonyms.asset}.`,
+                            },
+                            {
+                                text: "Copy",
+                                id: "copy",
+                                disabled: !canCopy,
+                                disabledReason: `Your role does not allow copying files of this ${Synonyms.asset}.`,
+                            },
                         ]}
                     />
                 </FormField>

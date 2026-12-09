@@ -10,6 +10,16 @@ describes a single processing step and how it is executed (Lambda, SQS, EventBri
 Cloud). Pipelines are database-scoped (`GLOBAL` pipelines are shared); workflows reference pipelines
 to compose multi-step processing. See [Workflows](workflows.md).
 
+:::info[System pipelines]
+A pipeline that the deployment registered from a `vamsSchema` bundle marked `isSystem` is a system pipeline: `pipeline get` and `pipeline list` show `System: True` for it, and `--json-output` carries `"isSystem": true`. The API holds a system pipeline read-only, and each command reports the API's `400` message when it refuses one:
+
+-   `pipeline update` accepts only `--enable` / `--disable`. Any other option is refused, naming the field, even when the value equals the stored one.
+-   `pipeline delete` and `pipeline unarchive` are refused.
+-   `pipeline template create` and `pipeline template delete` are refused. `pipeline template update` may change only the config body, web form JSON, and tag schema; any other option whose value differs from the stored one is refused, naming the field. `pipeline tag-schema set` works as on any pipeline.
+
+Disabling is a pause: the deployment re-enables the pipeline when it next registers its bundle. See [System pipelines](../../concepts/pipelines-and-workflows.md#system-pipelines).
+:::
+
 ---
 
 ## pipeline list
@@ -165,18 +175,18 @@ vamscli pipeline template update -d my-db -p my-pipeline -t to-obj --allow-custo
 vamscli pipeline template delete -d my-db -p my-pipeline -t to-obj
 ```
 
-| Option (create/update)                | Description                                                           |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| `-n, --name`                          | Template name                                                         |
-| `-t, --template-id`                   | Explicit template ID (a GUID is generated when omitted, on create)    |
-| `--config-format`                     | `json` / `yaml` / `openjd` / `xml` / `raw`                            |
-| `--config-body[-file]`                | The configuration body (inline or from a file)                        |
-| `--web-form-json` / `--web-form-file` | Optional web-form definition                                          |
-| `--allow-custom-edit`                 | Allow per-execution custom override of the config (see note)          |
-| `--default`                           | Set this template as the pipeline's default (see note)                |
-| `--input-instructions`                | Instructions shown to the user                                        |
-| `--overrides[-file]`                  | Per-template overrides (arity, metadata inputs, asset scope, filters) |
-| `--tag-schema[-file]`                 | Inline tag schema (list of field definitions)                         |
+| Option (create/update)                | Description                                                                                              |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `-n, --name`                          | Template name                                                                                            |
+| `-t, --template-id`                   | Explicit template ID (a GUID is generated when omitted, on create)                                       |
+| `--config-format`                     | `json` / `yaml` / `openjd` / `xml` / `raw`                                                               |
+| `--config-body[-file]`                | The configuration body (inline or from a file)                                                           |
+| `--web-form-json` / `--web-form-file` | Optional web-form definition                                                                             |
+| `--allow-custom-edit`                 | Allow per-execution custom override of the config (see note)                                             |
+| `--default`                           | Set this template as the pipeline's default (see note)                                                   |
+| `--input-instructions`                | Instructions shown to the user                                                                           |
+| `--overrides` / `--overrides-file`    | Per-template overrides (arity, metadata inputs, asset scope, filters) as inline JSON or from a JSON file |
+| `--tag-schema[-file]`                 | Inline tag schema (list of field definitions)                                                            |
 
 The `--overrides` block is at most 64 KB serialized, the same budget as the pipeline's own
 `systemConfig`, whose keys it replaces a subset of.

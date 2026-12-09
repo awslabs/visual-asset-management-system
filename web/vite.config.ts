@@ -59,15 +59,18 @@ export default defineConfig({
         }),
     ],
     optimizeDeps: {
-        esbuildOptions: {
-            // es2022 is required for native class-field syntax. Anything
-            // lower causes esbuild to lower class fields to a `__publicField`
-            // helper that does not always get injected into pre-bundled ESM
-            // deps — and the bug is invisible until those deps' worker
-            // bundles execute, which happens deep inside maplibre-gl when
-            // setData/addLayer/etc. fire. Browser support for class fields
-            // is universal across our prod target (>0.2%, not dead).
-            target: "es2022",
+        // Rolldown pre-bundles the dependencies; the target is set on its transform.
+        rolldownOptions: {
+            transform: {
+                // es2022 is required for native class-field syntax. Anything
+                // lower lowers class fields to a `__publicField`-style
+                // helper that does not always get injected into pre-bundled ESM
+                // deps — and the bug is invisible until those deps' worker
+                // bundles execute, which happens deep inside maplibre-gl when
+                // setData/addLayer/etc. fire. Browser support for class fields
+                // is universal across our prod target (>0.2%, not dead).
+                target: "es2022",
+            },
         },
         // Only scan the app entry point — prevents Vite from scanning viewer plugin HTML files
         // in customInstalls/ and public/viewers/ directories
@@ -100,6 +103,18 @@ export default defineConfig({
             // @aws-amplify/ui-react v5's maplibre-gl-js-amplify that
             // doesn't exist in Amplify v6. VAMS doesn't use Amplify Geo.
             external: ["@aws-amplify/geo"],
+            output: {
+                // Every file under `assets/` is content-hashed and is uploaded as immutable, while
+                // `.mjs` files need an upload of their own to carry a JavaScript Content-Type (see
+                // ES_MODULE_CONTENT_TYPE in infra/lib/helper/webAppDeployment.ts). Emitting `.mjs`
+                // assets — the pdf.js worker — as `.js` keeps the two upload sets disjoint.
+                assetFileNames: (assetInfo) => {
+                    const name = assetInfo.names?.[0] ?? assetInfo.name ?? "";
+                    return name.endsWith(".mjs")
+                        ? "assets/[name]-[hash].js"
+                        : "assets/[name]-[hash][extname]";
+                },
+            },
         },
     },
     define: {

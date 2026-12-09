@@ -7,10 +7,12 @@ import {
     fetchDatabaseAssets,
     fetchAllAssets,
     fetchAssetS3Files,
+    fetchAssetS3FilesPage,
     fetchFileInfo,
     searchAssets,
 } from "../../../services/APIService";
 import { appCache } from "../../../services/appCache";
+import { readAssetLocationKey } from "../../../common/assetPaths";
 
 /**
  * Asset / file / version lookups for the execute wizard's selectors. These are core-entity reads, so
@@ -140,6 +142,7 @@ export async function searchAssetsPaged(
                 includeHighlights: false,
                 explainResults: false,
                 includeArchived: false,
+                sort: [{ field: "str_assetname", order: "asc" }],
             })) as [boolean, any];
             if (ok && result?.hits?.hits) {
                 return [
@@ -193,7 +196,7 @@ export async function listAssets(databaseId?: string): Promise<[boolean, AssetSu
             ? await fetchDatabaseAssets({ databaseId: scoped })
             : await fetchAllAssets({});
         if (Array.isArray(result)) return [true, result as AssetSummary[]];
-        return [false, "Failed to load assets."];
+        return [false, typeof result === "string" && result ? result : "Failed to load assets."];
     } catch (e: any) {
         return [false, e?.message || "Failed to load assets."];
     }
@@ -215,6 +218,111 @@ export async function listAssetFiles(
     }
 }
 
+/** One page of an asset's file LISTING, with the token that continues it. */
+export interface AssetFileListPage {
+    items: AssetFileSummary[];
+    nextToken?: string;
+}
+
+/**
+ * Files per page of the bulk picker's listing. The listing runs in basic mode (no per-object
+ * lookups), so a large page costs one request and lets a whole-asset walk reach the execution cap
+ * in a couple of pages.
+ */
+export const BULK_FILE_PAGE_SIZE = 500;
+
+/**
+ * The path in the asset ("/models/a.obj") of a file that a listing scoped to the folder `prefix`
+ * returned with `relativePath` and full `key`.
+ *
+ * A scoped listing names each file relative to the folder, and its key is the asset's location, then
+ * the folder (the prefix without one leading "/"), then that rest. The location is not known here and
+ * cannot be read from the asset id: it is `{assetId}/` only for an asset at the root of an `{assetId}`
+ * registration, `team1/{assetId}/` under a base prefix, `{databaseId}/{assetId}/` on the database
+ * layout. So the path is the folder plus the rest. The listing writes the rest after one "/", except
+ * for a folder that does not end in "/" whose rest starts with one; the reading the key ends with,
+ * leaving a folder location before it, is taken. Otherwise the listed path is kept: a single-file
+ * asset's listing names paths in the asset already.
+ */
+export function pathInAssetOfScopedFile(prefix: string, relativePath: string, key: string): string {
+    const folder = prefix.startsWith("/") ? prefix.slice(1) : prefix;
+    if (!folder) return relativePath;
+    const readings = relativePath.startsWith("/")
+        ? [relativePath.slice(1), relativePath]
+        : [relativePath];
+    for (const rest of readings) {
+        const tail = folder + rest;
+        if (key.length > tail.length && key.endsWith(tail)) {
+            const location = key.slice(0, key.length - tail.length);
+            if (location.endsWith("/")) return `/${tail}`;
+        }
+    }
+    return relativePath;
+}
+
+/**
+ * One page of an asset's files in listing order, continued by `startingToken`, optionally scoped to
+ * an asset-relative folder `prefix` on the server.
+ *
+ * The bulk picker walks THIS rather than the search index: a search page is capped and unordered,
+ * whereas the listing paginates the asset's whole file set deterministically, which is what "select
+ * every file under this folder" needs. Folders and archived or deleted entries are dropped — none of
+ * them is a selectable input.
+ */
+export async function listAssetFilesPage(
+    databaseId: string,
+    assetId: string,
+    options: { startingToken?: string; prefix?: string; pageSize?: number } = {}
+): Promise<[boolean, AssetFileListPage | string]> {
+    try {
+        const result = await fetchAssetS3FilesPage({
+            databaseId,
+            assetId,
+            includeArchived: false,
+            basic: true,
+            startingToken: options.startingToken || null,
+            pageSize: options.pageSize || BULK_FILE_PAGE_SIZE,
+            prefix: options.prefix || null,
+        });
+        if (!result?.success) {
+            return [false, result?.error || "Failed to load files."];
+        }
+        const items = (result.items || [])
+            .filter((f: any) => f && !f.isFolder && !f.isArchived && !f.isPermanentlyDeleted)
+            .map((f: any) => {
+                // An unscoped listing names the path in the asset; a scoped one names it relative
+                // to the folder (pathInAssetOfScopedFile).
+                const fullKey: string = f.key || "";
+                const listed: string = f.relativePath || "";
+                const inAsset =
+                    options.prefix && listed
+                        ? pathInAssetOfScopedFile(options.prefix, listed, fullKey)
+                        : listed;
+                const raw: string = inAsset || fullKey;
+                const relativePath = raw.startsWith("/") ? raw : `/${raw}`;
+                return {
+                    fileName: f.fileName || relativePath.split("/").pop() || relativePath,
+                    key: f.key || relativePath,
+                    relativePath,
+                    isFolder: false,
+                    versionId: f.versionId || undefined,
+                } as AssetFileSummary;
+            })
+            .filter((f: AssetFileSummary) => f.relativePath !== "/");
+        return [true, { items, nextToken: result.nextToken || undefined }];
+    } catch (e: any) {
+        return [false, e?.message || "Failed to load files."];
+    }
+}
+
+/** The asset's stored location key, or null when the asset cannot be read (src/common/assetPaths). */
+export async function getAssetLocationKey(
+    databaseId: string,
+    assetId: string
+): Promise<string | null> {
+    return readAssetLocationKey(databaseId, assetId);
+}
+
 /** One page of file results, shaped like AssetSearchPage so the pickers read the same. */
 export interface AssetFilePage {
     items: AssetFileSummary[];
@@ -228,7 +336,7 @@ export interface AssetFilePage {
  *
  * Mirrors `searchAssetsPaged`: the search index resolves the term server-side when available, so an
  * asset holding thousands of files does not have to be pulled into the browser to be filtered. The
- * `file` entity type is indexed separately from `asset` (handlers/indexing/fileIndexer.py), keyed by
+ * `file` entity type is indexed separately from `asset` (handlers/osSemanticSearch/osFileIndexer.py), keyed by
  * `str_key` (the asset-relative path) with `str_assetid` / `str_databaseid` scoping it.
  *
  * Falls back to the direct listing when OpenSearch is off, when the call fails, or when the response
@@ -256,6 +364,10 @@ export async function searchAssetFilesPaged(
                 includeHighlights: false,
                 explainResults: false,
                 includeArchived: false,
+                // Every wildcard hit scores alike, so unsorted the page comes back in index order and
+                // a file can sit past the page cap however the term is refined. Key order makes the
+                // first page deterministic and lists the shallow paths first.
+                sort: [{ field: "str_key", order: "asc" }],
             })) as [boolean, any];
             if (ok && result?.hits?.hits) {
                 const items = result.hits.hits

@@ -282,6 +282,7 @@ class TestInterimPipelineTracking:
              patch.object(ipt.eo, "record_pipeline_output_files", MagicMock()), \
              patch.object(ipt.eo, "set_pipeline_status", MagicMock()), \
              patch.object(ipt.eo, "set_pipeline_status_running", run_status), \
+             patch.object(ipt, "_next_pipeline_override_used", return_value=None), \
              patch.object(ipt, "_get_original_input_entries", return_value=[]):
             ipt.lambda_handler(self._event(body), MagicMock())
         run_status.assert_called_once()
@@ -345,6 +346,34 @@ class TestInterimPipelineTracking:
         # Shadowed entry keeps the original asset identity for traceability.
         assert by_rel["/test/pump.e57"]["assetId"] == "a1"
         assert result["inputManifestS3Location"].endswith("pipeline2/manifest.json")
+
+    @pytest.mark.parametrize("sent, expected", [
+        ({"outputAssetRootS3Key": "a1xyz/"}, "a1xyz/"),
+        ({"outputAssetRootS3Key": ""}, ""),   # a results-only run
+        ({}, ""),                             # a definition generated before ASL schema version 7
+    ])
+    def test_next_manifest_names_the_output_asset_root_key(self, sent, expected):
+        # #2292: a later step's manifest carries the output asset's root key the launch sent, so
+        # {{outputTargetAssetRootS3Key}} renders the same value at every step.
+        inputs_table = MagicMock(query=MagicMock(return_value={"Items": []}))
+        body = {
+            "workflowExecutionId": "EXEC1",
+            "workflowExecutionS3InputOutputBucket": "abkt",
+            "outputFilesPrefix": "pipelines/wei/EXEC1/files/",
+            "nextPipelineManifestS3Key": "pipelines/workflowExecutionInputs/EXEC1/pipeline2/manifest.json",
+            "nextPipelineConfigS3Key": "pipelines/workflowExecutionInputs/EXEC1/pipeline2/config.json",
+            "outputAssetId": "a1", "outputDatabaseId": "db", **sent,
+        }
+        captured = {}
+        put_object = MagicMock(side_effect=lambda **kw: captured.update({kw["Key"]: kw["Body"]}))
+        with patch.object(ipt.dynamodb, "Table", return_value=inputs_table), \
+             patch.object(ipt.s3c, "put_object", put_object), \
+             patch.object(ipt.s3c, "get_object", MagicMock(side_effect=_absent_object_error())), \
+             patch.object(ipt.eo, "list_current_output_files", return_value=[]):
+            ipt.prepare_next_pipeline(body)
+        envelope = json.loads(captured[body["nextPipelineManifestS3Key"]].decode("utf-8"))
+        assert envelope["outputTarget"]["assetId"] == "a1"
+        assert envelope["outputTarget"]["assetRootS3Key"] == expected
 
     def test_next_pipeline_config_template_tags_rendered(self):
         # The interim lambda reads the next pipeline's raw config from S3, renders its template tags
@@ -487,7 +516,8 @@ class TestHandleExecutionError:
         body = {"workflowExecutionId": "EXEC1", "workflowDatabaseId": "wdb", "workflowId": "wf"}
         pipeline_rows = [
             {"pipelineExecutionId": "P1", "workflowExecutionId": "EXEC1", "executionStatus": "RUNNING",
-             "registeredSubExecutions": [{"resourceType": "ecsTask", "taskArn": "arn:task:9"}]},
+             "registeredSubExecutions": [
+                 {"resourceType": "ecsTask", "taskArn": "arn:aws:ecs:us-east-1:123456789012:task/cluster/0123abcd"}]},
         ]
         logs_table = MagicMock()
         main_table = MagicMock(query=MagicMock(return_value={"Items": []}))
@@ -503,7 +533,8 @@ class TestHandleExecutionError:
             heh.lambda_handler({"body": body, "errorInfo": {"Error": "States.Timeout"}}, MagicMock())
 
         error_log = logs_table.put_item.call_args.kwargs["Item"]["errorLog"]
-        assert "arn:task:9" in error_log
+        assert "(0123abcd)" in error_log
+        assert "arn:" not in error_log and "123456789012" not in error_log
 
 
 @pytest.mark.unit
@@ -535,18 +566,51 @@ class TestStopRegisteredSubProcesses:
         sfn = MagicMock()
         sfn.stop_execution.side_effect = _client_error("AccessDeniedException")
         message = eo.stop_registered_sub_process(
-            {"resourceType": "stepFunctionsExecution", "executionArn": "arn:sub:1"},
+            {"resourceType": "stepFunctionsExecution",
+             "executionArn": "arn:aws:states:us-east-1:123456789012:execution:sub:run-1"},
             sfn_client=sfn)
-        assert "arn:sub:1" in message and "AccessDeniedException" in message
+        assert message == "Sub-process stop failed for run-1: AccessDeniedException"
+        sfn.stop_execution.assert_called_once_with(
+            executionArn="arn:aws:states:us-east-1:123456789012:execution:sub:run-1")
 
     def test_unsupported_resource_type_names_its_locator(self):
-        message = eo.stop_registered_sub_process({"resourceType": "ecsTask", "taskArn": "arn:task:1"})
-        assert "arn:task:1" in message
+        message = eo.stop_registered_sub_process(
+            {"resourceType": "ecsTask", "taskArn": "arn:aws:ecs:us-east-1:123456789012:task/cluster/0123abcd"})
+        assert "Sub-process of type 'ecsTask' (0123abcd) could not be stopped" in message
+        assert "arn:" not in message and "123456789012" not in message
 
     def test_no_client_is_a_silent_no_op(self):
         # A caller without stop permissions still reconciles the rows rather than reporting noise.
         assert eo.stop_registered_sub_process(
             {"resourceType": "stepFunctionsExecution", "executionArn": "arn:sub:1"}) == ""
+
+    def test_the_display_identifier_reduces_only_arns(self):
+        assert eo.display_identifier("arn:aws:states:us-east-1:123456789012:execution:sub:run-1") == "run-1"
+        assert eo.display_identifier("arn:aws:batch:us-east-1:123456789012:job/abc-123") == "abc-123"
+        assert eo.display_identifier("job-1") == "job-1"
+        assert eo.display_identifier("") == ""
+
+    def test_a_stop_failure_logs_the_full_arn_but_returns_the_execution_name(self):
+        execution_arn = "arn:aws:states:us-east-1:123456789012:execution:sub:run-1"
+        sfn = MagicMock()
+        sfn.stop_execution.side_effect = _client_error("AccessDeniedException")
+        with patch.object(eo, "logger") as log:
+            message = eo.stop_registered_sub_process(
+                {"resourceType": "stepFunctionsExecution", "executionArn": execution_arn},
+                sfn_client=sfn)
+        assert message == "Sub-process stop failed for run-1: AccessDeniedException"
+        assert execution_arn in log.warning.call_args.args[0]
+
+    def test_a_batch_terminate_failure_names_the_job_id_not_its_arn(self):
+        job_arn = "arn:aws:batch:us-east-1:123456789012:job/abc-123"
+        batch = MagicMock()
+        batch.terminate_job.side_effect = _client_error("AccessDeniedException")
+        with patch.object(eo, "logger") as log:
+            message = eo.stop_registered_sub_process(
+                {"resourceType": "batchJob", "jobArn": job_arn}, batch_client=batch)
+        assert message == "Sub-process stop failed for Batch job abc-123: AccessDeniedException"
+        assert batch.terminate_job.call_args.kwargs["jobId"] == job_arn
+        assert job_arn in log.warning.call_args.args[0]
 
 
 def _client_error(code):
@@ -708,6 +772,8 @@ class TestInterimRunIoHonoursTheBasePrefix:
         _written, _listed, manifest, _result = _run_interim(dict(_PREFIXED_BODY))
         assert manifest["outputs"] == {
             "bucket": "run-bkt",
+            # The run bucket is the default asset bucket, which is in the deployment Region.
+            "bucketRegion": "us-east-1",
             "files": "vams-assets/pipelines/p1/job-1/output/EXEC1/files/",
             "previews": "vams-assets/pipelines/p1/job-1/output/EXEC1/previews/",
             "metadata": "vams-assets/pipelines/p1/job-1/output/EXEC1/metadata/",

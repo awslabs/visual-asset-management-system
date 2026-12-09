@@ -29,6 +29,7 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { PIPELINE_SOURCE_DIRS } from "../support/addonPipelines";
 import { Template } from "aws-cdk-lib/assertions";
 import * as Config from "../../config/config";
 import * as Service from "../../lib/helper/service-helper";
@@ -131,7 +132,7 @@ beforeAll(() => {
         // Sources the container image from ECR so synth does not run a local Docker build.
         codeBuildImage: {
             repository: ecr.Repository.fromRepositoryName(stack, "Repo", "isaaclab"),
-            tag: "0123456789abcdef0123456789abcdef01234567",
+            tag: "0123456789abcdef0123456789abcdef01234567", // pragma: allowlist secret
         },
     });
 
@@ -246,9 +247,8 @@ describe("the registration hash for the evaluation bundle", () => {
     });
 });
 
-/** Every pipeline construct source file, relative to lib/nestedStacks/pipelines. */
+/** Every pipeline construct source file, under lib/nestedStacks/pipelines and the add-on pipelines. */
 function pipelineConstructSources(): string[] {
-    const root = path.join(__dirname, "..", "..", "lib", "nestedStacks", "pipelines");
     const found: string[] = [];
     const walk = (dir: string) => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -257,7 +257,7 @@ function pipelineConstructSources(): string[] {
             else if (entry.name.endsWith("-construct.ts")) found.push(full);
         }
     };
-    walk(root);
+    for (const dir of PIPELINE_SOURCE_DIRS) walk(dir);
     return found;
 }
 
@@ -280,11 +280,14 @@ describe("deploy-time trigger enable across the pipeline constructs", () => {
             .sort();
     });
 
-    test("the scan reaches the Isaac Lab construct", () => {
+    test("the scan reaches the Isaac Lab construct and the video SOP/BOM construct", () => {
         // Positive control for the exclusion below: a walk that found the wrong directory would report
-        // the Isaac Lab construct as passing no triggerEnabled without ever reading it.
+        // the Isaac Lab construct as passing no triggerEnabled without ever reading it. Eighteen
+        // `-construct.ts` files register a bundle; the video SOP/BOM construct is the one that registers
+        // a bundle shipping no trigger, so it is named as well as counted.
         expect(registering).toContain("isaacLabTraining-construct.ts");
-        expect(registering.length).toBeGreaterThanOrEqual(14);
+        expect(registering).toContain("videoSopBom-construct.ts");
+        expect(registering.length).toBeGreaterThanOrEqual(18);
     });
 
     test("the Isaac Lab construct wires no deploy-time trigger enable", () => {
@@ -293,15 +296,18 @@ describe("deploy-time trigger enable across the pipeline constructs", () => {
 
     test("the constructs that own a trigger still wire it", () => {
         expect(wiringTriggerEnabled).toEqual([
-            "conversionMeshCadMetadataExtraction-construct.ts",
+            "cadStepAgent-construct.ts",
+            "cogConvert-construct.ts",
             "coordinateTransform-construct.ts",
             "cosmos3-construct.ts",
             "cosmosPredict-construct.ts",
             "cosmosReason-construct.ts",
             "cosmosTransfer-construct.ts",
-            "metadata3dLabeling-construct.ts",
+            "imageTo3d-construct.ts",
+            "mirisUpload-construct.ts",
             "pcPotreeViewer-construct.ts",
             "preview3dThumbnail-construct.ts",
+            "systemGenAiMetadata-construct.ts",
         ]);
     });
 });

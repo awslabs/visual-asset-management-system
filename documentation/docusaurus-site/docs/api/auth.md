@@ -107,15 +107,17 @@ POST /auth/constraints/{constraintId}
 
 #### Request body
 
-| Field              | Type   | Required | Description                                                                                                                                                        |
-| ------------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`             | string | Yes      | Human-readable name for the constraint                                                                                                                             |
-| `description`      | string | Yes      | Description of the constraint's purpose                                                                                                                            |
-| `objectType`       | string | Yes      | Resource type this constraint applies to (e.g., `asset`, `database`, `pipeline`, `workflow`, `api`, `web`, `tag`, `tagType`, `role`, `userRole`, `metadataSchema`) |
-| `criteriaAnd`      | array  | No       | AND criteria for matching resources (all must match)                                                                                                               |
-| `criteriaOr`       | array  | No       | OR criteria for matching resources (at least one must match)                                                                                                       |
-| `groupPermissions` | array  | Yes      | Permissions granted to roles/groups                                                                                                                                |
-| `userPermissions`  | array  | No       | Permissions granted to specific users                                                                                                                              |
+| Field              | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`             | string | Yes      | Human-readable name for the constraint                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `description`      | string | Yes      | Description of the constraint's purpose                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `objectType`       | string | Yes      | Resource type this constraint applies to: a core type (`database`, `asset`, `api`, `web`, `tag`, `tagType`, `role`, `userRole`, `pipeline`, `workflow`, `metadataSchema`, `complianceSchema`, `complianceEvaluation`, `complianceCascade`, `complianceBinding`, `auditLog`, `bucket`) or a permission object type the deployment registers. [List constraint permission objects](#list-constraint-permission-objects) returns the types a deployment accepts |
+| `criteriaAnd`      | array  | No       | AND criteria for matching resources (all must match)                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `criteriaOr`       | array  | No       | OR criteria for matching resources (at least one must match)                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `groupPermissions` | array  | Yes      | Permissions granted to roles/groups                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `userPermissions`  | array  | No       | Permissions granted to specific users                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+At least one of `criteriaAnd` or `criteriaOr` must contain an entry.
 
 Each entry in `groupPermissions`:
 
@@ -165,6 +167,8 @@ A constraint may define both `criteriaAnd` and `criteriaOr`. When both are prese
 
 #### Response
 
+`operation` is `create` for a new constraint, and `update` when a constraint with this ID already exists.
+
 ```json
 {
     "success": true,
@@ -175,6 +179,14 @@ A constraint may define both `criteriaAnd` and `criteriaOr`. When both are prese
     "constraint": "{\"identifier\": \"database-reader\", \"name\": \"Database Reader\", \"description\": \"Read-only access to assets in the production database\", \"objectType\": \"asset\", \"criteriaAnd\": [{\"field\": \"databaseId\", \"value\": \"production-db\", \"operator\": \"equals\"}], \"groupPermissions\": [{\"groupId\": \"viewer-role\", \"permission\": \"GET\", \"permissionType\": \"allow\"}]}"
 }
 ```
+
+#### Error responses
+
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, missing required criteria, an object type the deployment does not offer (such as one of an add-on it has not enabled, which the message says), or a role that does not exist; or the constraint's existing stored items could not be read or removed. In the last case the submitted definition is not stored and the constraint may still grant its earlier permissions; repeat the request. |
+| `403`  | Not authorized                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `500`  | Internal server error                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ---
 
@@ -195,6 +207,10 @@ PUT /auth/constraints/{constraintId}
 #### Request body
 
 Same structure as [Create a constraint](#create-a-constraint).
+
+#### Response
+
+Same structure as [Create a constraint](#create-a-constraint), with `operation` set to `update` when the constraint already exists; a `PUT` to an identifier that is not in use creates the constraint and returns `create`. The error responses are also the same; an update whose existing stored items cannot be removed returns `400` without storing the submitted definition.
 
 ---
 
@@ -224,6 +240,14 @@ DELETE /auth/constraints/{constraintId}
 }
 ```
 
+#### Error responses
+
+| Status | Description                                                                                                                                                                       |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid constraint ID, or the delete could not confirm that all of the constraint's stored items were removed. The constraint may still grant its permissions; repeat the delete. |
+| `403`  | Not authorized                                                                                                                                                                    |
+| `500`  | Internal server error                                                                                                                                                             |
+
 ---
 
 ### Import constraint template
@@ -236,21 +260,73 @@ POST /auth/constraintsTemplateImport
 
 #### Request body
 
-The request body should contain the full constraint template JSON. See the permission templates in `documentation/permissionsTemplates/` for examples.
+The request body is a permission template with a `variableValues` object added. A shipped template from `documentation/permissionsTemplates/` can be posted unmodified apart from that addition.
+
+| Field            | Type   | Required | Description                                                                                                                                                                                    |
+| ---------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `metadata`       | object | No       | Template header: `name` (required), `description`, `version`. The name appears in the response message and the audit record. `template` is accepted as an alternative key for the same object. |
+| `variables`      | array  | No       | Variable definitions: `name`, `required`, `description`, `default`. A required variable without a value in `variableValues` and without a `default` rejects the request.                       |
+| `variableValues` | object | Yes      | Values substituted for the `{{VARIABLE}}` placeholders in the constraints. `ROLE_NAME` is required and is used as the `groupId` of every created constraint.                                   |
+| `constraints`    | array  | Yes      | Constraint definitions: `name`, `description`, `objectType`, `criteriaAnd`, `criteriaOr`, `groupPermissions`. At least one constraint is required.                                             |
+
+```json
+{
+    "metadata": { "name": "Database Read-Only", "version": "1.0" },
+    "variables": [
+        {
+            "name": "DATABASE_ID",
+            "required": true,
+            "description": "The databaseId to scope permissions to"
+        },
+        {
+            "name": "ROLE_NAME",
+            "required": true,
+            "description": "The existing role to attach these constraints to"
+        }
+    ],
+    "variableValues": { "DATABASE_ID": "my-db", "ROLE_NAME": "my-db-reader" },
+    "constraints": [
+        {
+            "name": "{{ROLE_NAME}}-database-read",
+            "description": "Read access to {{DATABASE_ID}}",
+            "objectType": "database",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                { "field": "databaseId", "operator": "equals", "value": "{{DATABASE_ID}}" }
+            ],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        }
+    ]
+}
+```
 
 #### Response
 
 ```json
 {
-    "message": "Template imported successfully"
+    "success": true,
+    "message": "Successfully imported 1 constraints from template 'Database Read-Only' for role 'my-db-reader'",
+    "constraintsCreated": 1,
+    "constraintIds": ["8d6c2b1e-6f8a-4a0e-9d2a-3f1b7c5e9a10"],
+    "timestamp": "2026-03-15T10:30:00.000000"
 }
 ```
+
+#### Error responses
+
+| Status | Description                                                                                                                                                                                                                                                                                                                      |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid template: missing `ROLE_NAME`, a `ROLE_NAME` that is not an existing role (the message names the value sent and nothing is written; create the role first), a required variable without a value, an unknown object type or criteria field, an object type of an add-on the deployment has not enabled, or no constraints |
+| `403`  | Not authorized                                                                                                                                                                                                                                                                                                                   |
+| `500`  | Internal server error, including a roles lookup that could not be completed (nothing is written)                                                                                                                                                                                                                                 |
 
 ---
 
 ### List constraint permission objects
 
 Retrieves the master mapping used when authoring constraints: the object types (with the fields valid on each), the criteria operators, the permissions (HTTP actions), and the permission types. The constraints editor and CLI use this as the authoritative source for `objectType`, criteria `field`, `operator`, `permission`, and `permissionType` values.
+
+`objectTypes` lists the core types first, then any permission object types the deployment registers in its add-on or fork constants files (see [Extending VAMS in a Fork](../developer/customizing-vams.md#permission-object-types)). A registered type is listed even though no constraint grants access to it yet; no role, admin included, has access to it until one does. An add-on's types are listed only while the deployment enables the add-on (or, for a type of an optional add-on feature, that feature); a constraint stored earlier with such a type is still returned by the constraint list and get operations, and can be deleted.
 
 ```
 GET /auth/constraints/permissionObjects
@@ -299,7 +375,7 @@ These endpoints expose the deployment's API route surface from the master route 
 
 ### List all API routes
 
-Retrieves the full list of VAMS API endpoint routes with their HTTP methods and categories.
+Retrieves the full list of VAMS API endpoint routes with their HTTP methods and categories. An add-on route is listed only when the deployment enables the add-on, or the optional add-on feature that registers the route. The same holds for the routes of the core features a deployment can turn off: the `/audit` routes only while audit log search is on (`app.auditLogging.search.enabled`), and `POST /search/nlp` only while natural-language search is on (`app.vectorSearch.enabled`).
 
 ```
 GET /auth/routes/api
@@ -331,11 +407,46 @@ GET /auth/routes/api
 
 ### List allowed API routes
 
-Retrieves the API routes (and the HTTP methods on each) that the requesting user is authorized to call, evaluated against the user's authorization constraints. Routes with no allowed methods are omitted.
+Retrieves the API routes (and the HTTP methods on each) that the requesting user is authorized to call, evaluated against the user's authorization constraints. Routes with no allowed methods are omitted. The routes of an add-on the deployment has not enabled, and of a core feature it has turned off (audit log search, natural-language search), are not evaluated, so they are neither listed nor recorded as denials.
+
+The route is itself authorized at the API tier. The web interface calls it to decide which actions to enable on pages such as Pipelines, Workflows, and Executions, and on the pages an add-on contributes, and treats a refused call as no allowed routes. A web-interface user therefore needs `GET` on it through one of their roles, for example through a `starts_with /auth/routes` criterion as in the `database-user.json` template.
 
 ```
 GET /auth/routes/api/allowed
+GET /auth/routes/api/allowed?databaseId=<databaseId>
+GET /auth/routes/api/allowed?databaseId=<databaseId>&assetId=<assetId>
 ```
+
+#### Query parameters
+
+| Parameter    | Required | Description                                                                                                                                          |
+| ------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId` | No       | Decide each route with a `{databaseId}` segment for this database. A database id (`^[-_a-zA-Z0-9]{3,63}$`), or `GLOBAL` when `assetId` is not given. |
+| `assetId`    | No       | Also decide `{assetId}` segments for this asset of the database. An asset id as the asset routes accept it. Requires `databaseId`.                   |
+
+Without a parameter the listing is the unscoped one described below, unchanged. The web interface asks with the database or asset its page acts on (the asset page and its tabs, a database's assets list, the database compliance page, the pipeline, template, workflow and trigger pages), and once per database for the rows of the Databases, Pipelines, Workflows and quarantine lists.
+
+:::note[Templated path segments]
+Each `{param}` segment of a route is evaluated with the placeholder value `vams:any`. A `route__path` criterion whose value names a concrete value in a parameter position, for example `starts_with` `/database/projA/`, therefore never matches a templated route on this check. The same holds for a pattern in that position that cannot match `vams:any`, such as `[a-z0-9-]+`. On the check, such a criterion is false for `equals`, `contains`, `starts_with`, `ends_with` and `is_one_of`, and true for `does_not_contain` and `is_not_one_of`. Assuming no other constraint decides the route:
+
+-   The route is left out of the listing, although calls on the matching concrete paths are allowed, when the constraint is an allow with a positive operator, or a deny with `does_not_contain` or `is_not_one_of`.
+-   The route stays in the listing, although calls on those concrete paths are refused with 403, when the constraint is a deny with a positive operator, or an allow with `does_not_contain` or `is_not_one_of`.
+
+Constraints whose values name only literal segments, such as `starts_with` `/database/` or `contains` `/workflows`, are reflected exactly.
+:::
+
+:::note[Scoped listing]
+With `databaseId`, every route whose path has a `{databaseId}` segment is decided for that database, and with `assetId` also for that asset. Every other route is decided as without the parameters.
+
+-   The route's path is checked with `{databaseId}` (and `{assetId}`) filled in; other segments stay `vams:any`. An asset id is filled in as the web interface sends it: on the comment routes and the download stream, auxiliary preview stream and zip download routes as `encodeURIComponent` encodes it, and on every other route as a browser encodes a path, which leaves `! $ & ' ( ) * + , ; = @ [ ]` as they are and encodes a space, `^`, `#` or `%`. The CLI sends the asset id in the browser's path form on every route, so on the comment, stream and zip routes an asset id with a character such as `,` reaches the API in a different form from the CLI than from the web interface.
+-   The route is listed only when the authorization checks its handler runs on that database or asset also allow it, built from the ids alone: no database or asset record is read, so the answer is the same for an id that does not exist. For example, the `database-user` template allows `POST /database/{databaseId}/pipelines` at the API level but not creating pipeline objects, so the scoped listing leaves that route out.
+-   When such a check depends on more than the database id (a rule on an asset's name, type or tags, or a check on a record the request does not name, such as the schema bound to a database), the route keeps its unscoped answer unless the path check for the scope refuses it.
+-   `{workflowDatabaseId}` and `{pipelineDatabaseId}` are not filled in. They name the workflow's or pipeline's own database, which is not the page's database: an asset in one database can run a `GLOBAL` workflow. The execute route therefore keeps its unscoped answer.
+-   An archived asset is decided on its archived record form (`<databaseId>#deleted`), as the API decides it: unarchiving needs a grant that covers that form, and permanent deletion one that covers both forms.
+-   A check that the request body chooses is decided when the request is made. A metadata `PUT` is listed on the `UPDATE` form's check (`PUT` on the asset or database); a save with `updateType` `REPLACE_ALL`, which the web interface's bulk edit sends, also needs `POST` and `DELETE` on it and can be refused for a role that holds `PUT` alone.
+
+The listing is advisory: every call is still authorized when it is made.
+:::
 
 #### Response
 
@@ -352,12 +463,15 @@ GET /auth/routes/api/allowed
 }
 ```
 
+A scoped request also returns the scope it was decided for, for example `"scope": {"databaseId": "projA", "assetId": "asset1"}`.
+
 #### Error responses
 
-| Status | Description           |
-| ------ | --------------------- |
-| `403`  | Not authorized        |
-| `500`  | Internal server error |
+| Status | Description                                                          |
+| ------ | -------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId` or `assetId`, or `assetId` without `databaseId` |
+| `403`  | Not authorized                                                       |
+| `500`  | Internal server error                                                |
 
 ---
 
@@ -405,13 +519,13 @@ POST /roles
 
 #### Request body
 
-| Field              | Type    | Required | Description                                                    |
-| ------------------ | ------- | -------- | -------------------------------------------------------------- |
-| `roleName`         | string  | Yes      | Unique role name                                               |
-| `description`      | string  | Yes      | Role description                                               |
-| `source`           | string  | No       | Role source (e.g. `INTERNAL_SYSTEM`)                           |
-| `sourceIdentifier` | string  | No       | Identifier associated with the source                          |
-| `mfaRequired`      | boolean | No       | When `true`, the role's constraints apply only to MFA sessions |
+| Field              | Type    | Required | Description                                                                                                                                                   |
+| ------------------ | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `roleName`         | string  | Yes      | Unique role name: 1-256 characters of letters, digits, spaces, `-`, `.`, and `_` (`^[a-zA-Z0-9\-._\s]{1,256}$`, checked after surrounding spaces are removed) |
+| `description`      | string  | Yes      | Role description                                                                                                                                              |
+| `source`           | string  | No       | Role source (e.g. `INTERNAL_SYSTEM`)                                                                                                                          |
+| `sourceIdentifier` | string  | No       | Identifier associated with the source                                                                                                                         |
+| `mfaRequired`      | boolean | No       | When `true`, the role's constraints apply only to MFA sessions                                                                                                |
 
 #### Request body example
 
@@ -488,13 +602,23 @@ User-role assignments link users to roles. A user can have multiple roles, and e
 
 ### List user-role assignments
 
-Retrieves all user-role assignments.
+Retrieves all user-role assignments, grouped by user, ordered by `createdOn` and then `userId`.
 
 ```
 GET /user-roles
 ```
 
+#### Query parameters
+
+| Parameter       | Type   | Required | Default | Description                                                                 |
+| --------------- | ------ | -------- | ------- | --------------------------------------------------------------------------- |
+| `maxItems`      | number | No       | `30000` | Users returned in one response (1-30000).                                   |
+| `pageSize`      | number | No       | `3000`  | Accepted for consistency with the other listings; it has no effect here.    |
+| `startingToken` | string | No       | `null`  | The previous response's `NextToken`, unmodified, to get the users after it. |
+
 #### Response
+
+`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
 
 ```json
 {
@@ -505,10 +629,19 @@ GET /user-roles
                 "roleName": ["admin", "viewer"],
                 "createdOn": "2026-03-15T10:30:00"
             }
-        ]
+        ],
+        "NextToken": "v1...."
     }
 }
 ```
+
+#### Error responses
+
+| Status | Description                                                                                                                                                                              |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours |
+| `403`  | Not authorized                                                                                                                                                                           |
+| `500`  | Internal server error                                                                                                                                                                    |
 
 ---
 
@@ -628,7 +761,7 @@ GET /user/cognito
 
 #### Response
 
-`NextToken` is present only when more users remain; page until it is absent.
+`NextToken` is present only when more users remain; page until it is absent. `mfaEnabled` is `true` when the user has an MFA method set up in Cognito. It is read with one Cognito `AdminGetUser` call per listed user, so a page costs up to 60 extra lookups, and a failed lookup fails the request.
 
 ```json
 {
@@ -718,7 +851,7 @@ DELETE /user/cognito/{userId}
 
 ### Reset a user's password
 
-Sends a password reset to the specified Cognito user.
+Replaces the specified Cognito user's password with a new temporary password, which Amazon Cognito emails to the user in the registration (invitation) message. The user must set a new password at the next sign-in. The account and its attributes are kept.
 
 ```
 POST /user/cognito/{userId}/resetPassword
@@ -761,6 +894,10 @@ The `/auth/api-keys` routes are the administrative variant of these endpoints. T
 :::warning[Administrative routes]
 Because `POST /auth/api-keys` accepts any `userId`, including an administrator's, a role that can call it can issue a credential that acts as any user in the deployment. Access to the `/auth/api-keys` routes is therefore equivalent to full administrative access. Grant them only to administrator roles, and give other users the self-service `/auth/user/api-keys` routes for managing their own keys.
 :::
+
+A caller that authenticates with an API key cannot create an API key or change a key's expiration, in either scope and whatever its roles grant, so a leaked key cannot mint its successor or extend itself. `POST` answers `403` `API keys cannot be created with an API key. Sign in through your identity provider to create one.`, and a `PUT` whose body carries `expiresAt` (a clear with `""` on the administrative route included) answers `403` `An API key's expiration cannot be changed with an API key. Sign in through your identity provider to change it.` before the key is read, whether or not it exists. Nothing is written. Listing, reading and deleting keys, and a `PUT` that changes only `description` or `isActive`, follow the route's own authorization: reads, description changes, deactivation and reactivation stay allowed, so a key can still list and revoke itself, and a reactivated key still stops working at its stored `expiresAt`. A user signed in through the deployment's identity provider (Amazon Cognito, or the external OAuth identity provider) is unaffected: automation that rotates or extends keys signs in that way.
+
+API-key create and update — `POST` and `PUT` in both the administrative and the self-service scope — refuse a caller that authenticates with a temporary session key (an API key whose name starts with the reserved prefix `temporary-session-`, minted on a user's behalf by a VAMS component) with `403` `API keys cannot be created or updated with a temporary session key`, so a session credential cannot mint or extend a key. The refusal runs after the route's own authorization; a caller whose own key record cannot be read is answered the generic `500 Internal Server Error`, not that refusal. Because the prefix is reserved, a create request whose `apiKeyName` starts with `temporary-session-` is refused with `400` `API key names starting with the temporary session key prefix are reserved. Please choose a different name.`
 
 ### List API keys
 
@@ -929,6 +1066,7 @@ The `/auth/user/api-keys` routes are the self-service variant of the API key end
 -   Created keys are always tied to the authenticated caller -- there is no `userId` field.
 -   An **expiration date is required** on creation and may be at most **365 days** from creation.
 -   Updates cannot clear the expiration and cannot set it beyond 365 days from the key's **original creation date**. After the window elapses, the user must create a new key (rotation).
+-   Creating a key and changing an expiration need a sign-in through the identity provider: a caller that authenticates with an API key is refused both with `403` (see [API keys](#api-keys)).
 
 The administrative routes ([`/auth/api-keys`](#api-keys)) cover every user's keys, accept a `userId` on creation, and treat the expiration date as optional. They are reserved for administrator roles.
 

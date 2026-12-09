@@ -59,6 +59,7 @@ from botocore.paginate import TokenDecoder
 
 from backend.backend.handlers.workflows import workflowService as ws
 from backend.tests.pagingStub import BareMockReader, Pager
+from backend.tests.pagingTokenAssertions import cursor_of, token_for
 
 MOD = "backend.backend.handlers.workflows.workflowService"
 
@@ -352,12 +353,14 @@ class TestPaginatorBackedListsAreBounded:
 
     @pytest.mark.parametrize("which", LIST_READS)
     def test_the_caller_can_resume_where_the_last_response_stopped(self, which):
-        """The bound is only legitimate because the remainder is reachable: the token is threaded."""
+        """The bound is only legitimate because the remainder is reachable: the cursor inside the
+        caller's opaque token is threaded to the paginator."""
         paginator, _ = _list_read(
-            which, {"maxItems": "10", "pageSize": "10", "startingToken": "opaque-token"})
+            which, {"maxItems": "10", "pageSize": "10",
+                    "startingToken": token_for("paginator-cursor")})
 
         assert paginator.paginate.call_args.kwargs["PaginationConfig"]["StartingToken"] == (
-            "opaque-token")
+            "paginator-cursor")
 
     @pytest.mark.parametrize("which", LIST_READS)
     def test_the_paginators_own_next_token_is_passed_through(self, which):
@@ -367,7 +370,9 @@ class TestPaginatorBackedListsAreBounded:
             page={"Items": [_row("wf-1")], "NextToken": "paginator-token"})
 
         assert [i.workflowId for i in result.Items] == ["wf-1"]
-        assert result.NextToken == "paginator-token"
+        # The paginator's cursor reaches the caller inside an opaque token.
+        assert result.NextToken != "paginator-token"
+        assert cursor_of(result.NextToken) == "paginator-token"
 
     def test_a_page_over_the_byte_budget_is_trimmed_and_stays_pageable(self):
         """The row cap does not bound BYTES: MAX_LIST_PAGE_ITEMS rows can exceed the 6 MB Lambda
@@ -387,9 +392,10 @@ class TestPaginatorBackedListsAreBounded:
         # "no workflows" and cannot page past it either.
         assert [i.workflowId for i in result.Items] == ["wf-1"]
         assert result.NextToken, "a trimmed page returned no cursor, so wf-2/wf-3 are unreachable"
-        # The cursor resumes after the last row KEPT, not at the query's own end -- decoded through
-        # botocore, which is the contract the caller relies on when passing it back as startingToken.
-        resumed = TokenDecoder().decode(result.NextToken)["ExclusiveStartKey"]
+        # The cursor resumes after the last row KEPT, not at the query's own end -- read out of the
+        # opaque token and decoded through botocore, which is the contract the paginator relies on
+        # when the token comes back as startingToken.
+        resumed = TokenDecoder().decode(cursor_of(result.NextToken))["ExclusiveStartKey"]
         assert resumed["workflowId"] == "wf-1", resumed
         # A by-date-GSI cursor names the index keys as well as the table's, or DynamoDB rejects it.
         assert {"databaseId", "workflowId", "allListPartition", "dateModified"} <= set(resumed)

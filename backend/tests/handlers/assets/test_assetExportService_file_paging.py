@@ -25,12 +25,12 @@ fake that only served the versions listing would make the old code fail inside i
 fully intact -- the assertion would pass for the wrong reason.
 """
 
-import base64
 import datetime
 import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+from backend.tests.pagingTokenAssertions import assert_token_reveals_nothing, cursor_of
 
 # Reuse the loader from the fail-closed suite: assetExportService cannot be imported normally
 # because the root conftest registers a mock `handlers` package that shadows the real one.
@@ -163,7 +163,7 @@ def _run_batch(m, s3, query_client, assets, **request_overrides):
     try:
         return m.process_asset_batch(
             identifiers, request_model, {"tokens": ["alice"], "roles": []},
-            file_budget=request_overrides.get('maxFiles'))
+            {'requestContext': {}}, file_budget=request_overrides.get('maxFiles'))
     finally:
         for one in reversed(patches):
             one.stop()
@@ -525,7 +525,8 @@ class TestAnAssetLargerThanThePageIsPagedWithin:
         assert len(pages) == 3, [len(page['assets']) for page in pages]
         assert [file['relativePath'] for file in pages[1]['assets'][0]['files']] == [
             '/file002.glb', '/file003.glb'], pages[1]['assets'][0]['files']
-        resumed = json.loads(base64.b64decode(pages[0]['NextToken'].encode('utf-8')))
+        assert_token_reveals_nothing(pages[0]['NextToken'], 'file001.glb')
+        resumed = cursor_of(pages[0]['NextToken'], purpose='assetExport')
         assert resumed['fileResumeAfterKey'] == f"{_PREFIX}file001.glb", resumed
 
     def test_every_file_is_exported_exactly_once_across_the_pages(self):
@@ -699,3 +700,16 @@ class TestThePageBudgetSpansTheAssetsOfOnePage:
         assert [asset['assetid'] for asset in exported] == ["asset-a", "asset-b"], exported
         assert all(asset['files_truncated'] is False for asset in exported), exported
         assert page_state['lastCompletedPosition'] == 1, page_state
+
+
+@pytest.mark.unit
+class TestAnEmptySegmentKeyIsExportedAtItsOwnPath:
+    def test_the_export_lists_each_key_at_the_path_that_names_it(self):
+        """#1977: '{prefix}/x.glb' (an empty segment right after the asset's folder) is exported at '//x.glb',
+        not at '/x.glb', the path of '{prefix}x.glb'."""
+        m = _load_asset_export_service()
+        s3 = _FakeS3({_PREFIX: [f"{_PREFIX}x.glb", f"{_PREFIX}/x.glb"]})
+        with patch.object(m, "s3_client", s3):
+            files = m.list_s3_files("bucket-name", _PREFIX)
+        assert sorted((f['key'], f['relativePath']) for f in files) == [
+            (f"{_PREFIX}/x.glb", "//x.glb"), (f"{_PREFIX}x.glb", "/x.glb")]

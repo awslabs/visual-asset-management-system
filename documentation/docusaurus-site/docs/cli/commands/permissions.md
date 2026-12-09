@@ -117,7 +117,7 @@ vamscli role delete -r old-role --confirm
 ```
 
 :::note
-In interactive (non-JSON) mode, an additional confirmation prompt appears even after `--confirm`. The backend automatically cleans up any user-role assignments for the deleted role.
+When the command runs in an interactive terminal without `--json-output`, an additional confirmation prompt appears after `--confirm`; in a script, pipe or CI job, or with `--json-output`, `--confirm` alone proceeds. The backend automatically cleans up any user-role assignments for the deleted role.
 :::
 
 ---
@@ -132,7 +132,7 @@ vamscli role user list [OPTIONS]
 
 | Option             | Type    | Required | Description                                                                |
 | ------------------ | ------- | -------- | -------------------------------------------------------------------------- |
-| `--page-size`      | INTEGER | No       | Number of items per page                                                   |
+| `--page-size`      | INTEGER | No       | Accepted, but has no effect on this command                                |
 | `--max-items`      | INTEGER | No       | Maximum total items to fetch (only with `--auto-paginate`, default: 10000) |
 | `--starting-token` | TEXT    | No       | Token for manual pagination                                                |
 | `--auto-paginate`  | Flag    | No       | Automatically fetch all items                                              |
@@ -165,6 +165,10 @@ vamscli role user create -u user@example.com --role-name admin
 vamscli role user create -u user@example.com --role-name admin --role-name viewer
 vamscli role user create -u user@example.com --json-input '{"roleName":["admin","viewer"]}'
 ```
+
+:::note[Federated users]
+With Amazon Cognito SAML or OIDC federation, a federated user's user ID is the username Amazon Cognito gives the user at the first sign-in: the identity provider's `name` from `infra/config/saml-config.ts` or `oidc-config.ts`, an underscore, and the user's identifier at the identity provider (the SAML `NameID`, or the OIDC `sub`), for example `MyIDP_bob@example.com`. It is not the user's email address unless the identity provider uses the email address as that identifier. After the user's first sign-in, `vamscli user cognito list` shows it as `userId`. The API takes the user ID from the token's `cognito:username` or `username` claim.
+:::
 
 The user role JSON structure is:
 
@@ -221,7 +225,7 @@ vamscli role user delete -u user@example.com --confirm
 ```
 
 :::warning
-This removes all role assignments for the user. The user loses access to all resources granted through those roles. In interactive (non-JSON) mode, an additional confirmation prompt appears even after `--confirm`.
+This removes all role assignments for the user. The user loses access to all resources granted through those roles. When the command runs in an interactive terminal without `--json-output`, an additional confirmation prompt appears after `--confirm`; in a script, pipe or CI job, or with `--json-output`, `--confirm` alone proceeds.
 :::
 
 ---
@@ -375,7 +379,7 @@ vamscli role constraint delete -c old-constraint --confirm
 ```
 
 :::warning
-This permanently removes the constraint and all associated permissions. In interactive (non-JSON) mode, an additional confirmation prompt appears even after `--confirm`.
+This permanently removes the constraint and all associated permissions. When the command runs in an interactive terminal without `--json-output`, an additional confirmation prompt appears after `--confirm`; in a script, pipe or CI job, or with `--json-output`, `--confirm` alone proceeds.
 :::
 
 ---
@@ -407,32 +411,39 @@ Import multiple constraints from a pre-defined JSON permission template. Templat
 vamscli role constraint template import [OPTIONS]
 ```
 
-| Option               | Type | Required | Description                                           |
-| -------------------- | ---- | -------- | ----------------------------------------------------- |
-| `-j`, `--json-input` | TEXT | Yes      | Template JSON data as a string or path to a JSON file |
-| `--json-output`      | Flag | No       | Output raw JSON response                              |
+| Option               | Type | Required | Description                                                                   |
+| -------------------- | ---- | -------- | ----------------------------------------------------------------------------- |
+| `-j`, `--json-input` | TEXT | Yes      | Template JSON data as a string or path to a JSON file                         |
+| `--var`              | TEXT | No       | `KEY=VALUE` template variable, repeatable. Overrides the same key in the file |
+| `--role-name`        | TEXT | No       | Role name; sets the `ROLE_NAME` variable                                      |
+| `--json-output`      | Flag | No       | Output raw JSON response                                                      |
 
 ```bash
 vamscli role constraint template import -j ./database-admin.json
+vamscli role constraint template import -j ./database-admin.json --role-name my-admin --var DATABASE_ID=db1
 vamscli role constraint template import -j ./database-admin.json --json-output
 ```
 
 :::note
-The template must include a `variableValues` object containing `ROLE_NAME` and a non-empty `constraints` array. `ROLE_NAME` is used as the `groupId` for all created constraint permissions. Imports missing these fields are rejected before any API call.
+The template must include a `variableValues` object containing `ROLE_NAME` and a non-empty `constraints` array. `ROLE_NAME` is used as the `groupId` for all created constraint permissions. `--var` and `--role-name` are merged into `variableValues` first (they win over the file), so `ROLE_NAME` can come from the flag. A `--var` that is not `KEY=VALUE` is a usage error. Imports missing these fields are rejected before any API call. The role must already exist: the API refuses an import for a role it does not know with a `400` that names the role, and writes no constraint. The command shows that message.
 :::
 
 ### Available templates
 
 Pre-built templates are available in `documentation/permissionsTemplates/`:
 
-| Template                  | Description                                                     |
-| ------------------------- | --------------------------------------------------------------- |
-| `database-admin.json`     | Full admin access to a specific database                        |
-| `database-user.json`      | Standard user access (create, edit, view)                       |
-| `database-readonly.json`  | Read-only access to a specific database                         |
-| `database-tag-admin.json` | Manage tags and tag types scoped to a database; read all others |
-| `global-readonly.json`    | Read-only access across all databases                           |
-| `deny-tagged-assets.json` | Deny access to assets with specific tags                        |
+| Template                       | Description                                                                                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `database-admin.json`          | Full admin access to a specific database                                                                                                                                                                           |
+| `database-user.json`           | Standard user access (create, edit, view)                                                                                                                                                                          |
+| `database-readonly.json`       | Read-only access to a specific database                                                                                                                                                                            |
+| `database-tag-admin.json`      | Manage tags and tag types scoped to a database; read all others                                                                                                                                                    |
+| `global-readonly.json`         | Read-only access across all databases                                                                                                                                                                              |
+| `deny-tagged-assets.json`      | Deny access to assets with specific tags                                                                                                                                                                           |
+| `compliance-admin.json`        | Compliance management for one database: schemas, schema binding, evaluation, quarantine, cascade approval; runs the database's and `GLOBAL` workflows (execute route and reads only) so it can save pipeline rules |
+| `compliance-readonly.json`     | Read-only compliance access for one database                                                                                                                                                                       |
+| `compliance-global-admin.json` | `GLOBAL` compliance schema management, read-only compliance across every database; runs `GLOBAL` workflows (execute route and reads only) so it can save pipeline rules                                            |
+| `audit-reader.json`            | Search and read the audit log groups matching `ALLOWED_GROUPS` (default `.*`); variables `ROLE_NAME` and `ALLOWED_GROUPS`                                                                                          |
 
 ### Template JSON format
 

@@ -18,12 +18,16 @@ fi
 # Pick up the host-mounted NVIDIA driver libraries the container runtime injects.
 ldconfig 2>/dev/null || true
 
-# Ensure Python.h is findable for Triton JIT compilation.
+# Ensure Python.h is findable for Triton JIT compilation. The Dockerfile already links the venv
+# headers into /usr/include/python3.10 at build time (as root); this is only a fallback and must
+# never abort the entrypoint — the runtime user (uid 10000) cannot write under /usr/include, so the
+# mkdir/ln are guarded to no-op rather than fail under `set -e`.
 if [ ! -f /usr/include/python3.10/Python.h ]; then
     PYTHON_INCLUDE=$(python -c "import sysconfig; print(sysconfig.get_path('include'))" 2>/dev/null)
     if [ -n "$PYTHON_INCLUDE" ] && [ -f "$PYTHON_INCLUDE/Python.h" ]; then
-        mkdir -p /usr/include/python3.10
-        ln -sf "$PYTHON_INCLUDE"/* /usr/include/python3.10/ 2>/dev/null || true
+        mkdir -p /usr/include/python3.10 2>/dev/null && \
+            ln -sf "$PYTHON_INCLUDE"/* /usr/include/python3.10/ 2>/dev/null || \
+            echo "Python.h not linkable at runtime (expected: linked at build time)"
     fi
 fi
 
@@ -32,12 +36,17 @@ echo "=== GPU Diagnostics ==="
 nvidia-smi 2>&1 | head -5 || echo "nvidia-smi not available"
 echo "LD_LIBRARY_PATH=${LD_LIBRARY_PATH}"
 python -c "import torch; print(f'torch.cuda.is_available()={torch.cuda.is_available()}, device_count={torch.cuda.device_count()}')" 2>&1 || echo "torch CUDA check failed"
+# The NCCL wheel this job runs with; the image installs it from requirements-nccl.lock.
+python -c "import importlib.metadata as m; print('nvidia-nccl-cu12', m.version('nvidia-nccl-cu12'))" 2>&1 || echo "nvidia-nccl-cu12 version check failed"
 echo "=== End GPU Diagnostics ==="
 
 cd /opt/cosmos-transfer2.5
 
-# Ensure deps are synced (fast if already done during build)
-uv sync --locked --extra=${CUDA_NAME:-cu128} 2>/dev/null || true
+# No `uv sync` here. The image build already synced upstream's environment at the pinned commit and
+# then installed the hashed NCCL wheel over it. A sync at job start would put upstream's locked NCCL
+# back (nvidia-nccl-cu12 2.26.2 for the cu128 extra), and it can do so from the image's uv cache with
+# no network. tests/test_cosmos_transfer_runtime_environment.py keeps environment changes out of this
+# script.
 
 # Disable hf_xet chunked transfer: the xet client has been observed to
 # deadlock in futex_wait partway through multi-GB checkpoint downloads while
@@ -49,10 +58,19 @@ export HF_XET_DISABLE=1
 # Sweep stale xet/hf download artifacts from prior crashed runs so a fresh
 # download can proceed without tripping on orphaned lockfiles or partial blobs.
 HF_CACHE=${HF_HOME:-/mnt/efs/cosmos-models/hf_cache}
-if [ -d "$HF_CACHE" ]; then
-    find "$HF_CACHE" -name "*.incomplete" -delete 2>/dev/null || true
-    find "$HF_CACHE" -name "*.lock"       -delete 2>/dev/null || true
-    rm -rf "$HF_CACHE/xet" 2>/dev/null || true
+# The cache is on a shared EFS mount: another job, on this or another instance, may be downloading into
+# it right now, so only files older than any live job are removed (#1689). That age comes from the job
+# definition (HF_CACHE_STALE_MINUTES, derived from the Batch attempt duration in hfCacheStale.ts);
+# without a whole number of minutes nothing is removed.
+STALE_MINUTES=${HF_CACHE_STALE_MINUTES:-}
+if [ -d "$HF_CACHE" ] && [[ "$STALE_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
+    find "$HF_CACHE" -name "*.incomplete" -mmin +"$STALE_MINUTES" -delete 2>/dev/null || true
+    find "$HF_CACHE" -name "*.lock"       -mmin +"$STALE_MINUTES" -delete 2>/dev/null || true
+    if [ -d "$HF_CACHE/xet" ]; then
+        find "$HF_CACHE/xet" -mindepth 1 -type f -mmin +"$STALE_MINUTES" -delete 2>/dev/null || true
+    fi
+elif [ -d "$HF_CACHE" ]; then
+    echo "HF_CACHE_STALE_MINUTES is not set to a whole number of minutes; leaving the shared cache as it is" >&2
 fi
 
 # Cosmos's checkpoint_db._hf_download() does two back-to-back subprocess calls:

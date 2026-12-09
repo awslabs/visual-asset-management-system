@@ -5,8 +5,9 @@ Provides typed Python methods for VAMS operations by executing CLI commands
 via subprocess and parsing their JSON output.
 
 Prerequisites:
-    - VAMS CLI installed and on PATH (pip install vamscli or pip install -e path/to/VamsCLI)
-    - Profile configured via: vamscli setup <api-gateway-url>
+    - VAMS CLI installed from the VAMS repository and on PATH
+      (pip install -e <path-to-VAMS>/tools/VamsCLI; VamsCLI is not published on PyPI)
+    - Profile configured via: vamscli --profile <profile> setup <api-gateway-url>
 """
 
 import fnmatch
@@ -19,6 +20,8 @@ import tempfile
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from .storage_adapter.cli_version import MIN_CLI_VERSION, parse_version, version_problem
+
 logger = logging.getLogger(__name__)
 
 # An allow list made up only of these places no restriction, so it is treated exactly like an
@@ -27,6 +30,50 @@ _MATCH_EVERYTHING_PATTERNS = ("*", "**", "*.*", "/*", "/**")
 
 # How many failed file keys a transfer-failure message names before it summarizes the rest.
 _MAX_NAMED_TRANSFER_FAILURES = 5
+
+# The Amazon CA bundle an operator may place in the extension's certs directory (see certs/README.md).
+_BUNDLED_CA_FILE = os.path.normpath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "..", "certs", "amazon-ca-bundle.pem"))
+# The operating system's CA bundle: Debian and Ubuntu, then Amazon Linux, RHEL and Fedora.
+_SYSTEM_CA_FILES = ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt")
+_CA_ENV_KEYS = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")
+_merged_ca_file: Optional[str] = None
+
+
+def _merged_ca_bundle(system_file: str, bundled_file: str) -> str:
+    """The system bundle followed by the bundled Amazon certificates, written once per process into a
+    private directory so no other local user can supply or alter the trust store."""
+    global _merged_ca_file
+    if _merged_ca_file is None or not os.path.isfile(_merged_ca_file):
+        path = os.path.join(tempfile.mkdtemp(prefix="vams_ca_"), "ca-bundle.pem")
+        with open(path, "wb") as merged:
+            for source in (system_file, bundled_file):
+                with open(source, "rb") as src:
+                    merged.write(src.read())
+                    merged.write(b"\n")
+        _merged_ca_file = path
+    return _merged_ca_file
+
+
+def _ca_environment(env: Dict[str, str], *, bundled_file: str = _BUNDLED_CA_FILE,
+                    system_files=_SYSTEM_CA_FILES) -> Dict[str, str]:
+    """``env`` with the CA bundle the CLI subprocess verifies TLS against. Isaac Sim sets its own
+    ``SSL_CERT_FILE``, which Amazon S3 certificate verification fails against, so an inherited value is
+    never passed on: the system bundle (merged with a bundled Amazon bundle when one is present) is
+    named instead, or, with no system bundle, the bundled one alone; with neither the inherited value
+    is dropped and the CLI falls back to its own default trust store."""
+    system_file = next((path for path in system_files if os.path.isfile(path)), None)
+    has_bundled = os.path.isfile(bundled_file)
+    if system_file and has_bundled:
+        ca_file = _merged_ca_bundle(system_file, bundled_file)
+    else:
+        ca_file = system_file or (bundled_file if has_bundled else None)
+    for key in _CA_ENV_KEYS:
+        if ca_file:
+            env[key] = ca_file
+        else:
+            env.pop(key, None)
+    return env
 
 
 def _is_extension_pattern(pattern: str) -> bool:
@@ -66,6 +113,29 @@ def _matches_any(relative_key: str, patterns: Optional[List[str]]) -> bool:
         elif pat == fk:
             return True
     return False
+
+
+def _passes_input_file_filters(relative_key: str,
+                               filters: Optional[Dict[str, List[str]]]) -> bool:
+    """Whether one concrete input file passes an inputFileFilters ``{allow, exclude}`` map.
+
+    Mirrors the service's allow-then-exclude evaluation for a single file: an open allow list
+    (absent, empty, or only match-everything patterns) admits everything, and exclude is applied
+    after allow. The key is normalized to the leading-slash form the execute request carries, so a
+    filter written as a path glob ('/models/*') is evaluated against the same string the service
+    sees.
+    """
+    filters = filters or {}
+    key = relative_key or ""
+    if not key.startswith("/"):
+        key = f"/{key}"
+    allow = [] if _is_open_allow_list(filters.get("allow")) else (filters.get("allow") or [])
+    exclude = filters.get("exclude") or []
+    if allow and not _matches_any(key, allow):
+        return False
+    if exclude and _matches_any(key, exclude):
+        return False
+    return True
 
 
 def _is_open_allow_list(allow: Optional[List[str]]) -> bool:
@@ -132,8 +202,18 @@ class VamsAuthenticationError(VamsCliError):
     pass
 
 
+class VamsAccessDeniedError(VamsCliError):
+    """Raised when VAMS did not accept the credential a call was made with (HTTP 401)."""
+    pass
+
+
 class VamsNotInstalledError(VamsCliError):
     """Raised when the vamscli executable is not found."""
+    pass
+
+
+class VamsCliVersionError(VamsCliError):
+    """Raised when the installed vamscli is older than the connector needs."""
     pass
 
 
@@ -157,6 +237,28 @@ class VamsTransferError(VamsCliError):
         super().__init__(message, error_type="Transfer Failure", exit_code=exit_code)
 
 
+# The CLI exits with the same status for a refused credential as for any other failure, so a refusal
+# is recognised from the error it prints: the exception class a command names as the error type, the
+# heading the CLI's global handler puts on the message, or the CLI's own wording, which a command that
+# wraps the exception in a message of its own keeps. The API answers a key or token it does not accept
+# with 401, which the CLI raises as one of these. A 403 (PermissionDeniedError, "Access
+# forbidden.") is a denial of the call itself, on an entity, a role or the network path, which signing
+# in again does not change, so it is an ordinary error.
+_ACCESS_DENIED_ERROR_TYPES = frozenset(("AuthenticationError", "OverrideTokenError", "TokenExpiredError"))
+_ACCESS_DENIED_HEADINGS = ("Authentication Error:", "Override Token Error:", "Token Expired:")
+_ACCESS_DENIED_WORDING = ("Authentication failed", "Override token authentication failed")
+
+
+def _cli_error(message: str, error_type: str, exit_code: int = 1) -> VamsCliError:
+    """The exception for an error document the CLI printed."""
+    text = str(message)
+    refused = (error_type in _ACCESS_DENIED_ERROR_TYPES
+               or text.startswith(_ACCESS_DENIED_HEADINGS)
+               or any(wording in text for wording in _ACCESS_DENIED_WORDING))
+    error_class = VamsAccessDeniedError if refused else VamsCliError
+    return error_class(message, error_type=error_type, exit_code=exit_code)
+
+
 @dataclass
 class AuthStatus:
     """Parsed authentication status from vamscli auth status."""
@@ -167,6 +269,7 @@ class AuthStatus:
     expires_at: str = ""
     web_deployed_url: str = ""
     success: bool = False
+    refresh_supported: bool = False
 
 
 @dataclass
@@ -291,29 +394,60 @@ class Workflow:
     def allows_file(self, relative_key: str) -> bool:
         """Whether one concrete input file passes this workflow's inputFileFilters.
 
-        Mirrors the service's allow-then-exclude evaluation for a single file: an open allow list
-        (absent, empty, or only match-everything patterns) admits everything, and exclude is applied
-        after allow. A file the filters reject is a hard execute error, so no run control is offered
-        for it.
-
-        The key is normalized to the leading-slash form the execute request carries, so a filter
-        written as a path glob ('/models/*') is evaluated against the same string the service sees.
-        Only a concrete file key is meaningful here — a container selection ('/' or a folder) is
-        gated by :attr:`allows_whole_asset` instead. The aggregate
+        A file the filters reject is a hard execute error, so no run control is offered for it. Only
+        a concrete file key is meaningful here — a container selection ('/' or a folder) is gated by
+        :attr:`allows_whole_asset` instead. The aggregate
         ``aggregateWorkflowPipelineInputFileFilters`` field must not be used for this: it describes
-        the union across pipelines, not what a concrete selection may be.
+        the union across pipelines, not what a concrete selection may be; a pipeline's own filters
+        are :meth:`Pipeline.allows_file`.
         """
-        filters = self.input_file_filters
-        key = relative_key or ""
-        if not key.startswith("/"):
-            key = f"/{key}"
-        allow = [] if _is_open_allow_list(filters.get("allow")) else (filters.get("allow") or [])
-        exclude = filters.get("exclude") or []
-        if allow and not _matches_any(key, allow):
-            return False
-        if exclude and _matches_any(key, exclude):
-            return False
-        return True
+        return _passes_input_file_filters(relative_key, self.input_file_filters)
+
+
+@dataclass
+class PipelineTemplate:
+    """Parsed template entry from vamscli pipeline template list."""
+    template_id: str = ""
+    template_name: str = ""
+    is_default: bool = False
+    # Replaces, per key, the pipeline systemConfig a run using this template is validated against.
+    overrides: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Pipeline:
+    """Parsed pipeline record from vamscli pipeline get."""
+    pipeline_id: str = ""
+    database_id: str = ""
+    pipeline_name: str = ""
+    system_config: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def requires_template(self) -> bool:
+        """A run is refused unless it names a template, or one is named for it (the workflow
+        reference's defaultTemplateId, or the pipeline's isDefault template)."""
+        return bool(self.system_config.get("requireTemplate"))
+
+    def _effective(self, key: str, template: Optional[PipelineTemplate]) -> Any:
+        overrides = template.overrides if template else {}
+        if overrides.get(key) is not None:
+            return overrides[key]
+        return self.system_config.get(key)
+
+    def allows_file(self, relative_key: str,
+                    template: Optional[PipelineTemplate] = None) -> bool:
+        """Whether one concrete input file passes this pipeline's inputFileFilters, as a run using
+        ``template`` has them (the template's override replaces the pipeline's own).
+
+        The service gives a pipeline only the inputs its filters admit, and refuses a run that
+        leaves the workflow's FIRST pipeline, when it takes files, with none; a later pipeline also
+        receives the files the earlier ones wrote and is checked when the run reaches it. A pipeline
+        of arity 'none' receives no files, so it refuses none.
+        """
+        if (self._effective("inputFileArity", template) or "one") == "none":
+            return True
+        return _passes_input_file_filters(relative_key,
+                                          self._effective("inputFileFilters", template))
 
 
 @dataclass
@@ -328,6 +462,9 @@ class WorkflowExecution:
     start_date: str = ""
     stop_date: str = ""
     input_file_key: str = ""
+    # Additive (#858): the output kinds the run produced, a subset of ["File","Metadata","Result"].
+    # Empty for a legacy run whose config row predates the attribute; no behavior change.
+    output_types: List[str] = field(default_factory=list)
 
 
 class VamsCliService:
@@ -357,14 +494,52 @@ class VamsCliService:
         self._cached_auth_type: Optional[str] = None
         self._web_deployed_url: Optional[str] = None
 
+        self._cli_version: Optional[tuple] = None
+        self._cli_version_read = False
+
         self._verify_cli_installed()
+
+    def get_cli_version(self) -> Optional[tuple]:
+        """The installed vamscli version as (major, minor, patch), read once with ``vamscli --version``.
+
+        None when the output carries no version (the check then never blocks). The probe sets no ``--profile``:
+        ``--version`` needs no configured profile.
+        """
+        if self._cli_version_read:
+            return self._cli_version
+        try:
+            # nosemgrep: dangerous-subprocess-use-audit
+            result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+                [self._vamscli, "--version"], capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=30, env=_ca_environment(os.environ.copy()),
+            )
+        except FileNotFoundError:
+            raise VamsNotInstalledError(
+                f"VAMS CLI not found: '{self._vamscli}'. "
+                "Install it from the VAMS repository with: pip install -e <path-to-VAMS>/tools/VamsCLI "
+                "(VamsCLI is not published on PyPI)"
+            )
+        except (subprocess.SubprocessError, OSError) as error:
+            logger.warning("Could not read the VAMS CLI version: %s", type(error).__name__)
+            return None
+        self._cli_version = parse_version(result.stdout) if result.returncode == 0 else None
+        self._cli_version_read = True
+        return self._cli_version
+
+    def check_cli_version(self, minimum: tuple = MIN_CLI_VERSION) -> None:
+        """Raise VamsCliVersionError, with a message that names both versions, when the installed vamscli is
+        older than ``minimum``. An unreadable version passes."""
+        problem = version_problem(self.get_cli_version(), minimum, "The VAMS Connector")
+        if problem:
+            raise VamsCliVersionError(problem, error_type="CliVersion")
 
     def _verify_cli_installed(self) -> None:
         """Verify that the vamscli executable is available."""
         if shutil.which(self._vamscli) is None and not os.path.isfile(self._vamscli):
             raise VamsNotInstalledError(
                 f"VAMS CLI not found at '{self._vamscli}'. "
-                "Install it with: pip install vamscli (or pip install -e path/to/VamsCLI)"
+                "Install it from the VAMS repository with: pip install -e <path-to-VAMS>/tools/VamsCLI "
+                "(VamsCLI is not published on PyPI)"
             )
 
     def _execute_command(self, args: List[str], stdin_payload: Optional[str] = None) -> str:
@@ -383,6 +558,7 @@ class VamsCliService:
 
         Raises:
             VamsCliError: If the command exits with a non-zero code.
+            VamsAccessDeniedError: If VAMS refused the profile's credential.
             VamsTransferError: If a transfer command exited non-zero but still reported which
                                files failed.
         """
@@ -393,28 +569,8 @@ class VamsCliService:
 
         logger.debug("Executing: %s", cmd)
 
-        # Build a CA bundle that includes the bundled Amazon certs plus whatever
-        # system CA bundle exists. This ensures S3 downloads work on any machine
-        # regardless of SSL_CERT_FILE set by the parent process (e.g. Isaac Sim).
-        env = os.environ.copy()
-        _bundled = os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "certs", "amazon-ca-bundle.pem"
-        )
-        _bundled = os.path.normpath(_bundled)
-        if os.path.isfile(_bundled):
-            _system = "/etc/ssl/certs/ca-certificates.crt"
-            if os.path.isfile(_system):
-                _merged = os.path.join(tempfile.gettempdir(), "vams_ca_bundle.pem")
-                if not os.path.isfile(_merged):
-                    with open(_merged, "wb") as _f:
-                        for _src in (_system, _bundled):
-                            with open(_src, "rb") as _s:
-                                _f.write(_s.read())
-                env["SSL_CERT_FILE"] = _merged
-                env["REQUESTS_CA_BUNDLE"] = _merged
-            else:
-                env["SSL_CERT_FILE"] = _bundled
-                env["REQUESTS_CA_BUNDLE"] = _bundled
+        # The parent process (Isaac Sim) sets its own SSL_CERT_FILE, which S3 downloads fail against.
+        env = _ca_environment(os.environ.copy())
 
         try:
             # nosemgrep: dangerous-subprocess-use-audit
@@ -433,7 +589,8 @@ class VamsCliService:
         except FileNotFoundError:
             raise VamsNotInstalledError(
                 f"VAMS CLI not found: '{self._vamscli}'. "
-                "Install it with: pip install vamscli"
+                "Install it from the VAMS repository with: pip install -e <path-to-VAMS>/tools/VamsCLI "
+                "(VamsCLI is not published on PyPI)"
             )
 
         logger.debug("Exit code: %d", result.returncode)
@@ -443,7 +600,7 @@ class VamsCliService:
         if result.returncode != 0:
             error_msg, error_type = self._try_parse_error(result.stdout)
             if error_msg:
-                raise VamsCliError(error_msg, error_type=error_type, exit_code=result.returncode)
+                raise _cli_error(error_msg, error_type, exit_code=result.returncode)
             # A transfer command emits its report on stdout and THEN exits non-zero when
             # overall_success is false. Falling straight through to stderr would discard that
             # report and turn a 900-of-1000-file download into an undiagnosable total failure;
@@ -463,7 +620,7 @@ class VamsCliService:
         # Check successful output for embedded error fields
         error_msg, error_type = self._try_parse_error(result.stdout)
         if error_msg:
-            raise VamsCliError(error_msg, error_type=error_type)
+            raise _cli_error(error_msg, error_type)
 
         return result.stdout
 
@@ -545,7 +702,7 @@ class VamsCliService:
         except VamsCliError:
             raise VamsProfileNotSetupError(
                 "VAMS CLI profile may not be configured. "
-                f"Run 'vamscli setup <api-gateway-url>' to configure the '{self._profile}' profile."
+                f"Run 'vamscli --profile {self._profile} setup <api-gateway-url>' to configure the '{self._profile}' profile."
             )
 
     def login(self, username: str, credential: str) -> str:
@@ -624,11 +781,23 @@ class VamsCliService:
 
     def check_authentication(self) -> AuthStatus:
         """
-        Check current authentication status.
+        Check current authentication status. A Cognito sign-in whose access token has expired is
+        renewed once with the CLI's refresh token, so a session the extension took over keeps
+        working past the token's lifetime; when the renewal fails the expired status is returned.
 
         Returns:
             AuthStatus dataclass with current auth state.
         """
+        status = self._read_auth_status()
+        if status.authenticated and status.is_expired and status.refresh_supported:
+            try:
+                self._execute_command(["auth", "refresh", "--json-output"])
+            except VamsCliError:
+                return status
+            return self._read_auth_status()
+        return status
+
+    def _read_auth_status(self) -> AuthStatus:
         try:
             output = self._execute_command(["auth", "status", "--json-output"])
             data = self._parse_json(output)
@@ -647,6 +816,7 @@ class VamsCliService:
                 expires_at=data.get("expires_at", ""),
                 web_deployed_url=data.get("web_deployed_url", ""),
                 success=data.get("success", False),
+                refresh_supported=data.get("refresh_supported", False) is True,
             )
 
             if status.web_deployed_url:
@@ -910,7 +1080,12 @@ class VamsCliService:
             True if the download succeeded.
 
         Raises:
-            VamsTransferError: If the file failed to download. A single-file transfer has no partial
+            VamsCliError: If the CLI refused or could not start the download: the file does not
+                          exist, the asset is not distributable, no file could be presigned, or the
+                          request timed out or failed. ``error_type`` is the CLI's, for example
+                          ``DownloadError``. Most failed single-file downloads end here.
+            VamsTransferError: (a ``VamsCliError`` subclass) If the transfer ran and its report
+                               names the file as failed. A single-file transfer has no partial
                                outcome to report, so the failure is raised with the reported reason
                                rather than returned as False.
         """
@@ -1129,6 +1304,7 @@ class VamsCliService:
                 start_date=item.get("executionStartDate", item.get("startDate", "")),
                 stop_date=item.get("executionStopDate", item.get("stopDate", "")),
                 input_file_key=item.get("inputAssetFileKey", ""),
+                output_types=item.get("outputTypes", []),
             )
             for item in items
         ]
@@ -1140,6 +1316,7 @@ class VamsCliService:
         workflow_id: str,
         workflow_database_id: str,
         file_key: Optional[str] = None,
+        pipeline_parameters: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Execute a workflow on one input file, or on an entire asset.
@@ -1156,6 +1333,8 @@ class VamsCliService:
             workflow_database_id: The database ID that owns the workflow.
             file_key: Optional relative file key within the asset. Defaults to "/"
                       (the whole asset) when not specified.
+            pipeline_parameters: Optional pipelineExecutionParameters, keyed by pipelineId, such as
+                                 ``{"my-pipeline": {"templateId": "my-template"}}``.
 
         Returns:
             Raw JSON dict with execution result (includes executionId).
@@ -1169,8 +1348,66 @@ class VamsCliService:
         cmd = ["workflow", "execute",
                "--workflow-database-id", workflow_database_id,
                "-w", workflow_id,
-               "--input-file", f"{database_id}:{asset_id}:{relative_file_key}",
-               "--json-output"]
+               "--input-file", f"{database_id}:{asset_id}:{relative_file_key}"]
+        if pipeline_parameters:
+            cmd += ["--pipeline-parameters", json.dumps(pipeline_parameters)]
+        cmd.append("--json-output")
 
         output = self._execute_command(cmd)
         return self._parse_json(output)
+
+    # -------------------------------------------------------------------------
+    # Pipeline Operations
+    # -------------------------------------------------------------------------
+
+    def get_pipeline(self, database_id: str, pipeline_id: str) -> Pipeline:
+        """
+        Get a pipeline record.
+
+        Args:
+            database_id: The database ID that owns the pipeline.
+            pipeline_id: The pipeline ID.
+
+        Returns:
+            A Pipeline. The record's inline template descriptors carry no ``isDefault`` or
+            ``overrides``; :meth:`list_pipeline_templates` returns those.
+        """
+        self.ensure_authenticated()
+
+        output = self._execute_command(
+            ["pipeline", "get", "-d", database_id, "-p", pipeline_id, "--json-output"])
+        data = self._parse_json(output)
+        return Pipeline(
+            pipeline_id=data.get("pipelineId", pipeline_id),
+            database_id=data.get("databaseId", database_id),
+            pipeline_name=data.get("pipelineName", ""),
+            system_config=data.get("systemConfig") or {},
+        )
+
+    def list_pipeline_templates(self, database_id: str,
+                                pipeline_id: str) -> List[PipelineTemplate]:
+        """
+        List a pipeline's templates.
+
+        Args:
+            database_id: The database ID that owns the pipeline.
+            pipeline_id: The pipeline ID.
+
+        Returns:
+            List of PipelineTemplate objects, every page of them.
+        """
+        self.ensure_authenticated()
+
+        output = self._execute_command(
+            ["pipeline", "template", "list", "-d", database_id, "-p", pipeline_id,
+             "--json-output"])
+        data = self._parse_json(output)
+        return [
+            PipelineTemplate(
+                template_id=item.get("templateId", ""),
+                template_name=item.get("templateName", ""),
+                is_default=bool(item.get("isDefault", False)),
+                overrides=item.get("overrides") or {},
+            )
+            for item in data.get("Items", [])
+        ]

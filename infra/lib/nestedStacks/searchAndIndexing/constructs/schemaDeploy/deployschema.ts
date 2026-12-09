@@ -7,7 +7,12 @@ import { Client } from "@opensearch-project/opensearch";
 import { AwsSigv4Signer } from "@opensearch-project/opensearch/aws";
 import { defaultProvider } from "@aws-sdk/credential-provider-node";
 
-import { SSMClient, PutParameterCommand } from "@aws-sdk/client-ssm"; // ES Modules import
+import {
+    SSMClient,
+    PutParameterCommand,
+    GetParameterCommand,
+    DeleteParameterCommand,
+} from "@aws-sdk/client-ssm"; // ES Modules import
 
 const setIndexNameSSM = async (paramName: string, indexName: string) => {
     const client = new SSMClient({});
@@ -44,6 +49,22 @@ const setEndpointSSM = async (paramName: string, value: string | undefined) => {
  * Get the OpenSearch index mapping schema for dual-index system with flat object fields
  * This schema uses flat_object type for metadata (MD_) and attributes (AB_) to prevent field explosion
  */
+/**
+ * Lower-cased copies of the metadata and attribute values (#1302). `MD_` / `AB_` are flat_object fields and
+ * a case-insensitive wildcard on their `_value` matches nothing on OpenSearch 3.x, so the indexers also write
+ * each value, lower-cased, into these plain keyword arrays (common/indexing/valueCopies.py); a search lower-cases
+ * its term and sends a wildcard on them. The same on every engine, and no existing field changes type, so an
+ * existing index only gains the fields (see `addValueCopyFields`) and the old clauses keep matching until the
+ * documents are re-indexed. ignore_above keeps one very long value from failing its document.
+ */
+export const VALUE_COPY_IGNORE_ABOVE = 8191;
+export const getValueCopyProperties = (indexType: "asset" | "file") => ({
+    txt_md_values: { type: "keyword", ignore_above: VALUE_COPY_IGNORE_ABOVE },
+    ...(indexType === "file"
+        ? { txt_ab_values: { type: "keyword", ignore_above: VALUE_COPY_IGNORE_ABOVE } }
+        : {}),
+});
+
 const getDualIndexMappingSchema = (
     indexType: "asset" | "file",
     numberOfReplicas: number,
@@ -118,6 +139,7 @@ const getDualIndexMappingSchema = (
                 geo_MD_location: {
                     type: "geo_shape",
                 },
+                ...getValueCopyProperties(indexType),
             } as any,
         },
         settings: {
@@ -215,17 +237,70 @@ const waitForEndpointReady = async (client: Client): Promise<void> => {
     );
 };
 
+/**
+ * Delete the endpoint and index-name parameters this resource wrote, when OpenSearch is turned off (#1485).
+ *
+ * The parameters are deleted only while the endpoint parameter still holds THIS resource's endpoint. A
+ * switch between serverless and provisioned search creates the new resource first, which writes its own
+ * endpoint, and CloudFormation then deletes the old one: its endpoint no longer matches, so the new
+ * deployment's parameters stay. A parameter that is already gone is not an error, and no failure here
+ * fails the delete (a stack delete must not stop on a parameter).
+ */
+export const removeSsmParametersIfOwned = async (
+    properties: any,
+    client: Pick<SSMClient, "send"> = new SSMClient({})
+): Promise<"deleted" | "kept" | "absent" | "skipped" | "error"> => {
+    const endpointParam: string | undefined = properties?.endpointSSMParam;
+    const ownEndpoint: string | undefined =
+        properties?.collectionEndpoint ?? properties?.domainEndpoint;
+    if (!endpointParam || !ownEndpoint) {
+        return "skipped";
+    }
+    try {
+        const current = await client.send(new GetParameterCommand({ Name: endpointParam }));
+        if (current.Parameter?.Value !== ownEndpoint) {
+            console.log("The endpoint parameter names another deployment's endpoint; keeping it");
+            return "kept";
+        }
+    } catch (error: any) {
+        if (error?.name === "ParameterNotFound") {
+            return "absent";
+        }
+        console.warn(`Could not read ${endpointParam}; leaving the parameters in place: ${error}`);
+        return "error";
+    }
+    let result: "deleted" | "error" = "deleted";
+    const names = [
+        endpointParam,
+        properties?.assetIndexNameSSMParam,
+        properties?.fileIndexNameSSMParam,
+    ].filter((name): name is string => !!name);
+    for (const name of names) {
+        try {
+            await client.send(new DeleteParameterCommand({ Name: name }));
+        } catch (error: any) {
+            if (error?.name !== "ParameterNotFound") {
+                console.warn(`Could not delete ${name}: ${error}`);
+                result = "error";
+            }
+        }
+    }
+    return result;
+};
+
 export const handler: Handler = async function (event: any) {
     console.log("the event ", event);
 
     if (event.RequestType === "Delete") {
+        const outcome = await removeSsmParametersIfOwned(event?.ResourceProperties);
+        console.log("SSM parameter cleanup:", outcome);
         return {
             StackId: event.StackId,
             RequestId: event.RequestId,
             LogicalResourceId: event.LogicalResourceId,
             PhysicalResourceId: event.PhysicalResourceId,
             Status: "SUCCESS",
-            Reason: "Delete request not supported",
+            Reason: "Delete: the OpenSearch endpoint and index name parameters were removed when this deployment still owned them",
         };
     }
 
@@ -340,15 +415,39 @@ export const handler: Handler = async function (event: any) {
             const exists_resp = await client.indices.exists({
                 index: indexInfo.name,
             });
+            // Console logging only: a % specifier in the interpolated value can at most garble this
+            // one log line; nothing is executed, stored or returned from it.
+            // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
             console.log(`${indexInfo.name} exists_resp`, exists_resp);
 
             if (exists_resp.body) {
                 console.log(`Index ${indexInfo.name} already exists, skipping creation`);
+                // Add the value-copy fields an index created by an earlier release lacks. Only new fields
+                // are sent (idempotent, no existing field changes). A refusal is logged and not fatal: the
+                // search still matches by the old clauses, and the v2.6 to v2.7 migration step retries it.
+                let mappingNote = "";
+                try {
+                    await client.indices.putMapping({
+                        index: indexInfo.name,
+                        body: {
+                            properties: getValueCopyProperties(indexInfo.type as "asset" | "file"),
+                        } as any,
+                    });
+                    mappingNote = "; value-copy fields ensured";
+                } catch (mappingError) {
+                    // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
+                    console.warn(
+                        `Could not add the value-copy fields to ${indexInfo.name}:`,
+                        mappingError
+                    );
+                    mappingNote =
+                        "; value-copy fields NOT added (run the v2.6 to v2.7 search index migration)";
+                }
                 results.push({
                     index: indexInfo.name,
                     type: indexInfo.type,
                     status: "EXISTS",
-                    message: "Index already exists",
+                    message: `Index already exists${mappingNote}`,
                 });
                 continue;
             }
@@ -361,6 +460,9 @@ export const handler: Handler = async function (event: any) {
             );
 
             console.log(
+                // Console logging only: a % specifier in the interpolated value can at most garble
+                // this one log line; nothing is executed, stored or returned from it.
+                // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                 `Creating ${indexInfo.type} index ${indexInfo.name} with schema:`,
                 JSON.stringify(indexSchema, null, 2)
             );
@@ -370,6 +472,9 @@ export const handler: Handler = async function (event: any) {
                 body: indexSchema as any,
             });
 
+            // Console logging only: a % specifier in the interpolated value can at most garble this
+            // one log line; nothing is executed, stored or returned from it.
+            // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
             console.log(`${indexInfo.name} index_resp`, index_resp);
 
             results.push({
@@ -379,6 +484,9 @@ export const handler: Handler = async function (event: any) {
                 message: "Index created successfully",
             });
         } catch (error) {
+            // Console logging only: a % specifier in the interpolated value can at most garble this
+            // one log line; nothing is executed, stored or returned from it.
+            // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
             console.error(`Error creating index ${indexInfo.name}:`, error);
             results.push({
                 index: indexInfo.name,

@@ -31,9 +31,20 @@ interface UseMetadataSchemasResult {
 }
 
 /**
+ * Whether a metadata schema applies, read the way the backend validation reads `enabled`
+ * (backend/backend/common/metadataSchemaValidation.py): a missing value is enabled, a string is
+ * enabled only when it is "true" in any case, and any other value is tested for truthiness.
+ */
+export const isSchemaEnabled = (enabled: unknown): boolean => {
+    if (enabled === undefined) return true;
+    if (typeof enabled === "string") return enabled.toLowerCase() === "true";
+    return Boolean(enabled);
+};
+
+/**
  * Custom hook for fetching and aggregating metadata schemas
  * Fetches schemas from both the selected database and GLOBAL database
- * Filters by entity type and aggregates all schema fields
+ * Filters by entity type, skips disabled schemas and aggregates all schema fields
  */
 export const useMetadataSchemas = (
     databaseId?: string,
@@ -72,7 +83,24 @@ export const useMetadataSchemas = (
                 fetchMetadataSchemas(dbId, backendEntityType as any)
             );
 
-            const results = await Promise.all(schemaPromises);
+            // A refused read for one database still leaves the other's schemas (for example the
+            // GLOBAL ones); the refusal is reported through `error` alongside them.
+            const settled = await Promise.allSettled(schemaPromises);
+            const results = settled
+                .filter(
+                    (
+                        outcome
+                    ): outcome is PromiseFulfilledResult<
+                        Awaited<ReturnType<typeof fetchMetadataSchemas>>
+                    > => outcome.status === "fulfilled"
+                )
+                .map((outcome) => outcome.value);
+            const refused = settled.find(
+                (outcome): outcome is PromiseRejectedResult => outcome.status === "rejected"
+            );
+            if (refused && results.length === 0) {
+                throw refused.reason;
+            }
 
             console.log("[useMetadataSchemas] Fetched schema results:", results);
 
@@ -83,6 +111,9 @@ export const useMetadataSchemas = (
             results.forEach((result) => {
                 if (result.Items && Array.isArray(result.Items)) {
                     result.Items.forEach((schema) => {
+                        if (!isSchemaEnabled(schema.enabled)) {
+                            return;
+                        }
                         allSchemas.push(schema);
                         if (schema.schemaName) {
                             schemaNames.push(schema.schemaName);
@@ -141,6 +172,10 @@ export const useMetadataSchemas = (
 
                         if (hasConflict) {
                             console.warn(
+                                // Console logging only: a % specifier in the interpolated value can
+                                // at most garble this one log line; nothing is executed, stored or
+                                // returned from it.
+                                // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                                 `[useMetadataSchemas] Schema conflict detected for field "${fieldKey}":`,
                                 {
                                     existing: existing,
@@ -203,6 +238,13 @@ export const useMetadataSchemas = (
                 fields: aggregatedFields,
                 schemaNames: schemaNames,
             });
+            if (refused) {
+                setError(
+                    refused.reason instanceof Error
+                        ? refused.reason.message
+                        : "Failed to fetch metadata schemas"
+                );
+            }
         } catch (err) {
             console.error("[useMetadataSchemas] Error fetching schemas:", err);
             setError(err instanceof Error ? err.message : "Failed to fetch metadata schemas");

@@ -27,7 +27,6 @@ Four invariants the loop must not break, each pinned below:
 
 executionService resolves its table names at import (mirrors test_executions_authz_bound.py)."""
 
-import base64
 import contextlib
 import json
 import os
@@ -35,6 +34,8 @@ from weakref import WeakKeyDictionary
 
 import pytest
 from unittest.mock import MagicMock, patch
+
+from backend.tests.pagingTokenAssertions import cursor_of
 
 os.environ.setdefault("ASSET_STORAGE_TABLE_NAME", "t-assets")
 os.environ.setdefault("WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME", "t-exec-v2")
@@ -209,7 +210,7 @@ class TestTheWalkFillsAPage:
             f"the page came back with {len(message['Items'])} of {PAGE_SIZE} rows")
         assert len(calls) == 2, f"the walk issued {len(calls)} queries"
         assert "NextToken" in message
-        assert json.loads(base64.b64decode(message["NextToken"])) == {"p": 2}, (
+        assert cursor_of(message["NextToken"]) == {"p": 2}, (
             "the continuation must resume after the LAST query, not the first")
 
     def test_a_walk_that_can_never_fill_a_page_is_bounded_and_says_so(self):
@@ -236,7 +237,7 @@ class TestTheWalkFillsAPage:
         message, calls = _run_global_list(pages, _visibility_by_prefix, _hidden_asset_enforcer())
         assert len(message["Items"]) == PAGE_SIZE
         assert len(calls) == 1, f"a full first page still cost {len(calls)} queries"
-        assert json.loads(base64.b64decode(message["NextToken"])) == {"p": 1}
+        assert cursor_of(message["NextToken"]) == {"p": 1}
 
     def test_a_full_page_carries_no_empty_page_marker(self):
         """FIX-022 control: the marker must be conditional.
@@ -316,7 +317,7 @@ class TestTheEntityBoundSurvivesTheWalk:
         assert any(str(le.MAX_AUTHZ_ENTITIES_RESOLVED_PER_PAGE) in w for w in warnings), (
             f"the distinct-entity bound message was lost: {warnings}")
         assert "NextToken" in message
-        key = json.loads(base64.b64decode(message["NextToken"]))
+        key = cursor_of(message["NextToken"])
         assert set(key) == {"allListPartition", "executionStartDate",
                             "workflowExecutionId", "workflowDatabaseId:workflowId"}
 
@@ -394,7 +395,7 @@ class TestTheWalkIsBoundedByBothMeters:
         assert len(calls) == 1
         assert [i["workflowExecutionId"] for i in message["Items"]] == ["v0", "v1"]
         assert "work budget" in message["warnings"][0]
-        key = json.loads(base64.b64decode(message["NextToken"]))
+        key = cursor_of(message["NextToken"])
         assert key["workflowExecutionId"] == "v1", (
             f"a mid-page stop must resume AT the first unevaluated row, not past the page: {key}")
 
@@ -409,7 +410,7 @@ class TestTheWalkIsBoundedByBothMeters:
         assert len(calls) == 1, "the clock must stop the walk before a second query is issued"
         assert message["Items"] == []
         assert "work budget" in message["warnings"][0]
-        assert json.loads(base64.b64decode(message["NextToken"])) == {"p": 1}
+        assert cursor_of(message["NextToken"]) == {"p": 1}
 
     def test_a_full_page_is_never_charged_a_deadline_stop(self):
         """Control: the clock must not fire on a page the first query already filled, or every ordinary
@@ -482,7 +483,7 @@ class TestTheEntityBoundTerminatesTheWalk:
         message, _calls = _run_global_list(
             [_page(rows, last_key={"p": 1})], self._assets_for, _allow_all(),
             query={"pageSize": "100"})
-        key = json.loads(base64.b64decode(message["NextToken"]))
+        key = cursor_of(message["NextToken"])
         assert key != {"p": 1}, (
             "the continuation used the server key, so the rows the bound withheld are skipped forever")
         assert set(key) == {"allListPartition", "executionStartDate",
@@ -663,3 +664,33 @@ class TestTheWalkCarriesFix009sTightenedPredicate:
         assert set(reads) == ({f"h{i}" for i in range(PAGE_SIZE)}
                               | {f"v{i}" for i in range(PAGE_SIZE)})
         assert len(message["Items"]) == PAGE_SIZE
+
+
+def _condition_values(condition):
+    """Every literal value in a boto3 condition tree."""
+    values = []
+    for value in condition.get_expression()["values"]:
+        if hasattr(value, "get_expression"):
+            values.extend(_condition_values(value))
+        elif not hasattr(value, "name"):
+            values.append(value)
+    return values
+
+
+@pytest.mark.unit
+class TestTriggerTypeFilterSpelling:
+    """The global list matches triggerType in its stored spelling, whichever spelling was sent."""
+
+    @pytest.mark.parametrize("sent,stored", [
+        ("fileUpload", "File-Upload"),
+        ("File-Upload", "File-Upload"),
+        ("manual", "Manual"),
+    ])
+    def test_filter_expression_carries_the_stored_spelling(self, sent, stored):
+        row = dict(_rows("v", 1)[0], triggerType=stored)
+        message, calls = _run_global_list(
+            [_page([row])], lambda execution_id: [("db", "visible-asset")], _allow_all(),
+            query={"pageSize": str(PAGE_SIZE), "triggerType": sent})
+
+        assert stored in _condition_values(calls[0]["FilterExpression"])
+        assert [item["workflowExecutionId"] for item in message["Items"]] == ["v0"]

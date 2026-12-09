@@ -1,0 +1,363 @@
+{
+    "_comment": [
+        "The asset path rule, stated once for the backend (relative_path_in in",
+        " backend/backend/common/assetLocations.py), the web (pathInAsset and",
+        " storedKeyPathInAsset in web/src/common/assetPaths.ts) and the two",
+        " connector copies (path_in_asset in tools/VamsCLI/vamscli/utils/asset_paths.py",
+        " and stored_key_path_in_asset in the Isaac Sim connector's asset_paths.py).",
+        " The backend and web suites read this file (#2375), and",
+        " backend/tests/common/test_assetPathCopies.py holds both connector copies to",
+        " `path` on every row (#2497), so no copy can drift from the backend's rule",
+        " while its own hand-written table still passes.",
+        "",
+        " Each case is one stored location and the keys it may or may not hold.",
+        " `path` is the path in the asset as the backend states it, with its",
+        " leading \"/\". null means the location does not hold the key: the backend",
+        " answers None and storedKeyPathInAsset answers null.",
+        "",
+        " A key in the chain named only after the file ({file name}/{file name}, ...)",
+        " and its previews are listed one level down; every other key under the file",
+        " key keeps the path after it. Add a case here when that rule changes, not",
+        " in either test file.",
+        "",
+        " The web helpers give every key the backend's answer in their own shape:",
+        " storedKeyPathInAsset the answer itself, pathInAsset the answer without its",
+        " one leading \"/\" (#2442). No row may name a different web answer."
+    ],
+    "cases": [
+        {
+            "name": "a single file under a folder",
+            "location": "projects/model.glb",
+            "keys": [
+                { "key": "projects/model.glb", "path": "/model.glb" },
+                {
+                    "key": "projects/model.glb.previewFile.png",
+                    "path": "/model.glb.previewFile.png"
+                },
+                { "key": "projects/model.glb/", "path": "/" },
+                { "key": "projects/model.glb/sub/x.obj", "path": "/sub/x.obj" },
+                {
+                    "key": "projects/model.glb/model.glb",
+                    "path": "/model.glb/model.glb",
+                    "why": "the companion entry named exactly like the file, one level down"
+                },
+                {
+                    "key": "projects/model.glb/model.glb.previewFile.png",
+                    "path": "/model.glb/model.glb.previewFile.png"
+                },
+                {
+                    "key": "projects/model.glb/model.glb/model.glb",
+                    "path": "/model.glb/model.glb/model.glb",
+                    "why": "a real key one level further down shifts with the chain"
+                },
+                {
+                    "key": "projects/model.glb/model.glb/model.glb.previewFile.gif",
+                    "path": "/model.glb/model.glb/model.glb.previewFile.gif"
+                },
+                {
+                    "key": "projects/model.glb/model.glb/sub.txt",
+                    "path": "/model.glb/sub.txt",
+                    "why": "every other key keeps the path after the file key"
+                },
+                { "key": "projects/model.glb/model.glb/", "path": "/model.glb/" },
+                { "key": "projects/model.glb/model.glb.bak", "path": "/model.glb.bak" },
+                { "key": "projects/model.glb/sub/model.glb", "path": "/sub/model.glb" },
+                {
+                    "key": "projects/model.glb.bak",
+                    "path": null,
+                    "why": "shares the file's characters, but is not the file, a preview or under it"
+                },
+                { "key": "projects/model.glbx/inner.txt", "path": null },
+                {
+                    "key": "projects/model.glb.previewFile",
+                    "path": null,
+                    "why": "a preview marker with no extension is not a preview"
+                },
+                {
+                    "key": "projects/model.glb.previewFile.",
+                    "path": null,
+                    "why": "a preview marker with a dot and no extension is not a preview either"
+                },
+                {
+                    "key": "other/model.glb/model.glb",
+                    "path": null,
+                    "why": "spells the chain in its tail, but sits under another folder, so the location does not hold it"
+                },
+                {
+                    "key": "projects/model.glb//x",
+                    "path": "//x",
+                    "why": "an empty segment is kept: exactly one leading \"/\" is dropped"
+                },
+                {
+                    "key": "projects/model.glb//",
+                    "path": "//",
+                    "why": "the empty segment is kept, so this key is not the companion marker \"/\" (#2442)"
+                },
+                {
+                    "key": "projects/model.glb///x",
+                    "path": "///x",
+                    "why": "every further empty segment is kept too"
+                },
+                {
+                    "key": "projects/model.glb/model.glb//x",
+                    "path": "/model.glb//x",
+                    "why": "an empty segment after a chain link"
+                }
+            ]
+        },
+        {
+            "name": "a single file at the root of the bucket",
+            "location": "model.glb",
+            "keys": [
+                { "key": "model.glb", "path": "/model.glb" },
+                { "key": "model.glb/model.glb", "path": "/model.glb/model.glb" },
+                { "key": "model.glb/tex/a.png", "path": "/tex/a.png" }
+            ]
+        },
+        {
+            "name": "a single file under a base prefix and a database",
+            "location": "fr-t1/db1/x1/model.glb",
+            "keys": [
+                { "key": "fr-t1/db1/x1/model.glb", "path": "/model.glb" },
+                {
+                    "key": "fr-t1/db1/x1/model.glb.previewFile.png",
+                    "path": "/model.glb.previewFile.png"
+                },
+                { "key": "fr-t1/db1/x1/model.glb/", "path": "/" },
+                { "key": "fr-t1/db1/x1/model.glb/tex/a.png", "path": "/tex/a.png" },
+                { "key": "fr-t1/db1/x1/model.glb/model.glb", "path": "/model.glb/model.glb" },
+                { "key": "fr-t1/db1/x1/model.glb/model.glb/", "path": "/model.glb/" },
+                {
+                    "key": "fr-t1/db1/x1/model.glb/model.glb.previewFile.png",
+                    "path": "/model.glb/model.glb.previewFile.png"
+                },
+                { "key": "fr-t1/db1/x1/model.glb/model.glb/sub.txt", "path": "/model.glb/sub.txt" },
+                { "key": "fr-t1/db1/x1/model.glb/model.glb.bak", "path": "/model.glb.bak" },
+                { "key": "fr-t1/db1/x1/model.glb/tex/model.glb", "path": "/tex/model.glb" },
+                { "key": "fr-t1/db1/x1/model.glbx/inner.txt", "path": null },
+                { "key": "fr-t1/db1/x1/other.glb", "path": null },
+                { "key": "fr-t1/db1/x1/model.glb.previewFile", "path": null }
+            ]
+        },
+        {
+            "name": "a file named like a preview is a chain key, not a preview",
+            "location": "projects/x.previewFile.png",
+            "keys": [
+                { "key": "projects/x.previewFile.png", "path": "/x.previewFile.png" },
+                {
+                    "key": "projects/x.previewFile.png/x.previewFile.png",
+                    "path": "/x.previewFile.png/x.previewFile.png",
+                    "why": "the whole key is read first, so a file named like a preview is a chain key itself"
+                },
+                {
+                    "key": "projects/x.previewFile.png.previewFile.webp",
+                    "path": "/x.previewFile.png.previewFile.webp",
+                    "why": "its own preview is still a preview"
+                }
+            ]
+        },
+        {
+            "name": "a preview whose extension holds .previewFile. (#2504)",
+            "location": "p/m.glb",
+            "keys": [
+                {
+                    "key": "p/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb.previewFile.png.previewFile.webp",
+                    "why": "the file's own preview with extension png.previewFile.webp: the marker that extends the file key decides, not the last one"
+                },
+                {
+                    "key": "p/m.glb.previewFile.previewFile.z",
+                    "path": "/m.glb.previewFile.previewFile.z",
+                    "why": "the second marker overlaps the first; still the file's own preview"
+                },
+                {
+                    "key": "p/m.glb.previewFile.png.previewFile.webp.previewFile.gif",
+                    "path": "/m.glb.previewFile.png.previewFile.webp.previewFile.gif"
+                },
+                {
+                    "key": "p/m.glb/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb/m.glb.previewFile.png.previewFile.webp",
+                    "why": "a preview of the companion entry named like the file, one level down like that entry, so it does not take the path of the file's own preview"
+                },
+                {
+                    "key": "p/m.glb/m.glb/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb/m.glb/m.glb.previewFile.png.previewFile.webp"
+                },
+                {
+                    "key": "p/m.glb/.previewFile.png.previewFile.webp",
+                    "path": "/.previewFile.png.previewFile.webp",
+                    "why": "a companion entry whose name starts with the marker keeps the path after the file key"
+                },
+                {
+                    "key": "p/m.glb/sub.previewFile.png.previewFile.webp",
+                    "path": "/sub.previewFile.png.previewFile.webp"
+                },
+                {
+                    "key": "p/m.glb/m.glb.previewFile.png/m.glb.previewFile.webp",
+                    "path": "/m.glb.previewFile.png/m.glb.previewFile.webp",
+                    "why": "a folder named like a preview is a folder: the marker before a / starts no preview"
+                },
+                {
+                    "key": "p/m.glb/m.glb.PREVIEWFILE.png",
+                    "path": "/m.glb.PREVIEWFILE.png",
+                    "why": "the marker is case-sensitive: an upper-case one is part of a plain name"
+                },
+                {
+                    "key": "p/m.glb.PreviewFile.png",
+                    "path": null,
+                    "why": "not a preview (case-sensitive marker), so not held"
+                },
+                {
+                    "key": "p/m.glb.previewFile.png/x",
+                    "path": null,
+                    "why": "a preview extension holds no /"
+                },
+                { "key": "p/m.glb.previewFile.", "path": null }
+            ]
+        },
+        {
+            "name": "a single file in a folder named like a preview (#2504)",
+            "location": "p/a.previewFile.png/m.glb",
+            "keys": [
+                { "key": "p/a.previewFile.png/m.glb", "path": "/m.glb" },
+                {
+                    "key": "p/a.previewFile.png/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb.previewFile.png.previewFile.webp",
+                    "why": "a marker in a folder of the location is no preview boundary"
+                },
+                {
+                    "key": "p/a.previewFile.png/m.glb/m.glb.previewFile.png",
+                    "path": "/m.glb/m.glb.previewFile.png"
+                }
+            ]
+        },
+        {
+            "name": "a single file at the bucket root with a preview whose extension holds .previewFile. (#2504)",
+            "location": "m.glb",
+            "keys": [
+                {
+                    "key": "m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb.previewFile.png.previewFile.webp"
+                },
+                {
+                    "key": "m.glb/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb/m.glb.previewFile.png.previewFile.webp"
+                }
+            ]
+        },
+        {
+            "name": "a file named like a preview stem, with overlapping markers (#2504)",
+            "location": "p/x.previewFile",
+            "keys": [
+                {
+                    "key": "p/x.previewFile.previewFile.z",
+                    "path": "/x.previewFile.previewFile.z",
+                    "why": "the file's own preview: its marker overlaps the end of the file name, so a search that skips overlapping markers misses it"
+                },
+                {
+                    "key": "p/x.previewFile/x.previewFile.previewFile.png",
+                    "path": "/x.previewFile/x.previewFile.previewFile.png",
+                    "why": "a preview of the companion entry named like the file, one level down; read at a non-overlapping marker it would take the file's own preview's form"
+                }
+            ]
+        },
+        {
+            "name": "a file named .previewFile.x",
+            "location": "p/.previewFile.x",
+            "keys": [
+                { "key": "p/.previewFile.x", "path": "/.previewFile.x" },
+                {
+                    "key": "p/.previewFile.x.previewFile.png",
+                    "path": "/.previewFile.x.previewFile.png"
+                },
+                {
+                    "key": "p/.previewFile.x.previewFile.png.previewFile.webp",
+                    "path": "/.previewFile.x.previewFile.png.previewFile.webp"
+                },
+                {
+                    "key": "p/.previewFile.x/.previewFile.x.previewFile.png",
+                    "path": "/.previewFile.x/.previewFile.x.previewFile.png"
+                },
+                { "key": "p/.previewFile.x/sub.txt", "path": "/sub.txt" }
+            ]
+        },
+        {
+            "name": "a folder location holding a preview whose extension holds .previewFile.",
+            "location": "p/f/",
+            "keys": [
+                {
+                    "key": "p/f/m.glb.previewFile.png.previewFile.webp",
+                    "path": "/m.glb.previewFile.png.previewFile.webp",
+                    "why": "a folder location has no chain: every key is the path after the folder"
+                }
+            ]
+        },
+        {
+            "name": "a folder location",
+            "location": "projects/building-a/",
+            "keys": [
+                { "key": "projects/building-a/sub/m.glb", "path": "/sub/m.glb" },
+                {
+                    "key": "projects/building-a/building-a",
+                    "path": "/building-a",
+                    "why": "a folder location has no chain: an entry named like the folder sits at its own path"
+                },
+                {
+                    "key": "projects/building-a",
+                    "path": null,
+                    "why": "the folder's name without its trailing \"/\" is another key, not the folder"
+                },
+                { "key": "projects/building-ab/m.glb", "path": null },
+                {
+                    "key": "projects/building-a//x",
+                    "path": "//x",
+                    "why": "an empty segment is kept: exactly one leading \"/\" is dropped"
+                }
+            ]
+        },
+        {
+            "name": "a folder under a base prefix and a database",
+            "location": "fr-t1/db1/x1/",
+            "keys": [
+                { "key": "fr-t1/db1/x1/top.obj", "path": "/top.obj" },
+                { "key": "fr-t1/db1/x1/sub/a.png", "path": "/sub/a.png" },
+                {
+                    "key": "fr-t1/db1/x1/x1",
+                    "path": "/x1",
+                    "why": "a folder location has no chain: an entry named like the folder sits at its own path"
+                },
+                {
+                    "key": "fr-t1/db1/x10/top.obj",
+                    "path": null,
+                    "why": "a sibling folder that shares the location's characters"
+                },
+                {
+                    "key": "db1/x1/top.obj",
+                    "path": null,
+                    "why": "the same asset path without the base prefix is another key"
+                },
+                {
+                    "key": "fr-t1/db1/x1",
+                    "path": null,
+                    "why": "the folder's name without its trailing \"/\" is another key, not the folder"
+                }
+            ]
+        },
+        {
+            "name": "a folder location's own marker",
+            "location": "projects/building-a/",
+            "keys": [
+                {
+                    "key": "projects/building-a/",
+                    "path": "/",
+                    "why": "a location's own marker is \"/\" in the backend's shape, so pathInAsset answers \"\" for it, as for a single file's companion marker (#2442)"
+                }
+            ]
+        },
+        {
+            "name": "no location",
+            "location": "",
+            "keys": [{ "key": "projects/model.glb", "path": null }]
+        }
+    ]
+}

@@ -66,7 +66,8 @@ function TreeItem({ item }: TreeItemProps) {
             try {
                 // Fetch asset details
                 const details = await fetchAsset({ databaseId, assetId, showArchived: false });
-                if (details) {
+                // A failed read answers with its message (or false), which is not the asset record.
+                if (details && typeof details === "object") {
                     setAssetDetails(details);
                     // Cache the details
                     dispatch({
@@ -137,7 +138,7 @@ function TreeItem({ item }: TreeItemProps) {
             if (databaseId && assetId) {
                 // Open asset page in new window
                 window.open(
-                    `#/databases/${databaseId}/assets/${assetId}`,
+                    `#/databases/${databaseId}/assets/${encodeURIComponent(assetId)}`,
                     "_blank",
                     "noopener,noreferrer"
                 );
@@ -275,7 +276,9 @@ function SearchResults() {
                             if (databaseId && assetId) {
                                 // Open asset page in new window
                                 window.open(
-                                    `#/databases/${databaseId}/assets/${assetId}`,
+                                    `#/databases/${databaseId}/assets/${encodeURIComponent(
+                                        assetId
+                                    )}`,
                                     "_blank",
                                     "noopener,noreferrer"
                                 );

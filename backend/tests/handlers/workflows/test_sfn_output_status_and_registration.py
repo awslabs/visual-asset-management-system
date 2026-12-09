@@ -137,7 +137,7 @@ class TestAppliedMetadataRows:
                 patch.object(po, "verify_get_path_objects", return_value=listing), \
                 patch.object(po.s3c, "get_object", side_effect=_get_object), \
                 patch.object(po.s3c, "head_object", return_value={"VersionId": "v1"}), \
-                patch.object(po.client, "invoke", side_effect=_invoke), \
+                patch.object(po.invoke_client, "invoke", side_effect=_invoke), \
                 patch.object(po, "record_execution_outputs") as m_record:
             resp = po.lambda_handler(_event(metadataPathKey=METADATA_PREFIX), MagicMock())
         assert resp["statusCode"] == 200
@@ -312,12 +312,12 @@ class TestFailureStatusRecording:
                 patch.object(po, "verify_get_path_objects", return_value=listing), \
                 patch.object(po.s3c, "get_object",
                              return_value={"Body": MagicMock(read=lambda: payload.encode())}), \
-                patch.object(po.client, "invoke", return_value=rejected), \
+                patch.object(po.invoke_client, "invoke", return_value=rejected), \
                 patch.object(po, "record_execution_outputs") as m_record:
             po.lambda_handler(_event(metadataPathKey=METADATA_PREFIX), MagicMock())
         kw = m_record.call_args.kwargs
         assert kw["execution_status"] == "FAILED"
-        assert kw["execution_error"] == po.METADATA_WRITE_BACK_FAILURE
+        assert kw["execution_error"] == po.METADATA_WRITE_BACK_FAILURE.rstrip(".") + ": denied"
         assert kw["output_metadata"] == []
 
     def test_unparseable_metadata_file_records_failed(self):
@@ -341,7 +341,7 @@ class TestFailureStatusRecording:
                 patch.object(po, "verify_get_path_objects", return_value=listing), \
                 patch.object(po.s3c, "get_object",
                              return_value={"Body": MagicMock(read=lambda: payload.encode())}), \
-                patch.object(po.client, "invoke", return_value=applied), \
+                patch.object(po.invoke_client, "invoke", return_value=applied), \
                 patch.object(po, "record_execution_outputs") as m_record:
             po.lambda_handler(_event(metadataPathKey=METADATA_PREFIX), MagicMock())
         kw = m_record.call_args.kwargs
@@ -381,7 +381,7 @@ class TestWriteBackCrossCallMfa:
             return {"Payload": MagicMock(read=lambda: json.dumps(
                 {"statusCode": 200, "body": json.dumps({"ok": True})}).encode())}
 
-        with patch.object(po.client, "invoke", side_effect=_invoke):
+        with patch.object(po.invoke_client, "invoke", side_effect=_invoke):
             po.process_external_upload(
                 "upl-1", "asset1", "db1", "assetFile", ["a/model.glb"], "a/", {"http": {}},
                 change_user_id="alice", mfa_enabled=mfa_enabled)
@@ -445,6 +445,7 @@ class TestRegistrationIdempotency:
     _SM_ARN = "arn:aws:states:us-east-1:123456789012:stateMachine:sm"
     _EX_ARN = "arn:aws:states:us-east-1:123456789012:execution:sm:ex"
     _LG_ARN = "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lg:*"
+    _SOURCE = "vams.prod.execution.E1.pipeline.P1"
 
     def _detail(self):
         return {"pipelineExecutionId": "P1",
@@ -464,8 +465,8 @@ class TestRegistrationIdempotency:
         table = MagicMock(query=MagicMock(return_value={"Items": [row]}),
                           update_item=MagicMock(side_effect=_update_item))
         with patch.object(reg.dynamodb, "Table", return_value=table):
-            reg.register(self._detail())
-            reg.register(self._detail())
+            reg.register(self._detail(), source=self._SOURCE)
+            reg.register(self._detail(), source=self._SOURCE)
         assert table.update_item.call_count == 1
         assert len(stored_subs) == 1 and len(stored_logs) == 1
 
@@ -480,7 +481,40 @@ class TestRegistrationIdempotency:
         with patch.object(reg.dynamodb, "Table", return_value=table):
             reg.register({"pipelineExecutionId": "P1",
                           "subExecution": {"stateMachineArn": self._SM_ARN,
-                                           "executionArn": new_ex}})
+                                           "executionArn": new_ex}}, source=self._SOURCE)
         subs = table.update_item.call_args.kwargs["ExpressionAttributeValues"][":s"]
         assert subs == [{"resourceType": "stepFunctionsExecution",
                          "stateMachineArn": self._SM_ARN, "executionArn": new_ex}]
+
+    def test_a_legacy_four_key_row_entry_absorbs_a_seven_key_redelivery(self):
+        # A pipeline redeployed with the descriptive fields re-registers the SAME location; the row
+        # must gain the fields, not a second copy.
+        legacy = {"logGroupArn": self._LG_ARN, "logGroupName": "lg", "logStreamName": "s1",
+                  "logStreamPrefix": ""}
+        row = {"pipelineExecutionId": "P1", "workflowExecutionId": "E1",
+               "registeredSubExecutions": [{"resourceType": "stepFunctionsExecution",
+                                            "stateMachineArn": self._SM_ARN, "executionArn": self._EX_ARN}],
+               "registeredLogs": [legacy]}
+        table = MagicMock(query=MagicMock(return_value={"Items": [row]}), update_item=MagicMock())
+        detail = self._detail()
+        detail["logs"][0].update({"stageName": "Convert", "label": "Converter", "sourceType": "stateMachine"})
+        with patch.object(reg.dynamodb, "Table", return_value=table):
+            reg.register(detail, source=self._SOURCE)
+        assert table.update_item.call_count == 1
+        kw = table.update_item.call_args.kwargs
+        assert kw["UpdateExpression"].startswith("SET registeredLogs[0].")
+        assert "list_append" not in kw["UpdateExpression"]
+        assert kw["ExpressionAttributeValues"][":m_stageName"] == "Convert"
+
+    def test_a_four_key_redelivery_onto_a_seven_key_row_entry_writes_nothing(self):
+        stored = {"logGroupArn": self._LG_ARN, "logGroupName": "lg", "logStreamName": "s1",
+                  "logStreamPrefix": "", "stageName": "Convert", "label": "Converter",
+                  "sourceType": "stateMachine"}
+        row = {"pipelineExecutionId": "P1", "workflowExecutionId": "E1",
+               "registeredSubExecutions": [{"resourceType": "stepFunctionsExecution",
+                                            "stateMachineArn": self._SM_ARN, "executionArn": self._EX_ARN}],
+               "registeredLogs": [stored]}
+        table = MagicMock(query=MagicMock(return_value={"Items": [row]}), update_item=MagicMock())
+        with patch.object(reg.dynamodb, "Table", return_value=table):
+            reg.register(self._detail(), source=self._SOURCE)
+        table.update_item.assert_not_called()

@@ -19,7 +19,9 @@ import {
     Box,
     Alert,
 } from "@cloudscape-design/components";
+import CollectionPreferences from "@cloudscape-design/components/collection-preferences";
 import { EmptyState } from "../../common/common-components";
+import { paginationLabels, tableSelectionLabels } from "../../common/helpers/labels";
 import { escapeRegExp } from "../../common/utils/escapeRegExp";
 import ListDefinition from "./list-definitions/types/ListDefinition";
 
@@ -36,9 +38,15 @@ export default function TableList(props: any) {
         editEnabled,
         onReload,
         hideDeleteButton = false,
+        // Decides Delete Selected per row: every selected row must allow it.
+        deleteEnabled,
+        // Receives the rows the table shows (the current page).
+        onItemsChange,
         customHeaderActions,
         onSelectionChange,
         customFilterControls,
+        // The last load failed: the empty table says nothing was loaded rather than that none exist.
+        loadFailed = false,
     } = props;
     const {
         columnDefinitions,
@@ -48,12 +56,19 @@ export default function TableList(props: any) {
         pluralNameTitleCase,
         singularNameTitleCase,
         deleteFunction,
+        wrapLines = false,
+        hiddenColumns: defaultHiddenColumns,
     } = listDefinition;
-    const filteredVisibleColumns = visibleColumns.filter((columnName: any) => {
+    const columnPreferencesEnabled = Array.isArray(defaultHiddenColumns);
+    const [hiddenColumns, setHiddenColumns] = useState<string[]>(defaultHiddenColumns || []);
+    const offeredColumns = visibleColumns.filter((columnName: any) => {
         if (!databaseId) return true;
         if (columnName === "databaseId") return false;
         return true;
     });
+    const filteredVisibleColumns = offeredColumns.filter(
+        (columnName: any) => !hiddenColumns.includes(columnName)
+    );
     const filteredFilterColumns = filterColumns.filter((filterColumn: any) => {
         if (!databaseId) return true;
         if (filterColumn.name === "databaseId") return false;
@@ -78,6 +93,9 @@ export default function TableList(props: any) {
     const getMatchesCountText = (items: any) => {
         return `Found ${items} ${pluralName}.`;
     };
+    // The name a row's selection checkbox is announced with: its first visible column.
+    const selectionItemName = (item: any) =>
+        String(item?.[filteredVisibleColumns[0]] || item?.[listDefinition.elementId] || "");
     const highlightMatches = (text: any, match: any = ""): any => {
         let newText = text + "";
         if (match !== "") {
@@ -111,7 +129,12 @@ export default function TableList(props: any) {
                 trackBy: listDefinition.elementId,
             },
             filtering: {
-                empty: (
+                empty: loadFailed ? (
+                    <EmptyState
+                        title={`${pluralNameTitleCase} not loaded`}
+                        subtitle={`The ${pluralName} could not be loaded.`}
+                    />
+                ) : (
                     <EmptyState
                         title={`No ${pluralName}`}
                         subtitle={`No ${pluralName} to display.`}
@@ -138,9 +161,9 @@ export default function TableList(props: any) {
 
                     const filteringTextLowerCase = filteringText.toLowerCase();
                     if (filteringTextLowerCase !== "") {
-                        // Check if ANY visible column matches
-                        for (let i = 0; i < filteredVisibleColumns.length; i++) {
-                            const visibleColumnName = filteredVisibleColumns[i];
+                        // Check if ANY offered column matches, shown or hidden by preference
+                        for (let i = 0; i < offeredColumns.length; i++) {
+                            const visibleColumnName = offeredColumns[i];
                             const value = item[visibleColumnName];
                             // Handle null, undefined, and convert to string for comparison
                             if (
@@ -163,6 +186,11 @@ export default function TableList(props: any) {
             sorting: {},
         });
 
+    useEffect(() => {
+        if (onItemsChange) onItemsChange(items);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [items]);
+
     // Notify parent of selection changes
     useEffect(() => {
         if (onSelectionChange) {
@@ -182,13 +210,18 @@ export default function TableList(props: any) {
             const result = await deleteFunction(selected[i]);
             if (result !== false && Array.isArray(result)) {
                 if (result[0] === false) {
+                    // Some delete functions repeat the message as the detail, or leave it empty.
+                    const detail = result[2];
                     setDeleteResult({
                         result: "Error",
                         items: [
                             {
                                 header: "Failed to Delete",
                                 type: "error",
-                                content: result[1] + ". " + result[2],
+                                content:
+                                    detail && detail !== result[1]
+                                        ? `${result[1]}. ${detail}`
+                                        : result[1],
                                 dismissible: true,
                                 dismissLabel: "Dismiss message",
                                 onDismiss: () =>
@@ -239,7 +272,9 @@ export default function TableList(props: any) {
                 itemNames[i] = selectedItems[i]?.roleName || "unknown";
             }
         }
-        if (pluralName === "databases") {
+        // Keyed on the element ID, not the display name: the database list takes its plural
+        // name from Synonyms.
+        if (listDefinition.elementId === "databaseId") {
             for (let i = 0; i < length; i++) {
                 itemNames[i] = selectedItems[i]?.databaseId || "unknown";
             }
@@ -320,11 +355,13 @@ export default function TableList(props: any) {
                         actions={
                             <SpaceBetween direction="horizontal" size="xs">
                                 {customHeaderActions}
-                                {editEnabled && (
+                                {!!editEnabled && (
                                     <Button
                                         disabled={
                                             deleting ||
-                                            (collectionProps.selectedItems as any)?.length !== 1
+                                            (collectionProps.selectedItems as any)?.length !== 1 ||
+                                            (typeof editEnabled === "function" &&
+                                                !editEnabled(collectionProps.selectedItems?.[0]))
                                         }
                                         onClick={() => {
                                             setEditOpen(true);
@@ -337,7 +374,11 @@ export default function TableList(props: any) {
                                     <Button
                                         disabled={
                                             deleting ||
-                                            (collectionProps.selectedItems as any).length === 0
+                                            (collectionProps.selectedItems as any).length === 0 ||
+                                            (!!deleteEnabled &&
+                                                !(collectionProps.selectedItems as any[]).every(
+                                                    (item) => deleteEnabled(item)
+                                                ))
                                         }
                                         onClick={() => {
                                             setShowDeleteModal(true);
@@ -386,10 +427,55 @@ export default function TableList(props: any) {
                     }
                 )}
                 visibleColumns={filteredVisibleColumns}
+                wrapLines={wrapLines}
                 items={items}
                 loading={loading}
                 selectionType={"multi"}
-                pagination={<Pagination {...paginationProps} />}
+                ariaLabels={tableSelectionLabels(
+                    selectionItemName,
+                    `${pluralNameTitleCase} selection`
+                )}
+                pagination={<Pagination {...paginationProps} ariaLabels={paginationLabels} />}
+                preferences={
+                    columnPreferencesEnabled ? (
+                        <CollectionPreferences
+                            title="Preferences"
+                            confirmLabel="Confirm"
+                            cancelLabel="Cancel"
+                            preferences={{ visibleContent: filteredVisibleColumns }}
+                            onConfirm={({ detail }) => {
+                                const shown = detail.visibleContent || filteredVisibleColumns;
+                                setHiddenColumns(
+                                    offeredColumns.filter(
+                                        (columnName: string) => !shown.includes(columnName)
+                                    )
+                                );
+                            }}
+                            visibleContentPreference={{
+                                title: "Select visible columns",
+                                options: [
+                                    {
+                                        label: `${
+                                            singularNameTitleCase || pluralNameTitleCase
+                                        } properties`,
+                                        options: offeredColumns.map((columnName: string) => {
+                                            const column = columnDefinitions.find(
+                                                (c: any) => c.id === columnName
+                                            );
+                                            return {
+                                                id: columnName,
+                                                label:
+                                                    typeof column?.header === "string"
+                                                        ? column.header
+                                                        : columnName,
+                                            };
+                                        }),
+                                    },
+                                ],
+                            }}
+                        />
+                    ) : undefined
+                }
                 filter={
                     <div
                         style={{
@@ -562,7 +648,10 @@ TableList.propTypes = {
     setReload: PropTypes.func.isRequired,
     listDefinition: PropTypes.instanceOf(ListDefinition as any).isRequired,
     databaseId: PropTypes.string,
-    editEnabled: PropTypes.bool,
+    // A function decides Edit for the one selected row.
+    editEnabled: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
+    deleteEnabled: PropTypes.func,
+    onItemsChange: PropTypes.func,
     UpdateSelectedElement: PropTypes.func,
     createNewElement: PropTypes.element,
     onReload: PropTypes.func,
@@ -570,4 +659,5 @@ TableList.propTypes = {
     onSelectionChange: PropTypes.func,
     hideDeleteButton: PropTypes.bool,
     customFilterControls: PropTypes.element,
+    loadFailed: PropTypes.bool,
 };

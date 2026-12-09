@@ -102,7 +102,7 @@ const makeHarness = (id: string): Harness => {
         storage,
         codeBuildImage: {
             repository: ecr.Repository.fromRepositoryName(stack, "Repo", "vams-test-repo"),
-            tag: "0123456789abcdef0123456789abcdef01234567",
+            tag: "0123456789abcdef0123456789abcdef01234567", // pragma: allowlist secret
         },
     };
 };
@@ -226,7 +226,7 @@ describe("Isaac Lab training state machine", () => {
     test("logs ALL execution data to its own vended log group, with tracing on", () => {
         const { properties } = getStateMachine(template);
         expect(properties.LoggingConfiguration.Level).toEqual("ALL");
-        expect(properties.LoggingConfiguration.IncludeExecutionData).toBe(true);
+        expect(properties.LoggingConfiguration.IncludeExecutionData).toBe(false);
         expect(properties.TracingConfiguration).toEqual({ Enabled: true });
 
         const logGroupLogicalId =
@@ -270,7 +270,13 @@ describe("Isaac Lab training state machine", () => {
         const perState = stateTimeouts(asl);
         // The control: at least one state declares its own timeout, or "envelopes the task timeout"
         // holds for a definition that has no task timeout to envelope.
-        expect(Object.keys(perState).length).toBeGreaterThan(0);
+        // Isaac Lab's batch task reads its limit per mode (TimeoutSecondsPath, 28800 or 32400), so it
+        // appears here as a path; the envelope against both values is pinned by isaacLabTimeoutChain.
+        const pathTimeouts = Object.entries(asl.States ?? {}).filter(
+            ([, state]) => typeof (state as any).TimeoutSecondsPath === "string"
+        );
+        expect(Object.keys(perState).length + pathTimeouts.length).toBeGreaterThan(0);
+        expect(pathTimeouts.map(([name]) => name)).toContain("ExecuteBatchJobState");
 
         const jobDefinitions = Object.values(
             template.findResources("AWS::Batch::JobDefinition")
@@ -278,8 +284,10 @@ describe("Isaac Lab training state machine", () => {
         expect(jobDefinitions).toHaveLength(1);
         const attemptSeconds = jobDefinitions[0].Properties.Timeout.AttemptDurationSeconds;
 
-        // Strictly greater at every level: Batch attempt < task < execution. Reported as a list so a
-        // failure names the offending state rather than just two numbers.
+        // The execution envelopes everything below it: Batch attempt < execution and every state's
+        // timeout < execution. Reported as a list so a failure names the offending state rather than
+        // just two numbers. (The attempt may equal the task timeout; isaacLabTimeoutChain.test.ts
+        // pins that relation.)
         expect(executionSeconds).toBeGreaterThan(attemptSeconds);
         const notEnveloped = Object.entries(perState)
             .filter(([, seconds]) => seconds >= executionSeconds)
@@ -290,8 +298,9 @@ describe("Isaac Lab training state machine", () => {
     test("the task heartbeat tolerance stays below the parent pipeline's, in both bundles", () => {
         // Both clocks are starved by the same silence — nothing heartbeats while the Batch job waits
         // for GPU capacity or pulls its image. Whichever expires FIRST decides the outcome, and it has
-        // to be this one: only the internal task's Catch terminates the Batch job and reports a
-        // diagnosable failure. If the parent won the race the job would keep running and billing.
+        // to be this one: the internal task's Catch reports a diagnosable failure. If the parent won
+        // the race, its error handler would still terminate the registered Batch job, but the run
+        // would be recorded with the parent's generic heartbeat timeout instead.
         const { properties } = getStateMachine(template);
         const asl = parseAsl(properties);
         const heartbeats = Object.values(asl.States ?? {})

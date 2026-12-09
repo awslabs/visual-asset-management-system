@@ -3,21 +3,68 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { test, expect } from "@playwright/test";
+import { test, expect, Page } from "@playwright/test";
 import {
+    allowedApiRoutes,
+    cardDatabaseId,
+    AllowedApiRoute,
     collectPageErrors,
+    expectNoPageOverflowX,
+    expectReachable,
     firstCardId,
+    firstCardName,
     gotoOrchestration,
     openCardMenu,
+    routeAllowed,
     searchBox,
+    VIEWPORTS,
 } from "./support/fixtures";
+import { denyApiRoutes } from "./support/routeDecision";
 
 /**
  * Workflows page — permanent smoke coverage. Environment-agnostic: derives a workflow from whatever
  * the environment contains and skips when there is none, so it is safe against an empty sandbox.
  *
  * The Execute wizard is opened but never launched — these specs must not mutate the environment.
+ *
+ * Role-aware and system-record-aware (#1634, D130): a card's menu lists only the actions the signed-in
+ * role may call, so the expected items come from the API's allowed routes (the list the app's own
+ * check reads); and a system workflow (the SYSTEM GenAI, preview and Zip Archive workflows, registered
+ * by default) offers View instead of Edit and keeps Archive disabled, so a case about Edit picks an
+ * ordinary card.
  */
+
+/** The API route behind each workflow card action (WorkflowsPage's `can()` checks). */
+const WORKFLOW_ACTION_ROUTES: Record<
+    "edit" | "execute" | "executions" | "archive",
+    [string, string]
+> = {
+    edit: ["PUT", "/database/{databaseId}/workflows/{workflowId}"],
+    execute: ["POST", "/workflows/{workflowDatabaseId}/{workflowId}/execute"],
+    executions: ["GET", "/workflows/executions"],
+    archive: ["DELETE", "/database/{databaseId}/workflows/{workflowId}"],
+};
+
+/** The read route behind View on an ordinary workflow (WorkflowsPage's `mayRead`). */
+const WORKFLOW_READ_ROUTE = "/database/{databaseId}/workflows/{workflowId}";
+
+function mayUse(routes: AllowedApiRoute[], action: keyof typeof WORKFLOW_ACTION_ROUTES): boolean {
+    const [method, path] = WORKFLOW_ACTION_ROUTES[action];
+    return routeAllowed(routes, method, path);
+}
+
+/** A menu item of the open card menu by its exact accessible name ("View" is not "View Executions"). */
+function menuItem(page: Page, name: string) {
+    return page.getByRole("menuitem", { name, exact: true });
+}
+
+/** The labels of the workflow card menu, by action. */
+const LABELS = {
+    edit: "Edit",
+    execute: "Execute",
+    executions: "View Executions",
+    archive: "Archive",
+} as const;
 
 test.describe("Workflows page", () => {
     test.beforeEach(async ({ page }) => {
@@ -41,27 +88,85 @@ test.describe("Workflows page", () => {
         await expect(searchBox(page)).toBeVisible();
     });
 
-    test("a workflow card's actions menu offers Edit / Execute / View Executions / Archive", async ({
+    test("a workflow card's actions menu offers Edit or View / Execute / View Executions / Archive", async ({
         page,
     }) => {
-        const id = await firstCardId(page);
-        test.skip(!id, "No workflows in this environment");
-        const items = await openCardMenu(page, id!);
-        await expect(items.filter({ hasText: "Edit" })).toBeVisible();
-        await expect(items.filter({ hasText: /Execute/ })).toBeVisible();
-        await expect(items.filter({ hasText: /Executions/ })).toBeVisible();
-        await expect(items.filter({ hasText: "Archive" })).toBeVisible();
+        const name = await firstCardName(page, { system: false });
+        test.skip(!name, "No workflow other than the system records in this environment");
+        const routes = await allowedApiRoutes(page, {
+            databaseId: await cardDatabaseId(page, name!),
+        });
+        test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
+        const actions = Object.keys(LABELS) as (keyof typeof LABELS)[];
+        test.skip(
+            !actions.some((action) => mayUse(routes!, action)) &&
+                !routeAllowed(routes!, "GET", WORKFLOW_READ_ROUTE),
+            "This role may use none of a workflow card's actions, so its menu is empty"
+        );
+        await openCardMenu(page, name!);
+        // Each action exactly when the API allows it to this role; the admin role sees all four.
+        for (const action of actions) {
+            const item = menuItem(page, LABELS[action]);
+            if (mayUse(routes!, action)) {
+                await expect(item, `${LABELS[action]} for this role`).toBeVisible();
+            } else {
+                await expect(item, `${LABELS[action]} hidden from this role`).toHaveCount(0);
+            }
+        }
+        // View exactly when the role may read the workflow but not update it (#1176, D3).
+        const mayRead = routeAllowed(routes!, "GET", WORKFLOW_READ_ROUTE);
+        if (mayRead && !mayUse(routes!, "edit")) {
+            await expect(menuItem(page, "View"), "View for a read-only role").toBeVisible();
+        } else {
+            await expect(menuItem(page, "View"), "no View beside Edit").toHaveCount(0);
+        }
+        await page.keyboard.press("Escape");
+    });
+
+    test("a system workflow card offers View, not Edit, and keeps Archive disabled (D130)", async ({
+        page,
+    }) => {
+        const name = await firstCardName(page, { system: true });
+        test.skip(!name, "No system workflow in this environment");
+        const routes = await allowedApiRoutes(page, {
+            databaseId: await cardDatabaseId(page, name!),
+        });
+        test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
+        await openCardMenu(page, name!);
+        await expect(menuItem(page, "View")).toBeVisible();
+        await expect(menuItem(page, "Edit")).toHaveCount(0);
+        for (const action of ["execute", "executions"] as const) {
+            const item = menuItem(page, LABELS[action]);
+            if (mayUse(routes!, action)) await expect(item).toBeVisible();
+            else await expect(item).toHaveCount(0);
+        }
+        if (mayUse(routes!, "archive")) {
+            const archive = menuItem(page, "Archive");
+            await expect(archive).toHaveAttribute("aria-disabled", "true");
+            // ContextMenu reads a disabled item's reason out through aria-description.
+            await expect(archive).toHaveAttribute(
+                "aria-description",
+                /managed by the deployment and cannot be archived/
+            );
+        } else {
+            await expect(menuItem(page, "Archive")).toHaveCount(0);
+        }
         await page.keyboard.press("Escape");
     });
 
     test("the Execute action opens the wizard without launching", async ({ page }) => {
         const id = await firstCardId(page);
         test.skip(!id, "No workflows in this environment");
-        const items = await openCardMenu(page, id!);
-        await items
-            .filter({ hasText: /Execute/ })
-            .first()
-            .click();
+        const routes = await allowedApiRoutes(page);
+        test.skip(!!routes && !mayUse(routes, "execute"), "This role may not execute workflows");
+        await openCardMenu(page, id!);
+        const execute = menuItem(page, "Execute");
+        await expect(execute).toBeVisible();
+        if ((await execute.getAttribute("aria-disabled")) === "true") {
+            await page.keyboard.press("Escape");
+            test.skip(true, "The first workflow is disabled or archived, so it cannot be executed");
+        }
+        await execute.click();
 
         // The wizard is a dialog; assert it opened, then dismiss so nothing is executed.
         const dialog = page.getByRole("dialog");
@@ -77,6 +182,8 @@ test.describe("Workflows page", () => {
     test("View Executions deep-links to the executions board", async ({ page }) => {
         const id = await firstCardId(page);
         test.skip(!id, "No workflows in this environment");
+        const routes = await allowedApiRoutes(page);
+        test.skip(!!routes && !mayUse(routes, "executions"), "This role may not list executions");
         const items = await openCardMenu(page, id!);
         await items
             .filter({ hasText: /Executions/ })
@@ -99,7 +206,8 @@ test.describe("Workflow builder — step definition", () => {
      */
     async function openPipelinesStep(page: import("@playwright/test").Page): Promise<boolean> {
         await gotoOrchestration(page, "workflows", "Workflows");
-        const id = await firstCardId(page);
+        // A system workflow opens read-only (View), so the subject is an ordinary card.
+        const id = await firstCardName(page, { system: false });
         if (!id) return false;
         const items = await openCardMenu(page, id);
         const edit = items.filter({ hasText: "Edit" });
@@ -193,8 +301,134 @@ test.describe("Workflow builder — step definition", () => {
             confirmText = d.message();
             await d.dismiss();
         });
-        await page.getByRole("button", { name: "Cancel" }).click();
+        // exact: the probe job name renders on the DAG node, whose accessible name would otherwise
+        // also match "Cancel".
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await expect.poll(() => confirmText, { timeout: 20_000 }).toMatch(/without saving/i);
         await expect(page.getByRole("heading", { name: "Edit Workflow", level: 1 })).toBeVisible();
+    });
+});
+
+/**
+ * The builder in create mode. Uses the GLOBAL database, which every deployment has, so the test holds
+ * in any environment; it skips when the user may not open the create route.
+ */
+test.describe("Workflow builder — create", () => {
+    test("Create Workflow shows a Triggers step", async ({ page }) => {
+        // Land on the list first so Cancel has a page to return to.
+        await gotoOrchestration(page, "workflows", "Workflows");
+        await page.goto("/#/databases/GLOBAL/workflows/create", { waitUntil: "domcontentloaded" });
+
+        const heading = page.getByRole("heading", { name: "Create Workflow", level: 1 });
+        await heading.waitFor({ state: "visible", timeout: 30_000 }).catch(() => undefined);
+        test.skip(!(await heading.isVisible()), "The create route is not allowed for this user");
+
+        // Offered before anything is saved; drafted triggers are written after the create.
+        await expect(page.getByText("Triggers (optional)", { exact: true })).toBeVisible();
+
+        // Nothing was entered, so Cancel leaves without a confirm and nothing is written. A confirm
+        // that did appear is dismissed, which keeps the builder on screen and fails the last check.
+        page.once("dialog", (d) => d.dismiss());
+        await page.getByRole("button", { name: "Cancel" }).click();
+        await expect(page.getByRole("heading", { name: "Workflows", level: 1 })).toBeVisible({
+            timeout: 20_000,
+        });
+    });
+});
+
+/**
+ * The builder fits the viewport at phone and laptop widths: the step rail compacts below `sm`, and
+ * the trigger table scrolls inside its own box, so the page never scrolls sideways and each trigger
+ * row's Edit and Delete are reachable. Walks an existing workflow's steps with Next and never saves.
+ */
+for (const [name, viewport] of [
+    ["phone", VIEWPORTS.phone],
+    ["laptop", VIEWPORTS.laptop],
+] as const) {
+    test.describe(`Workflow builder — fits a ${name} viewport`, () => {
+        test.use({ viewport });
+
+        test("the create wizard does not scroll sideways", async ({ page }) => {
+            await page.goto("/#/databases/GLOBAL/workflows/create", {
+                waitUntil: "domcontentloaded",
+            });
+            const heading = page.getByRole("heading", { name: "Create Workflow", level: 1 });
+            await heading.waitFor({ state: "visible", timeout: 30_000 }).catch(() => undefined);
+            test.skip(
+                !(await heading.isVisible()),
+                "The create route is not allowed for this user"
+            );
+            await expect(page.locator("[aria-current='step']")).toBeVisible();
+            await expectNoPageOverflowX(page, "create workflow, first step");
+        });
+
+        test("every edit step fits, and trigger rows keep Edit and Delete reachable", async ({
+            page,
+        }) => {
+            await gotoOrchestration(page, "workflows", "Workflows");
+            const id = await firstCardName(page, { system: false });
+            test.skip(!id, "No workflow other than the system records in this environment");
+            const items = await openCardMenu(page, id!);
+            const edit = items.filter({ hasText: "Edit" });
+            if ((await edit.count()) === 0) {
+                await page.keyboard.press("Escape");
+                test.skip(true, "The user may not edit this workflow");
+            }
+            await edit.first().click();
+            await expect(
+                page.getByRole("heading", { name: /^(Edit|View) Workflow$/, level: 1 })
+            ).toBeVisible({ timeout: 30_000 });
+
+            const next = page.getByRole("button", { name: "Next" });
+            for (let step = 0; step < 5; step++) {
+                const current = await page.locator("[aria-current='step']").innerText();
+                await expectNoPageOverflowX(page, `edit workflow, step "${current.trim()}"`);
+
+                const editTrigger = page.getByRole("button", { name: /^Edit trigger / });
+                if ((await editTrigger.count()) > 0) {
+                    await expectReachable(editTrigger.first(), "a trigger row's Edit");
+                    const del = page.getByRole("button", { name: /^Delete trigger / });
+                    if ((await del.count()) > 0) {
+                        await expectReachable(del.first(), "a trigger row's Delete");
+                    }
+                }
+                if (!(await next.isVisible()) || !(await next.isEnabled())) break;
+                await next.click();
+            }
+        });
+    });
+}
+
+test.describe("Workflow builder — read-only without the update route (#1176)", () => {
+    test("an ordinary workflow opens as View Workflow, locked, with no template 403s", async ({
+        page,
+    }) => {
+        // The decision withdraws PUT on the workflow route, the way a role without it sees the list.
+        await denyApiRoutes(page, [
+            { method: "PUT", path: "/database/{databaseId}/workflows/{workflowId}" },
+        ]);
+        const forbidden: string[] = [];
+        page.on("response", (response) => {
+            if (response.status() === 403 && /\/templates(\?|$)/.test(response.url())) {
+                forbidden.push(response.url());
+            }
+        });
+        await gotoOrchestration(page, "workflows", "Workflows");
+        const id = await firstCardName(page, { system: false });
+        test.skip(!id, "No ordinary workflow in this environment");
+        const items = await openCardMenu(page, id!);
+        // With the update route withdrawn the card offers View (the role may still read it), not Edit.
+        const view = items.filter({ hasText: /^View$/ });
+        await expect(view).toHaveCount(1);
+        await expect(items.filter({ hasText: /^Edit$/ })).toHaveCount(0);
+        await view.click();
+        await expect(page.getByRole("heading", { name: "View Workflow", level: 1 })).toBeVisible({
+            timeout: 30_000,
+        });
+        await expect(page.getByLabel("Workflow Name")).toBeDisabled();
+        await page.getByRole("button", { name: "Next" }).click();
+        await page.getByRole("button", { name: "Next" }).click();
+        await expect(page.getByText("Errors (blocking save)")).toHaveCount(0);
+        expect(forbidden).toEqual([]);
     });
 });

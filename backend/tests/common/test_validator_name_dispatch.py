@@ -69,7 +69,7 @@ LEGITIMATE_VALUES = {
     'ID': 'my-pipeline-1',
     'ASSET_ID': 'my.asset v2',
     'UUID': 'fd79afb2-f12d-4a10-809c-78c98007da91',
-    'GUID': 'fd79afb2f12d4a10809c78c98007da91',
+    'GUID': 'fd79afb2f12d4a10809c78c98007da91',  # pragma: allowlist secret
     'SAGEMAKER_NOTEBOOK_ID': 'nb-1',
     'ID_ARRAY': ['my-pipeline-1'],
     'UUID_ARRAY': ['fd79afb2-f12d-4a10-809c-78c98007da91'],
@@ -92,6 +92,7 @@ LEGITIMATE_VALUES = {
     'OBJECT_NAME_ARRAY': ['My Asset 1'],
     'EMAIL': 'user@example.com',
     'USERID': 'first.last@example.com',
+    'IDENTITY_USERID': 'first.last@example.com',
     'REGEX': '.*',
     'NUMBER': '42',
     'BOOL': 'true',
@@ -105,6 +106,9 @@ LEGITIMATE_VALUES = {
     'CLOUDWATCH_LOG_GROUP_NAME': '/aws/vendedlogs/my-group',
     'LOG_STREAM_NAME': 'stream/1',
     'S3_BUCKET_NAME': 'my-vams-bucket',
+    'SFN_STATE_NAME': 'Job Complete?',
+    'DISPLAY_LABEL': 'Preview 3D thumbnail state machine',
+    'LOG_SOURCE_TYPE': 'batch',
 }
 
 

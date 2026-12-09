@@ -19,6 +19,11 @@
 import React from "react";
 import { Container, Header } from "@cloudscape-design/components";
 import { MetadataContainer } from "../metadataV2";
+import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
+
+// The route both file tabs (metadata and attributes) write. Removing a stored field, by row delete or
+// by a bulk-edit save that leaves it out, needs DELETE on it.
+const FILE_METADATA_ROUTE = "/database/{databaseId}/assets/{assetId}/metadata/file";
 
 /**
  * Props interface for the FileMetadata component
@@ -73,6 +78,12 @@ export default function FileMetadata({
     onSaveSuccess,
     onSaveError,
 }: FileMetadataProps) {
+    const { can } = useAllowedRoutes({ databaseId, assetId });
+    // The editor adds with POST and updates with PUT, so either grant keeps it editable. While the
+    // route check loads or after it failed can() is false, so the panel stays read-only.
+    const canAdd = can("POST", FILE_METADATA_ROUTE);
+    const canEdit = can("PUT", FILE_METADATA_ROUTE);
+    const canWrite = canAdd || canEdit;
     const commonProps = {
         "data-testid": "file-metadata",
         role: "region",
@@ -90,7 +101,10 @@ export default function FileMetadata({
             fileType="metadata"
             mode="online"
             assetVersionId={assetVersionId}
-            readOnly={readOnly}
+            readOnly={readOnly || !canWrite}
+            canDelete={can("DELETE", FILE_METADATA_ROUTE)}
+            canAdd={canAdd}
+            canEdit={canEdit}
         />
     );
 

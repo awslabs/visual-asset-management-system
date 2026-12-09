@@ -110,12 +110,12 @@ VamsCLI supports multiple profiles for different environments or users:
 
 ```bash
 # Setup different environments
-vamscli setup https://prod-api.example.com --profile production
-vamscli setup https://staging-api.example.com --profile staging
+vamscli --profile production setup https://prod-api.example.com
+vamscli --profile staging setup https://staging-api.example.com
 
 # Setup for different users
-vamscli setup https://api.example.com --profile alice
-vamscli setup https://api.example.com --profile bob
+vamscli --profile alice setup https://api.example.com
+vamscli --profile bob setup https://api.example.com
 ```
 
 **Profile Features:**
@@ -229,7 +229,7 @@ python -m build
 
 For isolated installations, use a virtual environment:
 
-### Using venv (Python 3.3+)
+### Using venv (Python 3.12+)
 
 ```bash
 # Create virtual environment
@@ -256,7 +256,7 @@ vamscli --version
 
 ```bash
 # Create conda environment
-conda create -n vamscli python=3.9
+conda create -n vamscli python=3.12
 
 # Activate environment
 conda activate vamscli

@@ -18,16 +18,28 @@ import {
     WafPolicyConfig,
 } from "../../lib/constructs/wafv2-basic-construct";
 import { newTestApp } from "../support/testApp";
+import * as Config from "../../config/config";
 
-const buildStack = (policy?: WafPolicyConfig, scope = WAFScope.REGIONAL): cdk.Stack => {
+const buildStack = (
+    policy?: WafPolicyConfig,
+    scope = WAFScope.REGIONAL,
+    originVerifySecretArn?: string
+): cdk.Stack => {
     const app = newTestApp();
     const stack = new cdk.Stack(app, "WafTestStack");
-    new Wafv2BasicConstruct(stack, "Waf", { wafScope: scope, wafPolicy: policy });
+    new Wafv2BasicConstruct(stack, "Waf", {
+        wafScope: scope,
+        wafPolicy: policy,
+        originVerifySecretArn,
+    });
     return stack;
 };
 
-const buildTemplate = (policy?: WafPolicyConfig, scope = WAFScope.REGIONAL): Template =>
-    Template.fromStack(buildStack(policy, scope));
+const buildTemplate = (
+    policy?: WafPolicyConfig,
+    scope = WAFScope.REGIONAL,
+    originVerifySecretArn?: string
+): Template => Template.fromStack(buildStack(policy, scope, originVerifySecretArn));
 
 const getWebAcl = (template: Template): any =>
     Object.values(template.findResources("AWS::WAFv2::WebACL"))[0];
@@ -37,10 +49,11 @@ const getRule = (template: Template, name: string): any =>
 
 /**
  * The policy that ships with the deployment. `getConfig()` reads this exact file into
- * `config.wafPolicyJSON` and `bin/infra.ts` hands the same object to BOTH CfWafStack
- * instances — the REGIONAL ACL (REST API stage always, plus the ALB when `useAlb`) and the
- * CLOUDFRONT ACL (the distribution, when `useCloudFront`). Driving the tests from the file
- * rather than a hand-written copy is what makes them cover the shipped configuration.
+ * `config.wafPolicyJSON` and `buildWafStacks` (lib/cf-waf-stack.ts) hands the same object to
+ * BOTH CfWafStack instances — the REGIONAL ACL (REST API stage always, plus the ALB when
+ * `useAlb`) and the CLOUDFRONT ACL (the distribution, when `useCloudFront`). Driving the tests
+ * from the file rather than a hand-written copy is what makes them cover the shipped
+ * configuration.
  */
 const shippedPolicy: WafPolicyConfig = JSON.parse(
     readFileSync(join(__dirname, "..", "..", "config", "policy", "wafPolicyConfig.json"), {
@@ -108,6 +121,87 @@ describe.each([WAFScope.CLOUDFRONT, WAFScope.REGIONAL])("%s-scoped web ACL", (wa
         expect(acl.Properties.CustomResponseBodies.VamsRateLimitBody.ContentType).toBe(
             "APPLICATION_JSON"
         );
+    });
+
+    /**
+     * Guards issue #400 part B. The REGIONAL ACL is associated with the REST API stage, and API
+     * Gateway renders a WAF block through its WAF_FILTERED gateway response, which the API's
+     * `GatewayResponseDefault4XX` already decorates with `Access-Control-Allow-Origin` and
+     * `Access-Control-Allow-Headers`. So a browser can read the 429 in every topology; what it
+     * cannot read without help is `Retry-After` — the hint `web/src/services/apiClient.ts` sleeps
+     * on before its single retry — because `Retry-After` is not CORS-safelisted. The WAF response
+     * therefore carries exactly `Retry-After` and `Access-Control-Expose-Headers: Retry-After`,
+     * and nothing API Gateway already adds.
+     */
+    test("the 429 custom response carries exactly Retry-After and its CORS exposure", () => {
+        const expectedHeaders: Record<string, string> = {
+            "Access-Control-Expose-Headers": "Retry-After",
+            "Retry-After": "1",
+        };
+        shippedRateRules.forEach((policyRule) => {
+            const customResponse = getRule(template, policyRule.name).Action.Block.CustomResponse;
+            const headers: Array<{ Name: string; Value: string }> = customResponse.ResponseHeaders;
+            expect(Array.isArray(headers)).toBe(true);
+            expect(headers).toHaveLength(Object.keys(expectedHeaders).length);
+            const byName = Object.fromEntries(headers.map((h) => [h.Name, h.Value]));
+            expect(byName).toEqual(expectedHeaders);
+            // Header values are literals: WAF does not expand variables in custom response
+            // headers, so a token or placeholder here would be sent to the browser verbatim.
+            headers.forEach((h) => {
+                expect(typeof h.Value).toBe("string");
+                expect(h.Value).not.toMatch(/[${}]/);
+            });
+            // WAF sets Content-Type from the registered body's contentType and rejects a
+            // custom response that also names it.
+            expect(byName["Content-Type"]).toBeUndefined();
+            // Still the registered JSON body, not a header-only response.
+            expect(customResponse.CustomResponseBodyKey).toBe("VamsRateLimitBody");
+        });
+    });
+
+    /**
+     * The CORS allow headers must stay off the WAF response. API Gateway's gateway response
+     * already adds `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers` to every 4XX
+     * it renders, WAF blocks included; a second copy from WAF is appended to the first, the
+     * browser sees `Access-Control-Allow-Origin: *, *` and rejects the response — the 429 becomes
+     * unreadable cross-origin, which is the failure these headers were once added to prevent.
+     * `Access-Control-Allow-Methods` is kept off for the same reason of discipline: it matters
+     * only on a preflight, and a throttled OPTIONS can never be a successful preflight. The
+     * equality assertion above already excludes them; this guard names them so the reason
+     * survives a rewrite of that test.
+     */
+    test("the 429 custom response does not repeat the CORS allow headers API Gateway adds", () => {
+        const forbidden = [
+            "Access-Control-Allow-Origin",
+            "Access-Control-Allow-Headers",
+            "Access-Control-Allow-Methods",
+        ];
+        shippedRateRules.forEach((policyRule) => {
+            const headers: Array<{ Name: string; Value: string }> = getRule(
+                template,
+                policyRule.name
+            ).Action.Block.CustomResponse.ResponseHeaders;
+            const names = headers.map((h) => h.Name.toLowerCase());
+            forbidden.forEach((name) => {
+                expect(names).not.toContain(name.toLowerCase());
+            });
+        });
+    });
+
+    test("Retry-After is a delta-seconds value the web apiClient's parser accepts", () => {
+        // `parseRetryAfterMs` in web/src/services/apiClient.ts reads Number(header) first; a
+        // non-numeric value would fall through to Date.parse and then the 2 s default.
+        shippedRateRules.forEach((policyRule) => {
+            const headers: Array<{ Name: string; Value: string }> = getRule(
+                template,
+                policyRule.name
+            ).Action.Block.CustomResponse.ResponseHeaders;
+            const retryAfter = headers.find((h) => h.Name === "Retry-After");
+            expect(retryAfter).toBeDefined();
+            const seconds = Number(retryAfter?.Value);
+            expect(Number.isInteger(seconds)).toBe(true);
+            expect(seconds).toBeGreaterThan(0);
+        });
     });
 
     /**
@@ -181,7 +275,12 @@ describe("Wafv2BasicConstruct rate-based rule construction", () => {
         const template = buildTemplate({
             rateBasedRules: [{ name: "R", priority: 10, limit: 2000, blockResponseCode: 503 }],
         });
-        expect(getRule(template, "R").Action.Block.CustomResponse.ResponseCode).toBe(503);
+        const customResponse = getRule(template, "R").Action.Block.CustomResponse;
+        expect(customResponse.ResponseCode).toBe(503);
+        // The headers are not tied to the 429 status: a configured code keeps them.
+        expect(customResponse.ResponseHeaders.map((h: { Name: string }) => h.Name)).toEqual(
+            expect.arrayContaining(["Access-Control-Expose-Headers", "Retry-After"])
+        );
     });
 
     test("no custom-response body is registered when there are no rate rules", () => {
@@ -197,5 +296,90 @@ describe("Wafv2BasicConstruct rate-based rule construction", () => {
             ],
         });
         expect(getWebAcl(template).Properties.CustomResponseBodies).toBeUndefined();
+    });
+});
+
+/**
+ * Issue #714: on a CloudFront deployment the REGIONAL ACL's rate-based rules count only requests that
+ * do not carry the origin verification value CloudFront adds. CloudFront-forwarded requests reach the
+ * regional ACL from CloudFront edge addresses, so without the scope-down every viewer behind one edge
+ * shares that edge's counter; the CLOUDFRONT-scoped ACL rate-limits them by viewer address instead.
+ * Direct execute-api and custom-domain requests carry no valid value and keep the regional limit.
+ */
+describe("REGIONAL rate rules on a CloudFront deployment (origin verification scope-down)", () => {
+    // pragma: allowlist nextline secret
+    const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:111111111111:secret:origin-verify-AbCdEf";
+    const withSecret = buildTemplate(shippedPolicy, WAFScope.REGIONAL, SECRET_ARN);
+    const withoutSecret = buildTemplate(shippedPolicy, WAFScope.REGIONAL);
+    const expectedReference = `{{resolve:secretsmanager:${SECRET_ARN}:SecretString:current::}}`;
+
+    const scopeDown = (template: Template, name: string): any =>
+        getRule(template, name).Statement.RateBasedStatement.ScopeDownStatement;
+
+    test("every shipped rate rule carries NOT (header == current OR header == current)", () => {
+        expect(shippedRateRules.length).toBeGreaterThan(0);
+        shippedRateRules.forEach((policyRule) => {
+            const statements = scopeDown(withSecret, policyRule.name).NotStatement.Statement
+                .OrStatement.Statements;
+            expect(statements).toHaveLength(2);
+            statements.forEach((s: any) => {
+                expect(s.ByteMatchStatement).toEqual({
+                    FieldToMatch: { SingleHeader: { Name: "x-vams-origin-verify" } },
+                    PositionalConstraint: "EXACTLY",
+                    SearchString: expectedReference,
+                    TextTransformations: [{ Priority: 0, Type: "NONE" }],
+                });
+            });
+        });
+    });
+
+    test("the header name is lower-case, as AWS WAF matches a single header", () => {
+        expect(Config.API_ORIGIN_VERIFY_HEADER_NAME).toBe(
+            Config.API_ORIGIN_VERIFY_HEADER_NAME.toLowerCase()
+        );
+    });
+
+    test("the scope-down carries a dynamic reference, never a value", () => {
+        const json = JSON.stringify(getWebAcl(withSecret));
+        const searchStrings = [...json.matchAll(/"SearchString":"([^"]*)"/g)].map((m) => m[1]);
+        expect(searchStrings.length).toBe(2 * shippedRateRules.length);
+        searchStrings.forEach((s) => expect(s).toMatch(/^\{\{resolve:secretsmanager:/));
+    });
+
+    test("the 429 response, its body and headers, and the IP aggregation are unchanged", () => {
+        shippedRateRules.forEach((policyRule) => {
+            const withRule = getRule(withSecret, policyRule.name);
+            const withoutRule = getRule(withoutSecret, policyRule.name);
+            expect(withRule.Action).toEqual(withoutRule.Action);
+            expect(withRule.VisibilityConfig).toEqual(withoutRule.VisibilityConfig);
+            const { ScopeDownStatement, ...statement } = withRule.Statement.RateBasedStatement;
+            expect(ScopeDownStatement).toBeDefined();
+            expect(statement).toEqual(withoutRule.Statement.RateBasedStatement);
+        });
+        expect(getWebAcl(withSecret).Properties.CustomResponseBodies).toEqual(
+            getWebAcl(withoutSecret).Properties.CustomResponseBodies
+        );
+    });
+
+    test("the managed rule groups are unchanged", () => {
+        const managed = (template: Template) =>
+            getWebAcl(template).Properties.Rules.filter(
+                (r: any) => r.Statement.ManagedRuleGroupStatement
+            );
+        expect(managed(withSecret).length).toBeGreaterThan(0);
+        expect(managed(withSecret)).toEqual(managed(withoutSecret));
+    });
+
+    test("without the secret no rule carries a scope-down", () => {
+        shippedRateRules.forEach((policyRule) => {
+            expect(scopeDown(withoutSecret, policyRule.name)).toBeUndefined();
+        });
+        expect(JSON.stringify(getWebAcl(withoutSecret))).not.toContain("x-vams-origin-verify");
+    });
+
+    test("the CLOUDFRONT-scoped ACL refuses the secret", () => {
+        expect(() => buildTemplate(shippedPolicy, WAFScope.CLOUDFRONT, SECRET_ARN)).toThrow(
+            /REGIONAL web ACL only/
+        );
     });
 });

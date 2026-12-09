@@ -88,6 +88,20 @@ MODE_EVALUATE = "evaluate"
 CHECKPOINT_DIR = Path("/tmp/checkpoint")
 
 
+def describe_definition_source(definition_source: str) -> str:
+    """How the pipeline definition was passed, for the job log: inline JSON or a file path, and its
+    length. The text itself is not logged."""
+    kind = "inline JSON" if definition_source.lstrip().startswith("{") else "file path"
+    return f"{kind}, {len(definition_source)} characters"
+
+
+def describe_definition(definition) -> str:
+    """The parsed pipeline definition as the job log shows it: its top-level keys, not their values."""
+    if isinstance(definition, dict):
+        return f"keys {list(definition)}"
+    return f"a JSON {type(definition).__name__}"
+
+
 def load_pipeline_definition() -> Dict:
     """Load pipeline definition from command line argument or environment variable."""
     definition_source = None
@@ -99,7 +113,7 @@ def load_pipeline_definition() -> Dict:
     else:
         raise ValueError("No pipeline definition provided via command line or PIPELINE_DEFINITION env var")
 
-    logger.info(f"Loading pipeline definition from: {definition_source[:100]}...")
+    logger.info(f"Loading pipeline definition: {describe_definition_source(definition_source)}")
 
     try:
         return json.loads(definition_source)
@@ -111,10 +125,15 @@ def load_pipeline_definition() -> Dict:
         if definition_path.exists():
             with open(definition_path, "r") as f:
                 return json.load(f)
+    except OSError as e:
+        # An OSError names the path it was given, which here can be the inline text.
+        logger.warning(f"Failed to load as file: {e.strerror or type(e).__name__}")
     except Exception as e:
         logger.warning(f"Failed to load as file: {e}")
 
-    raise ValueError(f"Could not parse pipeline definition as JSON or load from file: {definition_source}")
+    raise ValueError(
+        f"Could not parse pipeline definition as JSON or load from file "
+        f"({describe_definition_source(definition_source)})")
 
 
 def parse_s3_uri(s3_uri: str) -> Tuple[str, str]:
@@ -139,7 +158,8 @@ def resolve_checkpoint_folder(s3_asset_path: str, requested: str) -> str:
     prefix = prefix.rstrip("/") + "/" if prefix else ""
     result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
         ["aws", "s3api", "list-objects-v2", "--bucket", bucket, "--prefix", prefix,
-         "--delimiter", "/", "--query", "CommonPrefixes[].Prefix", "--output", "json"],
+         "--delimiter", "/", "--query", "CommonPrefixes[].Prefix", "--output", "json",
+         *manifest_io.s3_region_args(f"s3://{bucket}/")],
         capture_output=True, text=True,
     )  # nosemgrep: dangerous-subprocess-use-audit
     if result.returncode != 0:
@@ -173,7 +193,7 @@ def download_checkpoint_from_s3(s3_asset_path: str, checkpoint_folder: str, loca
     logger.info(f"Downloading checkpoint: {source} -> {local_dir}")
 
     result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-        ["aws", "s3", "sync", source, str(local_dir)],
+        ["aws", "s3", "sync", source, str(local_dir), *manifest_io.s3_region_args(source)],
         capture_output=True, text=True,
     )  # nosemgrep: dangerous-subprocess-use-audit
     if result.returncode != 0:
@@ -211,6 +231,7 @@ def download_asset_from_s3(s3_asset_path: str, local_dir: Path) -> None:
             s3_asset_path, str(local_dir),
             "--exclude", "gr00tOutput_*/*",
             "--exclude", "gr00tOutput_*",
+            *manifest_io.s3_region_args(s3_asset_path),
         ],
         capture_output=True, text=True
     )  # nosemgrep: dangerous-subprocess-use-audit
@@ -228,7 +249,7 @@ def upload_output_to_s3(local_dir: Path, s3_output_path: str, output_folder_name
     logger.info(f"Uploading output to S3: {local_dir} -> {s3_dest}")
 
     result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-        ["aws", "s3", "sync", str(local_dir), s3_dest],
+        ["aws", "s3", "sync", str(local_dir), s3_dest, *manifest_io.s3_region_args(s3_dest)],
         capture_output=True, text=True
     )  # nosemgrep: dangerous-subprocess-use-audit
 
@@ -490,7 +511,7 @@ def resolve_asset_relative_path(base_dir: Path, value, field_name: str) -> Path:
         resolved = Path(os.path.realpath(str(base / candidate)))
         if resolved != base and base not in resolved.parents:
             raise ValueError(
-                f"{field_name} '{text}' resolves to {resolved}, outside the asset directory {base}. "
+                f"{field_name} '{text}' resolves outside the asset. "
                 "It must name a folder within the asset.")
     return Path(os.path.realpath(str(base / text)))
 
@@ -564,7 +585,9 @@ def main():
         logger.info("=" * 80)
 
         definition = load_pipeline_definition()
-        logger.info(f"Pipeline definition loaded: {json.dumps(definition, indent=2)}")
+        # Each asset bucket's Region, so every S3 command below addresses the bucket where it is.
+        manifest_io.register_bucket_regions(definition.get("bucketRegions"))
+        logger.info(f"Pipeline definition loaded: {describe_definition(definition)}")
 
         # Extract required fields
         input_s3_asset_path = definition.get("inputS3AssetPath")
@@ -631,10 +654,18 @@ def main():
         logger.info("Step 1: Ensuring base model is cached")
         logger.info("=" * 80)
 
+        # The repository this run needs, so the cache check can tell a warm cache for THIS variant
+        # from a warm cache for another one. Serving several variants from a single cache directory,
+        # a check that only asks whether any weights are present reports a hit on the wrong variant,
+        # skips the restore from S3, and downloads the right weights during inference instead.
         ensure_models_cached(
             hf_home=hf_home,
             s3_bucket=s3_model_bucket,
-            invalidate=invalidate_models
+            invalidate=invalidate_models,
+            # The default base model, not the run's resolved config, which is read further down
+            # than this. An overridden baseModelPath therefore reports a miss and restores from
+            # S3 -- slower than it need be, never a hit on the wrong weights.
+            repos=(DEFAULTS["baseModelPath"],)
         )
 
         # Step 2: Download asset files from S3
@@ -656,8 +687,8 @@ def main():
         dataset_dir = resolve_asset_relative_path(INPUT_DIR, config["datasetPath"], "datasetPath")
         dataset_path = str(dataset_dir)
         if not dataset_dir.exists():
-            raise ValueError(f"Dataset directory not found at {dataset_path}. "
-                           f"Expected LeRobot dataset at '{config['datasetPath']}' within asset.")
+            raise ValueError(f"Dataset directory '{config['datasetPath']}' was not found in the asset. "
+                           "Expected a LeRobot dataset at that folder within the asset.")
 
         logger.info(f"Dataset path resolved: {dataset_path}")
 
@@ -724,7 +755,7 @@ def main():
         # nothing uploads nothing and is still recorded as a success.
         if not any(path.is_file() for path in OUTPUT_DIR.rglob("*")):
             raise RuntimeError(
-                f"The {mode} step produced no files in {OUTPUT_DIR}, so there is nothing to upload.")
+                f"The {mode} step produced no output files, so there is nothing to upload.")
 
         s3_dest = upload_output_to_s3(OUTPUT_DIR, output_s3_asset_files_path, output_folder_name)
 
@@ -733,7 +764,8 @@ def main():
         logger.info("Step 6: Backing up HF cache to S3")
         logger.info("=" * 80)
         try:
-            backup_cache_to_s3(hf_home=hf_home, s3_bucket=s3_model_bucket)
+            backup_cache_to_s3(hf_home=hf_home, s3_bucket=s3_model_bucket,
+                               repos=(DEFAULTS["baseModelPath"],))
         except Exception as backup_err:
             logger.warning(f"Failed to backup HF cache to S3 (non-fatal): {backup_err}")
 

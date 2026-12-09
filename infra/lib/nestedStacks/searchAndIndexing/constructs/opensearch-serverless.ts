@@ -195,7 +195,7 @@ export class OpensearchServerlessConstruct extends Construct {
                 entry: path.join(__dirname, "./schemaDeploy/deployschema.ts"),
                 handler: "handler",
                 bundling: {
-                    externalModules: ["aws-sdk"],
+                    externalModules: ["@aws-sdk/*"],
                 },
                 runtime: LAMBDA_NODE_RUNTIME,
                 //A freshly created collection (and, for a private collection, its VPC endpoint) can take
@@ -343,7 +343,7 @@ export class OpensearchServerlessConstruct extends Construct {
         // three PutParameterCommand calls (deployschema.ts) and reads nothing.
         schemaDeploy.addToRolePolicy(
             new cdk.aws_iam.PolicyStatement({
-                actions: ["ssm:PutParameter"],
+                actions: ["ssm:PutParameter", "ssm:GetParameter", "ssm:DeleteParameter"],
                 resources: schemaDeploySsmParameterArns(props.config),
                 effect: cdk.aws_iam.Effect.ALLOW,
             })

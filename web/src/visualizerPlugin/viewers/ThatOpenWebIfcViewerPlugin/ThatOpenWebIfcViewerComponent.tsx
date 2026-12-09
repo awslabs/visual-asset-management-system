@@ -6,7 +6,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { appCache } from "../../../services/appCache";
 import { ViewerPluginProps } from "../../core/types";
-import { getDualAuthorizationHeader } from "../../../utils/authTokenUtils";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import { ThatOpenWebIfcDependencyManager } from "./dependencies";
 import ThatOpenWebIfcPanel from "./ThatOpenWebIfcPanel";
@@ -18,6 +17,10 @@ import {
     fitCameraToModels,
 } from "./utils/ifcLoader";
 import { buildSpatialTree } from "./utils/spatialTree";
+import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
+import { isApiRefusalError } from "../../core/streamFailure";
+import { fetchPresignedFile } from "../../core/presignedFetch";
 
 // Self-hosted Fragments model worker, copied next to the bundle by the
 // customInstall (see customInstalls/thatopenwebifc). Served same-origin so it
@@ -36,8 +39,11 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
     const [isLoading, setIsLoading] = useState(true);
     const [loadingMessage, setLoadingMessage] = useState("Initializing viewer...");
     const [error, setError] = useState<string | null>(null);
+    // Whether `error` is the API's refusal of the file with its own reason (D170): shown alone.
+    const [errorIsRefusal, setErrorIsRefusal] = useState(false);
     const [sceneReady, setSceneReady] = useState(false);
     const [showPanel, setShowPanel] = useState(true);
+    const { panelRef, infoBoxRef, infoBoxVisibility } = useInfoBoxClearOfPanel();
 
     const viewerInstanceRef = useRef<IfcViewerInstance | null>(null);
     const initializationRef = useRef(false);
@@ -99,6 +105,7 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
         setSceneReady(false);
         setIsLoading(true);
         setError(null);
+        setErrorIsRefusal(false);
         setSpatialTree(null);
         setSelectedElement(null);
         setSelectedLocalIds([]);
@@ -169,30 +176,22 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
 
                 if (loadingCancelledRef.current) return;
 
-                // Fetch the file bytes from the streaming endpoint (same flow as
-                // the Three.js viewer): dual-auth header + version query params.
+                // Read the file straight from S3 through a presigned URL from the authorized
+                // download route. The streaming route's 307 makes the browser send `Origin: null`
+                // to S3, which an external bucket's single-origin CORS rule rejects (#1630).
                 setLoadingMessage(`Downloading ${assetKey.split("/").pop()}...`);
-                const authHeader = await getDualAuthorizationHeader();
-                const encodedFileKey = assetKey
-                    .split("/")
-                    .map((seg) => encodeURIComponent(seg))
-                    .join("/");
-                let assetUrl = `${config.api}database/${databaseId}/assets/${assetId}/download/stream/${encodedFileKey}`;
-                if (assetVersionId) {
-                    assetUrl += `?assetVersionId=${encodeURIComponent(assetVersionId)}`;
-                } else if (versionId) {
-                    assetUrl += `?versionId=${encodeURIComponent(versionId)}`;
-                }
                 downloadAbortRef.current = new AbortController();
-                const response = await fetch(assetUrl, {
-                    headers: { Authorization: authHeader },
-                    signal: downloadAbortRef.current.signal,
-                });
-                if (!response.ok) {
-                    throw new Error(
-                        `Failed to load: ${assetKey.split("/").pop()} (${response.status})`
-                    );
-                }
+                const response = await fetchPresignedFile(
+                    {
+                        databaseId,
+                        assetId,
+                        key: assetKey,
+                        assetVersionId: assetVersionId || undefined,
+                        versionId: !assetVersionId && versionId ? versionId : undefined,
+                        signal: downloadAbortRef.current.signal,
+                    },
+                    `Failed to load: ${assetKey.split("/").pop()}`
+                );
                 // Refuse before buffering: arrayBuffer() on a multi-GB file takes
                 // the tab down with no error to show the user.
                 const declaredLength = Number(response.headers.get("content-length"));
@@ -304,6 +303,7 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
             } catch (err) {
                 console.error("Error loading IFC asset:", err);
                 setError(err instanceof Error ? err.message : "Failed to load IFC file");
+                setErrorIsRefusal(isApiRefusalError(err));
                 setIsLoading(false);
             }
         };
@@ -395,7 +395,7 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
                 right: 0,
                 bottom: 0,
                 backgroundColor: "#f5f5f5",
-                zIndex: 1001,
+                zIndex: VIEWER_LAYER.cover,
             }}
         >
             <div
@@ -413,11 +413,17 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
                 }}
             >
                 {error}
-                <br />
-                <br />
-                <span style={{ fontSize: ".9em", color: "#d13212" }}>
-                    Please ensure the file is a supported IFC (.ifc / .ifczip) format
-                </span>
+                {/* The API's refusal names its own reason; a format hint would point at the file
+                    instead (D170). */}
+                {!errorIsRefusal && (
+                    <>
+                        <br />
+                        <br />
+                        <span style={{ fontSize: ".9em", color: "#d13212" }}>
+                            Please ensure the file is a supported IFC (.ifc / .ifczip) format
+                        </span>
+                    </>
+                )}
             </div>
         </div>
     ) : null;
@@ -443,6 +449,7 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
 
             {sceneReady && viewerInstanceRef.current && showPanel && (
                 <ThatOpenWebIfcPanel
+                    panelRef={panelRef}
                     instance={viewerInstanceRef.current}
                     bundle={ThatOpenWebIfcDependencyManager.getBundle()}
                     spatialTree={spatialTree}
@@ -467,7 +474,7 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
                         borderRadius: "4px",
                         cursor: "pointer",
                         fontSize: "0.8em",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.panel,
                     }}
                     title="Show controls panel"
                 >
@@ -477,6 +484,7 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
 
             {sceneReady && viewerInstanceRef.current && (
                 <div
+                    ref={infoBoxRef}
                     style={{
                         position: "absolute",
                         top: "10px",
@@ -486,7 +494,8 @@ const ThatOpenWebIfcViewerComponent: React.FC<ViewerPluginProps> = ({
                         backgroundColor: "rgba(0,0,0,0.7)",
                         padding: "8px",
                         borderRadius: "4px",
-                        zIndex: 1000,
+                        zIndex: VIEWER_LAYER.info,
+                        visibility: infoBoxVisibility,
                     }}
                 >
                     <div style={{ fontWeight: "bold", marginBottom: "4px" }}>

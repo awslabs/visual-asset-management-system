@@ -51,6 +51,7 @@ describe("searchAssetsPaged", () => {
         const body = api().searchAssets.mock.calls[0][0];
         expect(JSON.stringify(body.filters)).toContain("db-scoped");
         expect(body.entityTypes).toEqual(["asset"]);
+        expect(body.sort).toEqual([{ field: "str_assetname", order: "asc" }]);
         expect(body.includeArchived).toBe(false);
     });
 
@@ -124,6 +125,14 @@ describe("searchAssetsPaged", () => {
         const [ok, err] = await searchAssetsPaged("x", "db1");
         expect(ok).toBe(false);
         expect(typeof err).toBe("string");
+    });
+
+    it("names the listing's refusal when the database listing is refused", async () => {
+        api().searchAssets.mockRejectedValue(new Error("down"));
+        api().fetchDatabaseAssets.mockResolvedValue("Not Authorized");
+        const [ok, err] = await searchAssetsPaged("x", "db1");
+        expect(ok).toBe(false);
+        expect(err).toBe("Not Authorized");
     });
 
     it("treats an unreadable config as search-available rather than stranding the picker", async () => {
@@ -329,6 +338,9 @@ describe("search boundary", () => {
 
         const walk = (dir: string) => {
             for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                // Unit test walking the repo's own source tree: the joined segment is a readdirSync
+                // entry, not external input.
+                // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
                 const p = path.join(dir, entry.name);
                 if (entry.isDirectory()) {
                     walk(p);

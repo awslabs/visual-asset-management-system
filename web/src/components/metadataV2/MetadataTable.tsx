@@ -21,6 +21,12 @@ import MetadataSearchFilter from "./MetadataSearchFilter";
 import { getChangesCount } from "./utils/metadataHelpers";
 import Synonyms from "../../synonyms";
 
+/**
+ * The narrowest the table is drawn. Its key, type and actions columns take 380px between them, so
+ * this leaves the value column 180px; a narrower container scrolls the table sideways.
+ */
+const TABLE_MIN_WIDTH = "560px";
+
 interface MetadataTableProps {
     rows: MetadataRowState[];
     loading: boolean;
@@ -44,6 +50,11 @@ interface MetadataTableProps {
     isFileAttribute?: boolean;
     refreshing?: boolean;
     restrictMetadata?: boolean;
+    canDelete?: boolean;
+    /** Whether the role may add fields; Add Row saves with POST. */
+    canAdd?: boolean;
+    /** Whether the role may change or clear stored fields; those saves, and Bulk Edit, use PUT. */
+    canEdit?: boolean;
 }
 
 export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
@@ -70,6 +81,9 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
         isFileAttribute = false,
         refreshing = false,
         restrictMetadata = false,
+        canDelete = true,
+        canAdd = true,
+        canEdit = true,
     }) => {
         // Search and filter state
         const [searchTerm, setSearchTerm] = useState("");
@@ -218,7 +232,7 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                                 />
 
                                 {/* Bulk edit toggle */}
-                                {editMode === "normal" && !readOnly && (
+                                {editMode === "normal" && !readOnly && canEdit && (
                                     <Button
                                         onClick={onToggleEditMode}
                                         disabled={loading || nonDeletedRows.length === 0}
@@ -229,12 +243,11 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                                 )}
 
                                 {/* Add new button */}
-                                {editMode === "normal" && !readOnly && (
+                                {editMode === "normal" && !readOnly && canAdd && (
                                     <Button
                                         iconName="add-plus"
                                         onClick={onAddNew}
                                         disabled={loading || restrictMetadata}
-                                        ariaLabel="Add new row"
                                     >
                                         Add Row
                                     </Button>
@@ -288,7 +301,6 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                                                 variant="primary"
                                                 onClick={onCommitChanges}
                                                 disabled={true}
-                                                ariaLabel="Commit all changes"
                                             >
                                                 <Icon
                                                     name={mode === "online" ? "upload" : "check"}
@@ -301,7 +313,6 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                                             variant="primary"
                                             onClick={onCommitChanges}
                                             disabled={!canCommit || loading}
-                                            ariaLabel="Commit all changes"
                                         >
                                             <Icon name={mode === "online" ? "upload" : "check"} />{" "}
                                             Commit Changes ({changesCount.total})
@@ -355,13 +366,12 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                                     Add {terminology.toLowerCase()} to provide additional
                                     information.
                                 </Box>
-                                {!readOnly && !restrictMetadata && (
+                                {!readOnly && canAdd && !restrictMetadata && (
                                     <Button
                                         iconName="add-plus"
                                         variant="primary"
                                         onClick={onAddNew}
                                         disabled={loading}
-                                        ariaLabel="Add new row"
                                     >
                                         Add Row
                                     </Button>
@@ -376,91 +386,104 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                             </SpaceBetween>
                         </Box>
                     ) : (
-                        <table
-                            style={{
-                                width: "100%",
-                                borderCollapse: "collapse",
-                                tableLayout: "fixed",
-                            }}
+                        // A scrolling region the keyboard can reach and a screen reader can name.
+                        <div
+                            style={{ overflowX: "auto" }}
+                            role="region"
+                            tabIndex={0}
+                            aria-label={`${terminology} table`}
                         >
-                            <colgroup>
-                                <col style={{ width: "14%", minWidth: "180px" }} />
-                                <col style={{ width: "120px" }} />
-                                <col />
-                                <col style={{ width: "80px" }} />
-                            </colgroup>
-                            <thead>
-                                <tr>
-                                    <th
-                                        style={{
-                                            padding: "8px 12px",
-                                            textAlign: "left",
-                                            borderBottom: "2px solid #e9ebed",
-                                        }}
-                                    >
-                                        {terminology} Key
-                                    </th>
-                                    <th
-                                        style={{
-                                            padding: "8px 12px",
-                                            textAlign: "left",
-                                            borderBottom: "2px solid #e9ebed",
-                                        }}
-                                    >
-                                        Value Type
-                                    </th>
-                                    <th
-                                        style={{
-                                            padding: "8px 12px",
-                                            textAlign: "left",
-                                            borderBottom: "2px solid #e9ebed",
-                                        }}
-                                    >
-                                        {terminology} Value
-                                    </th>
-                                    <th
-                                        style={{
-                                            padding: "8px 12px",
-                                            textAlign: "center",
-                                            borderBottom: "2px solid #e9ebed",
-                                        }}
-                                    >
-                                        Actions
-                                    </th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {paginatedRows.map((row, displayIndex) => {
-                                    // Calculate the actual index in the full rows array
-                                    const actualIndex = rows.findIndex((r) => r === row);
-                                    return (
-                                        <MetadataRow
-                                            key={`${row.metadataKey}-${actualIndex}`}
-                                            row={row}
-                                            index={actualIndex}
-                                            rows={rows}
-                                            onEdit={() => {}} // No-op, rows are always editable
-                                            onCancel={() => onCancelEdit(actualIndex)}
-                                            onSave={() => {}} // No-op, changes are auto-saved
-                                            onDelete={() => onDeleteRow(actualIndex)}
-                                            onKeyChange={(key) => onKeyChange(actualIndex, key)}
-                                            onTypeChange={(type) => onTypeChange(actualIndex, type)}
-                                            onValueChange={(value) =>
-                                                onValueChange(actualIndex, value)
-                                            }
-                                            onValidationError={
-                                                onValidationError
-                                                    ? (error) =>
-                                                          onValidationError(actualIndex, error)
-                                                    : undefined
-                                            }
-                                            readOnly={readOnly}
-                                            isFileAttribute={isFileAttribute}
-                                        />
-                                    );
-                                })}
-                            </tbody>
-                        </table>
+                            <table
+                                style={{
+                                    width: "100%",
+                                    borderCollapse: "collapse",
+                                    minWidth: TABLE_MIN_WIDTH,
+                                    tableLayout: "fixed",
+                                }}
+                            >
+                                <colgroup>
+                                    <col style={{ width: "14%", minWidth: "180px" }} />
+                                    <col style={{ width: "120px" }} />
+                                    <col />
+                                    <col style={{ width: "80px" }} />
+                                </colgroup>
+                                <thead>
+                                    <tr>
+                                        <th
+                                            style={{
+                                                padding: "8px 12px",
+                                                textAlign: "left",
+                                                borderBottom: "2px solid #e9ebed",
+                                            }}
+                                        >
+                                            {terminology} Key
+                                        </th>
+                                        <th
+                                            style={{
+                                                padding: "8px 12px",
+                                                textAlign: "left",
+                                                borderBottom: "2px solid #e9ebed",
+                                            }}
+                                        >
+                                            Value Type
+                                        </th>
+                                        <th
+                                            style={{
+                                                padding: "8px 12px",
+                                                textAlign: "left",
+                                                borderBottom: "2px solid #e9ebed",
+                                            }}
+                                        >
+                                            {terminology} Value
+                                        </th>
+                                        <th
+                                            style={{
+                                                padding: "8px 12px",
+                                                textAlign: "center",
+                                                borderBottom: "2px solid #e9ebed",
+                                            }}
+                                        >
+                                            Actions
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {paginatedRows.map((row, displayIndex) => {
+                                        // Calculate the actual index in the full rows array
+                                        const actualIndex = rows.findIndex((r) => r === row);
+                                        return (
+                                            <MetadataRow
+                                                key={`${row.metadataKey}-${actualIndex}`}
+                                                row={row}
+                                                index={actualIndex}
+                                                rows={rows}
+                                                onEdit={() => {}} // No-op, rows are always editable
+                                                onCancel={() => onCancelEdit(actualIndex)}
+                                                onSave={() => {}} // No-op, changes are auto-saved
+                                                onDelete={() => onDeleteRow(actualIndex)}
+                                                onKeyChange={(key) => onKeyChange(actualIndex, key)}
+                                                onTypeChange={(type) =>
+                                                    onTypeChange(actualIndex, type)
+                                                }
+                                                onValueChange={(value) =>
+                                                    onValueChange(actualIndex, value)
+                                                }
+                                                onValidationError={
+                                                    onValidationError
+                                                        ? (error) =>
+                                                              onValidationError(actualIndex, error)
+                                                        : undefined
+                                                }
+                                                readOnly={readOnly}
+                                                isFileAttribute={isFileAttribute}
+                                                canDelete={canDelete}
+                                                canEdit={canEdit}
+                                            />
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
                     )}
 
                     {/* Pagination - show when there are multiple pages */}

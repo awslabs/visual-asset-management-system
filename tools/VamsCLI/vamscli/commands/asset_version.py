@@ -287,6 +287,17 @@ def format_operation_output(operation_data: Dict[str, Any], json_output: bool = 
     return '\n'.join(output_lines)
 
 
+def _require_comment(request_data) -> None:
+    """Refuse a version request whose comment is missing or empty, before any request is sent.
+
+    The API requires a non-empty comment. `--comment` is optional at the Click level so `--json-input` can
+    carry it; the body is checked here, whichever way it was built.
+    """
+    comment = request_data.get('comment') if isinstance(request_data, dict) else None
+    if not isinstance(comment, str) or not comment.strip():
+        raise click.UsageError("A comment is required: pass --comment, or include \"comment\" in --json-input")
+
+
 @click.group()
 def asset_version():
     """Asset version management commands."""
@@ -296,7 +307,7 @@ def asset_version():
 @asset_version.command()
 @click.option('-d', '--database', required=True, help='Database ID containing the asset')
 @click.option('-a', '--asset', required=True, help='Asset ID to create version for')
-@click.option('--comment', required=True, help='Comment for the new version')
+@click.option('--comment', help='[REQUIRED unless using --json-input] Comment for the new version')
 @click.option('--alias', default=None, help='Optional alias for the version (e.g., RC1, GA, Beta). Max 64 characters.')
 @click.option('--use-latest-files/--no-use-latest-files', default=True, help='Use latest files in S3 (default: true)')
 @click.option('--files', help='JSON string or file path with specific files to version')
@@ -304,7 +315,7 @@ def asset_version():
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-def create(ctx: click.Context, database: str, asset: str, comment: str, alias: Optional[str],
+def create(ctx: click.Context, database: str, asset: str, comment: Optional[str], alias: Optional[str],
           use_latest_files: bool, files: Optional[str], json_input: Optional[str], json_output: bool):
     """
     Create a new asset version.
@@ -316,7 +327,7 @@ def create(ctx: click.Context, database: str, asset: str, comment: str, alias: O
     Examples:
         vamscli asset-version create -d my-db -a my-asset --comment "New version"
         vamscli asset-version create -d my-db -a my-asset --comment "New version" --alias "RC1"
-        vamscli asset-version create -d my-db -a my-asset --comment "Specific files" --files '[{"relativeKey":"file.obj","versionId":"abc123","isArchived":false}]'
+        vamscli asset-version create -d my-db -a my-asset --comment "Specific files" --no-use-latest-files --files '[{"relativeKey":"file.obj","versionId":"abc123","isArchived":false}]'
         vamscli asset-version create -d my-db -a my-asset --json-input version-data.json
         vamscli asset-version create -d my-db -a my-asset --comment "Version" --json-output
     """
@@ -331,6 +342,8 @@ def create(ctx: click.Context, database: str, asset: str, comment: str, alias: O
             # Use JSON input
             request_data = parse_json_input(json_input)
         else:
+            if not comment:
+                raise click.BadParameter("--comment is required when not using --json-input")
             # Build from individual options
             request_data = {
                 'useLatestFiles': use_latest_files,
@@ -348,6 +361,8 @@ def create(ctx: click.Context, database: str, asset: str, comment: str, alias: O
             elif files and use_latest_files:
                 raise click.BadParameter("Cannot specify --files when --use-latest-files is true")
         
+        _require_comment(request_data)
+
         output_status(f"Creating new version for asset '{asset}' in database '{database}'...", json_output)
         
         # Create the version
@@ -390,8 +405,8 @@ def create(ctx: click.Context, database: str, asset: str, comment: str, alias: O
 @click.option('-d', '--database', required=True, help='Database ID containing the asset')
 @click.option('-a', '--asset', required=True, help='Asset ID to revert')
 @click.option('-v', '--version', required=True, help='Version ID to revert to')
-@click.option('--comment', help='Comment for the new version created by revert operation')
-@click.option('--revert-metadata/--no-revert-metadata', default=False, help='Revert metadata and attributes along with files (default: false)')
+@click.option('--comment', help='[REQUIRED unless using --json-input] Comment for the new version created by revert operation')
+@click.option('--revert-metadata/--no-revert-metadata', default=False, help='Revert metadata and attributes along with files (default: false). Needs the metadata delete permission: DELETE on the asset metadata route, and on the file metadata route when the version holds files')
 @click.option('--json-input', help='JSON input file path or JSON string with complete request data')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
@@ -404,14 +419,16 @@ def revert(ctx: click.Context, database: str, asset: str, version: str, comment:
     This command reverts an asset to a previous version by creating a new version
     that contains the files from the specified target version. By default, only
     file versions are reverted. Use --revert-metadata to also revert metadata
-    and attributes to their state in the target version.
+    and attributes to their state in the target version; that needs the
+    metadata delete permission (DELETE on the asset metadata route, and on the
+    file metadata route when the version holds files), and without it the
+    request is refused.
     
     Examples:
-        vamscli asset-version revert -d my-db -a my-asset -v 1
         vamscli asset-version revert -d my-db -a my-asset -v 2 --comment "Reverting due to issues"
-        vamscli asset-version revert -d my-db -a my-asset -v 1 --revert-metadata
+        vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Restore metadata" --revert-metadata
         vamscli asset-version revert -d my-db -a my-asset -v 1 --json-input revert-data.json
-        vamscli asset-version revert -d my-db -a my-asset -v 1 --json-output
+        vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Revert" --json-output
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -424,13 +441,16 @@ def revert(ctx: click.Context, database: str, asset: str, version: str, comment:
             # Use JSON input
             request_data = parse_json_input(json_input)
         else:
+            # The API requires a comment for the version the revert creates.
+            if not comment:
+                raise click.BadParameter("--comment is required when not using --json-input")
             # Build from individual options
-            request_data = {}
-            if comment:
-                request_data['comment'] = comment
+            request_data = {'comment': comment}
             if revert_metadata:
                 request_data['revertMetadata'] = True
         
+        _require_comment(request_data)
+
         output_status(f"Reverting asset '{asset}' in database '{database}' to version '{version}'...", json_output)
         
         # Revert the version
@@ -484,7 +504,8 @@ def revert(ctx: click.Context, database: str, asset: str, version: str, comment:
 @click.option('--max-items', type=int, help='Maximum total items to fetch (only with --auto-paginate, default: 10000)')
 @click.option('--starting-token', help='Token for pagination (manual pagination)')
 @click.option('--auto-paginate', is_flag=True, help='Automatically fetch all items')
-@click.option('--show-archived', is_flag=True, help='Include archived versions in results (hidden by default)')
+@click.option('--show-archived', is_flag=True,
+              help='Include archived versions in results (hidden by default), and also find an archived asset')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
@@ -659,10 +680,11 @@ def list(ctx: click.Context, database: str, asset: str, page_size: Optional[int]
 @click.option('-d', '--database', required=True, help='Database ID containing the asset')
 @click.option('-a', '--asset', required=True, help='Asset ID to get version details for')
 @click.option('-v', '--version', required=True, help='Version ID to retrieve details for')
+@click.option('--show-archived', is_flag=True, help='Also find an archived asset')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-def get(ctx: click.Context, database: str, asset: str, version: str, json_output: bool):
+def get(ctx: click.Context, database: str, asset: str, version: str, show_archived: bool, json_output: bool):
     """
     Get details for a specific asset version.
     
@@ -672,6 +694,7 @@ def get(ctx: click.Context, database: str, asset: str, version: str, json_output
     Examples:
         vamscli asset-version get -d my-db -a my-asset -v 1
         vamscli asset-version get -d my-db -a my-asset -v 2 --json-output
+        vamscli asset-version get -d my-db -a my-archived-asset -v 1 --show-archived
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -682,7 +705,7 @@ def get(ctx: click.Context, database: str, asset: str, version: str, json_output
         output_status(f"Retrieving details for version '{version}' of asset '{asset}' in database '{database}'...", json_output)
         
         # Get the version details
-        result = api_client.get_asset_version(database, asset, version)
+        result = api_client.get_asset_version(database, asset, version, show_archived=show_archived)
 
         output_result(
             result,

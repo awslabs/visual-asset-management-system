@@ -4,8 +4,8 @@
  */
 
 /**
- * Browsing files inside one asset version does not remount DynamicViewer, so the
- * compatibility effect is the only thing that can notice the file changed. It used
+ * A host that keeps DynamicViewer mounted while its files change leaves the
+ * compatibility effect as the only thing that can notice the file changed. It used
  * to touch the selection only when nothing was selected, which left the previously
  * chosen viewer mounted against a file it cannot render, and left a resolved "no
  * compatible viewers" error on screen as the only visible state.
@@ -13,6 +13,7 @@
 
 import React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { DynamicViewer } from "./DynamicViewer";
 
 // Built inside the factory (which is hoisted) and read back through require().
@@ -28,15 +29,17 @@ jest.mock("../core/PluginRegistry", () => {
     };
     return {
         PluginRegistry: { getInstance: () => instance },
+        deriveCompareContext: () => ({}),
+        // The real rule lives in the pure extensionMatching module (the registry itself needs Vite).
         getFileExtensions: (files: any[]) =>
             Array.from(
                 new Set(
                     files
                         .filter((file: any) => !file.isDirectory)
                         .map((file: any) =>
-                            String(file.filename)
-                                .slice(String(file.filename).lastIndexOf("."))
-                                .toLowerCase()
+                            jest
+                                .requireActual("../core/extensionMatching")
+                                .extensionToken(String(file.filename))
                         )
                 )
             ),
@@ -48,7 +51,7 @@ jest.mock("../core/StylesheetManager", () => ({
 }));
 
 const registry = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../core/PluginRegistry").PluginRegistry.getInstance();
 
 const metadata = (id: string, name: string, extensions: string[]) => ({
@@ -161,6 +164,111 @@ describe("DynamicViewer", () => {
         expect(registry().switchToPlugin.mock.calls.length).toBe(switchCalls);
     });
 
+    describe("autoSelect among several compatible viewers", () => {
+        // Candidates arrive sorted by priority, as PluginRegistry.getCompatibleViewers returns them.
+        const candidate = (id: string, priority: number, autoSelect?: boolean) => {
+            const base = metadata(id, id, [".usd"]);
+            return {
+                ...base,
+                config: {
+                    ...base.config,
+                    priority,
+                    ...(autoSelect === undefined ? {} : { autoSelect }),
+                },
+            };
+        };
+
+        const serve = (candidates: ReturnType<typeof candidate>[]) => {
+            registry().getCompatibleViewers.mockReturnValue(candidates);
+            registry().switchToPlugin.mockImplementation(async (id: string) => ({
+                config: candidates.find((m) => m.config.id === id)?.config,
+                component: () => <div>{`viewer:${id}`}</div>,
+                isLoaded: true,
+            }));
+        };
+
+        // With several candidates and no selection the host renders the chooser.
+        const expectChooser = async () => {
+            await waitFor(() =>
+                expect(screen.getByText("No Viewer Component Selected")).toBeInTheDocument()
+            );
+            expect(registry().switchToPlugin).not.toHaveBeenCalled();
+        };
+
+        it("opens the top viewer when it sets autoSelect and outranks the next", async () => {
+            serve([candidate("preferred-viewer", 0, true), candidate("general-viewer", 1)]);
+
+            render(view([file("scene.usd")]));
+
+            await waitFor(() =>
+                expect(screen.getByText("viewer:preferred-viewer")).toBeInTheDocument()
+            );
+            expect(registry().switchToPlugin).not.toHaveBeenCalledWith("general-viewer");
+        });
+
+        it.each([
+            [
+                "autoSelect viewers tie on priority",
+                [candidate("a", 0, true), candidate("b", 0, true)],
+            ],
+            ["no candidate sets autoSelect", [candidate("a", 0), candidate("b", 1)]],
+            [
+                "only a lower-ranked viewer sets autoSelect",
+                [candidate("a", 0, false), candidate("b", 1, true)],
+            ],
+        ])("asks for a choice when %s", async (_label, candidates) => {
+            serve(candidates);
+
+            render(view([file("scene.usd")]));
+
+            await expectChooser();
+        });
+
+        it("moves to the new flagged top viewer when the files outgrow the auto-selected one", async () => {
+            const first = [candidate("usd-preferred", 0, true), candidate("general-viewer", 1)];
+            const second = [candidate("gltf-preferred", 0, true), candidate("general-viewer", 1)];
+            serve([...first, ...second]);
+            registry().getCompatibleViewers.mockReturnValue(first);
+            const { rerender } = render(view([file("scene.usd")]));
+            await waitFor(() =>
+                expect(screen.getByText("viewer:usd-preferred")).toBeInTheDocument()
+            );
+
+            registry().getCompatibleViewers.mockReturnValue(second);
+            rerender(view([file("scene.gltf")]));
+
+            await waitFor(() =>
+                expect(screen.getByText("viewer:gltf-preferred")).toBeInTheDocument()
+            );
+            expect(screen.queryByText("viewer:usd-preferred")).toBeNull();
+            expect(registry().switchToPlugin).not.toHaveBeenCalledWith("general-viewer");
+        });
+
+        it("ignores autoSelect in compare mode", async () => {
+            serve([candidate("preferred-viewer", 0, true), candidate("general-viewer", 1)]);
+
+            render(
+                <DynamicViewer
+                    files={[file("one.usd"), file("two.usd")] as any}
+                    assetId="a1"
+                    databaseId="d1"
+                    viewerMode="wide"
+                    onViewerModeChange={() => undefined}
+                    mode="compare"
+                />
+            );
+
+            await expectChooser();
+            expect(registry().getCompatibleViewers).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.anything(),
+                false,
+                "compare",
+                expect.anything()
+            );
+        });
+    });
+
     it("clears a no-compatible-viewer error once the user moves to a viewable file", async () => {
         registry().getCompatibleViewers.mockReturnValue([]);
         const { rerender } = render(view([file("data.zzz")]));
@@ -176,5 +284,62 @@ describe("DynamicViewer", () => {
         rerender(view([file("model.glb")]));
 
         await waitFor(() => expect(screen.queryByText(/No compatible viewers found/)).toBeNull());
+    });
+
+    it("names a file without an extension in words, never by its matching token (#1198)", async () => {
+        registry().getCompatibleViewers.mockReturnValue([]);
+        render(view([file("Makefile")]));
+        await waitFor(() =>
+            expect(
+                screen.getByText(/No compatible viewers found for file types: no extension/)
+            ).toBeInTheDocument()
+        );
+        expect(screen.queryByText(/\(none\)/)).toBeNull();
+        // The registry was asked with the token itself.
+        expect(registry().getCompatibleViewers).toHaveBeenCalledWith(["(none)"], false, false);
+    });
+});
+
+describe("DynamicViewer mode controls", () => {
+    const FULLSCREEN_THREEJS = {
+        ...THREEJS,
+        config: { ...THREEJS.config, canFullscreen: true },
+    };
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        registry().isInitialized.mockReturnValue(true);
+        registry().getCurrentlyLoadedPlugin.mockReturnValue(null);
+        registry().loadPluginDependencies.mockResolvedValue(undefined);
+        registry().getCompatibleViewers.mockReturnValue([FULLSCREEN_THREEJS]);
+        registry().switchToPlugin.mockImplementation(async () => ({
+            config: FULLSCREEN_THREEJS.config,
+            component: () => <div>viewer:threejs-viewer</div>,
+            isLoaded: true,
+        }));
+    });
+
+    it("are keyboard-operable buttons that report the current mode", async () => {
+        const onViewerModeChange = jest.fn();
+        render(
+            <DynamicViewer
+                files={[file("model.glb")] as any}
+                assetId="a1"
+                databaseId="d1"
+                viewerMode="fullscreen"
+                onViewerModeChange={onViewerModeChange}
+            />
+        );
+
+        const wide = await screen.findByRole("button", { name: /view wide/i });
+        const fullscreen = screen.getByRole("button", { name: /view fullscreen/i });
+        expect(wide).toHaveAttribute("aria-pressed", "false");
+        expect(fullscreen).toHaveAttribute("aria-pressed", "true");
+        expect(wide.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+
+        wide.focus();
+        expect(wide).toHaveFocus();
+        await userEvent.keyboard("{Enter}");
+        expect(onViewerModeChange).toHaveBeenCalledWith("wide");
     });
 });
