@@ -288,6 +288,18 @@ class TestLaunchRefusedByAnExecutionLock:
     the concurrency restriction doing its job (a repeated delivery of one file version, a burst under
     perAsset), so it is logged at INFO with the reason rather than as a failed launch."""
 
+    def test_a_conflict_body_that_carries_the_code_is_still_skipped(self):
+        payload = MagicMock()
+        payload.read.return_value = json.dumps({"statusCode": 400, "body": json.dumps({
+            "message": el.LOCK_CONFLICT_MESSAGE_BY_SCOPE[el.LOCK_SCOPE_ASSET_FILE_VERSION],
+            "code": "EXECUTION_LOCK_CONFLICT"})}).encode("utf-8")
+        client = MagicMock()
+        client.invoke.return_value = {"Payload": payload}
+        with patch(f"{DMOD}.lambda_client", client), patch(f"{DMOD}.logger") as log:
+            assert wd._invoke_execute("db1", "wf1", {"triggerType": "fileUpload"}) is False
+        log.warning.assert_not_called()
+        assert "skipped" in " ".join(str(c.args[0]) for c in log.info.call_args_list)
+
     @pytest.mark.parametrize("message", sorted(
         set(el.LOCK_CONFLICT_MESSAGE_BY_SCOPE.values()) | {el.LOCK_CONFLICT_MESSAGE}))
     def test_a_lock_conflict_is_logged_as_skipped_at_info(self, message):

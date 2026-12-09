@@ -106,6 +106,10 @@ def commonHeaders() -> Dict[str, str]:
     }
 
 
+# Machine-readable codes a client branches on, carried as `code` beside the human-readable message.
+ERROR_CODE_EXECUTION_LOCK_CONFLICT = "EXECUTION_LOCK_CONFLICT"
+
+
 def success(status_code: int = 200, body: Any = {'message': 'Success'}) -> APIGatewayProxyResponseV2:
     # The response body carries caller data - the plaintext API key returned once on creation,
     # presigned URLs, asset records - and safeLogger redaction is key-driven, so a body rendered into

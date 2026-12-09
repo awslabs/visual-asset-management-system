@@ -90,6 +90,7 @@ from common.workflows.defaultBucket import (
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
 from models.common import (
+    ERROR_CODE_EXECUTION_LOCK_CONFLICT,
     APIGatewayProxyResponseV2,
     commonHeaders,
     internal_error,
@@ -3535,7 +3536,8 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
                 output_database_id=output_database_id,
                 output_extension=request_model.outputFileBaseExecutionPathExtension,
                 pipeline_execution_parameters=pipeline_exec_params)
-        return validation_error(body={"message": conflict.message}, event=event)
+        return validation_error(
+            body={"message": conflict.message, "code": ERROR_CODE_EXECUTION_LOCK_CONFLICT}, event=event)
 
     # AUDIT LOG: execution launched. Logged after the state machine has started, so a launch that
     # failed is never audited as a run. Tag VALUES are omitted deliberately — they can carry prompts and
