@@ -296,6 +296,20 @@ With `app.useGlobalVpc.addVpcEndpoints = true`, the add-on's features add these 
 | AWS Systems Manager Messages | `addons.useEdhWorkstations.amiBuilds.enabled`                               | `ssmmessages` — the Systems Manager control channel the Image Builder build instance holds open for the duration of a build                                                                                                                                                                                                                                                                                                                                                                                       |
 | Amazon EC2 Messages          | `addons.useEdhWorkstations.amiBuilds.enabled`                               | `ec2messages` — the Systems Manager agent's message path from the build instance                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
+### IP addresses
+
+With the add-on enabled, each Availability Zone's subnet holds the addresses below (2 zones). The high-end figure is twice the low-end figure, as in [CIDR and IP Address Planning](../../architecture/networking.md#cidr-and-ip-address-planning), which also gives the VPC range and the free addresses of an imported VPC.
+
+| Resource                                                                                                | Subnet group                                          | Low-end | High-end |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ------- | -------- |
+| Handler functions (one security group, so one network interface for each subnet)                        | Isolated, or private with `lambdaSubnets` `"private"` | 1       | 2        |
+| Amazon EC2 interface endpoint                                                                           | Isolated                                              | 1       | 2        |
+| AWS Batch interface endpoint (`containers.enabled`, when no pipeline creates it)                        | Isolated                                              | 1       | 2        |
+| EC2 Image Builder, AWS Systems Manager Messages and Amazon EC2 Messages endpoints (`amiBuilds.enabled`) | Isolated                                              | 3       | 6        |
+| AMI build instance, while a build runs (`amiBuilds.buildSubnetId`)                                      | Build subnet                                          | 1       | 2        |
+
+`lambdaSubnets` `"private"` also gives the VPC the public subnets and a NAT gateway for each zone (1 address, high-end 2, in each public subnet). The endpoints take no address when `addVpcEndpoints` is `false`; the operator-created endpoints take one address in each subnet they span.
+
 ### EDH add-on Lambda security group
 
 When the EDH Workstations add-on is enabled, its handler Lambda functions are attached to a dedicated security group, `EdhAddonLambdaSecurityGroup`, rather than to the default per-function group the other in-VPC Lambda functions receive. The deployment-time helper functions — the custom-resource provider framework, the container image-build triggers and the recipe bundle uploads — run outside the VPC; the catalog registration handler that the provider invokes runs inside it.
