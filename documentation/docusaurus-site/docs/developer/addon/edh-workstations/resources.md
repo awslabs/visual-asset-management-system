@@ -298,7 +298,7 @@ With `app.useGlobalVpc.addVpcEndpoints = true`, the add-on's features add these 
 
 ### IP addresses
 
-With the add-on enabled, each Availability Zone's subnet holds the addresses below (2 zones). The high-end figure is twice the low-end figure, as in [CIDR and IP Address Planning](../../architecture/networking.md#cidr-and-ip-address-planning), which also gives the VPC range and the free addresses of an imported VPC.
+With the add-on enabled, each Availability Zone's subnet holds the addresses below (2 zones). The high-end figure is twice the low-end figure, as in [CIDR and IP Address Planning](../../../architecture/networking.md#cidr-and-ip-address-planning), which also gives the VPC range and the free addresses of an imported VPC.
 
 | Resource                                                                                                | Subnet group                                          | Low-end | High-end |
 | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ------- | -------- |
