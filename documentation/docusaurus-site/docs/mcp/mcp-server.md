@@ -322,6 +322,7 @@ macOS and Linux:
 git pull
 cd tools/VamsMCP
 rm -rf ../VamsCLI/build ../VamsCLI/dist build dist
+pip install build
 python -m build --wheel ../VamsCLI
 python -m build --wheel .
 pip install --upgrade --force-reinstall ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
@@ -333,6 +334,7 @@ Windows PowerShell:
 git pull
 cd tools\VamsMCP
 Remove-Item -Recurse -Force ..\VamsCLI\build, ..\VamsCLI\dist, build, dist -ErrorAction SilentlyContinue
+pip install build
 python -m build --wheel ..\VamsCLI
 python -m build --wheel .
 pip install --upgrade --force-reinstall (Get-ChildItem ..\VamsCLI\dist\vamscli-*-py3-none-any.whl).FullName (Get-ChildItem dist\vams_mcp-*-py3-none-any.whl).FullName
