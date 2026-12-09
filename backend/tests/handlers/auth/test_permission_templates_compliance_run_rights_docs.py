@@ -91,3 +91,40 @@ def test_the_guide_warns_that_importing_again_duplicates():
     assert "second copy of its 10 existing constraints" in warning
     assert "applied to it again" not in text
     assert "applied to it again" not in USER_GUIDE.read_text(encoding="utf-8")
+
+
+WEB_ROUTES_HEADING = ("Compliance web routes (Compliance Admin 2.2, Compliance Readonly 2.1, "
+                      "Compliance Global Admin 1.2)")
+WEB_ROUTES_ID = "0b6f1c9e-2d4a-4f8e-9c11-3a5b7d9e0f12"
+
+
+@pytest.mark.parametrize("template_name", [
+    "compliance-admin.json", "compliance-readonly.json", "compliance-global-admin.json"])
+def test_the_guide_narrows_the_web_routes_to_each_templates_own(template_name):
+    """The commands rewrite the earlier `/databases` prefix grant and add the overview route, with
+    the bodies each current template carries; the versions named are the templates' own."""
+    documented = {}
+    for line in _section(WEB_ROUTES_HEADING).splitlines():
+        line = line.replace("<ROLE>", ROLE).replace("<WEB_ROUTES_ID>", WEB_ROUTES_ID)
+        argv = shlex.split(line)
+        assert argv[:4] == ["vamscli", "role", "constraint", "create"], line
+        body = json.loads(argv[argv.index("--json-input") + 1])
+        body["identifier"] = argv[argv.index("-c") + 1]
+        parse(body, model=CreateConstraintRequestModel)
+        documented[body["name"]] = body
+    template_text = (TEMPLATES_DIR / template_name).read_text(encoding="utf-8")
+    template = json.loads(template_text.replace("{{ROLE_NAME}}", ROLE))
+    web = {c["name"]: c for c in template["constraints"] if c["objectType"] == "web"}
+    assert sorted(documented) == sorted(web)
+    assert documented[f"{ROLE}-compliance-web-routes"]["identifier"] == WEB_ROUTES_ID
+    assert documented[f"{ROLE}-compliance-overview-web-route"]["identifier"] == (
+        f"{ROLE}-compliance-overview-web-route")
+    for name, body in documented.items():
+        for field in ("description", "objectType", "criteriaAnd", "criteriaOr"):
+            assert body[field] == web[name][field], (name, field)
+        assert [(p["groupId"], p["permission"], p["permissionType"])
+                for p in body["groupPermissions"]] == [
+            (ROLE, p["action"], p["type"]) for p in web[name]["groupPermissions"]]
+    title = {"compliance-admin.json": "Compliance Admin", "compliance-readonly.json": "Compliance Readonly",
+             "compliance-global-admin.json": "Compliance Global Admin"}[template_name]
+    assert f"{title} {template['metadata']['version']}" in WEB_ROUTES_HEADING

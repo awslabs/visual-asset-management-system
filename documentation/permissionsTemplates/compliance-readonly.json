@@ -2,7 +2,7 @@
     "metadata": {
         "name": "Compliance Readonly",
         "description": "Read-only compliance access for one database. Can view the database's and GLOBAL compliance schemas, the database's evaluation state, history, audit log and cascades. Cannot trigger evaluations, modify or bind schemas, or release quarantined assets. Grants no asset pages: evaluation history is on the database compliance overview.",
-        "version": "2.0"
+        "version": "2.1"
     },
     "variables": [
         {
