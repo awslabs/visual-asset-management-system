@@ -49,7 +49,7 @@ import {
     synthTemplate,
 } from "../support/templateSynth";
 
-// Six full-app synths at ~20 s each.
+// Eight full-app synths at ~20 s each.
 jest.setTimeout(600_000);
 
 const LISTENER = "AWS::ElasticLoadBalancingV2::Listener";
@@ -88,7 +88,12 @@ const oidcFederation = (c: any) => {
     c.app.authProvider.useCognito.useSaml = false;
 };
 
-/** The six synth variants, each behind a distinct `mutateKey`. */
+/** `allowUnsafeEvalFeatures` on, for the restricted-partition CSP size pin. */
+const allowUnsafeEval = (c: any) => {
+    c.app.webUi.allowUnsafeEvalFeatures = true;
+};
+
+/** The eight synth variants, each behind a distinct `mutateKey`. */
 const S = {
     /** As shipped: CloudFront on, ALB off, no federation, allowUnsafeEvalFeatures false. */
     commercial: () => synthTemplate("commercial"),
@@ -120,6 +125,11 @@ const S = {
             },
             mutateKey: "oidc-alb",
         }),
+    /** The restricted templates with `allowUnsafeEvalFeatures` on (ALB listener attribute, 1 KB cap). */
+    govcloudUnsafeEval: () =>
+        synthTemplate("govcloud", { mutate: allowUnsafeEval, mutateKey: "allowUnsafeEval" }),
+    eusovereignUnsafeEval: () =>
+        synthTemplate("eusovereign", { mutate: allowUnsafeEval, mutateKey: "allowUnsafeEval" }),
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -486,6 +496,21 @@ describe("FIX-054 wasm-unsafe-eval in script-src", () => {
         console.log(`[T1 csp size] ${JSON.stringify(measured)}`);
         expect(measured.filter((m) => m.bytes >= m.cap)).toEqual([]);
     });
+
+    test.each(RESTRICTED_TEMPLATES)(
+        "%s with allowUnsafeEvalFeatures on: the ALB CSP carries 'unsafe-eval' and fits 1 KB",
+        (name) => {
+            const synth = (S as Record<string, () => SynthResult>)[`${name}UnsafeEval`];
+            const { mechanism, value } = csp(synth());
+            expect(mechanism).toBe("alb");
+            // Control: the quoted token itself; 'wasm-unsafe-eval' is a different list entry.
+            expect(directive(value, "script-src")).toContain("'unsafe-eval'");
+            const bytes = deployedCspLength(value);
+            // eslint-disable-next-line no-console
+            console.log(`[T1 csp size unsafe-eval] ${JSON.stringify({ name, bytes })}`);
+            expect(bytes).toBeLessThan(CSP_DELIVERY_CAP.alb);
+        }
+    );
 
     test("useFips puts no FIPS hostname into the CSP", () => {
         // The GovCloud template ships useFips true, and generateContentSecurityPolicy() passes `false`

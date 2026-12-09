@@ -411,6 +411,7 @@ Add the new flag to `privateSubnetBatchFlags` or `isolatedSubnetBatchFlags` in `
 3. Add validation in `getConfig()` if constraints exist. If the pipeline needs a VPC, add it to the `vpcRequiringFeatures` checks.
 4. Update **ALL** config template files: `config.template.commercial.json`, `config.template.govcloud.json`, AND `config.template.eusovereign.json` — a missed template silently drops operator-set values.
 5. Update `config.json` for the active deployment.
+6. A pipeline stack that adds an event source mapping, a Glue database or a Lambda log format follows Partition Portability items 1 and 10-12 in `infra/CLAUDE.md`, and pairs each restricted-partition assertion with a commercial control.
 
 ### Step 9: Update Documentation and Steering
 
@@ -438,6 +439,7 @@ After creating all files, verify:
 -   [ ] The container reads its configuration via `manifestHelper.fetch_input_configuration()` and FAILS on a present-but-unparseable body rather than falling back to defaults (a silent fallback reports success while dropping every caller parameter)
 -   [ ] `VamsSchemaRegistration` is wired in the nested stack with the correct `resourceOverrides`
 -   [ ] Lambda handler paths in CDK match actual file locations in `backendPipelines/`
+-   [ ] Restricted-partition rules (`infra/CLAUDE.md` Partition Portability 1, 10-12) hold, each with a paired commercial control
 -   [ ] Step Functions state machine references correct Lambda ARNs
 -   [ ] Container Dockerfile builds successfully
 -   [ ] Container Dockerfile drops to a non-root `USER`, and every `COPY` of source that user reads is followed on the next line by `RUN chmod -R a+rX <path>` (`COPY --chown` alone is not sufficient)
