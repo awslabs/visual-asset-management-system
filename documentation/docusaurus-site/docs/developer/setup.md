@@ -215,7 +215,7 @@ The `python-dependency-audit` job in `.github/workflows/ci.yml` runs `.github/sc
 
 1. runs `uv lock --check`, which fails when `pyproject.toml` changed without a re-lock;
 2. requires every top-level `requirements*.txt` and `requirements*.lock` in the directory to be a uv export (a file without the `uv export` header fails), regenerates each one from its header command, and fails when the result differs from the committed file;
-3. audits the exports with [pip-audit](https://pypi.org/project/pip-audit/) against the PyPI advisory database, and fails on every advisory not on the allowlist. A run that cannot reach the advisory service fails as well.
+3. audits the exports with [pip-audit](https://pypi.org/project/pip-audit/) against the PyPI advisory database, and fails on every advisory not on the allowlist. A run that cannot reach the advisory service is retried once and then fails as well, and the stale-entry check is skipped for that project.
 
 Run the same checks locally from the repository root, with the pinned uv on `PATH` (for example installed with `uv self update 0.13.8`, or the standalone installer for that version):
 
