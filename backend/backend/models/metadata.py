@@ -518,7 +518,7 @@ class MetadataItemModel(BaseModel, extra='ignore'):
             return v_lower
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_metadata_value(cls, values):
         """Validate metadataValue based on metadataValueType"""
         # Only validate if metadataValueType is present (field validation passed)
@@ -552,7 +552,7 @@ class AssetLinkMetadataPathRequestModel(BaseModel, extra='ignore'):
     """Path parameters for asset link metadata requests"""
     assetLinkId: str = Field(..., description="Asset link ID")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate assetLinkId format"""
         from common.validators import validate
@@ -584,7 +584,7 @@ class CreateAssetLinkMetadataRequestModel(BaseModel, extra='ignore'):
     """Request model for creating asset link metadata (single or bulk)"""
     metadata: List[MetadataItemModel] = Field(..., max_items=MAX_METADATA_ITEMS_PER_REQUEST, description="List of metadata items to create")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_metadata_list(cls, values):
         """Validate metadata list has at least one item"""
         if not values.get('metadata') or len(values.get('metadata', [])) < 1:
@@ -604,7 +604,7 @@ class UpdateAssetLinkMetadataRequestModel(BaseModel, extra='ignore'):
             return v.lower()
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_replace_all_limits(cls, values):
         """Validate REPLACE_ALL operation limits"""
         # Validate metadata list has at least one item
@@ -621,7 +621,7 @@ class DeleteAssetLinkMetadataRequestModel(BaseModel, extra='ignore'):
     """Request model for deleting asset link metadata"""
     metadataKeys: List[str] = Field(..., max_items=MAX_METADATA_KEYS_PER_REQUEST, description="List of metadata keys to delete")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_metadata_keys_list(cls, values):
         """Validate metadataKeys list has at least one item and each key is bounded"""
         from common.validators import validate
@@ -677,7 +677,7 @@ class AssetMetadataPathRequestModel(BaseModel, extra='ignore'):
     databaseId: str = Field(..., description="Database ID")
     assetId: str = Field(..., description="Asset ID")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate databaseId and assetId format"""
         from common.validators import validate
@@ -714,7 +714,7 @@ class CreateAssetMetadataRequestModel(BaseModel, extra='ignore'):
     """Request model for creating asset metadata (single or bulk)"""
     metadata: List[MetadataItemModel] = Field(..., max_items=MAX_METADATA_ITEMS_PER_REQUEST, description="List of metadata items to create")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_metadata_list(cls, values):
         """Validate metadata list has at least one item"""
         if not values.get('metadata') or len(values.get('metadata', [])) < 1:
@@ -734,7 +734,7 @@ class UpdateAssetMetadataRequestModel(BaseModel, extra='ignore'):
             return v.lower()
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_replace_all_limits(cls, values):
         """Validate REPLACE_ALL operation limits"""
         # Validate metadata list has at least one item
@@ -751,7 +751,7 @@ class DeleteAssetMetadataRequestModel(BaseModel, extra='ignore'):
     """Request model for deleting asset metadata"""
     metadataKeys: List[str] = Field(..., max_items=MAX_METADATA_KEYS_PER_REQUEST, description="List of metadata keys to delete")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_metadata_keys_list(cls, values):
         """Validate metadataKeys list has at least one item and each key is bounded"""
         from common.validators import validate
@@ -808,7 +808,7 @@ class FileMetadataPathRequestModel(BaseModel, extra='ignore'):
     databaseId: str = Field(..., description="Database ID")
     assetId: str = Field(..., description="Asset ID")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate databaseId and assetId format"""
         from common.validators import validate
@@ -842,7 +842,7 @@ class GetFileMetadataRequestModel(BaseModel, extra='ignore'):
 
     _parse_show_archived = validator('showArchived', pre=True, allow_reuse=True)(show_archived_model_value)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate file path"""
         from common.validators import validate
@@ -877,7 +877,7 @@ class CreateFileMetadataRequestModel(BaseModel, extra='ignore'):
     type: Literal["metadata", "attribute"] = Field(..., description="Type: metadata or attribute")
     metadata: List[MetadataItemModel] = Field(..., max_items=MAX_METADATA_ITEMS_PER_REQUEST, description="List of metadata items to create")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate file path and attribute type constraints"""
         from common.validators import validate
@@ -930,7 +930,7 @@ class UpdateFileMetadataRequestModel(BaseModel, extra='ignore'):
             return v.lower()
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate file path and attribute type constraints"""
         from common.validators import validate
@@ -980,7 +980,7 @@ class DeleteFileMetadataRequestModel(BaseModel, extra='ignore'):
     type: Literal["metadata", "attribute"] = Field(..., description="Type: metadata or attribute")
     metadataKeys: List[str] = Field(..., max_items=MAX_METADATA_KEYS_PER_REQUEST, description="List of metadata keys to delete")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate file path"""
         from common.validators import validate
@@ -1059,7 +1059,7 @@ class DatabaseMetadataPathRequestModel(BaseModel, extra='ignore'):
     """Path parameters for database metadata requests"""
     databaseId: str = Field(..., description="Database ID")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate databaseId format"""
         from common.validators import validate
@@ -1088,7 +1088,7 @@ class CreateDatabaseMetadataRequestModel(BaseModel, extra='ignore'):
     """Request model for creating database metadata (single or bulk)"""
     metadata: List[MetadataItemModel] = Field(..., max_items=MAX_METADATA_ITEMS_PER_REQUEST, description="List of metadata items to create")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_metadata_list(cls, values):
         """Validate metadata list has at least one item"""
         if not values.get('metadata') or len(values.get('metadata', [])) < 1:
@@ -1108,7 +1108,7 @@ class UpdateDatabaseMetadataRequestModel(BaseModel, extra='ignore'):
             return v.lower()
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_replace_all_limits(cls, values):
         """Validate REPLACE_ALL operation limits"""
         # Validate metadata list has at least one item
@@ -1125,7 +1125,7 @@ class DeleteDatabaseMetadataRequestModel(BaseModel, extra='ignore'):
     """Request model for deleting database metadata"""
     metadataKeys: List[str] = Field(..., max_items=MAX_METADATA_KEYS_PER_REQUEST, description="List of metadata keys to delete")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_metadata_keys_list(cls, values):
         """Validate metadataKeys list has at least one item and each key is bounded"""
         from common.validators import validate

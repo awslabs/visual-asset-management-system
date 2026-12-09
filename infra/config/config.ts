@@ -27,6 +27,7 @@ import {
     DEFAULT_CONFIG_FILE_NAME,
     resolveConfigFilePath,
 } from "./configFile";
+import { validateOutboundHttpsEndpoint } from "./outboundEndpoint";
 import embeddingModelTable from "../../backend/backend/common/vectorsearch/embeddingModels.json";
 
 dotenv.config({ quiet: true });
@@ -1014,44 +1015,6 @@ function resolveConfigBool(name: string, ...sources: unknown[]): boolean {
         if (coerceConfigBool(source, name)) return true;
     }
     return false;
-}
-
-/**
- * Requires a configured outbound endpoint to be HTTPS and to point somewhere outside the deployment.
- *
- * `new URL(x)` succeeds for `http://169.254.169.254/` and `http://internal.corp/token` alike, so
- * parseability establishes nothing about either confidentiality or destination. Applied to endpoints a
- * VAMS Lambda sends credentials to.
- */
-function validateOutboundHttpsEndpoint(endpoint: string, configPath: string) {
-    const url = new URL(endpoint);
-    if (url.protocol !== "https:") {
-        throw new Error(
-            `Configuration Error: ${configPath} must use https, or the credentials VAMS sends to it ` +
-                `travel in cleartext. Got: ${endpoint}`
-        );
-    }
-
-    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    const blocked =
-        host === "localhost" ||
-        host.endsWith(".localhost") ||
-        host.endsWith(".local") ||
-        host.endsWith(".internal") ||
-        host === "::1" ||
-        /^127\./.test(host) ||
-        /^169\.254\./.test(host) || // link-local, including the instance metadata endpoint
-        /^10\./.test(host) ||
-        /^192\.168\./.test(host) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-        /^(fc|fd)[0-9a-f]{2}:/.test(host); // IPv6 unique-local
-    if (blocked) {
-        throw new Error(
-            `Configuration Error: ${configPath} resolves to a loopback, link-local, or private ` +
-                `address (${url.hostname}). This endpoint is called by a Lambda that can read the ` +
-                `VAMS asset buckets, so it must name an external service. Got: ${endpoint}`
-        );
-    }
 }
 
 /**

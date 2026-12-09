@@ -73,7 +73,7 @@ class Tolerance(BaseModel, extra='ignore'):
     max: Optional[float] = None
     epsilon: Optional[float] = Field(None, description="Absolute tolerance for the eq operator")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_tolerance(cls, values):
         op = values.get("operator")
         if op in (ToleranceOperator.lte, ToleranceOperator.gte, ToleranceOperator.eq):
@@ -105,7 +105,7 @@ class PipelineRef(BaseModel, extra='ignore'):
         pre=True, allow_reuse=True,
     )(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_ids(cls, values):
         (valid, message) = validate({
             'databaseId': {
@@ -171,7 +171,7 @@ class PipelineInputFiles(BaseModel, extra='ignore'):
     _trim_mode = validator('mode', pre=True, allow_reuse=True)(trim_name)
     _trim_entries = validator('filter', 'keys', pre=True, allow_reuse=True)(trim_entries)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_selection(cls, values):
         mode = values.get("mode")
         filters = values.get("filter")
@@ -230,7 +230,7 @@ class MetadataSchemaRef(BaseModel, extra='ignore'):
 
     _trim_names = validator('databaseId', 'schemaName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_ids(cls, values):
         checks = {'schemaName': {'value': values.get('schemaName'), 'validator': 'OBJECT_NAME'}}
         if values.get('databaseId') is not None:
@@ -254,7 +254,7 @@ class MetadataCheck(BaseModel, extra='ignore'):
     _trim_names = validator('name', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'additionalRequiredFields': {
@@ -279,7 +279,7 @@ class RelationshipCheck(BaseModel, extra='ignore'):
     _trim_names = validator('name', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_counts(cls, values):
         min_count = values.get("minCount")
         max_count = values.get("maxCount")
@@ -541,7 +541,7 @@ class VamsRulesV1Schema(BaseModel, extra='ignore'):
 
     _trim_names = validator('extends', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_rules(cls, values):
         rules = values.get("rules")
         if not rules:
@@ -679,7 +679,7 @@ class CreateSchemaRequestModel(BaseModel, extra='ignore'):
     _trim_names = validator('schemaName', 'databaseId', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'schemaName': {'value': values.get('schemaName'), 'validator': 'ID'},
@@ -704,7 +704,7 @@ class UpdateSchemaRequestModel(BaseModel, extra='ignore'):
     _trim_names = validator('databaseId', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'databaseId': {
@@ -729,7 +729,7 @@ class EvaluateAssetRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('schemaName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'schemaName': {'value': values.get('schemaName'), 'validator': 'ID', 'optional': True},
@@ -782,7 +782,7 @@ class CreateCascadeRequestModel(BaseModel, extra='ignore'):
     _trim_names = validator('databaseId', 'assetId', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('reason', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'databaseId': {
@@ -821,7 +821,7 @@ class BindSchemaRequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('schemaName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'schemaName': {'value': values.get('schemaName'), 'validator': 'ID'},

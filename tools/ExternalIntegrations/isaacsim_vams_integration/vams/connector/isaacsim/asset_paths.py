@@ -15,13 +15,17 @@ def _file_name(key):
     return key.split("/")[-1] or key
 
 
-def _split_preview(key):
-    index = key.rfind(_PREVIEW)
-    if index > 0:
+def _preview_splits(key):
+    """Each ``(base, '.previewFile.<ext>')`` reading of a key as a preview, shortest base first: one per marker,
+    overlapping ones included, that leaves a non-empty base and an extension without ``/``."""
+    splits = []
+    index = key.find(_PREVIEW, 1)
+    while index > 0:
         extension = key[index + len(_PREVIEW):]
         if extension and "/" not in extension:
-            return key[:index], key[index:]
-    return key, ""
+            splits.append((key[:index], key[index:]))
+        index = key.find(_PREVIEW, index + 1)
+    return splits
 
 
 def _chain_depth(location, key):
@@ -36,7 +40,8 @@ def _chain_depth(location, key):
 
 
 def _held_by_single_file(key, location):
-    return key == location or key.startswith(location + "/") or _split_preview(key)[0] == location
+    return (key == location or key.startswith(location + "/")
+            or any(base == location for base, _ in _preview_splits(key)))
 
 
 def _single_file_path(key, location):
@@ -45,10 +50,11 @@ def _single_file_path(key, location):
     depth = _chain_depth(location, key)
     if depth >= 0:
         return "/" + "/".join([name] * (depth + 1))
-    body, preview = _split_preview(key)
-    depth = _chain_depth(location, body)
-    if depth >= 0:
-        return "/" + "/".join([name] * (depth + 1)) + preview
+    # A preview of a chain key, whichever marker its name extends that key at (at most one does)
+    for body, preview in _preview_splits(key):
+        depth = _chain_depth(location, body)
+        if depth >= 0:
+            return "/" + "/".join([name] * (depth + 1)) + preview
     # A key under ``<file key>/``: the companion folder marker is ``/``, and an empty segment is kept (``//x``).
     return key[len(location):]
 

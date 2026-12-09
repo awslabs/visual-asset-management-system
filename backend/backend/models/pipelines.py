@@ -723,7 +723,7 @@ class CreatePipelineRequestModel(BaseModel, extra='ignore'):
         'databaseId', 'pipelineId', 'pipelineName', 'category',
         pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         _validate_id(values.get("databaseId"), allow_global=True)
         if values.get("pipelineId"):
@@ -754,7 +754,7 @@ class UpdatePipelineRequestModel(BaseModel, extra='ignore'):
         'pipelineName', 'category', pre=True, allow_reuse=True)(reject_control_characters)
     _trim_names = validator('pipelineName', 'category', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if not any(v is not None for v in values.values()):
             raise ValueError("At least one field must be provided for update")
@@ -872,7 +872,7 @@ class CreateTemplateRequestModel(BaseModel, extra='ignore'):
     # reader cannot distinguish from the first.
     _trim_names = validator('templateId', 'templateName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if values.get("templateId"):
             _validate_id(values.get("templateId"))
@@ -905,7 +905,7 @@ class UpdateTemplateRequestModel(BaseModel, extra='ignore'):
         'templateName', pre=True, allow_reuse=True)(reject_control_characters)
     _trim_names = validator('templateName', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         if not any(v is not None for v in values.values()):
             raise ValueError("At least one field must be provided for update")

@@ -7,7 +7,7 @@ asset instead, read against the asset's stored location (``assetLocation.Key``) 
 backend (``relative_path_in`` in backend/backend/common/assetLocations.py) read it.
 """
 
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
 PREVIEW_FILE_PATTERN = ".previewFile."
 
@@ -16,14 +16,16 @@ def _file_name(location: str) -> str:
     return location.rsplit("/", 1)[-1]
 
 
-def _split_preview(key: str) -> Tuple[str, str]:
-    """``(base, '.previewFile.{ext}')`` for a preview key, else ``(key, '')``."""
-    index = key.rfind(PREVIEW_FILE_PATTERN)
-    if index > 0:
+def _preview_splits(key: str) -> Iterator[Tuple[str, str]]:
+    """Each ``(base, '.previewFile.{ext}')`` reading of a key as a preview, shortest base first: one per
+    ``.previewFile.`` marker, overlapping ones included, that leaves a non-empty base and an extension
+    without ``/`` (the extension may itself hold the marker)."""
+    index = key.find(PREVIEW_FILE_PATTERN, 1)
+    while index > 0:
         extension = key[index + len(PREVIEW_FILE_PATTERN):]
         if extension and "/" not in extension:
-            return key[:index], key[index:]
-    return key, ""
+            yield key[:index], key[index:]
+        index = key.find(PREVIEW_FILE_PATTERN, index + 1)
 
 
 def _chain_depth(location: str, key: str) -> Optional[int]:
@@ -66,10 +68,11 @@ def path_in_asset(stored_key: Optional[str], asset_location_key: Optional[str]) 
     depth = _chain_depth(location, key)
     if depth is not None:
         return "/" + "/".join([name] * (depth + 1))
-    body, preview = _split_preview(key)
-    depth = _chain_depth(location, body)
-    if depth is not None:
-        return "/" + "/".join([name] * (depth + 1)) + preview
+    # A preview of a chain key, whichever marker its name extends that key at (at most one does)
+    for body, preview in _preview_splits(key):
+        depth = _chain_depth(location, body)
+        if depth is not None:
+            return "/" + "/".join([name] * (depth + 1)) + preview
     rest = key[len(location):]
     return rest if rest != "/" else "/"
 

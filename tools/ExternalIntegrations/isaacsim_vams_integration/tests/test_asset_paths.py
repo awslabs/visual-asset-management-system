@@ -23,6 +23,18 @@ from vams.connector.isaacsim.asset_paths import stored_key_path_in_asset as path
     ("/in/x.glb/x.glb", "in/x.glb", "/x.glb/x.glb"),
     ("/in/x.glb/", "in/x.glb", "/"),
     ("/in/y.glb", "in/x.glb", None),
+    # A preview whose extension holds .previewFile.: the marker that extends a chain key decides (#2504)
+    ("p/m.glb.previewFile.png.previewFile.webp", "p/m.glb", "/m.glb.previewFile.png.previewFile.webp"),
+    ("p/m.glb.previewFile.previewFile.z", "p/m.glb", "/m.glb.previewFile.previewFile.z"),
+    ("p/m.glb/m.glb.previewFile.png.previewFile.webp", "p/m.glb", "/m.glb/m.glb.previewFile.png.previewFile.webp"),
+    ("p/m.glb/.previewFile.png.previewFile.webp", "p/m.glb", "/.previewFile.png.previewFile.webp"),
+    ("m.glb.previewFile.png.previewFile.webp", "m.glb", "/m.glb.previewFile.png.previewFile.webp"),
+    ("p/a.previewFile.png/m.glb.previewFile.png.previewFile.webp", "p/a.previewFile.png/m.glb",
+     "/m.glb.previewFile.png.previewFile.webp"),
+    ("p/x.previewFile.png.previewFile.webp", "p/x.previewFile.png", "/x.previewFile.png.previewFile.webp"),
+    ("p/.previewFile.x.previewFile.png", "p/.previewFile.x", "/.previewFile.x.previewFile.png"),
+    ("p/m.glb.PreviewFile.png", "p/m.glb", None),
+    ("p/m.glb.previewFile.png/x", "p/m.glb", None),
 ])
 def test_path_in_asset(key, location, expected):
     assert path(key, location) == expected
