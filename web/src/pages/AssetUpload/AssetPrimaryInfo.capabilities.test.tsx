@@ -4,10 +4,11 @@
  */
 
 /**
- * The capability control of the create-asset form. The registry comes from the runtime config, the
- * allowed and default ids from the chosen database's API record. The control waits for that read,
- * preselects the database's defaults, leaves the choice out of the create body until the user changes
- * it, and drops the choice when the database changes.
+ * The capability choice of the create-asset form. The registry comes from the runtime config, the
+ * allowed and default ids from the chosen database's API record. The choice waits for that read and
+ * has three ways: use the database's defaults (the create body omits the field), choose capabilities
+ * (an explicit list that starts empty) or none (the body sends []). It restarts when the database
+ * changes. No default is ticked on the client.
  */
 import React from "react";
 import { render, waitFor, screen, fireEvent, within, act } from "@testing-library/react";
@@ -132,50 +133,100 @@ beforeEach(() => {
     fetchDatabase.mockResolvedValue(DB);
 });
 
+const radio = (name: RegExp) => screen.getByRole("radio", { name }) as HTMLInputElement;
+
 describe("create-asset form capabilities", () => {
-    it("offers the database's allowed ids, preselects its defaults and omits the choice until changed", async () => {
+    it("starts on the database defaults, names them as information, and omits the field", async () => {
         const state = mount();
-        await waitFor(() => expect(screen.getByTestId("capability-probeA")).toBeInTheDocument());
-        expect(checkbox("probeA").checked).toBe(true);
-        expect(checkbox("probeB").checked).toBe(false);
-        const body = await createBody(state());
-        expect(body).not.toHaveProperty("assetCapabilities");
+        await waitFor(() =>
+            expect(screen.getByTestId("asset-capabilities-choice")).toBeInTheDocument()
+        );
+        expect(radio(/Use .* defaults/).checked).toBe(true);
+        expect(screen.getByText(/VAMS applies the ones that are eligible/)).toBeInTheDocument();
+        expect(screen.getByText(/Label probeA/)).toBeInTheDocument();
+        // Nothing is ticked and no list control is shown until the user chooses.
+        expect(screen.queryByTestId("capability-probeA")).toBeNull();
+        expect(state().assetCapabilities).toBeUndefined();
+        expect(await createBody(state())).not.toHaveProperty("assetCapabilities");
     });
 
-    it("lists a registry entry from the runtime config even when the cache holds none", async () => {
+    it("Choose capabilities starts empty and sends the explicit list", async () => {
+        const state = mount();
+        await waitFor(() =>
+            expect(screen.getByTestId("asset-capabilities-choice")).toBeInTheDocument()
+        );
+        fireEvent.click(radio(/Choose capabilities/));
+        expect(checkbox("probeA").checked).toBe(false);
+        expect(checkbox("probeB").checked).toBe(false);
+        expect(state().assetCapabilities).toEqual([]);
+        fireEvent.click(checkbox("probeB"));
+        expect(state().assetCapabilities).toEqual(["probeB"]);
+        expect((await createBody(state())).assetCapabilities).toEqual(["probeB"]);
+    });
+
+    it("None sends an empty list", async () => {
+        const state = mount();
+        await waitFor(() =>
+            expect(screen.getByTestId("asset-capabilities-choice")).toBeInTheDocument()
+        );
+        fireEvent.click(radio(/^None/));
+        expect(state().assetCapabilities).toEqual([]);
+        expect(await createBody(state())).toHaveProperty("assetCapabilities", []);
+    });
+
+    it("going back to the defaults omits the field again", async () => {
+        const state = mount();
+        await waitFor(() =>
+            expect(screen.getByTestId("asset-capabilities-choice")).toBeInTheDocument()
+        );
+        fireEvent.click(radio(/Choose capabilities/));
+        fireEvent.click(checkbox("probeA"));
+        fireEvent.click(radio(/Use .* defaults/));
+        expect(state().assetCapabilities).toBeUndefined();
+        expect(await createBody(state())).not.toHaveProperty("assetCapabilities");
+    });
+
+    it("offers only the database's allowed ids, and only available ones", async () => {
+        fetchDatabase.mockResolvedValue({
+            ...DB,
+            allowedAssetCapabilities: ["probeA", "gone"],
+            defaultAssetCapabilities: ["gone"],
+        });
+        mount([cap("probeA"), cap("probeB"), cap("gone", false)]);
+        await waitFor(() =>
+            expect(screen.getByTestId("asset-capabilities-choice")).toBeInTheDocument()
+        );
+        fireEvent.click(radio(/Choose capabilities/));
+        expect(screen.getByTestId("capability-probeA")).toBeInTheDocument();
+        expect(screen.queryByTestId("capability-probeB")).toBeNull();
+        expect(screen.queryByTestId("capability-gone")).toBeNull();
+    });
+
+    it("reads the registry from the runtime config provider", async () => {
         fetchDatabase.mockResolvedValue({
             ...DB,
             allowedAssetCapabilities: ["probeCap"],
             defaultAssetCapabilities: [],
         });
         mount([cap("probeCap")]);
-        await waitFor(() => expect(screen.getByTestId("capability-probeCap")).toBeInTheDocument());
-    });
-
-    it("sends the explicit list, including an empty one, once changed", async () => {
-        const state = mount();
-        await waitFor(() => expect(screen.getByTestId("capability-probeA")).toBeInTheDocument());
-        fireEvent.click(checkbox("probeB"));
-        expect(state().assetCapabilities).toEqual(["probeA", "probeB"]);
-        fireEvent.click(checkbox("probeA"));
-        fireEvent.click(checkbox("probeB"));
-        expect(state().assetCapabilities).toEqual([]);
-        expect((await createBody(state())).assetCapabilities).toEqual([]);
+        await waitFor(() =>
+            expect(screen.getByTestId("asset-capabilities-choice")).toBeInTheDocument()
+        );
+        fireEvent.click(radio(/Choose capabilities/));
+        expect(screen.getByTestId("capability-probeCap")).toBeInTheDocument();
     });
 
     it("drops the choice when the database changes", async () => {
         const state = mount();
-        await waitFor(() => expect(screen.getByTestId("capability-probeA")).toBeInTheDocument());
+        await waitFor(() =>
+            expect(screen.getByTestId("asset-capabilities-choice")).toBeInTheDocument()
+        );
+        fireEvent.click(radio(/Choose capabilities/));
         fireEvent.click(checkbox("probeB"));
-        expect(state().assetCapabilities).toEqual(["probeA", "probeB"]);
-        fetchDatabase.mockResolvedValue({
-            ...DB,
-            databaseId: "db2",
-            defaultAssetCapabilities: ["probeB"],
-        });
+        expect(state().assetCapabilities).toEqual(["probeB"]);
+        fetchDatabase.mockResolvedValue({ ...DB, databaseId: "db2" });
         fireEvent.click(screen.getByText("switch database"));
-        await waitFor(() => expect(checkbox("probeB").checked).toBe(true));
-        expect(checkbox("probeA").checked).toBe(false);
+        await waitFor(() => expect(radio(/Use .* defaults/).checked).toBe(true));
         expect(state().assetCapabilities).toBeUndefined();
     });
 
@@ -186,19 +237,19 @@ describe("create-asset form capabilities", () => {
         await act(async () => {
             await new Promise((r) => setTimeout(r, 10));
         });
-        expect(screen.queryByTestId("asset-capabilities-control")).toBeNull();
+        expect(screen.queryByTestId("asset-capabilities-choice")).toBeNull();
         await act(async () => resolve("Not Authorized"));
-        expect(screen.queryByTestId("asset-capabilities-control")).toBeNull();
+        expect(screen.queryByTestId("asset-capabilities-choice")).toBeNull();
         expect(state().assetCapabilities).toBeUndefined();
         expect(await createBody(state())).not.toHaveProperty("assetCapabilities");
     });
 
-    it("makes no database request and shows no control for an empty registry", async () => {
+    it("makes no database request and shows no choice for an empty registry", async () => {
         mount([]);
         await act(async () => {
             await new Promise((r) => setTimeout(r, 10));
         });
         expect(fetchDatabase).not.toHaveBeenCalled();
-        expect(screen.queryByTestId("asset-capabilities-control")).toBeNull();
+        expect(screen.queryByTestId("asset-capabilities-choice")).toBeNull();
     });
 });

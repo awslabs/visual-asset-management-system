@@ -90,7 +90,7 @@ const assetFieldsChanged = (a: any, b: any): boolean =>
 // Saves the asset and resolves with the outcome; a refusal is reported through setError.
 export const update = async (
     updatedAsset: any,
-    setError: (error: { isError: boolean; message: string }) => void,
+    setError: (error: { isError: boolean; message: string; code?: string }) => void,
     sendTags = true,
     sendCapabilities = false
 ): Promise<boolean> => {
@@ -128,6 +128,7 @@ export const update = async (
                     Array.isArray(result) && result[2] === 403
                         ? `Your role does not allow editing this ${Synonyms.asset}. ${reason}`
                         : reason,
+                code: Array.isArray(result) ? result[3] : undefined,
             });
             return false;
         }
@@ -156,7 +157,10 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
     // Set once a save lands while the modal is open, so closing it after a later refusal still
     // refreshes the view with what was saved.
     const savedWhileOpen = useRef(false);
-    const [error, setError] = useState({ isError: false, message: "" });
+    const [error, setError] = useState<{ isError: boolean; message: string; code?: string }>({
+        isError: false,
+        message: "",
+    });
     const [complete, setComplete] = useState(false);
     const [isValid, setIsValid] = useState(true);
     const [isFormTouched, setIsFormTouched] = useState(false);
@@ -166,11 +170,13 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
     // what the asset's database allows (read from the API). Nothing is requested when the
     // deployment registers no available capability and the asset holds none.
     const capabilityRegistry = readAssetCapabilities(useRuntimeConfig());
-    const needsDatabaseRead = capabilityRegistry.some((entry) => entry.available);
+    // The database is read only while the modal is open, and only when the deployment offers a
+    // capability: the asset page mounts this modal closed for every viewer.
+    const needsDatabaseRead = props.isOpen && capabilityRegistry.some((entry) => entry.available);
     const [allowedCapabilityIds, setAllowedCapabilityIds] = useState<string[] | undefined>(
         undefined
     );
-    const [databaseReadSettled, setDatabaseReadSettled] = useState(!needsDatabaseRead);
+    const [databaseReadSettled, setDatabaseReadSettled] = useState(false);
 
     // Compliance schema binding: the field is shown only when the caller may list schemas and
     // bind one to the asset. The asset-level override is loaded first so an untouched field
@@ -200,10 +206,12 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
     const [overrideError, setOverrideError] = useState<string | null>(null);
     const [complianceReadAttempt, setComplianceReadAttempt] = useState(0);
 
-    // The API's refusal of the capability list (a 400 or 403), shown beside the control as well as
-    // in the status bar.
+    // The API's refusal of the capability list, recognized by its `code` (CAPABILITY_*), shown beside
+    // the control as well as in the status bar.
     const capabilityError =
-        error.isError && /capabilit/i.test(error.message) ? error.message : undefined;
+        error.isError && typeof error.code === "string" && error.code.startsWith("CAPABILITY_")
+            ? error.message
+            : undefined;
 
     if (complete) {
         props.onComplete();
@@ -361,12 +369,8 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
     }, [tagScopeDatabaseId]);
 
     useEffect(() => {
-        if (!needsDatabaseRead || !asset?.databaseId) {
-            setDatabaseReadSettled(true);
-            return;
-        }
+        if (!needsDatabaseRead || !asset?.databaseId) return;
         let cancelled = false;
-        setDatabaseReadSettled(false);
         fetchDatabase({ databaseId: liveDatabaseId(asset.databaseId) })
             .then((database: any) => {
                 if (cancelled) return;
@@ -382,6 +386,8 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
             .finally(() => !cancelled && setDatabaseReadSettled(true));
         return () => {
             cancelled = true;
+            // Closing the modal (or another asset) discards the read, so the next opening reads again.
+            setDatabaseReadSettled(false);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [needsDatabaseRead, asset?.databaseId]);
@@ -564,7 +570,7 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
                         }}
                     />
                 </FormField>
-                {databaseReadSettled && (
+                {(needsDatabaseRead ? databaseReadSettled : true) && (
                     <AssetCapabilitiesControl
                         registry={capabilityRegistry}
                         selected={assetDetail.assetCapabilities || []}

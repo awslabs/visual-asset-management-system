@@ -805,7 +805,12 @@ export default function CreateDatabase({
                                                 false
                                             ).filter((o) => allowedIds.includes(o.value))}
                                             options={capabilityOptions(allowedIds, true)}
-                                            placeholder="None"
+                                            placeholder={
+                                                savedState === null &&
+                                                formState.allowedAssetCapabilities === undefined
+                                                    ? "Server default"
+                                                    : "None"
+                                            }
                                             disabled={inProgress}
                                             onChange={({ detail }) => {
                                                 const next = detail.selectedOptions
@@ -830,7 +835,7 @@ export default function CreateDatabase({
                                         />
                                     </FormField>
                                     <FormField
-                                        label="On by default for new assets"
+                                        label={`On by default for new ${Synonyms.assets}`}
                                         description={`Allowed capabilities that a new ${Synonyms.asset} here gets unless its creator changes them.`}
                                     >
                                         <Multiselect
@@ -839,7 +844,12 @@ export default function CreateDatabase({
                                                 false
                                             ).filter((o) => defaultIds.includes(o.value))}
                                             options={capabilityOptions(allowedIds, false).filter(
-                                                (o) => allowedIds.includes(o.value)
+                                                (o) =>
+                                                    allowedIds.includes(o.value) &&
+                                                    (capabilityRegistry.some(
+                                                        (e) => e.id === o.value && e.available
+                                                    ) ||
+                                                        defaultIds.includes(o.value))
                                             )}
                                             placeholder="None"
                                             empty="Allow a capability first"

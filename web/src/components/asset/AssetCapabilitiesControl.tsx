@@ -11,6 +11,7 @@ import ExpandableSection from "@cloudscape-design/components/expandable-section"
 import FormField from "@cloudscape-design/components/form-field";
 import Modal from "@cloudscape-design/components/modal";
 import SpaceBetween from "@cloudscape-design/components/space-between";
+import Synonyms from "../../synonyms";
 import { SecureConfigAssetCapability, sortedCapabilityIds } from "../../common/assetCapabilities";
 
 export const CAPABILITY_NOT_AVAILABLE_TEXT = "Not available in this deployment";
@@ -105,44 +106,51 @@ export const AssetCapabilitiesControl = ({
     return (
         <FormField
             label="Capabilities"
-            description="Optional features this asset takes part in."
+            description={`Optional features this ${Synonyms.asset} takes part in.`}
             errorText={error}
             data-testid="asset-capabilities-control"
         >
-            <SpaceBetween size="xs">
-                {pickable.map((entry) => (
-                    <div key={entry.id}>
-                        <Checkbox
-                            checked={current.includes(entry.id)}
-                            onChange={({ detail }) => toggle(entry, detail.checked)}
-                            description={entry.description}
-                            data-testid={`capability-${entry.id}`}
-                        >
-                            {entry.label}
-                        </Checkbox>
-                        {(entry.filesConsidered.length > 0 || entry.produces.length > 0) && (
-                            <ExpandableSection headerText="Details" variant="footer">
-                                {entry.filesConsidered.length > 0 && (
-                                    <Box variant="small">
-                                        Files considered: {entry.filesConsidered.join(", ")}
-                                    </Box>
-                                )}
-                                {entry.produces.length > 0 && (
-                                    <Box variant="small">Produces: {entry.produces.join(", ")}</Box>
-                                )}
-                            </ExpandableSection>
-                        )}
-                    </div>
-                ))}
-                {unavailableStored.map((id) => (
-                    <Box key={id} data-testid={`capability-unavailable-${id}`}>
-                        {byId.get(id)?.label || id}
-                        <Box variant="small" color="text-status-inactive" display="inline">
-                            {` (${CAPABILITY_NOT_AVAILABLE_TEXT})`}
+            <div role="group" aria-label="Capabilities" data-testid="asset-capabilities-group">
+                <SpaceBetween size="xs">
+                    {pickable.map((entry) => (
+                        <div key={entry.id}>
+                            <Checkbox
+                                checked={current.includes(entry.id)}
+                                onChange={({ detail }) => toggle(entry, detail.checked)}
+                                description={entry.description}
+                                data-testid={`capability-${entry.id}`}
+                            >
+                                {entry.label}
+                            </Checkbox>
+                            {(entry.filesConsidered.length > 0 || entry.produces.length > 0) && (
+                                <ExpandableSection
+                                    headerText={`${entry.label} details`}
+                                    variant="footer"
+                                >
+                                    {entry.filesConsidered.length > 0 && (
+                                        <Box variant="small">
+                                            Files considered: {entry.filesConsidered.join(", ")}
+                                        </Box>
+                                    )}
+                                    {entry.produces.length > 0 && (
+                                        <Box variant="small">
+                                            Produces: {entry.produces.join(", ")}
+                                        </Box>
+                                    )}
+                                </ExpandableSection>
+                            )}
+                        </div>
+                    ))}
+                    {unavailableStored.map((id) => (
+                        <Box key={id} data-testid={`capability-unavailable-${id}`}>
+                            {byId.get(id)?.label || id}
+                            <Box variant="small" color="text-status-inactive" display="inline">
+                                {` (${CAPABILITY_NOT_AVAILABLE_TEXT})`}
+                            </Box>
                         </Box>
-                    </Box>
-                ))}
-            </SpaceBetween>
+                    ))}
+                </SpaceBetween>
+            </div>
             <Modal
                 visible={pendingRemoval !== null}
                 onDismiss={() => setPendingRemoval(null)}

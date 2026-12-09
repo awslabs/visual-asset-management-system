@@ -167,4 +167,18 @@ describe("AssetCapabilitiesControl", () => {
         );
         expect(screen.getByText("Capability probeA is not available.")).toBeInTheDocument();
     });
+
+    test("the checkboxes sit in a labelled group and each details section names its capability", () => {
+        render(
+            <AssetCapabilitiesControl
+                registry={[cap("probeA"), cap("probeB")]}
+                selected={[]}
+                mode="create"
+            />
+        );
+        const group = screen.getByRole("group", { name: "Capabilities" });
+        expect(within(group).getByTestId("capability-probeA")).toBeInTheDocument();
+        expect(screen.getByText("Label probeA details")).toBeInTheDocument();
+        expect(screen.getByText("Label probeB details")).toBeInTheDocument();
+    });
 });

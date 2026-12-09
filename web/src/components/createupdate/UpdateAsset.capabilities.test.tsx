@@ -156,8 +156,13 @@ describe("UpdateAsset capabilities", () => {
         expect(updateAsset.mock.calls[0][0].updateData.assetCapabilities).toEqual([]);
     });
 
-    test("a refusal shows the server's message inline", async () => {
-        updateAsset.mockResolvedValue([false, "Capability probeA is not available.", 400]);
+    test("a refusal carrying a capability code shows its message at the control and in the status", async () => {
+        updateAsset.mockResolvedValue([
+            false,
+            "Capability probeA is not available.",
+            400,
+            "CAPABILITY_NOT_AVAILABLE_FOR_ASSET",
+        ]);
         mount({ ...baseAsset, assetCapabilities: [] });
         await waitForControl();
         fireEvent.click(checkbox("probeA"));
@@ -169,7 +174,7 @@ describe("UpdateAsset capabilities", () => {
         );
     });
 
-    test("a 403 shows the role message and the server's text", async () => {
+    test("a refusal without a capability code shows in the status area only", async () => {
         updateAsset.mockResolvedValue([false, "Not allowed to use probeA.", 403]);
         mount({ ...baseAsset, assetCapabilities: [] });
         await waitForControl();
@@ -178,6 +183,9 @@ describe("UpdateAsset capabilities", () => {
         await waitFor(() =>
             expect(screen.getAllByText(/Not allowed to use probeA\./).length).toBeGreaterThan(0)
         );
+        expect(screen.getByText(/Your role does not allow editing/)).toBeInTheDocument();
+        // One copy only: the status area. No copy sits at the control.
+        expect(screen.getAllByText(/Not allowed to use probeA\./)).toHaveLength(1);
     });
 
     test("an empty registry adds no control and makes no database request", async () => {
@@ -187,6 +195,72 @@ describe("UpdateAsset capabilities", () => {
         });
         expect(screen.queryByTestId("asset-capabilities-control")).toBeNull();
         expect(fetchDatabase).not.toHaveBeenCalled();
+    });
+});
+
+describe("UpdateAsset database read", () => {
+    const renderWith = (isOpen: boolean, registry: any[]) =>
+        render(
+            <RuntimeConfigContext.Provider value={{ assetCapabilities: registry }}>
+                <MemoryRouter>
+                    <UpdateAsset
+                        asset={{ ...baseAsset, assetCapabilities: [] }}
+                        isOpen={isOpen}
+                        onClose={jest.fn()}
+                        onComplete={jest.fn()}
+                    />
+                </MemoryRouter>
+            </RuntimeConfigContext.Provider>
+        );
+
+    test("a closed modal makes no database request, whatever the registry holds", async () => {
+        renderWith(false, [cap("probeA")]);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        expect(fetchDatabase).not.toHaveBeenCalled();
+    });
+
+    test("opening the modal reads the database once, and closing and reopening reads it again", async () => {
+        const view = renderWith(false, [cap("probeA")]);
+        view.rerender(
+            <RuntimeConfigContext.Provider value={{ assetCapabilities: [cap("probeA")] }}>
+                <MemoryRouter>
+                    <UpdateAsset
+                        asset={{ ...baseAsset, assetCapabilities: [] }}
+                        isOpen={true}
+                        onClose={jest.fn()}
+                        onComplete={jest.fn()}
+                    />
+                </MemoryRouter>
+            </RuntimeConfigContext.Provider>
+        );
+        await waitFor(() => expect(fetchDatabase).toHaveBeenCalledTimes(1));
+        view.rerender(
+            <RuntimeConfigContext.Provider value={{ assetCapabilities: [cap("probeA")] }}>
+                <MemoryRouter>
+                    <UpdateAsset
+                        asset={{ ...baseAsset, assetCapabilities: [] }}
+                        isOpen={false}
+                        onClose={jest.fn()}
+                        onComplete={jest.fn()}
+                    />
+                </MemoryRouter>
+            </RuntimeConfigContext.Provider>
+        );
+        view.rerender(
+            <RuntimeConfigContext.Provider value={{ assetCapabilities: [cap("probeA")] }}>
+                <MemoryRouter>
+                    <UpdateAsset
+                        asset={{ ...baseAsset, assetCapabilities: [] }}
+                        isOpen={true}
+                        onClose={jest.fn()}
+                        onComplete={jest.fn()}
+                    />
+                </MemoryRouter>
+            </RuntimeConfigContext.Provider>
+        );
+        await waitFor(() => expect(fetchDatabase).toHaveBeenCalledTimes(2));
     });
 });
 

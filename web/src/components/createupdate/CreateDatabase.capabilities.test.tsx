@@ -152,6 +152,24 @@ describe("database form capability lists", () => {
         expect(selected).toEqual([]);
     });
 
+    it("never offers an unavailable id as a default, but keeps one already set", async () => {
+        await mount({
+            ...stored,
+            allowedAssetCapabilities: ["probeA", "gone"],
+            defaultAssetCapabilities: [],
+        });
+        expect(optionLabels("On by default for new assets").join(" ")).not.toContain("gone");
+        expect(optionLabels("On by default for new assets").join(" ")).toContain("probeA");
+    });
+
+    it("a create form says the server decides while the allowed list is untouched", async () => {
+        await mount();
+        expect(screen.getAllByText("Server default").length).toBeGreaterThan(0);
+        choose("Allowed capabilities", 1);
+        choose("Allowed capabilities", 1);
+        expect(screen.queryByText("Server default")).toBeNull();
+    });
+
     it("a create sends no list key until the admin changes one", async () => {
         await mount();
         fillCreate();

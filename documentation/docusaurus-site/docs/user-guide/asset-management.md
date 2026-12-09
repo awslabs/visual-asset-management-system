@@ -83,7 +83,7 @@ To modify an asset's properties:
 A capability is an optional feature an asset can take part in. The list shows only the capabilities your deployment
 makes available and the asset's database allows, each with a description and the files it considers. VAMS checks
 every change when you save and shows its reason in the modal when a capability is refused. Unticking a capability
-the asset already has asks you to confirm and states what the removal does. A capability the deployment no longer
+the asset already has asks you to confirm and states what the removal does. The modal sends the complete list when you save, as it does for tags: if someone else changed the capabilities after you opened the modal, your save replaces their list. A capability the deployment no longer
 offers stays on the asset, marked **Not available in this deployment**. The asset details pane lists the
 capabilities an asset has, without controls. When the deployment offers none, nothing about capabilities appears.
 

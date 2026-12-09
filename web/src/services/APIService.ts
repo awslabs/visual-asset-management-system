@@ -1697,6 +1697,8 @@ export const updateAsset = async ({ databaseId, assetId, updateData }: any) => {
             false,
             writeFailureMessage(error, "Failed to update asset"),
             isRequestBlocked(error) ? undefined : error?.status,
+            // The API's machine-readable reason (the capability refusals carry one).
+            typeof error?.body?.code === "string" ? error.body.code : undefined,
         ];
     }
 };

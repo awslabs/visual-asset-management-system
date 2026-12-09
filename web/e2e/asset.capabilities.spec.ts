@@ -14,10 +14,17 @@
  * case with the reason; to exercise them on a test deployment, register a deploy-local entry through
  * `backend/backend/custom/customAssetCapabilities.py` (never committed; `coreAvailability: true`).
  *
+ * Create Asset has three ways: use the database's defaults (the request omits `assetCapabilities`),
+ * choose capabilities (an explicit list that starts empty) and none (`[]`). The create cases capture
+ * the real `POST /assets` body, so each case fails when the web did not send what the way promises,
+ * and read the asset back from the API.
+ *
  * Each case works in its own scratch database (`support/scratchData.ts`) and removes it afterwards.
- * The refusal case answers one API call with a 400 over a real record, so it proves what the dialog
- * shows for a refusal, not the API's own validation (the backend suites cover that). The role case
- * needs `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` and skips without them.
+ * The refusal case answers one API call with a 400 (code `CAPABILITY_NOT_AVAILABLE_FOR_ASSET`) over a
+ * real record, so it proves what the dialog shows for a refusal, not the API's own validation (the
+ * backend suites cover that). The role case needs `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`
+ * and skips without them. The selectors of the database-edit case are audited against the real list
+ * and form in `src/components/list/DatabaseList.e2eSelectors.test.tsx`.
  */
 
 import { collectPageErrors, gotoFresh } from "./support/fixtures";
@@ -63,11 +70,78 @@ async function openEdit(page: any, databaseId: string, assetId: string) {
     const edit = page.getByRole("button", { name: "Edit", exact: true });
     await expect(edit).toBeVisible({ timeout: 60_000 });
     await edit.click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: /^Update / })).toBeVisible();
 }
 
+/** The checkbox of one capability inside the capability control (never another checkbox on the page). */
 const checkboxOf = (page: any, id: string) =>
-    page.getByTestId(`capability-${id}`).getByRole("checkbox");
+    page
+        .getByTestId("asset-capabilities-control")
+        .getByTestId(`capability-${id}`)
+        .getByRole("checkbox");
+
+/**
+ * Walks the Create Asset wizard. `chooseWay` runs on the first step once the capability choice shows;
+ * the function returns the body the web sent to `POST /assets` and the new asset's id.
+ */
+async function createThroughWizard(
+    page: any,
+    databaseId: string,
+    name: string,
+    chooseWay: () => Promise<void>
+): Promise<{ sent: any; assetId: string }> {
+    let sent: any = null;
+    page.on("request", (r: any) => {
+        if (r.method() === "POST" && /\/assets$/.test(new URL(r.url()).pathname)) {
+            try {
+                sent = JSON.parse(r.postData() ?? "null");
+            } catch {
+                sent = null;
+            }
+        }
+    });
+    await gotoFresh(page, `/#/upload/${databaseId}`);
+    await expect(page.getByRole("heading", { level: 1, name: /Create and Upload/ })).toBeVisible({
+        timeout: 60_000,
+    });
+    await page.getByTestId("assetid-input").locator("input").fill(name);
+    await page.getByTestId("asset-description-textarea").locator("textarea").fill("Playwright");
+    // The choice appears once the database's record is read.
+    await expect(page.getByTestId("asset-capabilities-choice")).toBeVisible({ timeout: 30_000 });
+    await chooseWay();
+
+    const next = page.getByRole("button", { name: "Next", exact: true });
+    for (const marker of [
+        page.getByRole("button", { name: "Add Row" }),
+        page.getByText("Related Assets", { exact: true }),
+    ]) {
+        await expect(async () => {
+            if (!(await marker.isVisible())) await next.click();
+            await expect(marker).toBeVisible({ timeout: 5_000 });
+        }).toPass({ timeout: 45_000 });
+    }
+    await expect(next).toBeEnabled({ timeout: 30_000 });
+    await next.click();
+    await page.getByTestId("upload-files-input").setInputFiles({
+        name: "hello.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("hello", "utf8"),
+    });
+    await expect(page.getByText(/Total Files to Upload: 1/)).toBeVisible();
+    await next.click();
+    await page.getByRole("button", { name: "Upload Object" }).click();
+    await expect(page.getByText("Upload Complete")).toBeVisible({ timeout: 90_000 });
+    await page.getByRole("button", { name: "View Asset" }).click();
+    await expect(page).toHaveURL(new RegExp(`/databases/${databaseId}/assets/[^/]+$`), {
+        timeout: 30_000,
+    });
+    const assetId = decodeURIComponent(
+        new URL(page.url().replace("/#", "")).pathname.split("/").pop()!
+    );
+    // The web must have sent a create request; a spec that never saw one proves nothing.
+    expect(sent, "the web sent no POST /assets body").not.toBeNull();
+    return { sent, assetId };
+}
 
 test.describe("Asset capabilities", () => {
     test("Edit adds and removes a capability", async ({ page, scratch }) => {
@@ -83,7 +157,9 @@ test.describe("Asset capabilities", () => {
         await expect(box).not.toBeChecked();
         await box.check({ force: true });
         await page.getByRole("button", { name: /^Update / }).click();
-        await expect(page.getByRole("dialog")).toBeHidden({ timeout: 30_000 });
+        await expect(page.getByRole("dialog", { name: /^Update / })).toBeHidden({
+            timeout: 30_000,
+        });
         await expect
             .poll(() => assetCapabilities(scratch.api, scratch.databaseId, assetId))
             .toContain(cap!.id);
@@ -97,14 +173,40 @@ test.describe("Asset capabilities", () => {
         await checkboxOf(page, cap!.id).uncheck({ force: true });
         await page.getByTestId("capability-remove-confirm").click();
         await page.getByRole("button", { name: /^Update / }).click();
-        await expect(page.getByRole("dialog")).toBeHidden({ timeout: 30_000 });
+        await expect(page.getByRole("dialog", { name: /^Update / })).toBeHidden({
+            timeout: 30_000,
+        });
         await expect
             .poll(() => assetCapabilities(scratch.api, scratch.databaseId, assetId))
             .not.toContain(cap!.id);
         expect(errors, errors.join(" | ")).toHaveLength(0);
     });
 
-    test("a refused save shows the API's message inline and keeps the dialog open", async ({
+    test("an asset page view reads no database record until the Edit dialog opens", async ({
+        page,
+        scratch,
+    }) => {
+        const cap = await firstAvailable(scratch.api);
+        test.skip(!cap, NO_CAPABILITY_SKIP);
+        const assetId = await scratch.createAsset(`e2e-cap-${uniqueSuffix()}`);
+        const reads: string[] = [];
+        page.on("request", (r: any) => {
+            const path = new URL(r.url()).pathname;
+            if (r.method() === "GET" && path.endsWith(`/database/${scratch.databaseId}`)) {
+                reads.push(path);
+            }
+        });
+        await gotoFresh(page, `/#/databases/${scratch.databaseId}/assets/${assetId}`);
+        await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible({
+            timeout: 60_000,
+        });
+        await page.waitForLoadState("networkidle").catch(() => undefined);
+        expect(reads, "GET /database/{id} before the dialog opened").toHaveLength(0);
+        await page.getByRole("button", { name: "Edit", exact: true }).click();
+        await expect.poll(() => reads.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    });
+
+    test("a refused save shows the API's message at the control and keeps the dialog open", async ({
         page,
         scratch,
     }) => {
@@ -127,67 +229,84 @@ test.describe("Asset capabilities", () => {
         await openEdit(page, scratch.databaseId, assetId);
         await checkboxOf(page, cap!.id).check({ force: true });
         await page.getByRole("button", { name: /^Update / }).click();
-        await expect(page.getByText(message).first()).toBeVisible({ timeout: 30_000 });
-        await expect(page.getByRole("dialog")).toBeVisible();
+        // Once in the status area and once beside the control (attached by the error code).
+        await expect(page.getByText(message)).toHaveCount(2, { timeout: 30_000 });
+        await expect(page.getByRole("dialog", { name: /^Update / })).toBeVisible();
         expect(await assetCapabilities(scratch.api, scratch.databaseId, assetId)).not.toContain(
             cap!.id
         );
     });
 
-    test("Create Asset shows the database's defaults and stores the chosen capability", async ({
+    test("Create Asset, use database defaults: the request omits the field and the server applies the default", async ({
         page,
         scratch,
     }) => {
         const cap = await firstAvailable(scratch.api);
         test.skip(!cap, NO_CAPABILITY_SKIP);
         await allowOnDatabase(scratch.api, scratch.databaseId, cap!.id, true);
-        const name = `e2e-capup-${uniqueSuffix()}`;
-
-        await gotoFresh(page, `/#/upload/${scratch.databaseId}`);
-        await expect(
-            page.getByRole("heading", { level: 1, name: /Create and Upload/ })
-        ).toBeVisible({ timeout: 60_000 });
-        await page.getByTestId("assetid-input").locator("input").fill(name);
-        await page.getByTestId("asset-description-textarea").locator("textarea").fill("Playwright");
-        // The control appears once the database's record is read, with its default preselected.
-        const box = checkboxOf(page, cap!.id);
-        await expect(box).toBeVisible({ timeout: 30_000 });
-        await expect(box).toBeChecked();
-
-        const next = page.getByRole("button", { name: "Next", exact: true });
-        for (const marker of [
-            page.getByRole("button", { name: "Add Row" }),
-            page.getByText("Related Assets", { exact: true }),
-        ]) {
-            await expect(async () => {
-                if (!(await marker.isVisible())) await next.click();
-                await expect(marker).toBeVisible({ timeout: 5_000 });
-            }).toPass({ timeout: 45_000 });
-        }
-        await expect(next).toBeEnabled({ timeout: 30_000 });
-        await next.click();
-        await page.getByTestId("upload-files-input").setInputFiles({
-            name: "hello.txt",
-            mimeType: "text/plain",
-            buffer: Buffer.from("hello", "utf8"),
-        });
-        await expect(page.getByText(/Total Files to Upload: 1/)).toBeVisible();
-        await next.click();
-        await page.getByRole("button", { name: "Upload Object" }).click();
-        await expect(page.getByText("Upload Complete")).toBeVisible({ timeout: 90_000 });
-        await page.getByRole("button", { name: "View Asset" }).click();
-        await expect(page).toHaveURL(new RegExp(`/databases/${scratch.databaseId}/assets/[^/]+$`), {
-            timeout: 30_000,
-        });
-        const assetId = decodeURIComponent(
-            new URL(page.url().replace("/#", "")).pathname.split("/").pop()!
+        const { sent, assetId } = await createThroughWizard(
+            page,
+            scratch.databaseId,
+            `e2e-capdef-${uniqueSuffix()}`,
+            async () => {
+                await expect(page.getByRole("radio", { name: /^Use .* defaults/ })).toBeChecked();
+                // The text names the database's defaults as information; nothing is ticked.
+                await expect(page.getByTestId("asset-capabilities-choice")).toContainText(
+                    cap!.label
+                );
+                await expect(page.getByTestId("asset-capabilities-control")).toHaveCount(0);
+            }
         );
+        expect(sent).not.toHaveProperty("assetCapabilities");
         expect(await assetCapabilities(scratch.api, scratch.databaseId, assetId)).toContain(
             cap!.id
         );
     });
 
-    test("a limited role sees the stored capability but no control", async ({
+    test("Create Asset, choose capabilities: the explicit list starts empty and is sent", async ({
+        page,
+        scratch,
+    }) => {
+        const cap = await firstAvailable(scratch.api);
+        test.skip(!cap, NO_CAPABILITY_SKIP);
+        await allowOnDatabase(scratch.api, scratch.databaseId, cap!.id, false);
+        const { sent, assetId } = await createThroughWizard(
+            page,
+            scratch.databaseId,
+            `e2e-capchoose-${uniqueSuffix()}`,
+            async () => {
+                await page.getByRole("radio", { name: /^Choose capabilities/ }).check();
+                const box = checkboxOf(page, cap!.id);
+                await expect(box).not.toBeChecked();
+                await box.check({ force: true });
+            }
+        );
+        expect(sent.assetCapabilities).toEqual([cap!.id]);
+        expect(await assetCapabilities(scratch.api, scratch.databaseId, assetId)).toContain(
+            cap!.id
+        );
+    });
+
+    test("Create Asset, none: the request sends [] and the default is not applied", async ({
+        page,
+        scratch,
+    }) => {
+        const cap = await firstAvailable(scratch.api);
+        test.skip(!cap, NO_CAPABILITY_SKIP);
+        await allowOnDatabase(scratch.api, scratch.databaseId, cap!.id, true);
+        const { sent, assetId } = await createThroughWizard(
+            page,
+            scratch.databaseId,
+            `e2e-capnone-${uniqueSuffix()}`,
+            async () => {
+                await page.getByRole("radio", { name: /^None/ }).check();
+            }
+        );
+        expect(sent.assetCapabilities).toEqual([]);
+        expect(await assetCapabilities(scratch.api, scratch.databaseId, assetId)).toEqual([]);
+    });
+
+    test("a limited role sees the stored capability but no capability control", async ({
         scratch,
         limited,
     }) => {
@@ -207,7 +326,25 @@ test.describe("Asset capabilities", () => {
         const readable = await heading.isVisible({ timeout: 30_000 }).catch(() => false);
         test.skip(!readable, "The limited role cannot read the scratch database");
         await expect(role.getByTestId(`capability-readonly-${cap!.id}`)).toContainText(cap!.label);
-        await expect(role.getByRole("checkbox")).toHaveCount(0);
+        // Scoped to the capability control: other checkboxes (file tables) are not the subject.
+        await expect(role.getByTestId("asset-capabilities-control")).toHaveCount(0);
+        await expect(role.getByTestId(`capability-${cap!.id}`)).toHaveCount(0);
+        // The Edit dialog is offered to every role (it shows the API's refusal), so open it and
+        // check that a control there changes nothing the API refuses: the stored list stays.
+        const edit = role.getByRole("button", { name: "Edit", exact: true });
+        if (await edit.isEnabled().catch(() => false)) {
+            await edit.click();
+            const box = role.getByTestId("asset-capabilities-control");
+            if (await box.isVisible({ timeout: 10_000 }).catch(() => false)) {
+                await checkboxOf(role, cap!.id).uncheck({ force: true });
+                await role.getByTestId("capability-remove-confirm").click();
+                await role.getByRole("button", { name: /^Update / }).click();
+                await expect(role.getByRole("dialog", { name: /^Update / })).toBeVisible();
+            }
+        }
+        expect(await assetCapabilities(scratch.api, scratch.databaseId, assetId)).toContain(
+            cap!.id
+        );
     });
 });
 
@@ -220,7 +357,7 @@ test.describe("Database capability lists", () => {
         await expect(create).toBeVisible({ timeout: 60_000 });
         test.skip(!(await create.isEnabled()), "This role may not create databases");
         await create.click();
-        const dialog = page.getByRole("dialog");
+        const dialog = page.getByRole("dialog", { name: /^Create / });
         await expect(dialog).toBeVisible();
         await expect(dialog.getByTestId("database-allowed-capabilities")).toBeVisible();
         await expect(dialog.getByTestId("database-default-capabilities")).toBeVisible();
@@ -241,12 +378,14 @@ test.describe("Database capability lists", () => {
         test.skip(reset.status >= 400, `The scratch database could not be reset: ${reset.status}`);
 
         await gotoFresh(page, "/#/databases/");
+        // Narrow the list to the scratch database so its row is on the page (as the
+        // bucket-disconnected spec does), then select it: the list is a multi-select table.
+        await page.getByRole("searchbox", { name: "Filter databases" }).fill(scratch.databaseId);
         const row = page.getByRole("row", { name: new RegExp(scratch.databaseId) });
-        const visible = await row.isVisible({ timeout: 30_000 }).catch(() => false);
-        test.skip(!visible, "The scratch database is not on the first page of the list");
-        await row.getByRole("radio").check({ force: true });
-        await page.getByRole("button", { name: /^Edit / }).click();
-        const dialog = page.getByRole("dialog");
+        await expect(row).toBeVisible({ timeout: 30_000 });
+        await row.getByRole("checkbox").check({ force: true });
+        await page.getByRole("button", { name: "Edit", exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: /^Update / });
         await expect(dialog.getByText(/does not remove it from existing assets/)).toBeVisible();
         await dialog.getByTestId("database-allowed-capabilities").click();
         await page.getByRole("option", { name: new RegExp(cap!.label) }).click();
