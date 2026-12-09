@@ -35,6 +35,7 @@ from common.s3MetadataKeys import (
     VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY,
     METADATA_REFUSED_MESSAGE,
     S3_USER_METADATA_LIMIT_BYTES,
+    UserMetadataTooLargeError,
     change_fields_from_metadata,
     is_metadata_refusal,
     normalize_history_file_path,
@@ -1692,14 +1693,21 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
     expires_at = int((now + timedelta(days=UPLOAD_EXPIRATION_DAYS)).timestamp())
     
     # The staged objects' user metadata is the same for every file. It is encoded for storage (a non-ASCII
-    # asset or user ID is stored encoded) and its size checked here, before any multipart upload exists.
+    # asset or user ID is stored encoded) and its size checked here, before any multipart upload exists,
+    # together with the final copy's (copy_s3_object: no upload id, a 32-character write token instead).
     staged_metadata = encode_metadata({
         DATABASE_ID_METADATA_KEY: databaseId,
         ASSET_ID_METADATA_KEY: assetId,
         UPLOAD_ID_METADATA_KEY: uploadId,  # Store the overall uploadId in S3 metadata
         **build_upload_change_metadata(user_id),
     })
-    if user_metadata_size(staged_metadata) > S3_USER_METADATA_LIMIT_BYTES:
+    final_metadata = encode_metadata({
+        DATABASE_ID_METADATA_KEY: databaseId,
+        ASSET_ID_METADATA_KEY: assetId,
+        **build_upload_change_metadata(user_id),
+        VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY: uuid.uuid4().hex,
+    })
+    if max(user_metadata_size(staged_metadata), user_metadata_size(final_metadata)) > S3_USER_METADATA_LIMIT_BYTES:
         raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
 
     # Process files
@@ -3442,6 +3450,10 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except UserMetadataTooLargeError as v:
+        # A ValueError, so ahead of that branch: a metadata refusal answers the one message
+        logger.exception(f"Object metadata refused: {type(v).__name__}")
+        return validation_error(body={'message': METADATA_REFUSED_MESSAGE}, event=event)
     except ValueError as v:
         logger.exception(f"Value error: {v}")
         return validation_error(body={'message': str(v)}, event=event)

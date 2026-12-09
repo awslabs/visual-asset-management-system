@@ -372,7 +372,7 @@ class UserMetadataTooLargeError(ValueError):
 
 def user_metadata_size(metadata: dict) -> int:
     """Return the size Amazon S3 counts against its user-metadata limit, in bytes, for
-    ``metadata`` as it is stored: each value in its encoded form (an encoded word is longer
+    ``metadata`` as it is sent: each value in its encoded form (an encoded word is longer
     than the text it carries)."""
     return sum(len(str(key).encode("utf-8")) + len(str(encode_metadata_value(str(value))).encode("utf-8"))
                for key, value in (metadata or {}).items())
