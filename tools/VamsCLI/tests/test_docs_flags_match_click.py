@@ -53,14 +53,21 @@ from vamscli.main import cli
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 _DOCS_CLI = os.path.join(_REPO_ROOT, "documentation", "docusaurus-site", "docs", "cli")
 
+# Each add-on's CLI pages, kept with its other pages under docs/developer/addon/<addon>/.
+_DOCS_ADDON = os.path.join(
+    _REPO_ROOT, "documentation", "docusaurus-site", "docs", "developer", "addon"
+)
+_ADDON_CLI_PAGE_GLOB = os.path.join(_DOCS_ADDON, "*", "cli-*.md")
+# An add-on CLI page the glob must find: if the add-on pages move again, the glob matches nothing
+# and the add-on commands' documentation would go unchecked while every test still passed.
+_ADDON_CLI_PAGE_CONTROL = os.path.join(_DOCS_ADDON, "edh-workstations", "cli-commands.md")
+
 # Pages outside docs/cli/ that carry runnable `vamscli` examples: the developer setup guide, each
-# add-on's CLI pages (kept with its other pages under docs/developer/addon/<addon>/), and the CLI
-# package's own README and docs, which a reader installing from the package sees first.
+# add-on's CLI pages, and the CLI package's own README and docs, which a reader installing from the
+# package sees first.
 _EXTRA_PAGE_GLOBS = (
     os.path.join(_REPO_ROOT, "documentation", "docusaurus-site", "docs", "developer", "setup.md"),
-    os.path.join(
-        _REPO_ROOT, "documentation", "docusaurus-site", "docs", "developer", "addon", "*", "cli-*.md"
-    ),
+    _ADDON_CLI_PAGE_GLOB,
     os.path.join(_REPO_ROOT, "tools", "VamsCLI", "README.md"),
     os.path.join(_REPO_ROOT, "tools", "VamsCLI", "docs", "*.md"),
 )
@@ -400,6 +407,20 @@ def test_checkers_have_coverage():
     assert total_commands >= 60, f"resolved only {total_commands} documented commands"
     assert total_cells >= 300, f"checked only {total_cells} option-table flag cells"
     assert total_invocations >= 300, f"checked only {total_invocations} example invocations"
+
+
+def test_addon_cli_pages_are_discovered():
+    """The add-on glob must find the add-on CLI pages.
+
+    The page-count floor above counts every CLI page, so it does not notice the add-on pages dropping
+    out of discovery. A glob that no longer matches them leaves those pages unchecked while both
+    checkers still pass, so the glob must find at least the EDH Workstations CLI pages.
+    """
+    found = glob.glob(_ADDON_CLI_PAGE_GLOB)
+    assert len(found) >= 2, f"the add-on glob {_ADDON_CLI_PAGE_GLOB} found {len(found)} pages"
+    assert (
+        _ADDON_CLI_PAGE_CONTROL in _PAGES
+    ), f"not among the checked pages: {_ADDON_CLI_PAGE_CONTROL}"
 
 
 def test_flag_sets_vary_across_commands():
