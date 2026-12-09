@@ -124,6 +124,7 @@ macOS and Linux:
 ```bash
 cd tools/VamsCLI
 rm -rf build dist
+pip install build
 python -m build --wheel
 pip install --upgrade --force-reinstall dist/vamscli-*-py3-none-any.whl
 ```
@@ -133,6 +134,7 @@ Windows PowerShell:
 ```powershell
 cd tools\VamsCLI
 Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
+pip install build
 python -m build --wheel
 pip install --upgrade --force-reinstall (Get-ChildItem dist\vamscli-*-py3-none-any.whl).FullName
 ```

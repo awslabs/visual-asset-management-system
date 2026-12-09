@@ -85,6 +85,7 @@ echo "$VAMS_API_KEY" | vamscli auth login --user-id you@example.com --token-over
 ```bash
 git pull
 rm -rf ../VamsCLI/build ../VamsCLI/dist build dist
+pip install build
 python -m build --wheel ../VamsCLI
 python -m build --wheel .
 pip install --upgrade --force-reinstall ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl

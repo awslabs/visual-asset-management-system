@@ -1,51 +1,85 @@
-"""How the server finds vamscli, which it imports but does not declare as a requirement.
+"""How the server and ``vams-mcp setup-remote`` find vamscli, which they import but the package does not
+declare as a requirement.
 
 vamscli is installed into the server's environment from the wheel built from tools/VamsCLI. When it is
 not installed, a repository checkout still works through the sibling tools/VamsCLI directory; anywhere
-else, importing the server fails with the install steps rather than a bare ModuleNotFoundError.
+else, importing the server and running ``vams-mcp setup-remote`` fail with the install steps rather than
+a bare ModuleNotFoundError.
 """
 
 import sys
 
 import pytest
 
-from vams_mcp import client
+from vams_mcp import setup_remote, vamscli_import
+
+INSTALL_STEPS = (
+    "pip install build",
+    "python -m build --wheel tools/VamsCLI",
+    "pip install tools/VamsCLI/dist/vamscli-<version>-py3-none-any.whl",
+)
 
 
 @pytest.fixture
 def vamscli_not_installed(monkeypatch):
-    """Make `import vamscli` fail, and restore sys.path afterwards."""
+    """Make every `import vamscli...` fail, and restore sys.modules and sys.path afterwards."""
+    for name in [n for n in sys.modules if n == "vamscli" or n.startswith("vamscli.")]:
+        monkeypatch.delitem(sys.modules, name)
     monkeypatch.setitem(sys.modules, "vamscli", None)
     monkeypatch.setattr(sys, "path", list(sys.path))
 
 
-def test_installed_vamscli_is_used_as_is(monkeypatch, tmp_path):
+@pytest.fixture
+def outside_a_checkout(monkeypatch, tmp_path):
+    """Place the module where no sibling tools/VamsCLI directory exists."""
+    monkeypatch.setattr(vamscli_import, "__file__", str(tmp_path / "VamsMCP" / "vams_mcp" / "vamscli_import.py"))
+
+
+def test_installed_vamscli_is_used_as_is(monkeypatch, outside_a_checkout):
     # Control: vamscli is importable in the suite's environment, so nothing is added to sys.path.
     monkeypatch.setattr(sys, "path", list(sys.path))
     before = list(sys.path)
-    monkeypatch.setattr(client, "__file__", str(tmp_path / "VamsMCP" / "vams_mcp" / "client.py"))
-    client._ensure_vamscli_importable()
+    vamscli_import.ensure_vamscli_importable()
     assert sys.path == before
 
 
-def test_a_checkout_falls_back_to_the_sibling_vamscli_directory(
-    vamscli_not_installed, monkeypatch, tmp_path
-):
+def test_a_checkout_falls_back_to_the_sibling_vamscli_directory(vamscli_not_installed, monkeypatch, tmp_path):
     (tmp_path / "VamsCLI" / "vamscli").mkdir(parents=True)
-    monkeypatch.setattr(client, "__file__", str(tmp_path / "VamsMCP" / "vams_mcp" / "client.py"))
-    client._ensure_vamscli_importable()
+    monkeypatch.setattr(vamscli_import, "__file__", str(tmp_path / "VamsMCP" / "vams_mcp" / "vamscli_import.py"))
+    vamscli_import.ensure_vamscli_importable()
     assert sys.path[0] == str((tmp_path / "VamsCLI").resolve())
 
 
-def test_without_vamscli_the_error_gives_the_wheel_install(
-    vamscli_not_installed, monkeypatch, tmp_path
-):
-    monkeypatch.setattr(client, "__file__", str(tmp_path / "VamsMCP" / "vams_mcp" / "client.py"))
+def test_without_vamscli_the_error_gives_the_wheel_install(vamscli_not_installed, outside_a_checkout):
     with pytest.raises(ImportError) as raised:
-        client._ensure_vamscli_importable()
+        vamscli_import.ensure_vamscli_importable()
     message = str(raised.value)
-    assert "python -m build --wheel tools/VamsCLI" in message
-    assert "pip install tools/VamsCLI/dist/vamscli-<version>-py3-none-any.whl" in message
+    assert message.startswith("vams-mcp needs the vamscli package")
+    for step in INSTALL_STEPS:
+        assert step in message
+
+
+def test_setup_remote_without_vamscli_prints_the_install_steps(
+    vamscli_not_installed, outside_a_checkout, tmp_path, capsys
+):
+    output = tmp_path / "auth.json"
+    code = setup_remote.main([
+        "--vams-url", "https://vams.example.com", "--resource-url", "https://mcp.example.com/mcp",
+        "--client-id", "remoteclient", "--output", str(output),
+    ])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("vams-mcp setup-remote: vams-mcp needs the vamscli package")
+    for step in INSTALL_STEPS:
+        assert step in err
+    assert not output.exists()
+
+
+def test_the_server_uses_the_same_check():
+    # The server's client module runs the shared check when it is imported.
+    from vams_mcp import client
+
+    assert client.ensure_vamscli_importable is vamscli_import.ensure_vamscli_importable
 
 
 def test_the_built_package_does_not_require_vamscli():
