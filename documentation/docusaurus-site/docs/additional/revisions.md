@@ -48,6 +48,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Other changes:**
 
+-   **Install-source test** — The install-source test also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks. (issue #2566)
+
 **Known issues:**
 
 ### 2.7.0
@@ -951,7 +953,6 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **MFA and geo restriction CDK Nag warnings suppressed with a reason** — `AwsSolutions-COG2` on the Amazon Cognito user pool (MFA is optional so each deployment chooses its own policy) and `AwsSolutions-CFR1` on the Amazon CloudFront distribution (geo restriction is a deployment policy that VAMS does not set; a deployment adds it with its own web ACL policy). No resource changes. (issue #436)
 -   **Synthesis duration documented** — The [deployment guide](../deployment/deploy-the-solution.md) gives a measured duration for a full `cdk synth` of the default configuration. (issue #436)
 -   **Quieter web install and build** — The Vite dependency optimizer's `es2022` target moves from the deprecated `optimizeDeps.esbuildOptions` to `optimizeDeps.rolldownOptions`, the Three.js viewer bundle no longer prints `Can't resolve 'occt-import-js'` for its optional CAD dependency, and the [developer setup guide](../developer/setup.md#expected-install-and-build-warnings) lists the install and build warnings that are expected. (issue #438)
--   **Install-source test** — The install-source test also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks. (issue #2566)
 
 **Known issues:**
 

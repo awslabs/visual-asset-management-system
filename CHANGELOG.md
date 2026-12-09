@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **CLI** The install-source test (`tools/VamsCLI/tests/test_install_sources.py`) also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks; each form is a planted test case. ([#2566](https://github.com/awslabs/visual-asset-management-system/issues/2566))
+
 ### Known Outstanding Issues
 
 ### Troubleshooting
@@ -1237,7 +1239,6 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Documentation** The deployment guide gives a measured duration for a full `cdk synth` of the default configuration. ([#436](https://github.com/awslabs/visual-asset-management-system/issues/436))
 -   **Web** `npm run start` and `npm run build` in `web/` no longer warn that `optimizeDeps.esbuildOptions` is deprecated (the `es2022` target moves to `optimizeDeps.rolldownOptions`), the Three.js viewer bundle no longer prints `Can't resolve 'occt-import-js'` for its optional CAD dependency, and the developer setup guide lists the install and build warnings that are expected. ([#438](https://github.com/awslabs/visual-asset-management-system/issues/438))
 -   **Documentation** The network architecture page gives the IP addresses each VPC option takes per Availability Zone, the VPC range that profiles from minimal to full need (low-end and high-end), and the free addresses an imported VPC needs; the configuration reference lists the figures beside each option that uses a VPC. ([#2572](https://github.com/awslabs/visual-asset-management-system/issues/2572))
--   **CLI** The install-source test (`tools/VamsCLI/tests/test_install_sources.py`) also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks; each form is a planted test case. ([#2566](https://github.com/awslabs/visual-asset-management-system/issues/2566))
 
 ### Known Outstanding Issues
 
