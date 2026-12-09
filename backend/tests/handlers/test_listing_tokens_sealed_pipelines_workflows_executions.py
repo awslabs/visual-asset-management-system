@@ -110,7 +110,7 @@ def _allow_all():
     return enforcer
 
 
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only  # pragma: allowlist secret - test fixture, a placeholder secret ARN in the all-zero account, not a credential
 
 
 @pytest.fixture
@@ -602,7 +602,7 @@ class TestH13ExecutionsOfOneAsset(_SealedTokenContract):
                                    "WorkflowExecInputsByAssetGSI", "databaseId:assetId",
                                    "executionStartDate")
             _create_table(resource, es.workflow_execution_configuration_table, "workflowExecutionId",
-                          "recordType", "WorkflowExecConfigByOutputAssetGSI",
+                          "recordType", "WorkflowExecConfigByOutputAssetGSI",  # pragma: allowlist secret - test fixture, a table key and index name, not a secret
                           "outputDatabaseId:outputAssetId", "executionStartDate")
             for n, execution_id in enumerate(EXECUTION_IDS[:6]):
                 inputs.put_item(Item={

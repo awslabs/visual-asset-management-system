@@ -204,6 +204,11 @@ regexes = [
     # {"stepIndex": n}.
     '''["]eyJzdGVwSW5kZXgiOiAwfQ==["]''',  # pragma: allowlist secret
 
+    # Test pagination cursor in backend/tests/handlers/auth/test_database_listing_read_check.py (the
+    # LATER_PAGE startingToken): base64 of {"databaseId": "db-a"}. A cursor is not a credential.
+    # Anchored on both quotes.
+    '''["]eyJkYXRhYmFzZUlkIjogImRiLWEifQ==["]''',  # pragma: allowlist secret
+
     # AWS access key ids written as redaction-test input in backend/tests/common/auditSearch/
     # test_audit_search_parsers.py, test_audit_search_redaction_export_matcher.py and
     # backend/tests/handlers/workflows/test_execution_list_log_bound.py. Each has the AKIA or ASIA prefix
