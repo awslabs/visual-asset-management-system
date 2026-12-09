@@ -34,6 +34,7 @@ infra/
   config/
     config.ts                   # Config interfaces, getConfig(), constants
     configFile.ts               # resolveConfigFilePath(): CDK context `configFile` -> path (default config.json)
+    outboundEndpoint.ts         # Endpoint host checks: isInternalHostname + validateOutboundHttpsEndpoint() for outbound endpoints VAMS sends credentials to (Physna, Miris), isLocalHostname for in-VPC endpoints (EDH); ConfigBuilder mirror: ruleHelpers.ts
     config.json                 # Active deployment configuration
     config.template.{commercial,govcloud,eusovereign}.json
     saml-config.ts              # SAML provider settings
