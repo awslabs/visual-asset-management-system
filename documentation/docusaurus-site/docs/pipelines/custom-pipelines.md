@@ -552,6 +552,13 @@ Five behaviors are worth knowing:
     refuses a key one of the locations holds, and refuses every such file when the field, the root's
     record or its `locations` cannot be read. The NVIDIA Cosmos control paths work this way. Read it
     from the manifest only, never from the run's settings.
+-   **`customTemplateOverrideUsed` says whether the step's configuration is the pipeline's saved
+    template.** VAMS writes it into every step's manifest when the step starts: `true` when the run
+    supplied a custom template override for the step, and `false` otherwise (the configuration is the
+    chosen saved template with its tags filled in, or the step has none). The field is optional and most pipelines ignore
+    it. A pipeline that takes a setting only from its saved template, as the NVIDIA Isaac Lab custom
+    environment package settings are, refuses the setting when the field is `true` or missing. Read it
+    from the manifest only, never from the run's settings.
 
 ### The metadata envelope
 
