@@ -30,6 +30,7 @@ import {
     updateComplianceSchema,
     schemaSaveWarnings,
     sweepSchema,
+    isRefusedSweepToken,
     complianceSchemaFormat,
     ComplianceSchema,
 } from "../services/ComplianceService";
@@ -743,11 +744,11 @@ export default function ComplianceSchemas() {
             sweepRunning.current = false;
             setSweepingSchema(null);
         });
-        // A failed call drops the token too (the API refuses one that expired, or one issued before
-        // an upgrade), so the next Sweep starts a new sweep instead of failing the same way.
+        // A call refused for its token drops it, so the next Sweep starts a new sweep instead of
+        // failing the same way; after any other failure the next Sweep goes on with the token.
         if (success && result?.NextToken) {
             sweepTokens.current[schemaName] = result.NextToken;
-        } else {
+        } else if (success || isRefusedSweepToken(result)) {
             delete sweepTokens.current[schemaName];
         }
         if (success) {

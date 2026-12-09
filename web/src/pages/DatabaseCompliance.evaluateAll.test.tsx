@@ -163,6 +163,48 @@ describe("DatabaseCompliance Evaluate All", () => {
         ).toEqual([undefined, "tok-2", undefined]);
     });
 
+    it("goes on with the token after a call that failed for another reason", async () => {
+        overview("std");
+        service()
+            .evaluateDatabaseCompliance.mockResolvedValueOnce([
+                true,
+                {
+                    message: "Evaluation triggered for 200 assets",
+                    databaseId: "db1",
+                    assetsTriggered: [],
+                    assetsRemaining: 113,
+                    NextToken: "tok-2",
+                },
+            ])
+            .mockResolvedValueOnce([false, "A binding change of this database is being applied"])
+            .mockResolvedValueOnce([
+                true,
+                {
+                    message: "Evaluation triggered for 113 assets",
+                    databaseId: "db1",
+                    assetsTriggered: [],
+                    assetsRemaining: 0,
+                },
+            ]);
+        render(<DatabaseCompliancePage />);
+        await screen.findByText("override-asset");
+        const evaluateAll = () => screen.getByRole("button", { name: /Evaluate All/ });
+        await userEvent.click(evaluateAll());
+        expect(await screen.findByText(/at least 113 not reached yet/)).toBeInTheDocument();
+        await waitFor(() => expect(evaluateAll()).toBeEnabled());
+        await userEvent.click(evaluateAll());
+        expect(
+            await screen.findByText(/A binding change of this database is being applied/)
+        ).toBeInTheDocument();
+        await waitFor(() => expect(evaluateAll()).toBeEnabled());
+        await userEvent.click(evaluateAll());
+        await waitFor(() => expect(service().evaluateDatabaseCompliance).toHaveBeenCalledTimes(3));
+        // Only a refused token starts over: the third call continues the first with its token.
+        expect(
+            service().evaluateDatabaseCompliance.mock.calls.map((call: any[]) => call[1])
+        ).toEqual([undefined, "tok-2", "tok-2"]);
+    });
+
     it("is offered for a database whose only tracked assets carry their own schema", async () => {
         overview(null);
         render(<DatabaseCompliancePage />);

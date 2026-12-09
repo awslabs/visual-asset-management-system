@@ -252,6 +252,38 @@ describe("ComplianceSchemas row actions", () => {
             ["cad-quality", undefined],
         ]);
     });
+
+    it("goes on with the token after a call that failed for another reason", async () => {
+        service().fetchComplianceSchemas.mockResolvedValue([true, [rulesSchema]]);
+        service()
+            .sweepSchema.mockResolvedValueOnce([
+                true,
+                { assetsTriggered: [], assetsRemaining: 313, NextToken: "tok-2" },
+            ])
+            .mockResolvedValueOnce([false, "A binding change of this database is being applied"])
+            .mockResolvedValueOnce([true, { assetsTriggered: [], assetsRemaining: 0 }]);
+
+        render(<ComplianceSchemas />);
+        await screen.findByText("cad-quality");
+        const sweep = () =>
+            userEvent.click(
+                within(rowOf("cad-quality")).getByRole("button", { name: "Sweep cad-quality" })
+            );
+        await sweep();
+        expect(await screen.findByText(/at least 313 not reached yet/)).toBeInTheDocument();
+        await sweep();
+        expect(
+            await screen.findByText("A binding change of this database is being applied")
+        ).toBeInTheDocument();
+        await sweep();
+        await waitFor(() => expect(service().sweepSchema).toHaveBeenCalledTimes(3));
+        // Only a refused token starts over: the third Sweep continues the first with its token.
+        expect(service().sweepSchema.mock.calls).toEqual([
+            ["cad-quality", undefined],
+            ["cad-quality", "tok-2"],
+            ["cad-quality", "tok-2"],
+        ]);
+    });
 });
 
 describe("ComplianceSchemas save errors", () => {
