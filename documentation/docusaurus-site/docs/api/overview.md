@@ -165,7 +165,7 @@ When more results are available, the response includes a `NextToken` field:
 ```json
 {
     "Items": [ ... ],
-    "NextToken": "eyJkYXRhYmFzZUlkIjoibXktZGIiLCAiYXNzZXRJZCI6Im15LWFzc2V0In0="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 

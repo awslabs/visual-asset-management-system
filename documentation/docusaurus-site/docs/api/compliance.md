@@ -57,7 +57,7 @@ GET /compliance/schemas
         }
     ],
     "createScopes": ["survey-project"],
-    "NextToken": "eyJsYXRlc3RWZXJzaW9uIjoi..."
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -917,7 +917,7 @@ GET /compliance/evaluations/{databaseId}/{assetId}
             "completedAt": "2026-03-15T10:31:12+00:00"
         }
     ],
-    "NextToken": "eyJldmFsdWF0aW9uSWQiOiAiLi4uIn0="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -1034,7 +1034,7 @@ GET /compliance/state/{databaseId}
             "lastEvaluationStatus": "error"
         }
     ],
-    "NextToken": "eyJvZmZzZXQiOiAxfQ=="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
@@ -1253,7 +1253,7 @@ GET /compliance/cascades
             "executionOrder": "[]"
         }
     ],
-    "NextToken": "eyJjYXNjYWRlSWQiOiAiLi4uIn0="
+    "NextToken": "v1.8KqzN0pW..."
 }
 ```
 
