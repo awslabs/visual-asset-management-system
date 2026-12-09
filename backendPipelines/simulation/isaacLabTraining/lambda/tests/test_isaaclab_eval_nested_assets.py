@@ -7,7 +7,8 @@
 discovery picks a ``.pt``/``.pth`` file under the asset root. A file that one of the assets stored inside the
 run's asset holds (the step manifest's ``assetNestedLocations``) is that asset's, so openPipeline refuses such
 a path and discovery passes over such a file; when the manifest does not list those assets, a run that uses
-one of these three routes is refused. The explicit ``policyS3Uri`` and ``customEnvironmentS3Uri`` routes are
+one of these three routes is refused. A relative path must be a plain path to one file inside the asset, which
+discovery's candidates are held to as well. The explicit ``policyS3Uri`` and ``customEnvironmentS3Uri`` routes are
 unchanged and read no manifest. openPipeline names the fields it resolved this way in ``runAssetFiles``, which
 the container checks again. Reuses the fixtures of ``test_isaaclab_stage_assets``."""
 
@@ -202,6 +203,54 @@ class TestTheListComesOnlyFromTheManifest:
     def test_a_settings_list_cannot_clear_the_manifest_list(self):
         _refused({**EVALUATE, "checkpointPath": "robots/ckpt/model_9999.pt", "assetNestedLocations": []},
                  "checkpointPath must name a file of the run's own asset", assetNestedLocations=[])
+
+
+# Paths that name no plain file of the asset: refused before they are resolved, so before the manifest is read.
+NOT_A_FILE_PATH = [
+    ("x/../robots/ckpt/model_9999.pt", "no '.', '..' or empty path segment"),
+    ("./checkpoints/run1/model_100.pt", "no '.', '..' or empty path segment"),
+    ("checkpoints//run1/model_100.pt", "no '.', '..' or empty path segment"),
+    ("checkpoints/run1/", "no '.', '..' or empty path segment"),
+    ("checkpoints/run1/model_100.pt?versionId=1", "must not hold '?', '#'"),
+    ("checkpoints/run1/model_100.pt#robots", "must not hold '?', '#'"),
+    ("s3://asset-bucket/xid130a6/checkpoints/run1/model_100.pt", "not a URI"),
+    ("checkpoints\\run1\\model_100.pt", "must not hold '?', '#', backslashes"),
+    ("checkpoints/run1/\x00model_100.pt", "control characters"),
+    ("/", "must be a non-blank path"),
+    ("a/" * 512 + "m.pt", "must be at most 1024 characters"),
+]
+
+
+@pytest.mark.unit
+class TestARelativePathMustBeAPlainPathToAFileOfTheAsset:
+    @staticmethod
+    def _refused_unresolved(training, setting, reason):
+        error, sfn, fake = _run(training)
+        assert isinstance(error, ValueError), error
+        assert str(error).startswith(f"{setting} must") and reason in str(error), str(error)
+        sfn.send_task_failure.assert_called_once()
+        assert fake.manifest_reads == 0
+
+    @pytest.mark.parametrize("path, reason", NOT_A_FILE_PATH)
+    def test_a_checkpoint_path_is_refused_before_it_is_resolved(self, path, reason):
+        self._refused_unresolved({**EVALUATE, "checkpointPath": path}, "checkpointPath", reason)
+
+    @pytest.mark.parametrize("path, reason", NOT_A_FILE_PATH)
+    def test_an_environment_path_is_refused_before_it_is_resolved(self, path, reason):
+        self._refused_unresolved({**TRAIN, "customEnvironmentPath": path}, "customEnvironmentPath", reason)
+
+    @pytest.mark.parametrize("path", ["/checkpoints/run1/model_100.pt", " checkpoints/run1/model_100.pt "])
+    def test_a_leading_slash_and_surrounding_spaces_are_dropped_as_for_staged_paths(self, path):
+        definition = _accepted({**EVALUATE, "checkpointPath": path})
+        assert definition["trainingConfig"]["policyS3Uri"] == f"s3://{BUCKET}/{ROOT}checkpoints/run1/model_100.pt"
+
+    @pytest.mark.parametrize("key", ["zz/../model_5.pt", "zz/./model_5.pt", "zz//model_5.pt", "zz/run#1/model_5.pt",
+                                     "zz/run?1/model_5.pt", "zz\\run/model_5.pt"])
+    def test_discovery_passes_over_a_checkpoint_whose_path_would_be_refused(self, key):
+        # The odd key's run folder sorts after the own one, so a discovery that kept it would choose it.
+        objects = {ROOT + "checkpoints/run1/model_100.pt": 10, ROOT + key: 10}
+        definition = _accepted(EVALUATE, objects=objects, manifest=_manifest(nested=[]))
+        assert definition["trainingConfig"]["policyS3Uri"] == f"s3://{BUCKET}/{ROOT}checkpoints/run1/model_100.pt"
 
 
 @pytest.mark.unit

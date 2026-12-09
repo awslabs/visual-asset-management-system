@@ -99,7 +99,7 @@ class TestWithoutTheListTheFilesAreRefused:
     ])
     def test_refused(self, manifest):
         error, _ = _check(_job_config(policy=f"{ROOT_URI}checkpoints/model_1.pt"), manifest=manifest)
-        assert "policyS3Uri cannot be used: the run does not list the locations" in str(error)
+        assert "policyS3Uri cannot be used: VAMS could not list the assets stored inside the run's asset" in str(error)
 
     @pytest.mark.parametrize("location", [None, "", "https://example.com/m.json"])
     def test_a_job_without_a_manifest_location_is_refused(self, location):
@@ -128,6 +128,26 @@ class TestTheBlockIsCheckedAsWritten:
         config["runAssetFiles"] = block
         error, _ = _check(config)
         assert "runAssetFiles must name the asset root" in str(error)
+
+    @pytest.mark.parametrize("relative, reason", [
+        ("x/../robots/ckpt/model_9.pt", "no '.', '..' or empty path segment"),
+        ("./checkpoints/model_1.pt", "no '.', '..' or empty path segment"),
+        ("checkpoints//model_1.pt", "no '.', '..' or empty path segment"),
+        ("/checkpoints/model_1.pt", "no '.', '..' or empty path segment"),
+        ("checkpoints/model_1.pt?versionId=1", "must not hold '?', '#'"),
+        ("checkpoints/model_1.pt#robots", "must not hold '?', '#'"),
+        ("checkpoints\\model_1.pt", "must not hold '?', '#', backslashes"),
+        ("checkpoints/\x01model_1.pt", "control characters"),
+        ("a/" * 512 + "m.pt", "must be at most 1024 characters"),
+    ])
+    def test_a_path_in_the_asset_that_is_not_a_plain_file_path_is_refused(self, relative, reason):
+        error, reads = _check(_job_config(policy=ROOT_URI + relative), manifest=_manifest(nested=[]))
+        assert str(error).startswith("policyS3Uri must") and reason in str(error), str(error)
+        assert reads == []
+
+    def test_a_field_written_with_a_different_root_spelling_is_refused(self):
+        error, _ = _check(_job_config(policy=f"s3://{BUCKET}//{ROOT}checkpoints/model_1.pt"))
+        assert "policyS3Uri must name a file of the run's own asset" in str(error)
 
     def test_an_unknown_field_is_refused(self):
         error, _ = _check(_job_config(policy=f"{ROOT_URI}checkpoints/model_1.pt", fields=["inputS3AssetFilePath"]))

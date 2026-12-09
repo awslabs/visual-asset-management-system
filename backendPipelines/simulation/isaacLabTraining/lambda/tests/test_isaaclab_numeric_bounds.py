@@ -76,6 +76,7 @@ CEILINGS = ("MAX_NUM_ENVS", "MAX_MAX_ITERATIONS", "MAX_NUM_EPISODES", "MAX_STEPS
 
 from isaaclab_manifest_stub import MANIFEST_URI, serving_manifest  # noqa: E402
 
+
 def _s3_found():
     """An s3 client mock whose head_object succeeds and whose listings are empty."""
     s3 = MagicMock()

@@ -74,6 +74,7 @@ def _load():
 
 from isaaclab_manifest_stub import MANIFEST_URI, serving_manifest  # noqa: E402
 
+
 def _empty_s3():
     """An s3 client whose config load yields nothing and whose listings are empty."""
     s3 = MagicMock()

@@ -147,13 +147,13 @@ class TestWithoutTheListNothingIsStaged:
     ])
     def test_refused_before_any_download(self, tmp_path, manifest):
         result, client, local_root = _stage(tmp_path, ["/"], manifest=manifest)
-        assert isinstance(result, ValueError) and "does not list the locations" in str(result)
+        assert isinstance(result, ValueError) and "VAMS could not list the assets stored" in str(result)
         assert client.downloads == [] and not os.path.exists(local_root)
 
     @pytest.mark.parametrize("location", [None, "", "run-bucket/manifest.json", "https://example.com/m.json"])
     def test_a_job_without_a_manifest_location_is_refused(self, tmp_path, location):
         result, client, _ = _stage(tmp_path, ["/"], manifest_s3_uri=location)
-        assert isinstance(result, ValueError) and "does not list the locations" in str(result)
+        assert isinstance(result, ValueError) and "VAMS could not list the assets stored" in str(result)
         assert client.downloads == []
 
     def test_a_manifest_that_cannot_be_read_fails_the_run(self, tmp_path):
@@ -180,7 +180,7 @@ class TestTheListComesOnlyFromTheManifest:
     def test_a_list_in_the_job_configuration_is_ignored(self, tmp_path):
         result, _, _ = _stage(tmp_path, ["/"], manifest=_manifest(nested=None),
                               block_extra={"assetNestedLocations": []})
-        assert isinstance(result, ValueError) and "does not list the locations" in str(result)
+        assert isinstance(result, ValueError) and "VAMS could not list the assets stored" in str(result)
 
     def test_a_configuration_list_cannot_clear_the_manifest_list(self, tmp_path):
         _, _, local_root = _stage(tmp_path, ["/"], block_extra={"assetNestedLocations": []})

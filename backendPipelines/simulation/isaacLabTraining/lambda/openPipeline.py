@@ -164,12 +164,19 @@ MAX_STAGED_NAME_BYTES = 246
 # it previews, not to the task.
 PREVIEW_FILE_PATTERN = ".previewFile."
 
-# The reason a setting that reads files of the run's asset by their path in it cannot be used.
-NESTED_LOCATIONS_UNKNOWN = ("{} cannot be used: the run does not list the locations of the assets stored "
-                            "inside its asset")
+# The reason a setting that reads files of the run's asset by their path in it cannot be used, and the
+# reason a file it names is refused; container/utils/aws/staging.py holds the same texts.
+NESTED_LOCATIONS_UNKNOWN = ("{} cannot be used: VAMS could not list the assets stored inside the run's asset. "
+                            "The asset location index may not be ready (run the assetLocationIndex migration "
+                            "step), the read failed (run again), or more than 2,000 are stored there.")
+NESTED_FILE_REFUSED = "{} must name a file of the run's own asset, not of an asset stored inside it (received {})"
 
 _STAGE_PATH_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 _STAGE_PATH_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
+# What a path naming one file of the run's asset (checkpointPath, customEnvironmentPath, a discovered
+# checkpoint) may not hold; container/utils/aws/staging.py applies the same rule.
+_RUN_ASSET_FILE_PATH_FORBIDDEN = r"[\x00-\x1f\x7f\\?#]"
+_RUN_ASSET_FILE_PATH_SCHEME = r"^[A-Za-z][A-Za-z0-9+.\-]*:"
 
 
 def abort_external_workflow(error, task_token):
@@ -563,7 +570,8 @@ def discover_policy_file(bucket: str, asset_location_key: str, rl_library: str =
     picked and then fails to load. A file of any other name is still chosen when none matches.
 
     A file one of ``nested_locations`` holds belongs to another asset stored inside this one and is
-    never a candidate.
+    never a candidate, and neither is a file whose path in the asset ``checkpointPath`` would refuse
+    (``run_asset_file_path_problem``), which the container would refuse as well.
 
     Args:
         bucket: The asset S3 bucket name (bucketAsset).
@@ -588,7 +596,8 @@ def discover_policy_file(bucket: str, asset_location_key: str, rl_library: str =
         for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
             for obj in page.get("Contents", []):
                 key = obj["Key"]
-                if key.endswith(POLICY_SUFFIXES) and not deeper_holder(prefix, nested_locations, key):
+                if (key.endswith(POLICY_SUFFIXES) and not deeper_holder(prefix, nested_locations, key)
+                        and run_asset_file_path_problem(key[len(prefix):]) is None):
                     candidates.append((key, _as_utc(obj.get("LastModified"))))
 
         ranking = CHECKPOINT_RANKING.get(rl_library)
@@ -735,6 +744,7 @@ def resolve_custom_environment_path(event, training_config) -> str:
                 "Cannot resolve customEnvironmentPath: pipeline is missing bucketAsset "
                 "or inputAssetLocationKey. Ensure vamsExecute passes these through from the workflow."
             )
+        custom_env_path = run_asset_file_path("customEnvironmentPath", custom_env_path)
         resolved = require_run_asset_file(
             "customEnvironmentPath", resolve_relative_path(bucket, asset_location_key, custom_env_path), event)
         logger.info(f"Using customEnvironmentPath: {resolved}")
@@ -758,6 +768,35 @@ def _shown(value) -> str:
     """``value`` quoted for an error message, cut short so a long value cannot fill the message."""
     text = repr(value)
     return text if len(text) <= 120 else text[:117] + "..."
+
+
+def run_asset_file_path_problem(path) -> Optional[str]:
+    """Why ``path``, relative to the run's asset root, cannot name one file of the asset, or None.
+
+    The ``stageAssetPaths`` rules for a file, plus ``?`` and ``#``, which a URI reader takes as a query or
+    a fragment: no URI scheme, backslash, control character, ``.``, ``..`` or empty segment.
+    """
+    if not isinstance(path, str) or not path:
+        return "must be a non-blank path to a file within the asset"
+    if len(path) > MAX_STAGE_ASSET_PATH_LENGTH:
+        return f"must be at most {MAX_STAGE_ASSET_PATH_LENGTH} characters"
+    if re.search(_RUN_ASSET_FILE_PATH_FORBIDDEN, path) or re.match(_RUN_ASSET_FILE_PATH_SCHEME, path):
+        return ("must be a path within the asset, not a URI, and must not hold '?', '#', backslashes or "
+                "control characters")
+    if any(segment in ("", ".", "..") for segment in path.split("/")):
+        return "must name a file within the asset: no '.', '..' or empty path segment"
+    return None
+
+
+def run_asset_file_path(setting: str, value) -> str:
+    """``value``, the path in the run's asset by which ``setting`` names one file, without surrounding
+    whitespace and leading ``/`` (as for ``stageAssetPaths``); ValueError when it is not a plain path to a
+    file inside the asset. The value is operator-supplied (a template body or a JSON input file)."""
+    path = value.strip().lstrip("/") if isinstance(value, str) else value
+    problem = run_asset_file_path_problem(path)
+    if problem:
+        raise ValueError(f"{setting} {problem} (received {_shown(value)})")
+    return path
 
 
 def normalize_stage_asset_path(value) -> str:
@@ -971,8 +1010,7 @@ def require_run_asset_file(setting: str, s3_uri: str, event) -> str:
     key = urlparse(s3_uri).path.lstrip("/")
     root_prefix = _asset_root_prefix(event)
     if deeper_holder(root_prefix, run_asset_nested_locations(event, setting), key):
-        raise ValueError(f"{setting} must name a file of the run's own asset, not of an asset stored inside it "
-                         f"(received {_shown(key[len(root_prefix):])})")
+        raise ValueError(NESTED_FILE_REFUSED.format(setting, _shown(key[len(root_prefix):])))
     return s3_uri
 
 
@@ -1197,6 +1235,7 @@ def build_evaluation_config(event, training_config, task, rl_library, physics=DE
                 "Cannot resolve checkpointPath: pipeline is missing bucketAsset or "
                 "inputAssetLocationKey. Ensure vamsExecute passes these through from the workflow."
             )
+        checkpoint_path = run_asset_file_path("checkpointPath", checkpoint_path)
         policy_s3_uri = require_run_asset_file(
             "checkpointPath", resolve_relative_path(bucket, asset_location_key, checkpoint_path), event)
         policy_field = "checkpointPath"

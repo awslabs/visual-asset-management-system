@@ -231,11 +231,11 @@ class TestWithoutTheListNothingIsStaged:
         {"assetNestedLocations": []},                           # a manifest with no input files
     ])
     def test_refused_before_any_listing(self, manifest):
-        fake = _refused(_run(["Isaac/"], manifest=manifest), "does not list the locations")
+        fake = _refused(_run(["Isaac/"], manifest=manifest), "VAMS could not list the assets stored")
         assert fake.pages_read == 0
 
     def test_a_run_with_no_manifest_location_is_refused(self):
-        fake = _refused(_run(["Isaac/"], inputManifestS3Location=""), "does not list the locations")
+        fake = _refused(_run(["Isaac/"], inputManifestS3Location=""), "VAMS could not list the assets stored")
         assert fake.manifest_reads == 0
 
     def test_an_empty_list_stages_the_asset_as_before(self):
@@ -267,7 +267,7 @@ class TestWithoutTheListNothingIsStaged:
 class TestTheListComesOnlyFromTheManifest:
     def test_a_list_in_the_run_settings_or_the_event_is_ignored(self):
         _refused(_run(["/"], manifest=_manifest(nested=None), training_extra={"assetNestedLocations": []},
-                      assetNestedLocations=[]), "does not list the locations")
+                      assetNestedLocations=[]), "VAMS could not list the assets stored")
 
     def test_a_settings_list_cannot_clear_the_manifest_list(self):
         block = _staged(["/"], training_extra={"assetNestedLocations": []}, assetNestedLocations=[])

@@ -113,6 +113,7 @@ class TestTheSubmissionIsAlwaysSingleNode:
 
 from isaaclab_manifest_stub import MANIFEST_URI, serving_manifest  # noqa: E402
 
+
 @pytest.mark.unit
 class TestNoLambdaLayerAdvertisesANodeCount:
     def _s3_with_config_file(self, body):

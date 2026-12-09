@@ -8,8 +8,9 @@ module repeat ``normalize_location``, ``_is_preview_of``, ``contains``, ``candid
 ``deeper_holder`` from ``backend/backend/common/assetLocations.py``. This test compares each copy's code with
 the core function (docstrings aside) and the preview marker with the core constant, so a change to the core
 rule that is not made here too fails. ``nested_locations_of_root``, which reads the manifest's
-``assetNestedLocations``, is the Cosmos pipelines' reader; ``stage_root_nested_locations`` is the same in both
-Isaac Lab copies.
+``assetNestedLocations``, is the Cosmos pipelines' reader; ``stage_root_nested_locations``, the rule for a path
+naming one file of the asset (``run_asset_file_path_problem``) and the two refusal texts are the same in both
+Isaac Lab copies, and the unknown-list text names the causes the Cosmos text names.
 
 Durable (root CLAUDE.md Rule 13): a copy can drift on any edit to the core rule or to the pipeline.
 """
@@ -73,6 +74,33 @@ def test_the_isaaclab_manifest_reader_is_the_cosmos_reader(copy):
 def test_both_isaaclab_copies_refuse_an_unknown_list_with_the_same_reason():
     assert _constant(_COPIES[1], "NESTED_LOCATIONS_UNKNOWN") == _constant(_COPIES[0], "NESTED_LOCATIONS_UNKNOWN")
     assert "{}" in _constant(_COPIES[0], "NESTED_LOCATIONS_UNKNOWN")
+
+
+def test_both_isaaclab_copies_refuse_a_nested_file_with_the_same_reason():
+    assert _constant(_COPIES[1], "NESTED_FILE_REFUSED") == _constant(_COPIES[0], "NESTED_FILE_REFUSED")
+    assert _constant(_COPIES[0], "NESTED_FILE_REFUSED").count("{}") == 2
+
+
+_CORE_ATTRIBUTION = os.path.join(_REPO_ROOT, "backend", "backend", "common", "fileAttribution.py")
+# Every name the unknown-list text is given: the Lambda's settings and the container's job configuration fields.
+_UNKNOWN_LIST_SETTINGS = ["stageAssetPaths", "checkpointPath", "customEnvironmentPath", "Checkpoint discovery",
+                          "policyS3Uri", "customEnvironmentS3Uri"]
+# Both copies report a refusal as the task failure cause, which Step Functions holds to 256 characters.
+_TASK_FAILURE_CAUSE_LIMIT = 256
+
+
+def test_the_unknown_list_refusal_names_the_causes_and_fits_the_task_failure_cause():
+    message = _constant(_COPIES[0], "NESTED_LOCATIONS_UNKNOWN")
+    bound = f"{_constant(_CORE_ATTRIBUTION, 'MAX_MANIFEST_NESTED_LOCATIONS'):,}"
+    assert "assetLocationIndex migration step" in message and "run again" in message
+    assert f"more than {bound} are stored there" in message
+    assert max(len(message.format(name)) for name in _UNKNOWN_LIST_SETTINGS) <= _TASK_FAILURE_CAUSE_LIMIT
+
+
+def test_both_isaaclab_copies_hold_a_path_to_one_file_of_the_asset_to_the_same_rule():
+    assert _function(_COPIES[1], "run_asset_file_path_problem") == _function(_COPIES[0], "run_asset_file_path_problem")
+    for name in ("_RUN_ASSET_FILE_PATH_FORBIDDEN", "_RUN_ASSET_FILE_PATH_SCHEME", "MAX_STAGE_ASSET_PATH_LENGTH"):
+        assert _constant(_COPIES[1], name) == _constant(_COPIES[0], name), name
 
 
 def test_both_isaaclab_copies_find_the_staged_assets_record_alike():

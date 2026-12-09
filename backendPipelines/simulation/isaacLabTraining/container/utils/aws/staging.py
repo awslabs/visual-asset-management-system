@@ -49,9 +49,12 @@ MAX_STAGED_NAME_BYTES = 246
 # A VAMS file preview (`<file>.previewFile.<ext>`, the backend's `s3PathPatterns`).
 PREVIEW_FILE_PATTERN = ".previewFile."
 
-# The reason a setting that reads files of the run's asset by their path in it cannot be used.
-NESTED_LOCATIONS_UNKNOWN = ("{} cannot be used: the run does not list the locations of the assets stored "
-                            "inside its asset")
+# The reason a setting that reads files of the run's asset by their path in it cannot be used, and the
+# reason a file it names is refused; lambda/openPipeline.py holds the same texts.
+NESTED_LOCATIONS_UNKNOWN = ("{} cannot be used: VAMS could not list the assets stored inside the run's asset. "
+                            "The asset location index may not be ready (run the assetLocationIndex migration "
+                            "step), the read failed (run again), or more than 2,000 are stored there.")
+NESTED_FILE_REFUSED = "{} must name a file of the run's own asset, not of an asset stored inside it (received {})"
 
 # Where each job configuration field ``runAssetFiles`` may name holds its S3 URI.
 RUN_ASSET_FILE_FIELDS = {
@@ -67,12 +70,31 @@ TRANSFER_CONFIG = TransferConfig(max_concurrency=4)
 
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
+# What a path naming one file of the run's asset may not hold, the rule openPipeline applies to
+# checkpointPath, customEnvironmentPath and a discovered checkpoint.
+_RUN_ASSET_FILE_PATH_FORBIDDEN = r"[\x00-\x1f\x7f\\?#]"
+_RUN_ASSET_FILE_PATH_SCHEME = r"^[A-Za-z][A-Za-z0-9+.\-]*:"
 
 
 def _shown(value) -> str:
     """``value`` quoted for a message, cut short so a long value cannot fill it."""
     text = repr(value)
     return text if len(text) <= 120 else text[:117] + "..."
+
+
+def run_asset_file_path_problem(path) -> Optional[str]:
+    """Why ``path``, relative to the run's asset root, cannot name one file of the asset, or None: the rule
+    openPipeline applies before it resolves the path."""
+    if not isinstance(path, str) or not path:
+        return "must be a non-blank path to a file within the asset"
+    if len(path) > MAX_STAGE_ASSET_PATH_LENGTH:
+        return f"must be at most {MAX_STAGE_ASSET_PATH_LENGTH} characters"
+    if re.search(_RUN_ASSET_FILE_PATH_FORBIDDEN, path) or re.match(_RUN_ASSET_FILE_PATH_SCHEME, path):
+        return ("must be a path within the asset, not a URI, and must not hold '?', '#', backslashes or "
+                "control characters")
+    if any(segment in ("", ".", "..") for segment in path.split("/")):
+        return "must name a file within the asset: no '.', '..' or empty path segment"
+    return None
 
 
 def normalize_stage_asset_path(value) -> str:
@@ -255,13 +277,15 @@ def read_manifest(s3, manifest_s3_uri):
 def require_run_asset_files(s3, job_config: dict) -> None:
     """Fail before anything is downloaded when a file openPipeline resolved by its path in the run's asset
     (a relative ``customEnvironmentPath`` or ``checkpointPath``, or a discovered checkpoint) is not a file of
-    the asset itself: it lies outside the asset root, one of the assets stored inside the asset holds it, or
-    the step's manifest does not list those assets. ``runAssetFiles`` names the fields to check; a job
+    the asset itself: it lies outside the asset root, its path in the asset is not a plain file path
+    (``run_asset_file_path_problem``), one of the assets stored inside the asset holds it, or the step's
+    manifest does not list those assets. ``runAssetFiles`` names the fields to check; a job
     configuration without it has none."""
     block = job_config.get("runAssetFiles")
     if not block:
         return
-    parsed = urlparse(str(block.get("rootS3Uri") or "") if isinstance(block, dict) else "")
+    root_uri = str(block.get("rootS3Uri") or "") if isinstance(block, dict) else ""
+    parsed = urlparse(root_uri)
     bucket, root_prefix = parsed.netloc, parsed.path.lstrip("/")
     fields = block.get("fields") if isinstance(block, dict) else None
     if parsed.scheme != "s3" or not bucket or not root_prefix.endswith("/") or not isinstance(fields, list):
@@ -270,10 +294,17 @@ def require_run_asset_files(s3, job_config: dict) -> None:
     for field in fields:
         if field not in RUN_ASSET_FILE_FIELDS:
             raise ValueError(f"runAssetFiles names an unknown field: {_shown(field)}")
-        uri = urlparse(str(RUN_ASSET_FILE_FIELDS[field](job_config) or ""))
+        raw = str(RUN_ASSET_FILE_FIELDS[field](job_config) or "")
+        uri = urlparse(raw)
         key = uri.path.lstrip("/")
-        if uri.scheme != "s3" or uri.netloc != bucket or not key.startswith(root_prefix) or key == root_prefix:
+        if (uri.scheme != "s3" or uri.netloc != bucket or not key.startswith(root_prefix) or key == root_prefix
+                or not raw.startswith(root_uri)):
             raise ValueError(f"{field} must name a file of the run's own asset")
+        # The path in the asset as openPipeline wrote it, before a URI reader splits off a query or a fragment.
+        relative = raw[len(root_uri):]
+        problem = run_asset_file_path_problem(relative)
+        if problem:
+            raise ValueError(f"{field} {problem} (received {_shown(relative)})")
         if nested_locations is None:
             nested_locations = stage_root_nested_locations(
                 read_manifest(s3, job_config.get("inputManifestS3Location")), bucket, root_prefix)
@@ -281,8 +312,7 @@ def require_run_asset_files(s3, job_config: dict) -> None:
                 raise ValueError(NESTED_LOCATIONS_UNKNOWN.format(field))
             nested_locations = frozenset(normalize_location(loc) for loc in nested_locations)
         if deeper_holder(root_prefix, nested_locations, key):
-            raise ValueError(f"{field} must name a file of the run's own asset, not of an asset stored inside it "
-                             f"(received {_shown(key[len(root_prefix):])})")
+            raise ValueError(NESTED_FILE_REFUSED.format(field, _shown(key[len(root_prefix):])))
 
 
 def list_selected_files(client, bucket: str, root_prefix: str, paths: list, nested_locations=frozenset()) -> dict:

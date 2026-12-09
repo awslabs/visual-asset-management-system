@@ -53,6 +53,7 @@ _ASSET_FILE = json.dumps({
 
 from isaaclab_manifest_stub import MANIFEST_URI, serving_manifest  # noqa: E402
 
+
 def _load():
     if "openPipeline" in sys.modules:
         return importlib.reload(sys.modules["openPipeline"])
