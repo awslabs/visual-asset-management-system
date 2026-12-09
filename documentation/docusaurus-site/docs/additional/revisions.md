@@ -316,6 +316,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Version row buttons follow the role's permissions** — On an asset's Versions tab, each version's Edit, Download, Archive and Unarchive buttons are offered only to a role that may call the route its own action calls, and are greyed with the reason otherwise; an Unarchive the API refuses shows why above the table. (issue #2553)
 -   **Preview file extension after each marker** — A preview file whose name holds `.previewFile.` more than once is checked on the extension after each marker, so its own extension (the text after the last marker) must be an allowed preview image extension; the search file indexer records a file's preview only when its name passes the same check. (#2528)
 -   **ModelOps and RapidPipeline synth with an external asset bucket** — With the ModelOps or RapidPipeline (Amazon ECS) pipeline enabled and an external asset bucket registered, `cdk synth` no longer stops on CDK Nag `AwsSolutions-IAM5` findings for that bucket's object ARN on the pipeline's Lambda functions. (issue #2537)
 -   **Auxiliary prefix as stored and location unwrapping depth limit** — The auxiliary data prefix of an asset or folder key is the key as stored, and Feature / FeatureCollection location values are unwrapped to a fixed depth limit. (#2494)
