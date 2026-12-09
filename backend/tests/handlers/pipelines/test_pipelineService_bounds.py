@@ -39,6 +39,7 @@ from botocore.paginate import TokenDecoder
 
 from backend.backend.handlers.pipelines import pipelineService as ps
 from backend.backend.handlers.pipelines.pipelineService import lambda_handler
+from backend.tests.pagingTokenAssertions import cursor_of, token_for
 
 MOD = "backend.backend.handlers.pipelines.pipelineService"
 
@@ -159,8 +160,9 @@ class TestListPaginationClamp:
         assert cfg["PageSize"] == 5
 
     def test_starting_token_is_preserved(self):
+        # The caller's opaque token carries the paginator's own cursor, which reaches it unchanged.
         cfg = ps._pagination_config(
-            {"maxItems": "10", "pageSize": "10", "startingToken": "tok"})
+            {"maxItems": "10", "pageSize": "10", "startingToken": token_for("tok")})
         assert cfg["StartingToken"] == "tok"
 
     def test_cap_matches_the_workflow_service_ceiling(self):
@@ -393,9 +395,10 @@ class TestListPageByteBudget:
 
         assert [i.pipelineId for i in result.Items] == ["pipe1"]
         assert result.NextToken, "pipe2/pipe3 are unreachable without a cursor"
-        # Decoded through botocore, which is the contract the caller relies on when passing the token
-        # back as startingToken: it resumes after the last row KEPT, not at the query's own end.
-        resumed = TokenDecoder().decode(result.NextToken)["ExclusiveStartKey"]
+        # The cursor inside the opaque token, decoded through botocore, which is the contract the
+        # paginator relies on when the token comes back as startingToken: it resumes after the last
+        # row KEPT, not at the query's own end.
+        resumed = TokenDecoder().decode(cursor_of(result.NextToken))["ExclusiveStartKey"]
         assert resumed["pipelineId"] == "pipe1", resumed
         # A by-date-GSI cursor names the index keys as well as the table's, or DynamoDB rejects it.
         assert {"databaseId", "pipelineId", "allListPartition", "dateModified"} <= set(resumed)
@@ -441,7 +444,7 @@ class TestListPageByteBudget:
         with patch.object(ps, "MAX_LIST_PAGE_BYTES", 1):
             result, _ = _list_page("get_database_pipelines", page)
 
-        resumed = TokenDecoder().decode(result.NextToken)["ExclusiveStartKey"]
+        resumed = TokenDecoder().decode(cursor_of(result.NextToken))["ExclusiveStartKey"]
         assert resumed == {"databaseId": "db1", "pipelineId": "pipe1"}, resumed
 
     def test_the_first_row_is_always_kept(self):
@@ -481,13 +484,14 @@ class TestListPageByteBudget:
 
     def test_the_paginators_own_token_is_still_passed_through(self):
         """An untrimmed page that the paginator itself stopped short of keeps the paginator's cursor —
-        the byte budget must not shadow it."""
+        the byte budget must not shadow it. The cursor reaches the caller inside an opaque token."""
         page = {"Items": [_pipeline_row("pipe1")], "NextToken": "paginator-token"}
 
         result, _ = _list_page("get_all_pipelines", page)
 
         assert [i.pipelineId for i in result.Items] == ["pipe1"]
-        assert result.NextToken == "paginator-token"
+        assert result.NextToken != "paginator-token"
+        assert cursor_of(result.NextToken) == "paginator-token"
 
     def test_archived_and_unauthorized_rows_are_still_filtered_out(self):
         """The filters that precede the budget still apply: archived rows are dropped unless asked

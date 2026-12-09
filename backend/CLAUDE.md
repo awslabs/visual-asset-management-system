@@ -1369,36 +1369,52 @@ Three details that decide whether this loop is correct:
 -   **Rule 15 still applies to the response.** Reading to exhaustion internally is fine;
     returning that set to the caller is not. Enrich the full set, then slice to the page.
 
-**B. External paging — the caller needs every row.** Return one page plus an opaque
-Base64 `NextToken` wrapping `LastEvaluatedKey`:
+**B. External paging — the caller needs every row.** Return one page plus a `NextToken`
+built by `common.pagingToken`, the one encoder every API listing uses:
 
 ```python
-import base64, json
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import bind_request, issue_token, read_token
 
+# In lambda_handler, straight after request_to_claims and before any code edits the event:
+bind_request(event, claims_and_roles)
+
+# In the listing:
 max_items = int(query_params.get('maxItems', '100'))
 starting_token = query_params.get('startingToken')
 
 scan_kwargs = {'Limit': max_items}
 if starting_token:
-    scan_kwargs['ExclusiveStartKey'] = json.loads(base64.b64decode(starting_token).decode('utf-8'))
+    scan_kwargs['ExclusiveStartKey'] = read_token(starting_token)  # 400 for any other token
 
 response = your_table.scan(**scan_kwargs)
 result = {'Items': response.get('Items', [])}
 if 'LastEvaluatedKey' in response:
-    result['NextToken'] = base64.b64encode(
-        json.dumps(response['LastEvaluatedKey']).encode('utf-8')
-    ).decode('utf-8')
+    result['NextToken'] = issue_token(response['LastEvaluatedKey'])
 return success(body=result)
 ```
+
+`issue_token` seals whatever cursor the listing resumes from (a `LastEvaluatedKey`, a boto3
+paginator's own `NextToken` string, a resume dict) with AES-256-GCM under a per-deployment key
+(the storage stack's `PagingTokenSecret`, read through `PAGING_TOKEN_SECRET_ARN`). The token is
+opaque, tied to the caller, the method and path and the non-paging query parameters
+(`startingToken`, `pageSize` and `maxItems` may change between pages), and expires after
+`TOKEN_TTL_SECONDS` (24 hours). `read_token` raises `InvalidPagingTokenError` (400 "Invalid
+pagination token") for a token issued to another caller or request, an edited or hand-made one,
+or an expired one; re-raise it ahead of a listing's broad `except Exception`, and let
+`PagingTokenUnavailableError` (no binding, key unreadable) reach the handler's 500. Never encode
+a cursor by hand. The Lambda that serves the listing needs `grantPagingTokenSecretRead(fun,
+storageResources)` (`infra/lib/helper/security.ts`). In tests, the root conftest gives every test
+a fixed key and a default binding; `tests/pagingTokenAssertions.py` has `token_for`, `cursor_of`,
+`legacy_token` and `assert_token_reveals_nothing`.
 
 **The token must round-trip, and nothing checks that for you.** The value the handler emits
 has to be something the request model accepts back on the parameter the handler actually
 reads. Emitting the raw `LastEvaluatedKey` **dict** as `NextToken` while the request model
 declares `startingToken: Optional[str]` yields a token no client can return: page one looks
-perfect, every later page is unreachable, and no error is raised anywhere. The Base64 wrap
-above exists for exactly that reason — it makes the key a string, and opaque, so clients
-cannot come to depend on its interior. Pin it with a test that takes the token from page one,
+perfect, every later page is unreachable, and no error is raised anywhere. `issue_token`
+returns a string the request model accepts back, and an opaque one, so clients cannot come to
+depend on its interior. Pin it with a test that takes the token from page one,
 feeds it back, and asserts page two begins where page one stopped; asserting only that
 `NextToken` is present passes on a token that cannot be used.
 
@@ -1751,7 +1767,7 @@ Dev only: `moto` 5.2.5 (AWS mocks), `pytest` 9.2.0, `mypy` 1.0.0, `flake8` 6.0.0
 
 ## Updating Python Dependencies (uv-Managed)
 
-Wherever a `pyproject.toml` sits next to a `requirements*.txt`, the requirements file is a **generated artifact** exported from the project's lock — never edit it by hand. The projects locked with [uv](https://docs.astral.sh/uv/) (`uv.lock`) are `backend/`, `backend/lambdaLayers/base/`, `backend/lambdaLayers/authorizer/`, `backendAddons/edh/rootKeySync/lambdaLayer/`, `backendPipelines/multi/rapidPipelineEKS/lambdaLayer/`, `backendPipelines/conversion/3dBasic/lambdaContainer/`, `backendPipelines/ci/`, `backendPipelines/multi/rapidPipelineEKS/lambda/` and every CPU pipeline container (`backendPipelines/*/*/container/`, `lambdaImage/` of the 3D thumbnail, `containers/blender` and `containers/media` of the GenAI metadata pipeline), plus two GPU images' own requirements: the Cosmos Transfer NCCL wheel (`backendPipelines/genAi/nvidia/cosmos/transfer/container/`) and the Isaac Lab training image (`backendPipelines/simulation/isaacLabTraining/container/`). Six containers install the hashed export under the name `requirements.lock` (zip archive, video SOP BOM, CAD STEP agent, coordinate transform, Potree, Isaac Lab training), and Cosmos Transfer installs it as `requirements-nccl.lock`; the audit treats a top-level `requirements*.lock` beside a `uv.lock` like a `requirements*.txt`. The 3D Basic conversion image's export keeps the hashes (`pip install --require-hashes`) and its optional STEP input is the `step` dependency group, exported to `requirements-step.txt`; the developer guide's "Add or change a dependency" section (`documentation/docusaurus-site/docs/developer/setup.md`) has the commands. Do not start a new project on any other tool.
+Wherever a `pyproject.toml` sits next to a `requirements*.txt`, the requirements file is a **generated artifact** exported from the project's lock — never edit it by hand. The projects locked with [uv](https://docs.astral.sh/uv/) (`uv.lock`) are `backend/`, `backend/lambdaLayers/base/`, `backend/lambdaLayers/authorizer/`, `backendPipelines/multi/rapidPipelineEKS/lambdaLayer/`, `backendPipelines/conversion/3dBasic/lambdaContainer/`, `backendPipelines/ci/`, `backendPipelines/multi/rapidPipelineEKS/lambda/` and every CPU pipeline container (`backendPipelines/*/*/container/`, `lambdaImage/` of the 3D thumbnail, `containers/blender` and `containers/media` of the GenAI metadata pipeline), plus two GPU images' own requirements: the Cosmos Transfer NCCL wheel (`backendPipelines/genAi/nvidia/cosmos/transfer/container/`) and the Isaac Lab training image (`backendPipelines/simulation/isaacLabTraining/container/`). Six containers install the hashed export under the name `requirements.lock` (zip archive, video SOP BOM, CAD STEP agent, coordinate transform, Potree, Isaac Lab training), and Cosmos Transfer installs it as `requirements-nccl.lock`; the audit treats a top-level `requirements*.lock` beside a `uv.lock` like a `requirements*.txt`. The 3D Basic conversion image's export keeps the hashes (`pip install --require-hashes`) and its optional STEP input is the `step` dependency group, exported to `requirements-step.txt`; the developer guide's "Add or change a dependency" section (`documentation/docusaurus-site/docs/developer/setup.md`) has the commands. Do not start a new project on any other tool.
 
 uv is a developer and CI tool only. Deploys never run it: layer bundling installs the committed `requirements.txt` with pip. Every `pyproject.toml` pins the uv version it was locked with (`required-version`), so run that version (`uvx --from uv==<version> uv ...`); another version stops with an error instead of rewriting the lock. Each pyproject also sets `exclude-newer = "7 days"`, so a re-lock only picks releases older than seven days (the seven Image to 3D locks under `backendPipelines/genAi/imageTo3d/container/locks/` set an absolute date instead, which `locks/tools/relock.md` step 5 there keeps); a security fix younger than that is taken with a per-package override in `pyproject.toml` (see the CI audit paragraph below).
 

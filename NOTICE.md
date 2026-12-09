@@ -187,17 +187,20 @@ This software includes third party software subject to the following copyrights:
 
 **Python Backend Libraries**
 
-| Name                  | Version    | License    |
-| :-------------------- | :--------- | :--------- |
-| aws-lambda-powertools | 2.36.0     | MIT-0      |
-| pydantic              | 1.10.13    | MIT        |
-| opensearch-py         | 2.7.1      | Apache-2.0 |
-| casbin                | 1.36.0     | Apache-2.0 |
-| locked-dict           | 2023.10.22 | MIT        |
-| boto3                 | 1.43.126   | Apache-2.0 |
-| botocore              | 1.43.126   | Apache-2.0 |
-| urllib3               | >=2.6.0,<3 | MIT        |
-| requests              | 2.34.2     | Apache-2.0 |
+| Name                  | Version    | License                    |
+| :-------------------- | :--------- | :------------------------- |
+| aws-lambda-powertools | 2.36.0     | MIT-0                      |
+| pydantic              | 1.10.13    | MIT                        |
+| opensearch-py         | 2.7.1      | Apache-2.0                 |
+| casbin                | 1.36.0     | Apache-2.0                 |
+| locked-dict           | 2023.10.22 | MIT                        |
+| boto3                 | 1.43.126   | Apache-2.0                 |
+| botocore              | 1.43.126   | Apache-2.0                 |
+| urllib3               | >=2.6.0,<3 | MIT                        |
+| requests              | 2.34.2     | Apache-2.0                 |
+| cryptography          | 50.0.2     | Apache-2.0 OR BSD-3-Clause |
+| cffi                  | 2.0.0      | MIT                        |
+| pycparser             | 2.23       | BSD-3-Clause               |
 
 ---
 
@@ -839,15 +842,6 @@ from NVIDIA's published download URL, which the recipe exposes as a parameter.
 Operators accept the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license)
 by building this recipe; the build answers NVIDIA's first-run licence and telemetry prompts
 non-interactively, which is a record of that acceptance, not a substitute for it.
-
-The root key sync's Lambda layer (`backendAddons/edh/rootKeySync/lambdaLayer/`) installs these Python
-packages from PyPI when the layer is built:
-
-| Name         | Version | License                    |
-| :----------- | :------ | :------------------------- |
-| cryptography | 50.0.2  | Apache-2.0 OR BSD-3-Clause |
-| cffi         | 2.0.0   | MIT                        |
-| pycparser    | 2.22    | BSD-3-Clause               |
 
 ---
 

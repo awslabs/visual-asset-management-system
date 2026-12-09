@@ -8,6 +8,7 @@ import * as cdk from "aws-cdk-lib";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as kms from "aws-cdk-lib/aws-kms";
+import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as sns from "aws-cdk-lib/aws-sns";
@@ -107,7 +108,10 @@ const buildFixture = (quarantineBlocksDownload: boolean) => {
         s3: lazy((id: string) => new s3.Bucket(stack, id)),
         cloudWatchAuditLogGroups: lazy(logGroup),
         sns: lazy((id: string) => new sns.Topic(stack, id)),
-        encryption: { kmsKey },
+        encryption: {
+            kmsKey,
+            pagingTokenSecret: new secretsmanager.Secret(stack, "PagingTokenSecret"),
+        },
         eventBridge: {
             orchestrationBus: new events.EventBus(stack, "OrchestrationBus"),
             eventSourcePrefix: "vams-test",

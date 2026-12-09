@@ -28,6 +28,7 @@ from handlers.compliance import complianceAuditService as audit_svc
 from handlers.compliance import complianceEvaluateService as evaluate_svc
 from handlers.compliance import complianceQuarantineService as quarantine_svc
 from backend.tests.handlers.compliance._harness import live_only_asset_table
+from backend.tests.pagingTokenAssertions import legacy_token
 
 DB = "scale-db"
 OTHER_DB = "other-db"
@@ -160,11 +161,12 @@ class TestTheDatabaseOverviewAt5000Assets:
         assert names and all(name.startswith("Turbine Blade") for name in names)
         page_reads = reads - (len(evaluate_svc.OVERVIEW_STATES) + 1)
         assert page_reads <= listing.DEFAULT_READ_BUDGET + COUNT_READS_BOUND
-        # 100 matches exist (every 50th asset); a page that stopped at the budget says so.
+        # 100 matches exist (every 50th asset); a page that stopped at the budget says so. The
+        # token is tied to the request's filters, so the next pages send the same text.
         total = len(names)
         token = body.get("NextToken")
         while token:
-            body, _ = _overview(tables, text="turbine", maxItems="100", startingToken=token)
+            body, _ = _overview(tables, text="TURBINE", maxItems="100", startingToken=token)
             total += len(body["assets"])
             token = body.get("NextToken")
         assert total == STATE_ROWS // 50
@@ -329,6 +331,9 @@ class TestQueryPage:
                                                                           "assetId": "a"}
         assert listing.decode_token(token, ("entryId",)) is None
         assert listing.decode_token("%%%", ("entryId",)) is None
+        # A key in the earlier plain form (Base64 of its JSON) is not a token.
+        assert listing.decode_token(legacy_token({"databaseId": "db", "assetId": "a"}),
+                                    ("databaseId", "assetId")) is None
 
     def test_the_name_attributes(self):
         names = listing.asset_name_attributes("x1", "  Turbine Blade ")

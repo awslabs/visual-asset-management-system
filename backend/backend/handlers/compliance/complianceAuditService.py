@@ -24,8 +24,6 @@ than the parent's only where the caller may read that database and its assets, t
 `unauthorizedNodes` (`cascadeAuditSummary.details_for_reader`), on every path that returns them.
 """
 
-import base64
-import json
 from datetime import datetime, timezone
 
 import boto3
@@ -44,6 +42,7 @@ from common.compliance.cascadeAuditSummary import (
     LIVE_HIDDEN, LIVE_SHOWN, LIVE_UNAUTHORIZED, details_for_reader, live_node_keys,
 )
 from common.resourceNames import ResourceKeys, get_table_name
+from common.pagingToken import bind_request
 from common.validators import validate
 from common.compliance.routeAudit import (
     audit_outcome, failure_outcome, request_parameters, response_count,
@@ -136,6 +135,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 def _handle_request(event) -> APIGatewayProxyResponseV2:
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
 
     try:
         method = event["requestContext"]["http"]["method"]
@@ -300,8 +300,9 @@ def _expect_descendants(access, entries):
 
 def _page_arguments(event, params, key_attributes=None):
     """(page_size, exclusive_start_key) from `limit` / `maxItems` and `startingToken`, or a
-    validation response when they are malformed. A token must decode to a non-empty JSON object;
-    with `key_attributes`, to one carrying exactly those string attributes (`_index_key`)."""
+    validation response when they are malformed. A token must be one issued for this request
+    holding a non-empty object (`listing.decode_token`); with `key_attributes`, one carrying exactly
+    those string attributes (`_index_key`)."""
     raw_size = params.get("maxItems", params.get("limit", str(DEFAULT_AUDIT_PAGE_SIZE)))
     try:
         page_size = int(raw_size)
@@ -312,11 +313,8 @@ def _page_arguments(event, params, key_attributes=None):
     exclusive_start_key = None
     starting_token = params.get("startingToken")
     if starting_token:
-        try:
-            exclusive_start_key = json.loads(base64.b64decode(starting_token, validate=True).decode("utf-8"))
-        except (ValueError, TypeError):
-            exclusive_start_key = None
-        if not isinstance(exclusive_start_key, dict) or not exclusive_start_key:
+        exclusive_start_key = listing.decode_token(starting_token)
+        if exclusive_start_key is None:
             return None, None, validation_error(
                 body={"message": INVALID_PAGINATION_TOKEN_MESSAGE}, event=event)
         if key_attributes is not None:
@@ -353,10 +351,6 @@ def _timestamp_condition(key_condition, start_date, end_date):
     if end_date:
         return key_condition & Key("timestamp").lte(end_date)
     return key_condition
-
-
-def _encode_token(last_evaluated_key):
-    return base64.b64encode(json.dumps(last_evaluated_key, default=str).encode("utf-8")).decode("utf-8")
 
 
 # The answer to a `startDate` or `endDate` that is not an ISO-8601 date or date and time.
@@ -450,7 +444,7 @@ def get_asset_audit(event, database_id, asset_id, params):
     result = {"entries": [entry_answer(details_for_reader(entry, visible, readable, live))
                           for entry in items]}
     if "LastEvaluatedKey" in response:
-        result["NextToken"] = _encode_token(response["LastEvaluatedKey"])
+        result["NextToken"] = listing.encode_token(response["LastEvaluatedKey"])
     return success(body=result)
 
 
@@ -475,20 +469,11 @@ def _audit_filter(database_id=None, text=None, event_type=None):
     return expression
 
 
-def _token_value(starting_token):
-    """The JSON object a token decodes to, or None when it is not Base64 JSON of a non-empty object."""
-    try:
-        decoded = json.loads(base64.b64decode(starting_token, validate=True).decode("utf-8"))
-    except (ValueError, TypeError):
-        return None
-    return decoded if isinstance(decoded, dict) and decoded else None
-
-
 def _token_kind(token):
     """Which listing issued a decoded token: `event` (EventTypeIndex, `{"partition", "key"}`), `merge`
     (the databases a reader may read, `{"databases": ...}`), `date` (an AuditByDateGSI key) or
     `database` (a DatabaseIndex key). A token always continues on the index that issued it, so a
-    token issued before an upgrade, or while DatabaseIndex was being built, stays valid."""
+    token issued while DatabaseIndex was being built stays valid."""
     if "partition" in token:
         return TOKEN_EVENT_TYPE
     if MERGE_TOKEN_FIELD in token:
@@ -501,7 +486,7 @@ def _token_kind(token):
 def _merge_token(positions):
     """The token of a merged page: each database's resume point as `[timestamp, entryId]`, or null
     for a database none of whose entries were taken yet."""
-    return _encode_token({MERGE_TOKEN_FIELD: {
+    return listing.encode_token({MERGE_TOKEN_FIELD: {
         partition: None if key is None else [key["timestamp"], key["entryId"]]
         for partition, key in positions.items()}})
 
@@ -648,7 +633,7 @@ def query_audit(event, params):
     if page_size is None:
         return validation_error(body={"message": "limit must be an integer"}, event=event)
     starting_token = params.get("startingToken") or None
-    token = _token_value(starting_token) if starting_token else None
+    token = listing.decode_token(starting_token) if starting_token else None
     if starting_token and token is None:
         return validation_error(body={"message": INVALID_PAGINATION_TOKEN_MESSAGE}, event=event)
 
@@ -780,7 +765,7 @@ def _route_page(page, token, starting_token, database_id, asset_id, event_type, 
             "AssetIndex", ASSET_INDEX_KEY_ATTRIBUTES,
             Key("databaseId:assetId").eq(f"{database_id}:{asset_id}"),
             _audit_filter(text=page.text, event_type=event_type), start_key)
-        return entries, _encode_token(next_key) if next_key else None
+        return entries, listing.encode_token(next_key) if next_key else None
 
     if kind in (TOKEN_EVENT_TYPE, TOKEN_DATE):
         return _global_page(page, token, kind, database_id, event_type)
@@ -803,7 +788,7 @@ def _route_page(page, token, starting_token, database_id, asset_id, event_type, 
             logger.info("DatabaseIndex is not readable yet; the database's entries are read from "
                         "the date-ordered trail")
             return _global_page(page, None, None, database_id, event_type)
-        return entries, _encode_token(next_key) if next_key else None
+        return entries, listing.encode_token(next_key) if next_key else None
 
     if kind == TOKEN_DATABASE:
         return None
@@ -862,7 +847,7 @@ def _global_page(page, token, kind, database_id, event_type):
             _audit_filter(database_id=database_id, text=page.text), start_key)
         if not next_key:
             return entries, None
-        return entries, _encode_token({"partition": event_type, "key": next_key})
+        return entries, listing.encode_token({"partition": event_type, "key": next_key})
     start_key = None
     if token is not None:
         start_key = _index_key(token, DATE_INDEX_KEY_ATTRIBUTES) if kind == TOKEN_DATE else None
@@ -872,4 +857,4 @@ def _global_page(page, token, kind, database_id, event_type):
         "AuditByDateGSI", DATE_INDEX_KEY_ATTRIBUTES,
         Key("allListPartition").eq(AUDIT_LIST_PARTITION),
         _audit_filter(database_id=database_id, text=page.text), start_key)
-    return entries, _encode_token(next_key) if next_key else None
+    return entries, listing.encode_token(next_key) if next_key else None

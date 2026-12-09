@@ -14,8 +14,8 @@ import pytest
 from boto3.dynamodb.conditions import ConditionExpressionBuilder
 
 from backend.tests.handlers.compliance._harness import (
-    ASSET, DB, SCHEMA, USER, body_of, claims_for, decode_token, encode_token, enforcer, rest_event,
-    schema_row, stored_id_checks,
+    ASSET, DB, SCHEMA, USER, body_of, claims_for, encode_token, enforcer, rest_event,
+    schema_row, stored_id_checks, token_cursor, with_starting_token,
 )
 from handlers.compliance import complianceEvaluateService as svc
 from handlers.compliance import complianceEvaluationStore as store
@@ -455,25 +455,35 @@ class TestValidation:
         mocks["evaluation"].query.assert_not_called()
         mocks["state"].query.assert_not_called()
 
-    @pytest.mark.parametrize("token", ["!!not-base64!!", encode_token([1]), encode_token("k"),
-                                       encode_token({})],
-                             ids=["not-base64", "list", "string", "empty-object"])
-    def test_a_malformed_evaluations_pagination_token_is_rejected(self, token):
-        response, mocks = _run(rest_event("GET", EVALUATIONS_PATH, ASSET_PARAMS,
-                                          query_params={"startingToken": token}))
+    @pytest.mark.parametrize("path,params,token", [
+        (EVALUATIONS_PATH, ASSET_PARAMS, "!!not-base64!!"),
+        (EVALUATIONS_PATH, ASSET_PARAMS, encode_token({
+            "evaluationId": "e2", "databaseId:assetId": f"{DB}:{ASSET}", "evaluatedAt": "t"})),
+        (STATE_DB_PATH, DB_PARAMS, "!!not-base64!!"),
+        (STATE_DB_PATH, DB_PARAMS, encode_token({"databaseId": DB, "assetId": "a"})),
+    ], ids=["evaluations-not-base64", "evaluations-earlier-plain-form", "overview-not-base64",
+            "overview-earlier-plain-form"])
+    def test_a_token_that_is_not_one_the_listing_issued_is_rejected(self, path, params, token):
+        response, mocks = _run(rest_event("GET", path, params, query_params={"startingToken": token}),
+                               state_rows=[{"assetId": "a", "complianceState": "compliant"}])
+        assert response["statusCode"] == 400
+        assert body_of(response)["message"] == "Invalid pagination token"
+        mocks["evaluation"].query.assert_not_called()
+        mocks["state"].query.assert_not_called()
+
+    @pytest.mark.parametrize("cursor", [[1], "k", {}], ids=["list", "string", "empty-object"])
+    def test_a_malformed_evaluations_pagination_token_is_rejected(self, cursor):
+        response, mocks = _run(with_starting_token(
+            rest_event("GET", EVALUATIONS_PATH, ASSET_PARAMS), cursor))
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Invalid pagination token"
         mocks["evaluation"].query.assert_not_called()
 
-    @pytest.mark.parametrize("token", [
-        "!!not-base64!!", encode_token([1]), encode_token("offset"), encode_token({}),
-        encode_token({"offset": -1}), encode_token({"offset": "3"}), encode_token({"offset": True}),
-        encode_token({"offset": 1.5}),
-    ], ids=["not-base64", "list", "string", "no-offset", "negative", "string-offset", "bool",
-            "float"])
-    def test_a_malformed_overview_pagination_token_is_rejected(self, token):
-        response, mocks = _run(rest_event("GET", STATE_DB_PATH, DB_PARAMS,
-                                          query_params={"startingToken": token}),
+    @pytest.mark.parametrize("cursor", [
+        [1], "offset", {}, {"offset": -1}, {"offset": "3"}, {"offset": True}, {"offset": 1.5},
+    ], ids=["list", "string", "no-offset", "negative", "string-offset", "bool", "float"])
+    def test_a_malformed_overview_pagination_token_is_rejected(self, cursor):
+        response, mocks = _run(with_starting_token(rest_event("GET", STATE_DB_PATH, DB_PARAMS), cursor),
                                state_rows=[{"assetId": "a", "complianceState": "compliant"}])
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Invalid pagination token"
@@ -770,11 +780,11 @@ class TestListings:
     def test_the_evaluation_history_token_round_trips(self):
         last_key = {"evaluationId": "e2", "databaseId:assetId": f"{DB}:{ASSET}",
                     "evaluatedAt": "2026-01-01T00:00:00+00:00"}
-        response, _ = _run(rest_event("GET", EVALUATIONS_PATH, ASSET_PARAMS,
-                                      query_params={"maxItems": "1"}),
-                           evaluation_rows=[{"evaluationId": "e2"}], evaluation_last_key=last_key)
+        event = rest_event("GET", EVALUATIONS_PATH, ASSET_PARAMS, query_params={"maxItems": "1"})
+        response, _ = _run(event, evaluation_rows=[{"evaluationId": "e2"}],
+                           evaluation_last_key=last_key)
         token = body_of(response)["NextToken"]
-        assert decode_token(token) == last_key
+        assert token_cursor(token, event) == last_key
 
         response, mocks = _run(rest_event("GET", EVALUATIONS_PATH, ASSET_PARAMS,
                                           query_params={"maxItems": "1", "startingToken": token}),
@@ -795,8 +805,8 @@ class TestListings:
     def test_a_history_token_from_another_listing_is_rejected_before_any_read(self, token):
         """A key that is not the AssetIndex's never reaches ExclusiveStartKey, where DynamoDB would
         fail it as an internal error."""
-        response, mocks = _run(rest_event("GET", EVALUATIONS_PATH, ASSET_PARAMS,
-                                          query_params={"startingToken": encode_token(token)}))
+        response, mocks = _run(with_starting_token(
+            rest_event("GET", EVALUATIONS_PATH, ASSET_PARAMS), token))
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Invalid pagination token"
         mocks["evaluation"].query.assert_not_called()

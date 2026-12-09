@@ -4,10 +4,10 @@
 import os
 import boto3
 import json
-import base64
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from common.timestamps import utc_now
+from common.pagingToken import bind_request, issue_token, read_token, InvalidPagingTokenError
 from typing import Dict, List, Optional, Tuple, Any
 from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeDeserializer
@@ -211,6 +211,9 @@ def get_asset_with_permissions(databaseId: str, assetId: str, operation: str, cl
         logger.exception(f"Error getting asset with permissions: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving asset")
 
+# The purpose an export continuation token is issued for, so it is read only by this export.
+EXPORT_TOKEN_PURPOSE = "assetExport"
+
 def create_pagination_token(last_index: int, asset_tree: List[Dict],
                             file_resume_after_key: Optional[str] = None) -> str:
     """Create pagination token
@@ -228,17 +231,15 @@ def create_pagination_token(last_index: int, asset_tree: List[Dict],
     }
     if file_resume_after_key:
         token_data['fileResumeAfterKey'] = file_resume_after_key
-    json_str = json.dumps(token_data)
-    return base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+    return issue_token(token_data, purpose=EXPORT_TOKEN_PURPOSE)
 
 def parse_pagination_token(token: str) -> Dict:
-    """Parse pagination token"""
-    try:
-        json_str = base64.b64decode(token.encode('utf-8')).decode('utf-8')
-        return json.loads(json_str)
-    except Exception as e:
-        logger.exception(f"Error parsing pagination token: {e}")
-        raise VAMSGeneralErrorResponse("Invalid pagination token format")
+    """Read a pagination token this export issued for this caller and asset (common.pagingToken).
+    Any other token is answered 400 "Invalid pagination token"."""
+    token_data = read_token(token, purpose=EXPORT_TOKEN_PURPOSE)
+    if not isinstance(token_data, dict):
+        raise InvalidPagingTokenError()
+    return token_data
 
 def stage_export_payload(payload_bytes: bytes, databaseId: str, assetId: str) -> str:
     """Write an export payload to the auxiliary bucket and return a presigned URL for it"""
@@ -2031,6 +2032,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for asset export operations"""
     global claims_and_roles, bucket_cache
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     # Clear bucket cache for each new request
     bucket_cache = {}

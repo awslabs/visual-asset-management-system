@@ -42,7 +42,7 @@ import backend.backend.handlers.authz as authz_module
 from backend.tests.handlers.authz import shipped_constraints
 from backend.tests.handlers.compliance import _cdkTables
 from backend.tests.handlers.compliance._harness import (
-    body_of, claims_for, mirror_engine, real_constants, rest_event,
+    body_of, claims_for, mirror_engine, real_constants, rest_event, sealed_token, token_cursor,
 )
 from common.compliance.auditRecord import build_audit_item
 from handlers.compliance import complianceAuditService as audit_svc
@@ -322,11 +322,8 @@ class _Caller:
 
     def page(self, **query):
         """(status, body, audit reads) of one request."""
-        if "databaseId" in query:
-            query["databaseId"] = query["databaseId"].replace("#", "%23")
         reads = len(self.audit.queries)
-        response = audit_svc.lambda_handler(
-            rest_event("GET", "/compliance/audit", query_params=query), MagicMock())
+        response = audit_svc.lambda_handler(_listing_event(**query), MagicMock())
         assert response["statusCode"] < 500, response
         return response["statusCode"], body_of(response), len(self.audit.queries) - reads
 
@@ -349,12 +346,25 @@ class _Caller:
         return ids, requests
 
 
-def _token(value):
+def _listing_event(**query):
+    """The audit listing request with these query parameters (a `#` in `databaseId` sent encoded)."""
+    if "databaseId" in query:
+        query["databaseId"] = query["databaseId"].replace("#", "%23")
+    return rest_event("GET", "/compliance/audit", query_params=query)
+
+
+def _token(value, **filters):
+    """The token the listing with `filters` would issue the caller to resume at `value`."""
+    return sealed_token(value, _listing_event(**filters), USER_ID)
+
+
+def _decoded(token, **filters):
+    return token_cursor(token, _listing_event(**filters), USER_ID)
+
+
+def _plain_token(value):
+    """A token in the earlier form, Base64 of the JSON value, which the listing refuses."""
     return base64.b64encode(json.dumps(value).encode("utf-8")).decode("utf-8")
-
-
-def _decoded(token):
-    return json.loads(base64.b64decode(token))
 
 
 def _entry(entry_id):
@@ -500,7 +510,7 @@ class TestTokens:
         fin = _expected("admin", {"databaseId": FIN})
         last = _entry(fin[9])
         token = _token({"entryId": last["entryId"], "allListPartition": "audit",
-                        "timestamp": last["timestamp"]})
+                        "timestamp": last["timestamp"]}, databaseId=FIN)
         with _Caller(trail, "admin") as caller:
             ids, _ = caller.walk(50, token=token, databaseId=FIN)
         assert ids == fin[10:]
@@ -511,7 +521,8 @@ class TestTokens:
         last = _entry(checks[4])
         token = _token({"partition": "compliance_check",
                         "key": {"entryId": last["entryId"], "eventType": "compliance_check",
-                                "timestamp": last["timestamp"]}})
+                                "timestamp": last["timestamp"]}},
+                       databaseId=FIN, eventType="compliance_check")
         with _Caller(trail, "admin") as caller:
             ids, _ = caller.walk(50, token=token, databaseId=FIN, eventType="compliance_check")
         assert ids == checks[5:]
@@ -547,7 +558,17 @@ class TestTokens:
             "another-databases-key", "database-key-without-a-database-filter"])
     def test_a_token_of_another_listing_is_refused_before_any_read(self, trail, token, filters):
         with _Caller(trail, "admin") as caller:
-            status, body, reads = caller.page(startingToken=_token(token), **filters)
+            status, body, reads = caller.page(startingToken=_token(token, **filters), **filters)
+        assert (status, body["message"], reads) == (400, "Invalid pagination token", 0)
+
+    @pytest.mark.parametrize("token,filters", [
+        ({"databases": {FIN: None}}, {}),
+        ({"entryId": "e", "databaseId": FIN, "timestamp": "t"}, {"databaseId": FIN}),
+    ], ids=["merged-token", "database-key"])
+    def test_a_token_in_the_earlier_plain_form_is_refused_before_any_read(self, trail, token,
+                                                                          filters):
+        with _Caller(trail, "admin") as caller:
+            status, body, reads = caller.page(startingToken=_plain_token(token), **filters)
         assert (status, body["message"], reads) == (400, "Invalid pagination token", 0)
 
 
@@ -563,7 +584,7 @@ class TestWhileTheIndexIsBeingBuilt:
             _, first, _ = caller.page(databaseId=FIN, maxItems="200")
             ids, _ = caller.walk(200, databaseId=FIN)
         assert ids == _expected("admin", {"databaseId": FIN})
-        assert "allListPartition" in _decoded(first["NextToken"])
+        assert "allListPartition" in _decoded(first["NextToken"], databaseId=FIN)
 
     def test_a_scoped_callers_listing_reads_the_date_ordered_trail_to_the_end(self, trail):
         role = "compliance admin of fin-db1"

@@ -90,6 +90,11 @@ DELIBERATE_DEPARTURES = {
     # The authorizer's origin verification secret read: short timeouts and two retries, so a VPC
     # with no route to Secrets Manager falls back to the TCP peer inside the authorizer timeout.
     ("common/auth/originVerify.py", "retry_config"),
+    # The listing continuation-token key read, once per Lambda process inside a listing request: short
+    # connect/read timeouts in botocore's standard mode, so a VPC with no route to Secrets Manager
+    # answers the request with a 500 in seconds instead of holding it to the API timeout.
+    ("common/pagingToken.py",
+     "BotoConfig(connect_timeout=2, read_timeout=5, retries={'mode': 'standard'})"),
     # Best-effort EventBridge publishes on a hot ingestion path and on the job callback: bounded
     # connect/read timeouts so an unreachable endpoint fails fast instead of blocking the caller.
     ("handlers/indexing/sqsBucketSync.py",

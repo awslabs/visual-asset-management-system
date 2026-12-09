@@ -409,9 +409,11 @@ retrieve the complete set.
 has to be something the request model accepts back, on the parameter the handler actually
 reads. Emitting the raw `LastEvaluatedKey` **dict** as `NextToken` while the request model
 declares `startingToken: Optional[str]` yields a token no client can return: page one looks
-correct, every later page is unreachable, and no error is raised anywhere. Base64-encode the
-key so it is a string and opaque (clients then cannot depend on its interior), and pin it
-with a test that takes the token from page one, feeds it back, and asserts page two begins
+correct, every later page is unreachable, and no error is raised anywhere. Build the token with
+`common.pagingToken.issue_token` and read it with `read_token` (after `bind_request(event,
+claims_and_roles)` in the handler): the token is a string, opaque, tied to the caller and the
+request, and expires after 24 hours, so clients cannot depend on its interior. Never encode a
+cursor by hand. Pin it with a test that takes the token from page one, feeds it back, and asserts page two begins
 where page one stopped — asserting only that `NextToken` is present passes on a token that
 cannot be used.
 
@@ -1500,7 +1502,7 @@ return {
 
 Prefer `apiBuilder2-nestedStack.ts` for new endpoints. Place a function in `apiBuilder` only when it must share a directly-referenced function instance defined there. `attachFunctionToApi` records a descriptor in the cross-stack `RouteRegistry` (passed as `registry`) and creates no API resource itself; the API implementation, built last, renders the whole registry into one OpenAPI document. Registering the same method + path twice throws at synth. This rule governs core endpoints. `apiBuilder-nestedStack.ts` and `apiBuilder2-nestedStack.ts` hold most routes (`apiBuilder3-nestedStack.ts` holds the audit log search routes), but a feature stack registers the routes of the Lambdas it builds into the same registry: `searchBuilder-nestedStack.ts` registers `/search` and `/search/simple`, plus `POST /search/nlp` only when `app.vectorSearch.enabled` is on, and add-on stacks such as `physnaSyncBuilder-nestedStack.ts` register theirs only when the add-on is enabled. A fork registers its routes from `infra/lib/nestedStacks/custom/customResources.ts`, built inside the `CustomBuilder` nested stack, which the REST API stack depends on. `rest-api-gateway-construct.ts` registers the anonymous `/api/amplify-config` and `/api/version` with `registry.register(` directly. `infra/test/api/apiRouteBackendCdkParity.test.ts` checks the synthesized routes against `apiRoutes.py` and the route lists it splices in (`addonApiRoutes.py`, `custom/customApiRoutes.py`).
 
-**Do not consolidate the API stacks.** They stay split so each carries its own budget against the two per-template CloudFormation ceilings — 500 resources and a 1,000,000-byte template body, neither adjustable. In the worst-case commercial cell (customer managed key, every Lambda in the VPC, Deadline Cloud, Download as Zip) `apiBuilder` emits 151 resources in a ~0.46 MB template and `apiBuilder2` emits 245 in ~0.75 MB, so body size fills well ahead of resource count and is what the split buys headroom against. `apiBuilder3` holds the audit log search and its five `/audit` routes (3 resources, ~0.02 MB), and `infra/test/api/nestedTemplateSizeGuard.test.ts` fails when a shipped or standard worst-case template (commercial, GovCloud, EU Sovereign) exceeds 940,000 bytes (960,000 with a long base stack name, and in the NVIDIA Cosmos every-model cell at the longest deployable base name, #2229); put new functions in `apiBuilder3` when it does. Shared IAM suppressions go through `addIamNagSuppressions`, which writes them on the IAM resources alone; copied onto every resource, they put `apiBuilder2` over the body limit in that cell.
+**Do not consolidate the API stacks.** They stay split so each carries its own budget against the two per-template CloudFormation ceilings — 500 resources and a 1,000,000-byte template body, neither adjustable. In the worst-case commercial cell (customer managed key, every Lambda in the VPC, Deadline Cloud, Download as Zip) `apiBuilder` emits 151 resources in a ~0.46 MB template and `apiBuilder2` emits 246 in ~0.76 MB, so body size fills well ahead of resource count and is what the split buys headroom against. `apiBuilder3` holds the audit log search and its five `/audit` routes (3 resources, ~0.02 MB), and `infra/test/api/nestedTemplateSizeGuard.test.ts` fails when a shipped or standard worst-case template (commercial, GovCloud, EU Sovereign) exceeds 940,000 bytes (960,000 with a long base stack name, and in the NVIDIA Cosmos every-model cell at the longest deployable base name, #2229); put new functions in `apiBuilder3` when it does. Shared IAM suppressions go through `addIamNagSuppressions`, which writes them on the IAM resources alone; copied onto every resource, they put `apiBuilder2` over the body limit in that cell.
 
 A third limit is not relieved by the split: **API Gateway resources per REST API** (300 by default, adjustable). Routes from all the API stacks land in one `RouteRegistry` and are materialized on one `SpecRestApi`, so the path tree — 164 nodes from 131 OpenAPI paths — is a whole-deployment figure. It counts nodes, not routes: `/database/{databaseId}/assets` is three nodes, and a sibling path sharing that prefix adds only its own leaf. `infra/test/api/apiStackCeilings.test.ts` asserts every figure here against the synthesized templates.
 
@@ -1896,7 +1898,7 @@ class Test[Domain]Handler:
 
 ### **Rule 11: uv-Managed Requirements Files Are Generated — Never Edit Directly**
 
-Wherever a `pyproject.toml` sits next to a `requirements*.txt`, the requirements file is a **generated artifact** exported from the project's lock — never edit it by hand. The projects locked with [uv](https://docs.astral.sh/uv/) (`uv.lock`) are `backend/`, `backend/lambdaLayers/base/`, `backend/lambdaLayers/authorizer/`, `backendAddons/edh/rootKeySync/lambdaLayer/`, `backendPipelines/multi/rapidPipelineEKS/lambdaLayer/`, `backendPipelines/conversion/3dBasic/lambdaContainer/`, `backendPipelines/ci/`, `backendPipelines/multi/rapidPipelineEKS/lambda/` and every CPU pipeline container (`backendPipelines/*/*/container/`, `lambdaImage/` of the 3D thumbnail, `containers/blender` and `containers/media` of the GenAI metadata pipeline), plus two GPU images' own requirements: the Cosmos Transfer NCCL wheel (`backendPipelines/genAi/nvidia/cosmos/transfer/container/`) and the Isaac Lab training image (`backendPipelines/simulation/isaacLabTraining/container/`). Six containers install the hashed export under the name `requirements.lock` (zip archive, video SOP BOM, CAD STEP agent, coordinate transform, Potree, Isaac Lab training), and Cosmos Transfer installs it as `requirements-nccl.lock`; the audit treats a top-level `requirements*.lock` beside a `uv.lock` like a `requirements*.txt`. The 3D Basic conversion image's export keeps the hashes (`pip install --require-hashes`) and its optional STEP input is the `step` dependency group, exported to `requirements-step.txt`; the developer guide's "Add or change a dependency" section (`documentation/docusaurus-site/docs/developer/setup.md`) has the commands. Do not start a new project on any other tool.
+Wherever a `pyproject.toml` sits next to a `requirements*.txt`, the requirements file is a **generated artifact** exported from the project's lock — never edit it by hand. The projects locked with [uv](https://docs.astral.sh/uv/) (`uv.lock`) are `backend/`, `backend/lambdaLayers/base/`, `backend/lambdaLayers/authorizer/`, `backendPipelines/multi/rapidPipelineEKS/lambdaLayer/`, `backendPipelines/conversion/3dBasic/lambdaContainer/`, `backendPipelines/ci/`, `backendPipelines/multi/rapidPipelineEKS/lambda/` and every CPU pipeline container (`backendPipelines/*/*/container/`, `lambdaImage/` of the 3D thumbnail, `containers/blender` and `containers/media` of the GenAI metadata pipeline), plus two GPU images' own requirements: the Cosmos Transfer NCCL wheel (`backendPipelines/genAi/nvidia/cosmos/transfer/container/`) and the Isaac Lab training image (`backendPipelines/simulation/isaacLabTraining/container/`). Six containers install the hashed export under the name `requirements.lock` (zip archive, video SOP BOM, CAD STEP agent, coordinate transform, Potree, Isaac Lab training), and Cosmos Transfer installs it as `requirements-nccl.lock`; the audit treats a top-level `requirements*.lock` beside a `uv.lock` like a `requirements*.txt`. The 3D Basic conversion image's export keeps the hashes (`pip install --require-hashes`) and its optional STEP input is the `step` dependency group, exported to `requirements-step.txt`; the developer guide's "Add or change a dependency" section (`documentation/docusaurus-site/docs/developer/setup.md`) has the commands. Do not start a new project on any other tool.
 
 uv is a developer and CI tool only. Deploys never run it: layer bundling installs the committed `requirements.txt` with pip. Every `pyproject.toml` pins the uv version it was locked with (`required-version`), so run that version (`uvx --from uv==<version> uv ...`); another version stops with an error instead of rewriting the lock. Each pyproject also sets `exclude-newer = "7 days"`, so a re-lock only picks releases older than seven days (the seven Image to 3D locks under `backendPipelines/genAi/imageTo3d/container/locks/` set an absolute date instead, which `locks/tools/relock.md` step 5 there keeps); a security fix younger than that is taken with a per-package override in `pyproject.toml` (see the CI audit paragraph below).
 
@@ -3047,14 +3049,9 @@ query_params_dict = {
     'Limit': int(query_params['pageSize'])
 }
 
-# Add ExclusiveStartKey if startingToken provided (decode base64)
+# Add ExclusiveStartKey if startingToken provided (common.pagingToken; any other token is a 400)
 if query_params.get('startingToken'):
-    try:
-        decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-        query_params_dict['ExclusiveStartKey'] = json.loads(decoded_token)
-    except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-        logger.exception(f"Invalid startingToken format: {e}")
-        raise VAMSGeneralErrorResponse("Invalid pagination token")
+    query_params_dict['ExclusiveStartKey'] = read_token(query_params['startingToken'])
 
 # Single query call with pagination
 response = dynamodb_client.query(**query_params_dict)
@@ -3077,10 +3074,9 @@ for item in response.get('Items', []):
 # Build response with nextToken
 result = {"Items": authorized_items}
 
-# Return LastEvaluatedKey as nextToken if present (base64 encoded)
+# Return LastEvaluatedKey as nextToken if present (common.pagingToken)
 if 'LastEvaluatedKey' in response:
-    json_str = json.dumps(response['LastEvaluatedKey'])
-    result["NextToken"] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+    result["NextToken"] = issue_token(response['LastEvaluatedKey'])
 ```
 
 ### **DynamoDB Scan Pattern (for API responses)**
@@ -3100,14 +3096,9 @@ scan_params = {
 if filter_expression:
     scan_params['ScanFilter'] = filter_expression
 
-# Add ExclusiveStartKey if startingToken provided (decode base64)
+# Add ExclusiveStartKey if startingToken provided (common.pagingToken; any other token is a 400)
 if query_params.get('startingToken'):
-    try:
-        decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-        scan_params['ExclusiveStartKey'] = json.loads(decoded_token)
-    except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-        logger.exception(f"Invalid startingToken format: {e}")
-        raise VAMSGeneralErrorResponse("Invalid pagination token")
+    scan_params['ExclusiveStartKey'] = read_token(query_params['startingToken'])
 
 # Single scan call with pagination
 response = dynamodb_client.scan(**scan_params)
@@ -3130,10 +3121,9 @@ for item in response.get('Items', []):
 # Build response with nextToken
 result = {"Items": authorized_items}
 
-# Return LastEvaluatedKey as nextToken if present (base64 encoded)
+# Return LastEvaluatedKey as nextToken if present (common.pagingToken)
 if 'LastEvaluatedKey' in response:
-    json_str = json.dumps(response['LastEvaluatedKey'])
-    result["NextToken"] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+    result["NextToken"] = issue_token(response['LastEvaluatedKey'])
 ```
 
 ### **Internal Data Fetching Pattern (for constructing larger datasets)**

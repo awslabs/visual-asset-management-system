@@ -13,6 +13,7 @@ import { Duration, Names } from "aws-cdk-lib";
 import {
     addIamNagSuppressions,
     suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
     suppressCdkNagUnscopableResourceWildcard,
 } from "../helper/security";
 import {
@@ -626,6 +627,8 @@ export function buildExecutionServiceFunction(
         vpc,
         subnets
     );
+    // The asset-scoped and global execution lists return NextToken.
+    grantPagingTokenSecretRead(fun, storageResources);
     for (const statement of executionRouteSetDynamoStatements(
         storageResources,
         EXECUTION_SERVICE_ROUTE_SET_SERVICE
@@ -2071,6 +2074,7 @@ export function buildWorkflowServiceV2Function(
     );
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(fun);

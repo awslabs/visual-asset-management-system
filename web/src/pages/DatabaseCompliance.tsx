@@ -24,6 +24,7 @@ import Synonyms from "../synonyms";
 import {
     fetchDatabaseComplianceOverview,
     evaluateDatabaseCompliance,
+    isRefusedSweepToken,
     getDatabaseBindings,
     fetchComplianceSchemas,
     bindableSchemas,
@@ -677,6 +678,9 @@ const DatabaseCompliancePage: React.FC = () => {
             setEvaluateAllToken(result.NextToken || undefined);
             await finishAction({ message: evaluateAllMessage(result) });
         } else {
+            // A call refused for its token drops it, so the next Evaluate All starts a new
+            // evaluation; after any other failure the next Evaluate All goes on with the token.
+            if (isRefusedSweepToken(result)) setEvaluateAllToken(undefined);
             await finishAction({
                 refusal: typeof result === "string" ? result : "Evaluation failed",
             });

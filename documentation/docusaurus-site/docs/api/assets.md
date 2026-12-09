@@ -69,7 +69,7 @@ Returns a paginated list of all assets in the specified database. By default, ar
             }
         }
     ],
-    "NextToken": "eyJ...",
+    "NextToken": "v1.8KqzN0pW...",
     "truncated": true
 }
 ```
@@ -116,7 +116,7 @@ Returns a paginated list of all assets across all databases that the user has pe
             "tags": ["architecture"]
         }
     ],
-    "NextToken": "eyJ...",
+    "NextToken": "v1.8KqzN0pW...",
     "truncated": true
 }
 ```
