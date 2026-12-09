@@ -270,7 +270,7 @@ def test_the_executing_user_is_on_the_state_machine_input(open_pipeline, overrid
 
 
 @pytest.mark.parametrize("overrides, expected", [
-    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),
+    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),  # pragma: allowlist secret - test fixture, a made-up execution id (hex digits in order), not a secret
     ({}, ""),
 ], ids=["execution", "absent"])
 def test_the_workflow_execution_id_is_on_the_state_machine_input(open_pipeline, overrides, expected):
