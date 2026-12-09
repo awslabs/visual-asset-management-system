@@ -474,6 +474,14 @@ describe("Miris upload IAM", () => {
         expect(actions).toContain("logs:PutLogEvents");
         expect(actions).toContain("dynamodb:GetItem");
         expect(actions).toContain("s3:GetObject*");
+        // It reads the run's workflow execution and its inputs, to check the run's user and asset.
+        const tableReads = JSON.stringify(
+            statementsOf(
+                lambdaRoleId("handlers.addon.miris.uploadFileRelease.lambda_handler")
+            ).filter((s) => actionsOf(s).includes("dynamodb:Query"))
+        );
+        expect(tableReads).toMatch(/WorkflowExecutionsStorageTableV2/);
+        expect(tableReads).toMatch(/WorkflowExecutionInputsStorageTable/);
         // It writes no object, record or table row, and invokes or signals nothing.
         expect(
             [...actions].filter((a) =>

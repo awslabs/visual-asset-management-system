@@ -24,6 +24,7 @@ ASSET_ID = "asset-1"
 BUCKET = "vams-asset-bucket"
 ROOT = f"{ASSET_ID}/"
 USER = "alice@example.com"
+_UNSET = object()
 
 REAL_IS_ALLOWED = real_blocklist_helper()
 
@@ -50,13 +51,28 @@ def _asset(distributable=True, root_key=ROOT):
             "isDistributable": distributable, "assetLocation": {"Key": root_key}}
 
 
-def _event(files, bucket=BUCKET, cross_call=True, raw=None):
+EXECUTION_ID = "0123456789abcdef0123456789abcdef"
+
+
+def _event(files, bucket=BUCKET, cross_call=True, raw=None, user=USER, execution_id=EXECUTION_ID):
     body = raw if raw is not None else json.dumps(
-        {"databaseId": DATABASE_ID, "assetId": ASSET_ID, "bucket": bucket, "files": files})
+        {"databaseId": DATABASE_ID, "assetId": ASSET_ID, "bucket": bucket,
+         "workflowExecutionId": execution_id, "files": files})
     event = {"body": body}
     if cross_call:
-        event["lambdaCrossCall"] = {"userName": USER}
+        event["lambdaCrossCall"] = {"userName": user} if user else {}
     return event
+
+
+def _execution(user=USER, status="RUNNING"):
+    """The workflow execution row VAMS writes when the run starts."""
+    return {"workflowExecutionId": EXECUTION_ID, "executionStatus": status,
+            "triggeredByUserId": user}
+
+
+def _input_row(database_id=DATABASE_ID, asset_id=ASSET_ID):
+    return {"workflowExecutionId": EXECUTION_ID,
+            "databaseId:assetId:inputAssetFileKey": f"{database_id}:{asset_id}:/scene.usda"}
 
 
 TREE = [{"key": f"{ROOT}scene.usda", "versionId": "v-scene"},
@@ -65,10 +81,22 @@ CLEAN_OBJECTS = {(f"{ROOT}scene.usda", "v-scene"): "model/vnd.usda",
                  (f"{ROOT}tex/albedo.png", "v-tex"): "image/png"}
 
 
-def _run(event, objects=None, asset=None, bucket_name=BUCKET, quarantine=None, failing=None):
-    """Invoke the handler over fakes; `failing` names a read (a module attribute) that raises."""
+def _run(event, objects=None, asset=None, bucket_name=BUCKET, quarantine=None, failing=None,
+         execution=_UNSET, inputs=_UNSET):
+    """Invoke the handler over fakes; `failing` names a read (a module attribute) that raises.
+
+    `execution` is the recorded workflow execution row (None for none) and `inputs` its input rows
+    matching the request's asset; by default a running execution of USER with the asset as input."""
     s3 = FakeS3(CLEAN_OBJECTS if objects is None else objects)
     audit = MagicMock()
+    executions = MagicMock()
+    execution = _execution() if execution is _UNSET else execution
+    if isinstance(execution, Exception):
+        executions.query.side_effect = execution
+    else:
+        executions.query.return_value = {"Items": [execution] if execution else []}
+    execution_inputs = MagicMock()
+    execution_inputs.query.return_value = {"Items": [_input_row()] if inputs is _UNSET else inputs}
     reads = {
         "get_asset_record": MagicMock(return_value=_asset() if asset is None else asset),
         "asset_bucket_name": MagicMock(return_value=bucket_name),
@@ -77,6 +105,8 @@ def _run(event, objects=None, asset=None, bucket_name=BUCKET, quarantine=None, f
     if failing:
         reads[failing] = MagicMock(side_effect=RuntimeError("ProvisionedThroughputExceeded"))
     with patch.object(uploadFileRelease, "s3", s3), \
+            patch.object(uploadFileRelease, "executions_table", executions), \
+            patch.object(uploadFileRelease, "execution_inputs_table", execution_inputs), \
             patch.multiple(uploadFileRelease, **reads), \
             patch.object(uploadFileRelease, "check_quarantine_block", quarantine or MagicMock()), \
             patch.object(uploadFileRelease, "validateUnallowedFileExtensionAndContentType", REAL_IS_ALLOWED), \
@@ -85,6 +115,7 @@ def _run(event, objects=None, asset=None, bucket_name=BUCKET, quarantine=None, f
             answer = uploadFileRelease.lambda_handler(event, None)
         finally:
             _run.last_audit, _run.last_s3 = audit, s3
+            _run.last_executions, _run.last_inputs = executions, execution_inputs
     return answer, s3, audit
 
 
@@ -286,5 +317,79 @@ def test_a_tree_over_the_file_limit_raises():
     files = [{"key": f"{ROOT}f{i}.png", "versionId": "v"} for i in range(MAX_UPLOAD_RELEASE_FILES + 1)]
     with pytest.raises((uploadFileRelease.ValidationError, ValueError)):
         _run(_event(files))
+    assert _run.last_s3.heads == []
+    _run.last_audit.assert_not_called()
+
+
+def test_the_audit_records_name_the_user_the_execution_records():
+    answer, _, audit = _run(_event(TREE))
+
+    assert answer["released"] is True
+    assert audit.call_args.args[0]["lambdaCrossCall"]["userName"] == USER
+    query = _run.last_executions.query.call_args.kwargs
+    assert query["KeyConditionExpression"].get_expression()["values"][1] == EXECUTION_ID
+
+
+def test_a_run_with_no_user_is_the_system_user_its_execution_records():
+    answer, _, audit = _run(_event(TREE, user=None), execution=_execution(user="SYSTEM_USER"))
+
+    assert answer["released"] is True
+    assert audit.call_args.args[0]["lambdaCrossCall"]["userName"] == "SYSTEM_USER"
+
+
+@pytest.mark.parametrize("claimed, recorded", [
+    ("mallory@example.com", USER),
+    (None, USER),
+    (USER, "SYSTEM_USER"),
+], ids=["other-user", "no-user-for-a-user-run", "user-for-a-system-run"])
+def test_a_run_naming_another_user_than_its_execution_records_is_refused(claimed, recorded):
+    answer, s3, audit = _run(_event(TREE, user=claimed), execution=_execution(user=recorded))
+
+    assert answer["released"] is False
+    assert answer["message"] == uploadFileRelease.MSG_USER_MISMATCH
+    assert s3.heads == []
+    audit.assert_not_called()
+
+
+@pytest.mark.parametrize("execution", [None, _execution(status="SUCCEEDED"), _execution(status="ABORTED")],
+                         ids=["not-recorded", "succeeded", "aborted"])
+def test_a_run_whose_execution_is_not_in_progress_is_refused(execution):
+    answer, s3, audit = _run(_event(TREE), execution=execution)
+
+    assert (answer["released"], answer["message"]) == (False, uploadFileRelease.MSG_RUN_NOT_RECORDED)
+    assert s3.heads == []
+    audit.assert_not_called()
+
+
+def test_an_asset_that_is_not_an_input_of_the_run_is_refused():
+    answer, s3, audit = _run(_event(TREE), inputs=[])
+
+    assert (answer["released"], answer["message"]) == (False, uploadFileRelease.MSG_ASSET_NOT_RUN_INPUT)
+    assert s3.heads == []
+    audit.assert_not_called()
+
+
+def test_the_input_check_reads_only_the_request_asset_of_the_run():
+    _run(_event(TREE))
+
+    condition = _run.last_inputs.query.call_args.kwargs["KeyConditionExpression"].get_expression()
+    execution_key, asset_prefix = condition["values"]
+    assert execution_key.get_expression()["values"][1] == EXECUTION_ID
+    # The trailing ":" keeps "asset-1" from matching the rows of "asset-10".
+    assert asset_prefix.get_expression()["operator"] == "begins_with"
+    assert asset_prefix.get_expression()["values"][1] == f"{DATABASE_ID}:{ASSET_ID}:"
+
+
+def test_a_request_without_its_execution_id_raises():
+    with pytest.raises((uploadFileRelease.ValidationError, ValueError)):
+        _run(_event(TREE, execution_id=None))
+    assert _run.last_s3.heads == []
+    _run.last_audit.assert_not_called()
+
+
+def test_a_failed_execution_read_raises_and_releases_nothing():
+    """A run whose execution cannot be read is a release that cannot be checked (exit 1)."""
+    with pytest.raises(RuntimeError):
+        _run(_event(TREE), execution=RuntimeError("ProvisionedThroughputExceeded"))
     assert _run.last_s3.heads == []
     _run.last_audit.assert_not_called()

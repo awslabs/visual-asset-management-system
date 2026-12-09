@@ -453,6 +453,10 @@ export function buildMirisUploadFileReleaseFunction(
     if (config.app.compliance.quarantineBlocksDownload) {
         storageResources.dynamo.complianceAssetStateStorageTable.grantReadData(fun);
     }
+    // The run's workflow execution and its inputs, as VAMS recorded them when the run started: the
+    // user the audit records name and the asset the run may release.
+    storageResources.dynamo.workflowExecutionsStorageTableV2.grantReadData(fun);
+    storageResources.dynamo.workflowExecutionInputsStorageTable.grantReadData(fun);
     // One HeadObject of each file at the version the run read, as the core download routes do.
     grantReadPermissionsToAllAssetBuckets(fun);
     // The file-download audit records; no authorization tables, since it decides no permission.

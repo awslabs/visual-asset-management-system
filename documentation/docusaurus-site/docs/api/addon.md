@@ -1271,7 +1271,7 @@ Returns the stream metadata recorded on the file and the stream's state. The sta
 | `unknown`     | The state could not be established: the add-on is not configured, or Miris was unreachable, timed out, or returned an error or no usable state. |
 | Miris state   | The processing state Miris reports, such as `preview`, `streamable`, `error`, or `failed`.                                                      |
 
-Errors: `400` for invalid query parameters or an asset that does not exist, `403` when Tier 1 or Tier 2 authorization is denied, and `500` for an unexpected error.
+Errors: `400` for invalid query parameters, or for an asset that does not exist when the caller may read it; `403` when Tier 1 or Tier 2 authorization is denied, whether or not the asset exists; and `500` for an unexpected error.
 
 ### POST `/addon/miris/viewer-key`
 
@@ -1293,7 +1293,7 @@ The key material is never stored, logged, or audited. Responses carry `Cache-Con
 | HTTP  | `state`                 | Cause                                                                                                                                                                                                                                         |
 | ----- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `400` | `invalidUuid`           | `miris_asset_uuid` is not a UUID.                                                                                                                                                                                                             |
-| `400` | --                      | Invalid request body, or the asset does not exist.                                                                                                                                                                                            |
+| `400` | --                      | Invalid request body, or, for a caller who may read the asset, the asset does not exist (`Asset not found`); any other caller gets `403` whether or not it exists.                                                                            |
 | `400` | --                      | `Asset not distributable`, or `Asset is quarantined and cannot be downloaded` while the quarantine block is on.                                                                                                                               |
 | `400` | --                      | `Asset location not found`: the asset's storage bucket is not registered.                                                                                                                                                                     |
 | `400` | --                      | `Unallowed file extension or content type in asset file`: the core stream route's blocklist refuses the file at the version the key streams (`miris_source_version_id`, else the current object).                                             |

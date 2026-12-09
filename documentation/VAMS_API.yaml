@@ -9973,7 +9973,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisAssetStatusResponse'
                 "400":
-                    description: "Invalid query parameters, or the asset does not exist."
+                    description: "Invalid query parameters, or, for a caller allowed to read the asset, the asset does not exist ('Asset not found'); a caller refused the asset gets 403 whether or not it exists."
                     content:
                         application/json:
                             schema:
@@ -10010,7 +10010,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisViewerKeyResponse'
                 "400":
-                    description: "Invalid request body, the asset does not exist, the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), the file's extension or content type is on the blocklist (`Unallowed file extension or content type in asset file`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
+                    description: "Invalid request body, the asset does not exist (for a caller allowed to read it; a caller refused the asset gets 403 whether or not it exists), the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), the file's extension or content type is on the blocklist (`Unallowed file extension or content type in asset file`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
                     content:
                         application/json:
                             schema:

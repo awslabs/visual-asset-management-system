@@ -45,12 +45,15 @@ def _assert_nothing_sent(container):
 def test_the_release_names_the_root_and_every_file_of_its_tree_at_the_version_read(container, monkeypatch):
     _scene_with_texture(container, monkeypatch)
 
-    container.run(definition(trigger_rel="scene.usda", executingUserName=USER))
+    container.run(definition(trigger_rel="scene.usda", executingUserName=USER,
+                             workflowExecutionId="0123456789abcdef0123456789abcdef"))
 
     request = container.release.requests[-1]
     assert request["lambdaCrossCall"] == {"userName": USER}
     body = request["body"]
     assert (body["databaseId"], body["assetId"], body["bucket"]) == ("db1", ASSET_ID, "asset-bucket")
+    # The execution VAMS checks the run's user and asset against.
+    assert body["workflowExecutionId"] == "0123456789abcdef0123456789abcdef"
     # The tree only: a file of the asset the root does not name is not sent and not released.
     assert body["files"] == [
         {"key": f"{ROOT}dep.usda", "versionId": f"v-{ROOT}dep.usda"},

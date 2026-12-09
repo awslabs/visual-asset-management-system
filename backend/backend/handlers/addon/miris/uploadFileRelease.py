@@ -16,6 +16,11 @@ The files pass the checks the core download routes apply before they hand out fi
   folder, exists at the version read, and passes the extension and content-type blocklist
   (``check_file_eligibility`` with ``validateUnallowedFileExtensionAndContentType``).
 
+The run is checked against the workflow execution VAMS recorded when it started
+(``workflowExecutionId``): the execution must exist and not have ended, the request's asset must be
+one of its inputs, and the user the cross-call names must be the execution's ``triggeredByUserId``
+(``SYSTEM_USER`` when it names none). The audit records name that recorded user.
+
 One refused file refuses the whole run: the upload is a single package, and a partial one would
 stream an incomplete asset. A check that cannot run (a table or S3 read that fails, other than a
 missing file or version) raises instead of refusing, so the invocation reports a FunctionError and the
@@ -30,9 +35,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError, parse
+from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 
 from common.compliance.quarantineGuard import check_quarantine_block
+from common.constants import SYSTEM_USER_ID
 from common.downloadEligibility import (
     MSG_FILE_CHECK_FAILED,
     MSG_KEY_OUTSIDE_ASSET,
@@ -40,8 +47,9 @@ from common.downloadEligibility import (
     check_file_eligibility,
     require_distributable_asset,
 )
-from common.dynamodb import get_asset_record
+from common.dynamodb import get_asset_record, query_has_match
 from common.fileAttribution import nested_locations_of_asset
+from common.workflows.executionRecords import TERMINAL_EXECUTION_STATUSES
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import region_routing_s3_client, validateUnallowedFileExtensionAndContentType
 from customLogging.auditLogging import audited_handler, log_file_download_bulk
@@ -65,6 +73,9 @@ MAX_REPORTED_REFUSALS = 10
 
 MSG_CROSS_CALL_ONLY = "This function serves only the Miris upload pipeline."
 MSG_BUCKET_MISMATCH = "The files are not in the asset's bucket."
+MSG_RUN_NOT_RECORDED = "The run is not a workflow execution in progress."
+MSG_ASSET_NOT_RUN_INPUT = "The asset is not an input of the run."
+MSG_USER_MISMATCH = "The run's user is not the user its execution records."
 
 
 class ReleaseCheckFailed(Exception):
@@ -73,12 +84,16 @@ class ReleaseCheckFailed(Exception):
 try:
     asset_storage_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
     s3_asset_buckets_table_name = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
+    executions_table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTIONS_STORAGE_TABLE_V2)
+    execution_inputs_table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE)
 except Exception as e:
     logger.exception("Failed loading environment variables and resource names")
     raise e
 
 asset_table = dynamodb.Table(asset_storage_table_name)
 buckets_table = dynamodb.Table(s3_asset_buckets_table_name)
+executions_table = dynamodb.Table(executions_table_name)
+execution_inputs_table = dynamodb.Table(execution_inputs_table_name)
 
 
 def refused(message, files=(), count=None):
@@ -104,6 +119,33 @@ def _parse_body(event):
     if not isinstance(body, dict):
         raise ValueError("body is not an object")
     return body
+
+
+def recorded_run_user(request, claimed_user):
+    """The user the run's workflow execution records, which the audit records name.
+
+    Raises VAMSGeneralErrorResponse when the execution is not recorded or has ended, the request's
+    asset is not one of its inputs, or the cross-call names another user than it records. A failed
+    table read raises as it is, so the run fails as a release that cannot be checked."""
+    rows = executions_table.query(
+        KeyConditionExpression=Key("workflowExecutionId").eq(request.workflowExecutionId),
+        Limit=1,
+    ).get("Items") or []
+    execution = rows[0] if rows else None
+    if not execution or (execution.get("executionStatus") or "") in TERMINAL_EXECUTION_STATUSES:
+        raise VAMSGeneralErrorResponse(MSG_RUN_NOT_RECORDED)
+    if not query_has_match(
+            execution_inputs_table,
+            KeyConditionExpression=(
+                Key("workflowExecutionId").eq(request.workflowExecutionId)
+                & Key("databaseId:assetId:inputAssetFileKey").begins_with(
+                    f"{request.databaseId}:{request.assetId}:")),
+    ):
+        raise VAMSGeneralErrorResponse(MSG_ASSET_NOT_RUN_INPUT)
+    recorded = execution.get("triggeredByUserId") or SYSTEM_USER_ID
+    if (claimed_user or SYSTEM_USER_ID) != recorded:
+        raise VAMSGeneralErrorResponse(MSG_USER_MISMATCH)
+    return recorded
 
 
 def check_files(request, asset):
@@ -159,7 +201,10 @@ def lambda_handler(event, context):
         # fails the run as a release that cannot be checked, never as a refused file.
         raise
 
+    cross_call = event.get("lambdaCrossCall")
+    claimed_user = cross_call.get("userName") if isinstance(cross_call, dict) else None
     try:
+        run_user = recorded_run_user(request, claimed_user)
         asset = get_asset_record(asset_table, request.databaseId, request.assetId)
         released, refusals = check_files(request, asset)
     except (VAMSGeneralErrorResponse, BucketNotConnectedError) as e:
@@ -175,8 +220,10 @@ def lambda_handler(event, context):
                     f"{len(request.files)} files did not pass the download checks")
         return refused("A file the upload holds did not pass the download checks.", refusals)
 
+    # The records name the user the execution records, not a name the container sends.
     log_file_download_bulk(
-        event,
+        {**event, "lambdaCrossCall": {**(cross_call if isinstance(cross_call, dict) else {}),
+                                      "userName": run_user}},
         request.databaseId,
         request.assetId,
         [{"filePath": path, "versionId": version_id} for path, version_id in released],

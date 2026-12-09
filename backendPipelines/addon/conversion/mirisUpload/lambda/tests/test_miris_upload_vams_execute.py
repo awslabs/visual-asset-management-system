@@ -78,7 +78,7 @@ def _configuration(body):
 
 
 def _run(handler, resolved=None, s3=None, executing_user="SYSTEM_USER", gate=None,
-         open_result=None):
+         open_result=None, body_extra=None):
     """Run the handler; returns (response, gate body, open payload or None, lambda invoke mock)."""
     with patch.object(handler.manifestHelper, "resolve_pipeline_inputs",
                       return_value=resolved or _resolved()), \
@@ -88,11 +88,21 @@ def _run(handler, resolved=None, s3=None, executing_user="SYSTEM_USER", gate=Non
          patch.object(handler, "lambda_client") as lc:
         lc.invoke.side_effect = [gate or _gate_says(), open_result or {"StatusCode": 200}]
         resp = handler.lambda_handler({"body": json.dumps(
-            {"TaskToken": "tok-1", "executingUserName": executing_user})}, None)
+            {"TaskToken": "tok-1", "executingUserName": executing_user, **(body_extra or {})})}, None)
     calls = lc.invoke.call_args_list
     gate_body = json.loads(json.loads(calls[0].kwargs["Payload"].decode())["body"]) if calls else None
     open_payload = json.loads(calls[1].kwargs["Payload"].decode()) if len(calls) > 1 else None
     return resp, gate_body, open_payload, lc.invoke
+
+
+@pytest.mark.parametrize("body_extra, expected", [
+    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),
+    ({}, ""),
+], ids=["execution", "absent"])
+def test_the_workflow_execution_id_reaches_open_pipeline(handler, body_extra, expected):
+    """The task body's workflowExecutionId, which the file release checks the run against."""
+    _, _, open_payload, _ = _run(handler, body_extra=body_extra)
+    assert open_payload["workflowExecutionId"] == expected
 
 
 def test_missing_task_token_reports_nothing_and_500s(handler):

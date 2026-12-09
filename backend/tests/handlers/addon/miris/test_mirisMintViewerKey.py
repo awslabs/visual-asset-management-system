@@ -301,6 +301,28 @@ class TestAuthorizationAndValidation:
         assert (response["statusCode"], body["message"]) == (400, "Asset not found")
         assert miris_api.calls == []
 
+    def test_a_caller_who_may_not_read_gets_the_same_403_whether_or_not_the_asset_exists(
+            self, miris_api):
+        """Access is decided before existence, as the core download route decides it: the request's
+        ids stand in for a missing record."""
+        missing_enforcer, refused_enforcer = _enforcer(entity=False), _enforcer(entity=False)
+        missing, missing_body = _invoke(_event(), miris_api, asset_table=_asset_table(found=False),
+                                        enforcer=missing_enforcer)
+        refused, refused_body = _invoke(_event(), miris_api, enforcer=refused_enforcer)
+
+        assert (missing["statusCode"], missing_body) == (refused["statusCode"], refused_body)
+        assert missing["statusCode"] == 403
+        stand_in, action = missing_enforcer.enforce.call_args.args
+        assert (stand_in, action) == (
+            {"databaseId": DATABASE_ID, "assetId": ASSET_ID, "object__type": "asset"}, "GET")
+        assert miris_api.calls == []
+
+    def test_a_caller_who_may_read_gets_the_asset_not_found_answer(self, miris_api):
+        """[control] The same missing asset, for a caller the stand-in is allowed for."""
+        response, body = _invoke(_event(), miris_api, asset_table=_asset_table(found=False),
+                                 enforcer=_enforcer())
+        assert (response["statusCode"], body["message"]) == (400, "Asset not found")
+
     @pytest.mark.parametrize("event", [
         _event(None),
         _event("/../secret.usd"),
