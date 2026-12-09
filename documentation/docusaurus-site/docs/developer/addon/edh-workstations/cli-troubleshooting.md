@@ -11,7 +11,7 @@ This page covers common problems encountered with the VamsCLI `edh` commands, al
 
 ## JSON Error Fields
 
-With `--json-output`, an `edh` command error can carry these fields beside the ones the [JSON Error Format](../../cli/automation.md#json-error-format) lists:
+With `--json-output`, an `edh` command error can carry these fields beside the ones the [JSON Error Format](../../../cli/automation.md#json-error-format) lists:
 
 | Field             | Carried by                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -700,7 +700,7 @@ The desktop's session key lasts `sessionKeyTtlMinutes` (480 by default) from the
     vamscli --profile edh auth login -u <user-id>
     ```
 
-    The first command signs in the desktop's own profile, which the Isaac Sim connector uses, and the second the `edh` alias terminals use. Where the deployment does not sign users in with a password, sign in with a token instead (see [Setup and Authentication](../../cli/commands/setup-and-auth.md)). A sign-in made by hand is your own session, which a stop of the workstation does not sign out; the desktop's next start, or its next re-issued key, replaces it.
+    The first command signs in the desktop's own profile, which the Isaac Sim connector uses, and the second the `edh` alias terminals use. Where the deployment does not sign users in with a password, sign in with a token instead (see [Setup and Authentication](../../../cli/commands/setup-and-auth.md)). A sign-in made by hand is your own session, which a stop of the workstation does not sign out; the desktop's next start, or its next re-issued key, replaces it.
 
 ### A Renewal Placed No New Session Key
 
@@ -922,7 +922,7 @@ The command reads the source recipe and creates the copy from it. No recipe has 
 
 **Resolution:**
 
-Take the source id from `vamscli edh admin ami-recipe list`, choose a `--recipe-id` no recipe uses, and pass a `--stack-name` of the copy's own, or a shorter `--display-name`. For a 403, ask the administrator for `GET` on the source recipe and `POST` on the new recipe id in the role's `edhImage` constraints, and for `GET` on `/addon/edh/admin/ami-recipes/{recipeId}` and `POST` on `/addon/edh/admin/ami-recipes` in its `api` constraints. For `Request Blocked`, see [Request Blocked (AWS WAF)](../../cli/troubleshooting/general.md#request-blocked-aws-waf). See [`ami-recipe duplicate`](cli-commands.md#edh-admin-ami-recipe-duplicate).
+Take the source id from `vamscli edh admin ami-recipe list`, choose a `--recipe-id` no recipe uses, and pass a `--stack-name` of the copy's own, or a shorter `--display-name`. For a 403, ask the administrator for `GET` on the source recipe and `POST` on the new recipe id in the role's `edhImage` constraints, and for `GET` on `/addon/edh/admin/ami-recipes/{recipeId}` and `POST` on `/addon/edh/admin/ami-recipes` in its `api` constraints. For `Request Blocked`, see [Request Blocked (AWS WAF)](../../../cli/troubleshooting/general.md#request-blocked-aws-waf). See [`ami-recipe duplicate`](cli-commands.md#edh-admin-ami-recipe-duplicate).
 
 ### Recipe Cannot Be Edited or Deleted
 
