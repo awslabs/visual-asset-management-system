@@ -207,6 +207,7 @@ Every command accepts `--json` (one JSON document on stdout, also on failure) an
 | `plan`       | `--fail-on-wildcard`                         | Exit 4 when a `Resource: *` needs review.                                                                                                                                                                  |
 | `diff`       | `--check`                                    | Print the summary line only and use the same exit codes, so a pipeline can require a review.                                                                                                               |
 | `diff`       | `--out FILE`                                 | Also write the full result as JSON.                                                                                                                                                                        |
+| `diff`       | `--old PLAN` (repeatable)                    | Another older plan applied since the last removal pass. The removal plan lists the removals of the union of every old plan.                                                                                |
 | `diff`       | `--removal-plan FILE`                        | Write the new plan marked as a removal plan, needed by `apply --allow-removal`.                                                                                                                            |
 | `export`     | `--out DIR`                                  | Required. The export directory. Every plan command accepts it in place of the plan file.                                                                                                                   |
 | AWS commands | `--profile`, `--region`                      | The AWS profile and the Region for Region-bound services.                                                                                                                                                  |
@@ -285,7 +286,7 @@ Synthesis fails when a new role has no mapping, but it does not notice new or ch
 
     Exit 0 means no change (a target that changes no IAM gives 0 after `finalize` and `narrow`), 10 means additions or option changes only, and 11 means removals or a changed trust document. `diff` without `--check` lists them. Use the narrowed plan in the commands below and keep it as the base plan of the next update.
 
-3.  **Add first.** Validate and apply the new plan. The additive pass creates the new roles and adds the new statements. It keeps the old ones, so a policy that both gains and loses a statement is written with both until the removal step, and `apply` reports the removals it blocked (exit 7).
+3.  **Add first.** Keep each plan you apply; the removal step needs all of them. Validate and apply the new plan. The additive pass creates the new roles and adds the new statements. It keeps the old ones, so a policy that both gains and loses a statement is written with both until the removal step, and `apply` reports the removals it blocked (exit 7).
 
     ```bash
     vams-iam-roles validate new.narrowed.json --approve
@@ -293,10 +294,10 @@ Synthesis fails when a new role has no mapping, but it does not notice new or ch
     ```
 
 4.  **Map and deploy.** Add the mappings of any new role from `new.mapping.json`, synthesize and deploy.
-5.  **Remove after a good deployment.** Run the end-to-end checks of the manual procedure, then write the removal plan and run the removals it lists. Diff from the **oldest plan whose statements are still live** in IAM, not from the latest previous plan. After several additive passes, a diff from the latest plan lists only the last step and leaves the removals of the earlier passes blocked (a live proof left 54 of them).
+5.  **Remove after a good deployment.** Run the end-to-end checks of the manual procedure, then write the removal plan and run the removals it lists. Keep **every plan you applied since the last removal pass** (for example the base plan and each plan applied before or after the deployment) and pass all of them. The live policies hold the union of the statements of those plans, and one `diff` sees only the statements of one old plan. A statement written from a middle plan (for example a pre-deployment plan with a broad pattern that `finalize` later narrows to the exact ARN) is then never listed, stays blocked, and `audit` exits 7. Give the first old plan as the first argument and each other one with `--old`. `audit` names the blocked statements and hints at this when it exits 7 with removals left.
 
     ```bash
-    vams-iam-roles diff plan.json new.narrowed.json --removal-plan removal.json
+    vams-iam-roles diff plan.json new.narrowed.json --old plan.pre-deploy.json --removal-plan removal.json
     vams-iam-roles apply removal.json --apply --allow-removal
     vams-iam-roles audit removal.json
     ```
