@@ -68,7 +68,7 @@ const CSP_LISTENER_ATTRIBUTE = "routing.http.response.content_security_policy.he
 /**
  * The ALB branch built from the COMMERCIAL template. The shipped commercial config has
  * `useAlb.enabled: false`, so this branch is otherwise never synthesized in the `aws` partition — one
- * of the two partitions FIX-036 scopes the SslPolicy to. `useGlobalVpc` has to
+ * of the three partitions the SslPolicy is set in. `useGlobalVpc` has to
  * come up with it because the ALB, its subnets and the S3 interface endpoint all need a VPC.
  */
 const albHybrid = (c: any) => {
@@ -370,7 +370,7 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
         );
     });
 
-    it("FIX-036: the gate is the partition Partition() returns, not config.app.govCloud.enabled", () => {
+    it("the gate is the partition Partition() returns, not config.app.govCloud.enabled", () => {
         // Asserted against the source the way restApiTlsPolicy.test.ts does, so a refactor cannot move
         // the gate to the govCloud flag without failing a test. `govCloud.enabled` is set for both
         // GovCloud and the AWS European Sovereign Cloud, so gating on it would assert a policy name in a
