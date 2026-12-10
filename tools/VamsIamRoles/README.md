@@ -116,7 +116,11 @@ review when synthesis succeeds but the permissions changed.
     pass, records the new hash. `apply` also refuses the permissions it will not write: an AWS-managed policy outside
     `service-role/` (so no AdministratorAccess or ReadOnlyAccess), any policy named `...FullAccess` or
     `PowerUserAccess`, an Allow with Action `*`, `*:*`, `iam:*`, `sts:*` or NotAction, and an Allow of the IAM actions that
-    change who can do what (attach or put a policy, set a policy version, update a trust, create credentials).
+    change who can do what (attach or put a policy, set a policy version, update a trust, create credentials). An
+    action wildcard (`s3:*`, `s3:Get*`) on `Resource: "*"` is a review finding: `apply` and `validate` refuse it until
+    the plan lists the statement's SHA-256 under `reviewedAllow` (the message prints it), and `iam:PassRole` on
+    `Resource: "*"` is always refused. A wildcard action on a scoped resource (`aoss:*` on the account's collections)
+    is not a finding. The rules are a floor; the file hash is the control that the reviewed plan is the one applied.
 -   **Trust guard on three levels.** Before the first call, on every trust document of the plan. On the exact document
     of each trust write. And after the last write, on the live trust document of every role (exit 5). A role is never
     created or updated with a wildcard or foreign trust, not even for a moment. A value that is not known before the
@@ -129,7 +133,12 @@ review when synthesis succeeds but the permissions changed.
     document is checked against them before the first write (exit 6), so a long trust document fails before the first
     role is created. A key the summary does not report falls back to the documented limit: a trust document is 2,048
     characters (4,096 when the account's quota was raised), an inline policy aggregate 10,240, a managed policy 6,144
-    ([IAM quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)).
+    ([IAM quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)). The documents of the
+    additive pass that are not the planned ones (the live statements plus the new ones, for a policy that gains and
+    loses) are sized too: a union over the policy or role limit exits 6 before any write and names the role and the
+    sizes. Split the plan's policies, or run the removal step first (`diff --removal-plan`, `apply --allow-removal`),
+    which writes the planned document and skips the union. `validate --offline` refuses a trust document over 4,096
+    characters, the most any account can raise the limit to; the account's own limit stays an `apply` check.
 -   **Identity pools are looked up.** A pool id that a plan lists under `knownAudiences` or a live trust document holds is
     accepted only when `cognito-identity:DescribeIdentityPool` finds it in the account.
 -   **Access Analyzer may be missing.** `validate` says so when IAM Access Analyzer is not available in a partition or

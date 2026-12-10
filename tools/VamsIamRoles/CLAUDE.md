@@ -114,7 +114,9 @@ tools/VamsIamRoles/
     by the tool needs a method on the fake and a test.
 12. **The plan is re-checked before the first write**: file hash against the manifest (`manifest.py`), trust (rule 10)
     and permissions (`permissions.py`: managed policies need the allow rule, wildcard and privilege-changing statements are
-    refused). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`).
+    refused; a wildcard action on `Resource: "*"` needs its hash in the plan's `reviewedAllow`, `iam:PassRole` on `*` is
+    always refused). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`).
+    The additive union of a gain-and-loss policy is sized before the first write (`apply.check_unions`).
 13. **Quotas come from the account.** `apply.quota_check` reads `GetAccountSummary`; the documented limits in
     `DEFAULT_QUOTAS` are only the fallback for a missing key. Every document is checked before the first write.
 14. **The `aws` extra has a floor and a lock.** `boto3>=1.37.30` is a release that resolves the EU Sovereign endpoints (1.37.27 is the first, 1.37.26 is not)
