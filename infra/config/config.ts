@@ -17,6 +17,15 @@ import { samlSettings } from "./saml-config";
 import type { ConfigAddonLane } from "./addon/addonConfig";
 import { searchLambdasInVpc } from "../lib/helper/searchPlacement";
 import {
+    DEFAULT_SUBNET_MASKS,
+    hasCustomSubnetMasks,
+    resolveSubnetMasks,
+    usesExternalVpc,
+    validateSubnetSizing,
+    vpcAvailabilityZoneCount,
+    vpcHasPrivateAndPublicSubnets,
+} from "../lib/helper/vpcSubnetLayout";
+import {
     addonVpcRequiringFeatures,
     applyAddonConfigDefaults,
     validateAddonConfig,
@@ -2946,6 +2955,18 @@ export function getConfig(app: cdk.App): Config {
         config.app.useGlobalVpc.addCrossRegionS3Endpoints = true;
     }
 
+    // Subnet masks of a VPC that VAMS creates: a key left out keeps today's sizes, so an existing
+    // config synthesizes the same subnets.
+    if (config.app.useGlobalVpc.isolatedSubnetCidrMask == undefined) {
+        config.app.useGlobalVpc.isolatedSubnetCidrMask = DEFAULT_SUBNET_MASKS.isolated;
+    }
+    if (config.app.useGlobalVpc.privateSubnetCidrMask == undefined) {
+        config.app.useGlobalVpc.privateSubnetCidrMask = DEFAULT_SUBNET_MASKS.private;
+    }
+    if (config.app.useGlobalVpc.publicSubnetCidrMask == undefined) {
+        config.app.useGlobalVpc.publicSubnetCidrMask = DEFAULT_SUBNET_MASKS.public;
+    }
+
     if (config.app.assetBuckets.createNewBucket == undefined) {
         config.app.assetBuckets.createNewBucket = true;
     }
@@ -4506,6 +4527,33 @@ export function getConfig(app: cdk.App): Config {
         throw new Error(
             "Configuration Error: Must define either a global VPC Cidr Range or an External VPC ID."
         );
+    }
+
+    // Subnet sizing of a VPC that VAMS creates (#2581): each mask in range, the subnets fit the
+    // range, no masks with an imported VPC, and a public mask an ALB accepts.
+    {
+        const subnetMasks = resolveSubnetMasks(config.app.useGlobalVpc);
+        const vpcOn = !!config.app.useGlobalVpc.enabled;
+        // With the VPC off only the mask range is checked: there are no subnets to place.
+        const sizingProblems = validateSubnetSizing({
+            vpcCidrRange: vpcOn ? config.app.useGlobalVpc.vpcCidrRange : "",
+            zoneCount: vpcAvailabilityZoneCount(config),
+            withPrivateAndPublic: vpcHasPrivateAndPublicSubnets(config),
+            masks: subnetMasks,
+            albUsesPublicSubnets:
+                vpcOn && config.app.useAlb.enabled && config.app.useAlb.usePublicSubnet,
+            albUsesIsolatedSubnets:
+                vpcOn && config.app.useAlb.enabled && !config.app.useAlb.usePublicSubnet,
+            externalVpc: vpcOn && usesExternalVpc(config.app.useGlobalVpc),
+        });
+        if (sizingProblems.length > 0) {
+            throw new Error(sizingProblems.join(" "));
+        }
+        if (!vpcOn && hasCustomSubnetMasks(subnetMasks)) {
+            console.warn(
+                "Configuration Warning: app.useGlobalVpc.isolatedSubnetCidrMask, privateSubnetCidrMask or publicSubnetCidrMask is set, but app.useGlobalVpc.enabled is false. The masks have no effect."
+            );
+        }
     }
 
     if (
@@ -6814,6 +6862,12 @@ export interface ConfigPublic {
             optionalExternalPrivateSubnetIds: string;
             optionalExternalPublicSubnetIds: string;
             vpcCidrRange: string;
+            // Subnet masks of a VPC that VAMS creates (not an imported one). A key left out keeps
+            // the default; see lib/helper/vpcSubnetLayout.ts. Changing the mask of a subnet group
+            // that is already deployed replaces its subnets.
+            isolatedSubnetCidrMask: number;
+            privateSubnetCidrMask: number;
+            publicSubnetCidrMask: number;
         };
         openSearch: {
             useServerless: {
