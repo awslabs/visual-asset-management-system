@@ -59,6 +59,7 @@ const sidebars: SidebarsConfig = {
                 "deployment/config-builder",
                 "deployment/external-s3-setup",
                 "deployment/s3-transfer-acceleration",
+                "deployment/precreated-iam-roles",
                 "deployment/update-the-solution",
                 "deployment/uninstall",
             ],
