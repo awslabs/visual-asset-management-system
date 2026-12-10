@@ -51,6 +51,7 @@ def make_removal_plan(old: dict, new: dict, result: dict, old_text_sha: str) -> 
     marked["removal"] = {
         "basePlanSha256": old_text_sha,
         "diffExitCode": result["exitCode"],
+        "finalizeReversalOnly": bool(result.get("finalizeReversalOnly")),
         "planBodySha256": body_hash(new),
         "removals": removal_entries(old, new, result),
     }

@@ -15,7 +15,7 @@ from typing import Any
 from .aws import Aws, AwsError, identity_pool_verifier, is_missing, paged, translate
 from .canon import compact_json
 from .applied import roles_applied_document
-from .errors import EXIT_DRIFT, EXIT_OK, InputError, PolicyError, TrustGuardError, UsageError
+from .errors import EXIT_DRIFT, EXIT_OK, InputError, PolicyError, ToolError, TrustGuardError, UsageError
 from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, compact_size
 from .iamsyntax import plan_syntax_problems
 from .permissions import allowed_managed, reviewed_allow, role_permission_problems
@@ -200,6 +200,12 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
     info = read_removal(plan)
     if allow_removal and info is None:
         raise UsageError("--allow-removal needs a removal plan: run `diff OLD NEW --removal-plan FILE` and apply that file")
+    if allow_removal and info is not None and info.get("finalizeReversalOnly") and plan.get("stage") != "finalized":
+        raise ToolError(
+            EXIT_DRIFT,
+            "refused: every removal in this plan only undoes `finalize` (exact ARNs back to patterns); run `finalize` and `narrow` on the new plan, then `diff` again",
+            "drift",
+        )
     known_pools = tuple(plan.get("knownAudiences") or ())
     if not known_pools:
         guard_plan(plan, account, partition, ())  # before any AWS call

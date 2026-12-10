@@ -45,7 +45,7 @@ tools/VamsIamRoles/
     layout.py               # inline or customer-managed policy layout, size limits
     plan.py                 # builds the plan, mapping and manifest; option validation; writers
     review.py               # the human review file
-    diff.py                 # compares two plans (permissions, not grouping)
+    diff.py                 # compares two plans (permissions, not grouping; placeholder = narrowed pool; finalize hint)
     canon.py                # canonical form and content hash of policy and trust documents
     aws.py                  # the only boto3 import: per-partition clients, error translation, pool lookup
     live.py                 # desired vs live role state, `compare`, `execute` (trust guard on every trust write)
