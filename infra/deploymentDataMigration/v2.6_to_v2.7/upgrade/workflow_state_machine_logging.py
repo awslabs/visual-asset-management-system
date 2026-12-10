@@ -24,7 +24,9 @@ therefore change nothing for the next execution. For each workflow the step:
 The definition, the role and the tracing setting are not sent, so they are unchanged. Executions already
 running keep the version they started on. A dry run (the default) reads and reports only. A second real run
 finds nothing to change. A workflow whose state machine no longer exists is reported (``missing``), not an
-error. Log events already written keep their content until the log group's retention expires.
+error. A failure is reported with the service's code and message; when Step Functions cannot assume the state
+machine's role (a role an IAM role-name change deleted), the line also names the role and the repair: save the
+workflow again. Log events already written keep their content until the log group's retention expires.
 
 Every workflow is one line of ``workflowStateMachineLogging-<dry-run|execute>-report-<UTC time>.jsonl``.
 Standard library and botocore only; it imports no backend code.
@@ -53,6 +55,15 @@ OUTCOME_DEFERRED = 'deferred'
 OUTCOME_FAILED = 'failed'
 OUTCOMES = (OUTCOME_ALREADY_OFF, OUTCOME_WOULD_UPDATE, OUTCOME_UPDATED, OUTCOME_MISSING, OUTCOME_DEFERRED,
             OUTCOME_FAILED)
+
+# Step Functions refuses an update with this text when it cannot assume the state machine's role, as for a
+# workflow whose role was deleted by an update that changed the IAM role names (the v2.6.7 notes ask for every
+# workflow to be saved again after such an update).
+_ROLE_NOT_ASSUMABLE_TEXT = 'assume the provided role'
+REASON_ROLE_NOT_ASSUMABLE = 'stateMachineRoleNotAssumable'
+REMEDY_ROLE_NOT_ASSUMABLE = ('save the workflow again with its pipeline list (vamscli workflow update -d <databaseId> '
+                             '-w <workflowId> --pipeline <pipelineDatabaseId>:<pipelineId>), which rebuilds its state '
+                             'machine with the current workflow role and with execution data off')
 
 _RETRYABLE_CODES = ('ThrottlingException', 'TooManyRequestsException', 'ConflictException',
                     'ServiceUnavailable', 'InternalServerError')
@@ -88,6 +99,24 @@ def report_path(output_dir: str, dry_run: bool, started: datetime) -> str:
 
 def _code(error: ClientError) -> str:
     return error.response.get('Error', {}).get('Code', '')
+
+
+def _message(error: ClientError) -> str:
+    return error.response.get('Error', {}).get('Message', '')
+
+
+def failure_fields(error: ClientError, revision: Optional[Dict]) -> Dict:
+    """The report fields of a failed workflow: the service's code and message, and for a state machine whose
+    role Step Functions cannot assume, that cause, the role and the repair."""
+    message = _message(error)
+    fields = {'error': _code(error) or str(error)}
+    if message and message != fields['error']:
+        fields['errorMessage'] = message
+    if _code(error) == 'AccessDeniedException' and _ROLE_NOT_ASSUMABLE_TEXT in message.lower():
+        fields['reason'] = REASON_ROLE_NOT_ASSUMABLE
+        fields['roleArn'] = (revision or {}).get('roleArn')
+        fields['remedy'] = REMEDY_ROLE_NOT_ASSUMABLE
+    return fields
 
 
 def _with_backoff(operation: Callable, sleep: Callable[[float], None] = time.sleep):
@@ -179,6 +208,7 @@ def run_workflow_state_machine_logging(sfn_client, dynamodb_client, workflow_tab
         counts['workflows'] += 1
         line = {'step': STEP, 'mode': mode, 'databaseId': _s(item, 'databaseId'),
                 'workflowId': _s(item, 'workflowId'), 'stateMachineArn': _s(item, 'workflow_arn')}
+        revision = None
         try:
             revision = _describe(sfn_client, _s(item, 'workflow_arn'))
             if revision is None:
@@ -203,10 +233,10 @@ def run_workflow_state_machine_logging(sfn_client, dynamodb_client, workflow_tab
                     line['outcome'] = OUTCOME_UPDATED
         except ClientError as e:
             line['outcome'] = OUTCOME_FAILED
-            line['error'] = _code(e) or str(e)
+            line.update(failure_fields(e, revision))
         counts[line['outcome']] += 1
         lines.append(line)
-        log(f"  {line['databaseId']}:{line['workflowId']}: {line['outcome']}")
+        log(f"  {line['databaseId']}:{line['workflowId']}: {line['outcome']}{_failure_suffix(line)}")
 
     os.makedirs(output_dir, exist_ok=True)
     path = report_path(output_dir, dry_run, started)
@@ -215,6 +245,18 @@ def run_workflow_state_machine_logging(sfn_client, dynamodb_client, workflow_tab
         for line in lines:
             report.write(json.dumps(line, sort_keys=True) + '\n')
     return {'counts': counts, 'report': path}
+
+
+def _failure_suffix(line: Dict) -> str:
+    """The console detail of a failed workflow: the error, its message and, when known, the cause and repair."""
+    if line['outcome'] != OUTCOME_FAILED:
+        return ''
+    detail = line['error'] + (f": {line['errorMessage']}" if line.get('errorMessage') else '')
+    if line.get('reason') == REASON_ROLE_NOT_ASSUMABLE:
+        role = line.get('roleArn') or 'its role'
+        detail = detail.rstrip('.') + (f". Step Functions cannot assume the state machine's role {role}, which may no longer exist; "
+                   f"{REMEDY_ROLE_NOT_ASSUMABLE}")
+    return f" ({detail})"
 
 
 def summary_lines(result: Dict, dry_run: bool) -> List[str]:

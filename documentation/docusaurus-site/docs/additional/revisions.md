@@ -53,6 +53,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **CLI token-override login names the flag it needs** — `vamscli auth login` with a token override and no `--user-id` is refused before the piped token is read, names the flag that was passed, and with `-u` says that `-u` is `--username` on `auth login` and the user ID goes in `--user-id`; a `-u` beside `--user-id` is reported as ignored. (issue #2608)
 -   **Asset version revert change source** — Each file an asset version revert copies forward is recorded as a file revert (`fileRevert`), with the acting user and the source version, instead of the change source of the version it was copied from. Like a single-file revert, each copied file now starts matching `fileUpload` triggers. (issue #2006)
 -   **Isaac Sim connector transfer errors say why** — A refused upload or download names the reason vamscli reports for each failed file, such as `Access forbidden. Not Authorized`, beside the file's key. (issue #2609)
+-   **Workflow logging migration step says why a workflow failed** — The `workflowStateMachineLogging` step reports the service's message with a `failed` workflow and, for a state machine whose role Step Functions cannot assume (a role an IAM role-name change deleted), the role and the repair: save the workflow again with its pipeline list. (issue #2606)
 
 **Other changes:**
 
