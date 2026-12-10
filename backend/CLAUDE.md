@@ -1413,7 +1413,7 @@ opaque, tied to the caller, the method and path and the non-paging query paramet
 `TOKEN_TTL_SECONDS` (24 hours). `read_token` raises `InvalidPagingTokenError` (400 "Invalid
 pagination token") for a token issued to another caller or request, an edited or hand-made one,
 or an expired one; re-raise it ahead of a listing's broad `except Exception`, and let
-`PagingTokenUnavailableError` (no binding, key unreadable) reach the handler's 500. Never encode
+`PagingTokenUnavailableError` (no binding, key unreadable) reach the handler's 500. A failed key read names the AWS error code in its message (`could not read the paging token key: ClientError (AccessDeniedException)`; anything outside letters, digits, `.` and `_` up to 64 characters becomes `Unknown`), and the handler's catch-all logs it once at ERROR; the secret ARN, service message and request id never appear. Never encode
 a cursor by hand. The Lambda that serves the listing needs `grantPagingTokenSecretRead(fun,
 storageResources)` (`infra/lib/helper/security.ts`). In tests, the root conftest gives every test
 a fixed key and a default binding; `tests/pagingTokenAssertions.py` has `token_for`, `cursor_of`,
