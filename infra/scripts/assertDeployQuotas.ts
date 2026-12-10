@@ -363,6 +363,7 @@ export function checkImportedSubnetAddresses(
     const failing: string[] = [];
     const warning: string[] = [];
     const ok: string[] = [];
+    const unknown: string[] = [];
     for (const group of groups) {
         const need = estimate[group];
         let subnets: { SubnetId?: string; AvailableIpAddressCount?: number }[];
@@ -379,12 +380,12 @@ export function checkImportedSubnetAddresses(
             ]);
             subnets = JSON.parse(out).Subnets ?? [];
         } catch {
-            return {
-                status: "UNKNOWN",
-                message:
-                    `could not describe the imported ${group} subnets. Grant ec2:DescribeSubnets or check ` +
-                    `manually that each has at least ${need.low} free addresses (${need.high} recommended).`,
-            };
+            // Keep going: a FAIL already found for another group must not be dropped (exit 1 beats exit 2).
+            unknown.push(
+                `could not describe the imported ${group} subnets. Grant ec2:DescribeSubnets or check ` +
+                    `manually that each has at least ${need.low} free addresses (${need.high} recommended)`
+            );
+            continue;
         }
         const free = (s: { AvailableIpAddressCount?: number }) => s.AvailableIpAddressCount ?? 0;
         const below = subnets.filter((s) => free(s) < need.low);
@@ -415,8 +416,9 @@ export function checkImportedSubnetAddresses(
         "The need follows the enabled features (see 'IP Addresses by Option' in the networking " +
         "documentation); with useForAllLambdas Lambda keeps one network interface per distinct subnet and " +
         "security group pair in each subnet. Use larger or emptier subnets, or turn off a feature or lower its concurrency.";
+    const unknownText = unknown.length > 0 ? ` ${unknown.join("; ")}.` : "";
     if (failing.length > 0) {
-        const message = `${failing.concat(warning).join("; ")}. ${advice}`;
+        const message = `${failing.concat(warning).join("; ")}. ${advice}${unknownText}`;
         const baseStackName = config?.app?.baseStackName || env.STACK_NAME;
         const exists =
             config?.name && baseStackName
@@ -424,11 +426,16 @@ export function checkImportedSubnetAddresses(
                 : undefined;
         if (exists === true) {
             return {
-                status: "WARN",
+                // A group that could not be read is not verified, so it still ends in exit 2.
+                status: unknown.length > 0 ? "UNKNOWN" : "WARN",
                 message: `${message} This stack already exists, so its interfaces may be part of the count.`,
             };
         }
         return { status: "FAIL", message };
+    }
+    if (unknown.length > 0) {
+        const found = warning.length > 0 ? `${warning.join("; ")}. ${advice}` : "";
+        return { status: "UNKNOWN", message: `${found}${unknownText}`.trim() };
     }
     if (warning.length > 0) {
         return { status: "WARN", message: `${warning.join("; ")}. ${advice}` };

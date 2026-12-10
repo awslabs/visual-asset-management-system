@@ -167,3 +167,42 @@ describe("checkImportedSubnetAddresses", () => {
         );
     });
 });
+
+describe("checkImportedSubnetAddresses: a group that cannot be described", () => {
+    // Isolated subnets are readable; the private list holds an id the fake cannot describe.
+    const mixed = (free: Record<string, number>, vpc: object = {}) => {
+        const c = config({ optionalExternalPrivateSubnetIds: "subnet-p", ...vpc });
+        c.app.pipelines = { useSplatToolbox: { enabled: true } } as any;
+        const exec = fakeExec({ free });
+        const wrapped: ExecFn = (file, args) => {
+            if (args.includes("subnet-p")) throw new Error("UnauthorizedOperation");
+            return exec(file, args);
+        };
+        return checkImportedSubnetAddresses(c, REGION, wrapped);
+    };
+
+    it("keeps a FAIL found for an earlier group when a later group cannot be read", () => {
+        const r = mixed({ "subnet-a": 3, "subnet-b": 500 });
+        expect(r.status).toBe("FAIL");
+        expect(r.message).toContain("subnet-a has 3");
+        expect(r.message).toContain("could not describe the imported private subnets");
+    });
+
+    it("reports UNKNOWN when nothing failed and a group cannot be read", () => {
+        const r = mixed({ "subnet-a": 4000, "subnet-b": 4000 });
+        expect(r.status).toBe("UNKNOWN");
+        expect(r.message).toContain("could not describe the imported private subnets");
+    });
+
+    it("still ends UNKNOWN on an existing stack when a group cannot be read", () => {
+        const c = config({ optionalExternalPrivateSubnetIds: "subnet-p" });
+        c.app.pipelines = { useSplatToolbox: { enabled: true } } as any;
+        const exec = fakeExec({ free: { "subnet-a": 3, "subnet-b": 3 }, stackExists: true });
+        const r = checkImportedSubnetAddresses(c, REGION, (file, args) => {
+            if (args.includes("subnet-p")) throw new Error("UnauthorizedOperation");
+            return exec(file, args);
+        });
+        expect(r.status).toBe("UNKNOWN");
+        expect(r.message).toContain("subnet-a has 3");
+    });
+});
