@@ -1471,7 +1471,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-standard",
         advanced: true,
-        help: "Vision-capable model id or inference profile (commercial default global.anthropic.claude-haiku-4-5-20251001-v1:0; GovCloud us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0). Required only with the GenAI analysis on. A model id or system-defined inference-profile id, not an ARN. Anthropic models require the one-time use-case form per organization.",
+        help: "Vision-capable model id or inference profile (commercial default global.anthropic.claude-haiku-4-5-20251001-v1:0; GovCloud us-gov.anthropic.claude-sonnet-5-5). Required only with the GenAI analysis on. A model id or system-defined inference-profile id, not an ARN. Anthropic models require the one-time use-case form per organization.",
         visibleWhen: systemGenAi,
     },
     {
@@ -1528,7 +1528,7 @@ const CORE_FIELDS: FieldMeta[] = [
         section: "pipelines-standard",
         advanced: true,
         min: 0,
-        help: "Sampling temperature of each analysis request (0–1, default 0.2). For a model that rejects the parameter, set it to null in config.json and no temperature is sent.",
+        help: "Sampling temperature of each analysis request (0–1, default 0.2). For a model that rejects the parameter, such as Claude Sonnet 5.5, set it to null in config.json and no temperature is sent; the GovCloud preset ships null.",
         visibleWhen: systemGenAi,
     },
     {

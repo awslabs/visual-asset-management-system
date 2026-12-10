@@ -40,6 +40,11 @@ const IDS = [
     "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
     "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    // Claude Sonnet 5.5 ids carry no date or version suffix (the GovCloud template's default).
+    "global.anthropic.claude-sonnet-5-5",
+    "us.anthropic.claude-sonnet-5-5",
+    "us-gov.anthropic.claude-sonnet-5-5",
+    "eu.anthropic.claude-sonnet-5-5",
     "eu.anthropic.claude-haiku-4-5-20251001-v1:0",
     "apac.anthropic.claude-3-5-sonnet-20240620-v1:0",
     "au.anthropic.claude-haiku-4-5-20251001-v1:0",
