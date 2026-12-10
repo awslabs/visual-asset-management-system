@@ -7,9 +7,11 @@ outcome back into what the single-document API answers: the result on success, a
 exception opensearchpy raises for that status, carrying the error type and reason.
 """
 
+import json
 from unittest.mock import MagicMock
 
 import pytest
+from opensearchpy import Connection, OpenSearch
 from opensearchpy.exceptions import AuthorizationException, NotFoundError, RequestError, TransportError
 
 from backend.backend.common.indexing.openSearchDocumentWrites import delete_document, index_document
@@ -121,3 +123,70 @@ class TestFailedItemRaisesAsTheSingleDocumentApi:
         client.bulk.side_effect = AuthorizationException(403, "security_exception", {})
         with pytest.raises(AuthorizationException):
             delete_document(client, INDEX, DOC_ID)
+
+
+class _RecordingConnection(Connection):
+    """Records each request a real ``OpenSearch`` client sends and answers it as a successful bulk write."""
+
+    requests = None
+
+    def perform_request(self, method, url, params=None, body=None, timeout=None, ignore=(), headers=None):
+        text = body.decode("utf-8") if isinstance(body, bytes) else (body or "")
+        type(self).requests.append((method, url, text))
+        first = json.loads(text.split("\n", 1)[0])
+        (action, meta), = first.items()
+        item = {action: {"_id": meta.get("_id"), "result": "created" if action == "index" else "deleted",
+                         "status": 201 if action == "index" else 200}}
+        return 200, {}, json.dumps({"took": 1, "errors": False, "items": [item]})
+
+
+# Ids a string-built action line would break: a quote, a backslash, a newline, and an id that, joined into a
+# line as text, would end the action and start a second one.
+JSON_BREAKING_IDS = (
+    'db1#x-asset1#/say "hi".txt',
+    "db1#x-asset1#/back\\slash.txt",
+    "db1#x-asset1#/line\nbreak.txt",
+    'db1#x-asset1#/x"}}\n{"delete":{"_id":"victim"}}\n.txt',
+)
+
+
+@pytest.fixture
+def recorded_client():
+    _RecordingConnection.requests = []
+    client = OpenSearch(hosts=[{"host": "search.test", "port": 443}], connection_class=_RecordingConnection)
+    yield client, _RecordingConnection.requests
+    _RecordingConnection.requests = None
+
+
+@pytest.mark.unit
+class TestBulkLinesThroughTheRealClient:
+    """Each action line the real opensearch-py client sends is one JSON line holding exactly the id given,
+    so an action line built as text (which these ids break) fails here."""
+
+    @pytest.mark.parametrize("doc_id", JSON_BREAKING_IDS)
+    def test_index_sends_one_action_line_and_one_document_line(self, recorded_client, doc_id):
+        client, requests = recorded_client
+        body = {"str_key": doc_id.split("#", 2)[2], "MD_": {"note": '"}}\n{"delete":{"_id":"victim2"}}\n\\'}}
+
+        assert index_document(client, INDEX, doc_id, body)["result"] == "created"
+
+        (method, url, text), = requests
+        assert method == "POST" and url == f"/{INDEX}/_bulk"
+        assert text.endswith("\n")
+        lines = text[:-1].split("\n")
+        assert len(lines) == 2, lines
+        assert json.loads(lines[0]) == {"index": {"_id": doc_id}}
+        assert json.loads(lines[1]) == body
+
+    @pytest.mark.parametrize("doc_id", JSON_BREAKING_IDS)
+    def test_delete_sends_one_action_line(self, recorded_client, doc_id):
+        client, requests = recorded_client
+
+        assert delete_document(client, INDEX, doc_id)["result"] == "deleted"
+
+        (method, url, text), = requests
+        assert method == "POST" and url == f"/{INDEX}/_bulk"
+        assert text.endswith("\n")
+        lines = text[:-1].split("\n")
+        assert len(lines) == 1, lines
+        assert json.loads(lines[0]) == {"delete": {"_id": doc_id}}
