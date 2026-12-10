@@ -6,6 +6,8 @@
 /**
  * Columns of the `file_index` Glue table, in order, without the partition keys. Mirrors the catalog
  * design's file index column list; a change here is a table schema change for every catalogued asset.
+ * The partition index `db_asset_idx` over the partition keys is created once and is not rebuilt when
+ * `FILE_INDEX_PARTITION_KEYS` changes: such a change needs a new index name.
  */
 export const FILE_INDEX_COLUMNS: { name: string; type: string }[] = [
     { name: "database_id", type: "string" },

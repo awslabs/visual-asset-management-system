@@ -148,7 +148,15 @@ describe("the Glue database and file_index", () => {
         );
         expect(policies.length).toBeGreaterThan(0);
         const statements = policies.flatMap((p) => p.properties.PolicyDocument.Statement as any[]);
-        const create = statements.find((st) => st.Action === "glue:CreatePartitionIndex");
+        // Synth cannot prove IAM: it checks the statement this file wrote, not what Glue authorizes. The
+        // action set comes from the Service Authorization Reference (CreatePartitionIndex depends on
+        // glue:UpdateTable) and was confirmed by a live deploy, where the first deploy with
+        // glue:CreatePartitionIndex alone failed with an UpdateTable denial.
+        const create = statements.find(
+            (st) =>
+                Array.isArray(st.Action) &&
+                [...st.Action].sort().join() === "glue:CreatePartitionIndex,glue:UpdateTable"
+        );
         expect(create).toBeDefined();
         const h = hashOf("commercial");
         const arns = (create.Resource as any[]).map((r) => SynthResult.flatten(r));
@@ -223,6 +231,19 @@ describe("the results bucket", () => {
         const enc = bucket.properties.BucketEncryption.ServerSideEncryptionConfiguration[0];
         expect(enc.ServerSideEncryptionByDefault.SSEAlgorithm).toBe("AES256");
         expect(enc.BucketKeyEnabled).toBeUndefined();
+    });
+
+    test("the bucket policy is retained with the bucket", () => {
+        const s = assetDataCatalogSynth("commercial");
+        const bucket = resultsBucketOf(s);
+        const policy = only(
+            s.where(
+                "AWS::S3::BucketPolicy",
+                (r) => r.stack === bucket.stack && r.properties.Bucket?.Ref === bucket.logicalId
+            )
+        );
+        expect(policy.raw.DeletionPolicy).toBe("Retain");
+        expect(policy.raw.UpdateReplacePolicy).toBe("Retain");
     });
 
     test("the results bucket uses the shared key when it is on", () => {

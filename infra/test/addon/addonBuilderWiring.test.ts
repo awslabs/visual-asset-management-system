@@ -8,7 +8,8 @@
  * aborts and reads executions through, the core stack passes them to AddonBuilder as props, and AddonBuilder
  * deploys after ApiBuilder2 only while an enabled add-on invokes an ApiBuilder2 function by name.
  *
- * No add-on is named here. The flag is forced from a subclass of AddonBuilder so the dependency is exercised
+ * No add-on is named here, except that the controls switch the shipped Asset Data Catalog add-on off through its
+ * test helper (the commercial template ships it on, and it invokes ApiBuilder2 functions). The flag is forced from a subclass of AddonBuilder so the dependency is exercised
  * before any add-on sets it, and every synth passes `sharedCache: false` because this file mocks a module the
  * synth consults, and its own `mutateKey` so the in-memory cache never answers for a constructor that must run.
  */

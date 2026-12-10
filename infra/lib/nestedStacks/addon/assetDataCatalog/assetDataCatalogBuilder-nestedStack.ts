@@ -138,6 +138,9 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             removalPolicy: RemovalPolicy.RETAIN,
         });
         requireTLSAndAdditionalPolicyAddToResourcePolicy(this.resultsBucket, config);
+        // The bucket is retained when the add-on is disabled, so its policy (the TLS-only deny) is
+        // retained with it; otherwise the retained bucket would lose the deny with the stack.
+        this.resultsBucket.policy?.applyRemovalPolicy(RemovalPolicy.RETAIN);
 
         publishAddonResourceName(
             this,

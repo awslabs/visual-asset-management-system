@@ -26,6 +26,8 @@ export interface FileIndexPartitionIndexProps {
  * index is created with `glue:CreatePartitionIndex` at deploy time. The call is idempotent (an existing
  * index is ignored) and has no delete step: the index goes with the table. The call runs as the stack's
  * shared custom resource role, which receives the one statement below.
+ * The index is created once: a later change of the partition key list does not rebuild it
+ * (`AlreadyExistsException` is ignored by name), so such a change needs a new index name.
  */
 export class FileIndexPartitionIndexConstruct extends Construct {
     constructor(scope: Construct, id: string, props: FileIndexPartitionIndexProps) {
@@ -56,7 +58,12 @@ export class FileIndexPartitionIndexConstruct extends Construct {
             installLatestAwsSdk: false,
             statements: [
                 new iam.PolicyStatement({
-                    actions: ["glue:CreatePartitionIndex"],
+                    // The Service Authorization Reference lists glue:UpdateTable as the dependent
+                    // action of CreatePartitionIndex, on the same catalog, database and table
+                    // resources. The call is the only one this role makes: the database and the
+                    // table are created by CloudFormation under the deploying identity, and the
+                    // resource has no delete step.
+                    actions: ["glue:CreatePartitionIndex", "glue:UpdateTable"],
                     resources: [
                         stack.formatArn({ service: "glue", resource: "catalog" }),
                         stack.formatArn({
