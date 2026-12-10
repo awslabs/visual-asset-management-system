@@ -210,13 +210,23 @@ class TestMessages:
     @pytest.mark.parametrize("override", [
         {"schemaVersion": True}, {"schemaVersion": "1"}, {"schemaVersion": 1.0},
         {"chunk": True}, {"chunk": "0"}, {"chunk": -1}, {"deferCount": False}, {"slotWaits": "1"},
-        {"databaseId": ""}, {"assetId": ""}, {"databaseId": "a"}, {"assetId": "x" * 64}, {"assetId": "a b c"},
+        {"databaseId": ""}, {"assetId": ""}, {"databaseId": "a"}, {"databaseId": "my db"}, {"assetId": "x" * 257},
+        {"assetId": "a<b"}, {"assetId": "a/b"}, {"assetId": "trailing."}, {"assetId": " "},
         {"databaseId": 5}, {"relativeFileKey": ""}, {"relativeFileKey": "/" + "k" * 1024},
         {"relativeFileKey": "/" + "\u00e9" * 600}, {"versionId": "v" * 1025}, {"versionId": 7},
         {"runId": ""}, {"runId": "r" * 65}, {"reason": 3}, {"reason": None}, {"unknownKey": 1}])
     def test_strict_validation(self, override):
         with pytest.raises(cl.InvalidLaunchMessage):
             _message(**override)
+
+    @pytest.mark.parametrize("asset_id", ["ab", "My Asset.v2", "drone scan, 2026", "it's-1", "bucket.sync.folder",
+                                          "a" * 100, "x1a2b3c4d5", "a" * 255])
+    def test_every_asset_id_the_api_accepts_is_accepted(self, asset_id):
+        """The launch model uses the API's asset id rule, not the database id pattern: bucket sync names new
+        assets under it, so a narrower rule would send their launches to the DLQ."""
+        from common.validators import validate_asset_id
+        assert validate_asset_id("assetId", asset_id)[0]
+        assert _message(assetId=asset_id).assetId == asset_id
 
     def test_the_limits_themselves_are_valid(self):
         assert _message(relativeFileKey="/" + "k" * 1023, versionId="v" * 1024, runId="r" * 64,
