@@ -291,6 +291,37 @@ class TestHandler:
         assert response["statusCode"] == 403
         _nothing_written(m)
 
+    def test_a_caller_without_the_route_gets_a_400_never_a_403_for_a_refused_id(self, wired):
+        """Validation answers first, so a 403 cannot tell a governed id from an unknown or retired one."""
+        m, state = wired
+        state["database"] = {"databaseId": DB, "allowedAssetCapabilities": [ALPHA, BETA, GAMMA, DELTA]}
+        _Enforcer.denied = {ALPHA_ROUTE.format(databaseId=DB, assetId="asset-1")}
+        for refused in ("unknownCap", GAMMA, DELTA, EPSILON):  # unknown, retired, unavailable, not allowed
+            response = m.lambda_handler(_event({**BODY, "assetId": "asset-1", "assetCapabilities": [refused]}), None)
+            assert response["statusCode"] == 400, refused
+        # ineligible: ALPHA needs a same-Region bucket
+        state["bucket"]["bucketRegion"] = "eu-west-1"
+        response = m.lambda_handler(_event({**BODY, "assetId": "asset-1", "assetCapabilities": [ALPHA]}), None)
+        assert response["statusCode"] == 400
+        assert _Enforcer.probes == []
+        _nothing_written(m)
+
+    def test_a_valid_governed_id_without_the_route_is_a_403_after_validation_and_before_any_write(self, wired):
+        m, _ = wired
+        _Enforcer.denied = {ALPHA_ROUTE.format(databaseId=DB, assetId="asset-1")}
+        response = m.lambda_handler(_event({**BODY, "assetId": "asset-1", "assetCapabilities": [ALPHA]}), None)
+        assert response["statusCode"] == 403
+        assert json.loads(response["body"]) == {"message": "Not Authorized"}
+        assert len(_Enforcer.probes) == 1
+        _nothing_written(m)
+        m.s3_client.put_object.assert_not_called()
+
+    def test_a_holder_creates_the_governed_asset(self, wired):
+        m, _ = wired
+        response = m.lambda_handler(_event({**BODY, "assetId": "asset-1", "assetCapabilities": [ALPHA]}), None)
+        assert response["statusCode"] == 200
+        assert _saved(m)["assetCapabilities"] == [ALPHA]
+
     def test_ids_without_a_route_and_requests_without_capabilities_are_not_probed(self, wired):
         m, _ = wired
         m.lambda_handler(_event({**BODY, "assetCapabilities": [BETA]}), None)

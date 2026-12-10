@@ -50,7 +50,7 @@ from common.auxBaseCollisions import (
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
-from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message, AssetLocationInUseError
+from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, VAMSAuthorizationDeniedResponse, validation_error_message, AssetLocationInUseError
 from models.assetsV3 import CreateAssetRequestModel, CreateAssetResponseModel, validate_ascii_asset_id
 from common.assetCapabilities import (
     CapabilityNotAvailableError,
@@ -950,10 +950,12 @@ def _validated_capabilities(request_model, database_item, bucket_details, databa
 
 
 def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3ExternalGenerated = False, *,
-                 asset_id: Optional[str] = None):
+                 asset_id: Optional[str] = None, authorize_capabilities=None):
     """Create a new asset (metadata only). `asset_id` is the id the handler already chose for a request
-    that names no `assetId` (it probed the capabilities' governing routes with it); it is used instead of
-    a generated id."""
+    that names no `assetId` (the governing-route probe and the create use the same id); it is used instead
+    of a generated id. `authorize_capabilities(ids)`, when given, runs once the capability list has been
+    validated and before anything is written to S3 or DynamoDB; the API handler uses it for the Tier 1
+    probe of each capability's governing route. Internal callers pass none."""
     # An asset id the caller chose is ASCII-only. An id derived from an existing
     # S3 prefix (s3ExternalGenerated) is whatever S3 already holds, so it keeps
     # the shared rule.
@@ -1008,6 +1010,11 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
     # Capabilities are validated before anything is written to S3: the folder marker below and the version
     # record are not undone by a refusal here, so a refused request leaves nothing behind.
     capabilities = _validated_capabilities(request_model, db_response['Item'], bucketDetails, databaseId, assetId)
+    # The governing-route probe answers after the validation above, so a caller without the route gets the
+    # same 400 for an unknown, retired, unavailable, not-allowed or ineligible id and a 403 only for an id
+    # that would otherwise be accepted. Still before any write.
+    if authorize_capabilities is not None and capabilities:
+        authorize_capabilities(capabilities)
     
     # Determine S3 bucket and key
     s3_bucket_id = bucketDetails['bucketId']
@@ -1255,21 +1262,29 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         # Tier 1 probe of each named capability's governing route, so adding one needs the route it names as
         # well as asset create. The asset id is fixed first so the probe and the create use the same one. An
         # ingest forwards the end user's authorizer (no lambdaCrossCall), so the user's own roles are probed.
+        # The probe runs inside create_asset after the capability validation (400s first, then a 403 for an
+        # id that would otherwise be accepted) and before any write.
         chosen_asset_id = None
+        authorize_capabilities = None
         if request_model.assetCapabilities:
             chosen_asset_id = request_model.assetId or f"x{str(uuid.uuid4())}"
-            if denied_governing_route(casbin_enforcer, request_model.assetCapabilities,
-                                      request_model.databaseId, chosen_asset_id, event) is not None:
-                return authorization_error()
+
+            def authorize_capabilities(capability_ids):
+                if denied_governing_route(casbin_enforcer, capability_ids, request_model.databaseId,
+                                          chosen_asset_id, event) is not None:
+                    raise VAMSAuthorizationDeniedResponse()
 
         # Process request
-        response = create_asset(request_model, claims_and_roles, asset_id=chosen_asset_id)
+        response = create_asset(request_model, claims_and_roles, asset_id=chosen_asset_id,
+                                authorize_capabilities=authorize_capabilities)
         changes = request_model.dict(exclude_none=True)
         changes['assetCapabilities'] = response.assetCapabilities
         log_action(event, "assetCreate", database_id=request_model.databaseId, asset_id=response.assetId,
                    changes=changes)
         return success(body=response.dict())
             
+    except VAMSAuthorizationDeniedResponse:
+        return authorization_error()
     except CapabilityNotAvailableError as e:
         # Before the ValueError branch, which would drop the `code`. The message names a registry id at most.
         return validation_error(body=capability_error_body(e), event=event)

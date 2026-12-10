@@ -5911,7 +5911,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to write this asset, or the caller may not use the governing route of a named capability (checked before the asset is created).
+                    description: Not authorized to write this asset, or the caller may not use the governing route of a named capability (checked after the capability list is validated and before the asset is created).
                     content:
                         application/json:
                             schema:
@@ -13621,7 +13621,7 @@ components:
                     items:
                         type: string
                         pattern: "^[a-z][a-zA-Z0-9]{2,63}$"
-                    description: "Capability ids to add to the new asset. Omitted, null and an empty list add none. Each id must be available in this deployment (GET /secure-config lists them), allowed by the asset's database, and eligible for the asset; a refusal is 400 with code CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or CAPABILITY_NOT_AVAILABLE_FOR_ASSET. A capability that names a governing route also needs that route allowed to the caller (403 otherwise)."
+                    description: "Capability ids to add to the new asset. Omitted, null and an empty list add none. Each id must be available in this deployment (GET /secure-config lists them), allowed by the asset's database, and eligible for the asset; a refusal is 400 with code CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or CAPABILITY_NOT_AVAILABLE_FOR_ASSET. A capability that names a governing route also needs that route allowed to the caller (403 otherwise). The route is checked after the list is validated, so a caller without it gets the 400 for an id that is refused and the 403 only for an id that would otherwise be accepted."
                 bucketExistingKey:
                     type: string
                     maxLength: 1024
@@ -18939,7 +18939,7 @@ components:
                     items:
                         type: string
                         pattern: "^[a-z][a-zA-Z0-9]{2,63}$"
-                    description: "The asset's full capability list. Omitted or null leaves it unchanged; an empty list clears it. Only ids added by this request are checked (available in this deployment, allowed by the database, eligible for the asset); an id already stored is kept even when it is no longer offered, and can be removed. Adding or removing an id whose capability names a governing route also needs that route allowed to the caller (403 otherwise)."
+                    description: "The asset's full capability list. Omitted or null leaves it unchanged; an empty list clears it. Only ids added by this request are checked (available in this deployment, allowed by the database, eligible for the asset); an id already stored is kept even when it is no longer offered, and can be removed. Adding or removing an id whose capability names a governing route also needs that route allowed to the caller (403 otherwise). The route is checked after the added ids are validated, so a caller without it gets the 400 for an added id that is refused and the 403 only for an id that would otherwise be accepted."
         
         initializeUploadRequest:
             type: object

@@ -244,16 +244,64 @@ class TestGoverningRouteProbe:
         _update(m, {"assetCapabilities": []})
         assert len(_Enforcer.probes) == 1
 
-    def test_a_denied_probe_is_a_403_before_any_write_and_before_any_capability_answer(self, wired):
+    def test_a_denied_probe_is_a_403_before_any_write(self, wired):
         m, state = wired
         state["asset"]["assetCapabilities"] = [ALPHA]
         _Enforcer.denied_paths = {ALPHA_ROUTE.format(databaseId=_DB, assetId=_ASSET)}
         with pytest.raises(m.AuthorizationDenied):
             _update(m, {"assetCapabilities": [EPSILON]})
         m.asset_table.update_item.assert_not_called()
-        # Denied even though the added id would have been refused as unknown.
+
+    def test_a_denied_valid_governed_add_is_a_403_with_nothing_written(self, wired):
+        m, _ = wired
+        _Enforcer.denied_paths = {ALPHA_ROUTE.format(databaseId=_DB, assetId=_ASSET)}
         with pytest.raises(m.AuthorizationDenied):
-            _update(m, {"assetCapabilities": ["unknownCap"]})
+            _update(m, {"assetCapabilities": [ALPHA]})
+        m.asset_table.update_item.assert_not_called()
+
+    def test_a_denied_removal_of_a_governed_id_is_a_403_with_nothing_written(self, wired):
+        m, state = wired
+        state["asset"]["assetCapabilities"] = [ALPHA]
+        _Enforcer.denied_paths = {ALPHA_ROUTE.format(databaseId=_DB, assetId=_ASSET)}
+        with pytest.raises(m.AuthorizationDenied):
+            _update(m, {"assetCapabilities": []})
+        m.asset_table.update_item.assert_not_called()
+
+    def test_a_caller_without_the_route_gets_the_400_for_an_id_that_is_refused(self, wired):
+        """Validation answers first, so the 403 cannot tell a retired or unknown id from a governed one."""
+        m, state = wired
+        state["database"] = {"databaseId": _DB, "allowedAssetCapabilities": [ALPHA, BETA, GAMMA, DELTA]}
+        _Enforcer.denied_paths = {ALPHA_ROUTE.format(databaseId=_DB, assetId=_ASSET)}
+        for refused in ("unknownCap", GAMMA, DELTA, EPSILON):  # unknown, retired, unavailable, not allowed
+            with pytest.raises(m.CapabilityNotAvailableError):
+                _update(m, {"assetCapabilities": [refused]})
+        # an ineligible governed id: ALPHA needs a same-Region bucket
+        state["bucket"]["bucketRegion"] = "eu-west-1"
+        with pytest.raises(m.CapabilityNotAvailableError):
+            _update(m, {"assetCapabilities": [ALPHA]})
+        assert _Enforcer.probes == []
+        m.asset_table.update_item.assert_not_called()
+
+    def test_a_valid_added_id_alongside_a_refused_one_is_still_a_400(self, wired):
+        m, _ = wired
+        _Enforcer.denied_paths = {ALPHA_ROUTE.format(databaseId=_DB, assetId=_ASSET)}
+        with pytest.raises(m.CapabilityNotAvailableError):
+            _update(m, {"assetCapabilities": [ALPHA, "unknownCap"]})
+
+    def test_a_holder_adds_and_removes(self, wired):
+        m, state = wired
+        _update(m, {"assetCapabilities": [ALPHA]})
+        assert _written_attributes(m.asset_table)["assetCapabilities"] == [ALPHA]
+        state["asset"]["assetCapabilities"] = [ALPHA]
+        _update(m, {"assetCapabilities": []})
+        assert _written_attributes(m.asset_table)["assetCapabilities"] == []
+
+    def test_removing_an_id_that_is_not_on_the_asset_is_a_no_op_without_a_probe(self, wired):
+        m, state = wired
+        state["asset"]["assetCapabilities"] = [BETA]
+        _Enforcer.denied_paths = {ALPHA_ROUTE.format(databaseId=_DB, assetId=_ASSET)}
+        _update(m, {"assetCapabilities": [BETA]})
+        assert _Enforcer.probes == []
 
     def test_an_id_without_a_route_needs_no_probe(self, wired):
         m, _ = wired
