@@ -4,20 +4,22 @@
  */
 
 /**
- * `npm run check.quotas` reads the free addresses of imported isolated subnets before a deploy that
- * places every Lambda in the VPC. Lambda creates one network interface per distinct subnet and security
- * group pair in each subnet; a subnet too small failed a fresh deployment about 25
- * minutes in ("subnet ... is out of IP addresses") and rolled the stack back.
+ * `npm run check.quotas` reads the free addresses of the imported subnets before a deploy and compares them
+ * with what the enabled features need (scripts/subnetAddressEstimate.ts, #2581). A subnet too small failed
+ * a fresh deployment about 25 minutes in ("subnet ... is out of IP addresses") and rolled the stack back.
+ * Below the low-end figure fails (a warning on an upgrade); below the high-end figure warns.
+ *
+ * The profile of `config()` below is "Standard with search": useForAllLambdas on with a private Serverless
+ * collection, so 87 Lambda pairings and 11 endpoints need 98 free addresses at the low-end and 196 at the
+ * high-end.
  */
 
-import {
-    checkImportedSubnetAddresses,
-    ExecFn,
-    IMPORTED_SUBNET_MIN_FREE_ADDRESSES,
-} from "../../scripts/assertDeployQuotas";
+import { checkImportedSubnetAddresses, ExecFn } from "../../scripts/assertDeployQuotas";
 
 const REGION = "us-east-1";
 const CORE_STACK = "vams-core-demo-us-east-1";
+const LOW = 98;
+const HIGH = 196;
 
 const config = (vpc: object = {}) => ({
     name: "vams",
@@ -30,6 +32,9 @@ const config = (vpc: object = {}) => ({
             optionalExternalIsolatedSubnetIds: "subnet-a,subnet-b",
             ...vpc,
         },
+        openSearch: { useServerless: { enabled: true, allowPublic: false } },
+        vectorSearch: { enabled: true },
+        pipelines: {},
     },
 });
 
@@ -62,36 +67,78 @@ function fakeExec(opts: {
     };
 }
 
+const status = (c: object, free: Record<string, number>) =>
+    checkImportedSubnetAddresses(c, REGION, fakeExec({ free })).status;
+
 describe("checkImportedSubnetAddresses", () => {
-    it("fails a fresh deployment when a subnet has too few free addresses and names it", () => {
+    it("fails a fresh deployment below the low-end and names the subnet", () => {
         const r = checkImportedSubnetAddresses(
             config(),
             REGION,
-            fakeExec({ free: { "subnet-a": 200, "subnet-b": 1 } })
+            fakeExec({ free: { "subnet-a": 500, "subnet-b": LOW - 1 } })
         );
         expect(r.status).toBe("FAIL");
-        expect(r.message).toContain("subnet-b has 1");
+        expect(r.message).toContain(`subnet-b has ${LOW - 1}`);
         expect(r.message).not.toContain("subnet-a has");
-        expect(r.message).toContain(String(IMPORTED_SUBNET_MIN_FREE_ADDRESSES));
-        expect(r.message).toMatch(/useForAllLambdas/);
+        expect(r.message).toContain(`${LOW} needed, ${HIGH} recommended`);
+        expect(r.message).toContain(
+            "one network interface per distinct subnet and security group pair"
+        );
+        expect(r.message).not.toContain("per Lambda function");
     });
 
-    it("only warns on an upgrade, which already holds its interfaces", () => {
+    it("passes at exactly the low-end but warns below the high-end", () => {
+        const r = checkImportedSubnetAddresses(
+            config(),
+            REGION,
+            fakeExec({ free: { "subnet-a": LOW, "subnet-b": HIGH - 1 } })
+        );
+        expect(r.status).toBe("WARN");
+        expect(r.message).toContain(`subnet-a has ${LOW}`);
+        expect(r.message).toContain(`subnet-b has ${HIGH - 1}`);
+    });
+
+    it("passes at exactly the high-end", () => {
+        expect(status(config(), { "subnet-a": HIGH, "subnet-b": 4000 })).toBe("OK");
+    });
+
+    it("only warns below the low-end on an upgrade, which already holds its interfaces", () => {
         const r = checkImportedSubnetAddresses(
             config(),
             REGION,
             fakeExec({ free: { "subnet-a": 3, "subnet-b": 3 }, stackExists: true })
         );
         expect(r.status).toBe("WARN");
+        expect(r.message).toContain("already exists");
     });
 
-    it("passes when every subnet has room", () => {
-        const r = checkImportedSubnetAddresses(
-            config(),
-            REGION,
-            fakeExec({ free: { "subnet-a": 100, "subnet-b": 4000 } })
-        );
-        expect(r.status).toBe("OK");
+    it("applies without useForAllLambdas: the endpoints still take addresses", () => {
+        const c = config({ useForAllLambdas: false });
+        // private Serverless collection: 9 search functions + 11 endpoints = 20 / 40
+        expect(status(c, { "subnet-a": 19, "subnet-b": 500 })).toBe("FAIL");
+        expect(status(c, { "subnet-a": 20, "subnet-b": 500 })).toBe("WARN");
+        expect(status(c, { "subnet-a": 40, "subnet-b": 500 })).toBe("OK");
+    });
+
+    it("checks the private subnets against the private pipelines", () => {
+        const c = config({ optionalExternalPrivateSubnetIds: "subnet-p" });
+        c.app.pipelines = { useSplatToolbox: { enabled: true } } as any;
+        const exec = fakeExec({ free: { "subnet-a": 4000, "subnet-b": 4000, "subnet-p": 5 } });
+        // 2 splat instances + the Amazon ECS endpoint + 3 Lambda pairings = 6 / 12
+        const r = checkImportedSubnetAddresses(c, REGION, exec);
+        expect(r.status).toBe("FAIL");
+        expect(r.message).toContain("private subnet(s)");
+        expect(r.message).toContain("subnet-p has 5");
+        expect(r.message).toContain("6 needed, 12 recommended");
+    });
+
+    it("does not check a subnet group the enabled features do not use", () => {
+        const c = config({ optionalExternalPrivateSubnetIds: "subnet-p" });
+        const exec: ExecFn = (file, args) => {
+            expect(args.join(" ")).not.toContain("subnet-p");
+            return fakeExec({ free: { "subnet-a": 4000, "subnet-b": 4000 } })(file, args);
+        };
+        expect(checkImportedSubnetAddresses(c, REGION, exec).status).toBe("OK");
     });
 
     it("reports UNKNOWN, not a pass, when the subnets cannot be read", () => {
@@ -101,9 +148,10 @@ describe("checkImportedSubnetAddresses", () => {
             fakeExec({ free: {}, describeFails: true })
         );
         expect(r.status).toBe("UNKNOWN");
+        expect(r.message).toContain(`${LOW}`);
     });
 
-    it("is skipped without an imported VPC or without useForAllLambdas", () => {
+    it("is skipped without an imported VPC or without a VPC", () => {
         const exec: ExecFn = () => {
             throw new Error("must not call AWS");
         };
@@ -113,9 +161,6 @@ describe("checkImportedSubnetAddresses", () => {
                 REGION,
                 exec
             ).status
-        ).toBe("SKIP");
-        expect(
-            checkImportedSubnetAddresses(config({ useForAllLambdas: false }), REGION, exec).status
         ).toBe("SKIP");
         expect(checkImportedSubnetAddresses(config({ enabled: false }), REGION, exec).status).toBe(
             "SKIP"
