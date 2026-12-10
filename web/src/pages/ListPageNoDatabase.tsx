@@ -26,6 +26,9 @@ export default function ListPageNoDatabase(props: any) {
         onCreateCallback,
         editEnabled,
         onReload,
+        hideDeleteButton = false,
+        deleteEnabled,
+        createDisabledReason,
     } = props;
     usePageTitle(pluralNameTitleCase);
     const [reload, setReload] = useState(true);
@@ -106,6 +109,8 @@ export default function ListPageNoDatabase(props: any) {
                         loading={loading}
                         listDefinition={listDefinition}
                         editEnabled={editEnabled}
+                        hideDeleteButton={hideDeleteButton}
+                        deleteEnabled={deleteEnabled}
                         setReload={setReload}
                         onReload={onReload}
                         UpdateSelectedElement={CreateNewElement}
@@ -116,6 +121,8 @@ export default function ListPageNoDatabase(props: any) {
                                         <Button
                                             onClick={handleOpenNewElement}
                                             variant="primary"
+                                            disabled={!!createDisabledReason}
+                                            disabledReason={createDisabledReason}
                                             data-testid="create-new-element-button"
                                         >
                                             Create {singularNameTitleCase}
@@ -149,6 +156,9 @@ ListPageNoDatabase.propTypes = {
     fetchElements: PropTypes.func.isRequired,
     fetchAllElements: PropTypes.func,
     onCreateCallback: PropTypes.func,
-    editEnabled: PropTypes.bool,
+    editEnabled: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
     onReload: PropTypes.func,
+    hideDeleteButton: PropTypes.bool,
+    deleteEnabled: PropTypes.func,
+    createDisabledReason: PropTypes.string,
 };
