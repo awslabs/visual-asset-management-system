@@ -14,6 +14,7 @@ from typing import Any
 
 from .aws import Aws, AwsError, identity_pool_verifier, is_missing, paged, translate
 from .canon import compact_json
+from .applied import roles_applied_document
 from .errors import EXIT_DRIFT, EXIT_OK, InputError, PolicyError, TrustGuardError, UsageError
 from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, compact_size
 from .iamsyntax import plan_syntax_problems
@@ -263,10 +264,12 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
         done.append(entry)
 
     post = {"rolesChecked": 0, "trustProblems": 0}
+    arns: dict[str, str] = {}
     if write:
         problems = []
         for d in desired:
             live = iam.get_role(RoleName=d.name)["Role"]
+            arns[d.name] = live.get("Arn") or f"arn:{partition}:iam::{account}:role/{d.name}"
             post["rolesChecked"] += 1
             problems += [f"{d.name}: {p}" for p in trust_audit(live["AssumeRolePolicyDocument"], account, partition, verify)]
         post["trustProblems"] = len(problems)
@@ -291,6 +294,8 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
         "postAudit": post,
         "knownAudiences": list(known),
     }
+    if write:
+        result["rolesApplied"] = roles_applied_document(plan, arns)
     return result, exit_code
 
 
@@ -309,7 +314,7 @@ def render_apply(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_audit(plan: dict, aws: Aws) -> tuple[dict, int]:
+def run_audit(plan: dict, aws: Aws, extra_drift: list | None = None) -> tuple[dict, int]:
     generated = plan["generatedFrom"]
     account, partition = generated["account"], generated["partition"]
     _caller_check(aws, account, partition)
@@ -336,6 +341,7 @@ def run_audit(plan: dict, aws: Aws) -> tuple[dict, int]:
                 for problem in trust_audit(role["AssumeRolePolicyDocument"], account, partition, verify):
                     trust_problem_list.append({"role": name, "problem": problem})
                 drift.append({"role": name, "kind": "unplanned-role", "detail": "a role with the plan's name prefix that the plan does not hold", "removal": False})
+    drift += extra_drift or []
     exit_code = 5 if trust_problem_list else (EXIT_DRIFT if drift else EXIT_OK)
     result = {
         "ok": exit_code == EXIT_OK,

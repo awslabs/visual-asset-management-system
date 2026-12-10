@@ -17,7 +17,7 @@ fileMatchPattern: ["tools/VamsIamRoles/**"]
 -   Never runs CDK and never needs the VAMS repository: the input is the bundle the deploying team hands over.
 -   Standard library only for the offline commands (`dependencies = []`); the AWS commands need the optional extra `aws` (`boto3`), imported only inside functions of `aws.py`. Python `>=3.12`, the minimum `tools/VamsCLI` declares. `pathlib` only, no shell calls, output files written as bytes with `\n` line ends.
 -   Version bound to VAMS: `vams_iam_roles/__init__.py` `__version__` rolls with the other version files (root `CLAUDE.md` "Rolling the VAMS version"; `infra/test/config/vamsVersionSync.test.ts` checks it).
--   Commands: `inspect`, `plan`, `diff` (offline); `validate`, `apply`, `audit`, `finalize`, `narrow` (AWS). Exit codes: 0 ok, 1 usage, 2 unsupported input, 3 unresolved reference or token, 4 policy findings, 5 trust guard refused, 6 AWS error or quota shortfall, 7 drift or a blocked removal, 10 diff additions or option changes, 11 diff removals or a trust change, 70 internal error.
+-   Commands: `inspect`, `plan`, `diff`, `export` (offline); `validate`, `apply`, `audit`, `finalize`, `narrow` (AWS). Exit codes: 0 ok, 1 usage, 2 unsupported input, 3 unresolved reference or token, 4 policy findings, 5 trust guard refused, 6 AWS error or quota shortfall, 7 drift or a blocked removal, 10 diff additions or option changes, 11 diff removals or a trust change, 70 internal error.
 
 ## Rules
 
@@ -37,6 +37,7 @@ fileMatchPattern: ["tools/VamsIamRoles/**"]
 14. The `aws` extra is `boto3>=1.37.30` (a release that resolves the EU Sovereign endpoints; 1.37.27 is the first) with a `uv.lock`; CI runs the suite with and without boto3.
 15. The tool changes no VAMS authorization decision.
 16. Generated names follow the CloudFormation rule per type: Lambda, SQS and S3 names keep the first 25, 33 and 25 characters of the stack name (`GENERATED_NAME_FLOOR`), tables, topics and log groups the whole `<stack name>-*`, state machines `<logical id>-*`. Changes are checked against `tests/fixtures/corpus/physical-names.json` (`tests/test_generated_names.py`).
+17. The export directory is a view plus the plan: `export` copies `plan.json`, its manifest, mapping and review byte for byte and derives `roles/*.json` and `index.json` from the plan (`export.derive_files`, no clock, no path). Every plan command reads its input through `export.plan_input`, which refuses a directory whose plan, index or per-role file differs from what the plan derives (exit 4); per-role files are never an import source. `apply --apply` writes `roles-applied.json` (`applied.py`); `audit` flags a difference from `plan.mapping.json`.
 
 ## Testing
 
