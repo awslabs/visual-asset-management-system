@@ -105,7 +105,7 @@ const DEFAULTS = {
 const block = (cfg: Config.Config) => cfg.app.addons.useAssetDataCatalog;
 
 // The optional fourth element is applied to the add-on block before the value under test is set.
-const noPrep = (_a: any) => {};
+const noPrep = (_a: any) => undefined;
 const RANGES: [string, number, number, (a: any) => void][] = [
     ["launcher.maxConcurrency", 2, 1000, noPrep],
     ["catalog.distributedMapMaxConcurrency", 1, 100, noPrep],
@@ -262,7 +262,7 @@ describe("defaults", () => {
                 })()
             ).enabled
         ).toBe(false);
-        jest.spyOn(console, "warn").mockImplementation(() => {});
+        jest.spyOn(console, "warn").mockImplementation(() => undefined);
         expect(
             block(
                 resolve((c) => {
@@ -317,7 +317,7 @@ describe("validation", () => {
                 prep(A(c));
                 setByPath(A(c), key, value);
             });
-        jest.spyOn(console, "warn").mockImplementation(() => {});
+        jest.spyOn(console, "warn").mockImplementation(() => undefined);
         expect(set(min)).not.toThrow();
         expect(set(max)).not.toThrow();
         expect(set(min - 1)).toThrow(
@@ -399,7 +399,7 @@ describe("validation", () => {
     });
 
     test("more than 20 concurrent queries warns about the Athena DML quota", () => {
-        const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
         resolve((c) => {
             A(c).query.maxConcurrentQueries = 21;
         })();
@@ -412,7 +412,7 @@ describe("validation", () => {
     });
 
     test("GovCloud warns about export-controlled data", () => {
-        const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
         resolve((c) => {
             restrictedPartition(c);
             A(c).enabled = true;
@@ -445,7 +445,7 @@ describe("validation", () => {
         expect(addonVpcRequiringFeatures(cfgOn)).toContain(
             "addons.useAssetDataCatalog.catalog.useFargateExtractor"
         );
-        const cfgOff = resolve(() => {})();
+        const cfgOff = resolve(() => undefined)();
         expect(addonVpcRequiringFeatures(cfgOff)).not.toContain(
             "addons.useAssetDataCatalog.catalog.useFargateExtractor"
         );
@@ -454,7 +454,7 @@ describe("validation", () => {
 
 describe("the default commercial configuration needs no VPC", () => {
     test("the add-on is on, the global VPC is off, and no VPC-requiring feature is reported", () => {
-        const cfg = resolve(() => {})();
+        const cfg = resolve(() => undefined)();
         expect(block(cfg).enabled).toBe(true);
         expect(block(cfg).catalog.useFargateExtractor).toBe(false);
         expect(cfg.app.useGlobalVpc.enabled).toBe(false);
