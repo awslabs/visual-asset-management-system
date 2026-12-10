@@ -151,6 +151,49 @@ class TestTransferFailuresKeepTheirReport:
         assert "/textures/big.png" in str(excinfo.value)
         assert "2 of 3" in str(excinfo.value)
 
+    def test_a_refused_upload_names_the_reason_vamscli_reported(self, transport, tmp_path):
+        """vamscli says why each file was not stored; the connector's message carries it (#2609)."""
+        source = tmp_path / "scene.usd"
+        source.write_text("usd")
+        reason = "Failed to initialize upload for sequence 1: Access forbidden. Not Authorized"
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+            "sequence_results": [{"sequence_number": 1, "successful_files": 0,
+                                  "failed_files": ["/scene.usd"], "error": reason,
+                                  "failed_file_errors": [{"relative_key": "/scene.usd",
+                                                          "error": reason}]}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service.upload_file(str(source), "db", "a1")
+        assert str(excinfo.value) == f"Transfer failed: 1 of 1 file(s) failed (/scene.usd: {reason})"
+
+    def test_an_upload_reason_falls_back_to_the_sequence_error(self, transport, tmp_path):
+        """A report without ``failed_file_errors`` still carries the sequence's own error."""
+        source = tmp_path / "scene.usd"
+        source.write_text("usd")
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 2, "successful_files": 0, "failed_files": 2,
+            "sequence_results": [{"sequence_number": 1, "successful_files": 0,
+                                  "failed_files": ["/a.usd", "/b.usd"],
+                                  "error": "Upload initialization failed"}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service.upload_file(str(source), "db", "a1")
+        assert ("(/a.usd: Upload initialization failed, /b.usd: Upload initialization failed)"
+                in str(excinfo.value))
+
+    def test_a_long_reason_is_cut_to_one_bounded_line(self, transport):
+        transport.results = [_CompletedProcess(returncode=1, stdout=json.dumps({
+            "overall_success": False, "total_files": 1, "successful_files": 0, "failed_files": 1,
+            "failed_downloads": [{"relative_key": "/a.glb", "error": "x\n" * 400}],
+        }))]
+        with pytest.raises(VamsTransferError) as excinfo:
+            transport.service._execute_command(["assets", "download", "x", "--json-output"])
+        message = str(excinfo.value)
+        assert "\n" not in message
+        assert message.endswith("...)")
+        assert len(message) < 300
+
     def test_a_total_failure_is_worded_as_such(self, transport):
         transport.results = [_CompletedProcess(returncode=1, stdout=_download_report(
             total=2, successful=0, failed=2, named=2))]
