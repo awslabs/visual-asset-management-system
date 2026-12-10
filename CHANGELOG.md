@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
--   **Tools** New standalone `vams-iam-roles` tool (`tools/VamsIamRoles`, Python 3.12 or later, standard library only) turns the `cdk.out` folder of a VAMS synth into a plan of pre-created IAM roles: `inspect` validates the bundle, `plan` resolves the discovery report's references and CDK tokens into ARNs and writes the plan, the `precreatedRoles` mapping and a review file, and `diff` compares two plans (exit 10 for additions, 11 for removals). ([#2615](https://github.com/awslabs/visual-asset-management-system/issues/2615))
+-   **Tools** New standalone `vams-iam-roles` tool (`tools/VamsIamRoles`, Python 3.12 or later, standard library only) turns the `cdk.out` folder of a VAMS synth into a plan of pre-created IAM roles: `inspect` validates the bundle, `plan` resolves the discovery report's references and CDK tokens into ARNs and writes the plan, the `precreatedRoles` mapping and a review file, and `diff` compares two plans (exit 10 for additions, 11 for removals or a trust change). ([#2615](https://github.com/awslabs/visual-asset-management-system/issues/2615))
     -   Note: a trust document that is wide or points outside the account is refused (exit 5) and nothing is written; the Cognito unauthenticated role gets a never-matching placeholder pool id until the first deploy. The tool needs no AWS credentials in this release.
 
 ### Bug Fixes

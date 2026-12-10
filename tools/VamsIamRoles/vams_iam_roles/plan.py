@@ -234,13 +234,31 @@ def output_paths(out: Path) -> dict[str, Path]:
     }
 
 
+REQUIRED_PLAN_KEYS = ("schemaVersion", "roles", "generatedFrom", "options")
+REQUIRED_ROLE_KEYS = ("path", "name", "trust", "managedPolicyArns", "statements")
+
+
 def read_plan(path: str | Path) -> dict:
+    name = Path(path).name
     try:
         plan = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise InputError(f"plan is not readable JSON: {Path(path).name}: {exc.__class__.__name__}") from None
-    if not isinstance(plan, dict) or "schemaVersion" not in plan or not isinstance(plan.get("roles"), list):
-        raise InputError(f"{Path(path).name} is not a vams-iam-roles plan")
-    if not isinstance(plan["schemaVersion"], int) or plan["schemaVersion"] > SCHEMA_VERSION:
-        raise InputError(f"{Path(path).name} has plan schema version {plan['schemaVersion']!r}; this tool reads up to {SCHEMA_VERSION}")
+        raise InputError(f"plan is not readable JSON: {name}: {exc.__class__.__name__}") from None
+    if not isinstance(plan, dict) or not isinstance(plan.get("roles"), list) or "schemaVersion" not in plan:
+        raise InputError(f"{name} is not a vams-iam-roles plan")
+    if not isinstance(plan["schemaVersion"], int) or isinstance(plan["schemaVersion"], bool) or plan["schemaVersion"] > SCHEMA_VERSION:
+        raise InputError(f"{name} has plan schema version {plan['schemaVersion']!r}; this tool reads up to {SCHEMA_VERSION}")
+    missing = [key for key in REQUIRED_PLAN_KEYS if key not in plan]
+    if missing or not isinstance(plan["generatedFrom"], dict) or not isinstance(plan["options"], dict):
+        raise InputError(f"{name} is not a vams-iam-roles plan: missing or malformed {', '.join(missing) or 'generatedFrom/options'}")
+    for position, entry in enumerate(plan["roles"]):
+        if not isinstance(entry, dict):
+            raise InputError(f"{name} role {position} is not an object")
+        absent = [key for key in REQUIRED_ROLE_KEYS if key not in entry]
+        if absent:
+            raise InputError(f"{name} role {position} lacks key(s) {', '.join(absent)}")
+        if not isinstance(entry["statements"], list) or not isinstance(entry["managedPolicyArns"], list):
+            raise InputError(f"{name} role {position}: statements and managedPolicyArns must be lists")
+        if not all(isinstance(item, dict) for item in entry["statements"]) or not isinstance(entry["trust"], dict):
+            raise InputError(f"{name} role {position}: trust must be an object and every statement an object")
     return plan

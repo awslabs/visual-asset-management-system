@@ -46,11 +46,11 @@ the roles that other roles are allowed to pass (`iam:PassRole`), which the first
 
 ## Commands
 
-| Command                            | Purpose                                                                                                                 |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `inspect <cdk.out>`                | Validate the bundle; print the CDK and report format versions, the account, partition and Regions, and the role counts. |
-| `plan <cdk.out> --out <plan.json>` | Resolve references and tokens, apply the trust guard, lay out the policies, write the files above.                      |
-| `diff <old plan> <new plan>`       | New, changed and removed roles. Permissions are compared, not their grouping.                                           |
+| Command                            | Purpose                                                                                                                                                                                       |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inspect <cdk.out>`                | Validate the bundle; print the CDK and report format versions, the account, partition and Regions, and the role counts.                                                                       |
+| `plan <cdk.out> --out <plan.json>` | Resolve references and tokens, apply the trust guard, lay out the policies, write the files above.                                                                                            |
+| `diff <old plan> <new plan>`       | New, changed and removed roles, and changes of the plan options (names, boundary, tags, scope). Permissions are compared, not their grouping. A renamed role is a new role and a removed one. |
 
 Options of `plan`: `--mapped-report`, `--mapping FILE`, `--partition`, `--name-prefix`, `--name-suffix`, `--tag KEY=VALUE`
 (repeatable), `--permissions-boundary ARN`, `--role-path /` (the only supported path), `--scope-match prefix|contains`,
@@ -68,8 +68,8 @@ Logs go to stderr and never carry a CDK token, a credential or a policy body.
 |    4 | policy findings of severity error, or a `Resource: *` that needs review with `--fail-on-wildcard`. The files are written. |
 |    5 | the trust guard refused a trust document. Nothing is written.                                                             |
 | 6, 7 | reserved for the AWS commands (`apply`, `audit`)                                                                          |
-|   10 | `diff`: additions only                                                                                                    |
-|   11 | `diff`: removals present                                                                                                  |
+|   10 | `diff`: additions or option changes only                                                                                  |
+|   11 | `diff`: removals present (a role, a renamed role, a permission, a boundary or a tag), or a trust document changed         |
 
 `diff old.json new.json --check` prints the summary line only and uses the same codes, so a pipeline can require a
 review when synthesis succeeds but the permissions changed.

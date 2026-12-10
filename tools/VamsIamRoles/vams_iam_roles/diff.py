@@ -2,8 +2,9 @@
 
 A statement is compared as the set of permissions it grants (effect, action, resource, condition), so a
 different grouping of the same permissions is not a change. CDK token numbers are normalised, because
-they change on every synth. Exit 0: no difference. Exit 10: additions only. Exit 11: something is
-removed (a role, a permission or a managed policy).
+they change on every synth. Exit 0: no difference. Exit 10: additions or option changes only. Exit 11:
+something is removed (a role, a renamed role, a permission, a managed policy, a boundary or a tag) or a
+trust document changed: both need a person's review after the deploy, so a pipeline cannot auto-approve them.
 """
 
 from __future__ import annotations
@@ -42,6 +43,28 @@ def _resource_of(atom: str) -> str:
     return json.loads(atom)[2].split(":", 1)[1]
 
 
+def _asset_key_only(added: list, removed: list) -> bool:
+    """True when each removed permission pairs with one added permission that differs only in the 64-hex asset key."""
+    if not added or len(added) != len(removed):
+        return False
+    pool = list(added)
+    for old in removed:
+        effect, action, resource, condition = json.loads(old)
+        resource = resource.split(":", 1)[1]
+        if not ASSET_KEY_RE.match(resource):
+            return False
+        stem = resource[: resource.rindex("/")]
+        for candidate in pool:
+            c_effect, c_action, c_resource, c_condition = json.loads(candidate)
+            c_resource = c_resource.split(":", 1)[1]
+            if (c_effect, c_action, c_condition) == (effect, action, condition) and ASSET_KEY_RE.match(c_resource) and c_resource[: c_resource.rindex("/")] == stem:
+                pool.remove(candidate)
+                break
+        else:
+            return False
+    return not pool
+
+
 def _role_changes(old: dict, new: dict) -> dict:
     changes: dict = {}
     if _normalise(old["trust"]) != _normalise(new["trust"]):
@@ -52,9 +75,24 @@ def _role_changes(old: dict, new: dict) -> dict:
     old_atoms, new_atoms = atoms(old["statements"]), atoms(new["statements"])
     if old_atoms != new_atoms:
         changes["statements"] = {"added": sorted(new_atoms - old_atoms), "removed": sorted(old_atoms - new_atoms)}
-    if old["name"] != new["name"]:
-        changes["name"] = {"old": old["name"], "new": new["name"]}
     return changes
+
+
+def _option_changes(old: dict, new: dict) -> tuple[list, bool]:
+    """(notes, loosened): changes of the plan options, and whether one of them removes a boundary or a tag."""
+    notes: list[str] = []
+    loosened = False
+    o, n = old.get("options", {}), new.get("options", {})
+    if o.get("permissionsBoundary", "") != n.get("permissionsBoundary", ""):
+        notes.append("permissions boundary differs between the plans")
+        loosened = loosened or bool(o.get("permissionsBoundary")) and o.get("permissionsBoundary") != n.get("permissionsBoundary")
+    if o.get("tags", {}) != n.get("tags", {}):
+        notes.append("tags differ between the plans")
+        loosened = loosened or any(k not in n.get("tags", {}) or n["tags"][k] != v for k, v in o.get("tags", {}).items())
+    for key, label in (("namePrefix", "name prefix"), ("nameSuffix", "name suffix"), ("scopeMatch", "scope match"), ("rolePath", "role path")):
+        if o.get(key) != n.get(key):
+            notes.append(f"{label} differs between the plans")
+    return notes, loosened
 
 
 def diff_plans(old: dict, new: dict) -> dict:
@@ -69,24 +107,35 @@ def diff_plans(old: dict, new: dict) -> dict:
     for key in ("account", "partition", "region"):
         if old["generatedFrom"].get(key) != new["generatedFrom"].get(key):
             result["context"].append(f"{key} differs between the plans")
+    option_notes, loosened = _option_changes(old, new)
+    result["context"].extend(option_notes)
     for path in sorted(set(old_roles) & set(new_roles)):
+        if old_roles[path]["name"] != new_roles[path]["name"]:
+            # a new name is a new IAM role: the old one is removed after the deploy
+            result["new"].append({"path": path, "name": new_roles[path]["name"], "renamed": True})
+            result["removed"].append({"path": path, "name": old_roles[path]["name"], "renamed": True})
+            continue
         changes = _role_changes(old_roles[path], new_roles[path])
         if not changes:
             continue
         entry = {"path": path, "name": new_roles[path]["name"], "changes": changes}
         moved = changes.get("statements")
-        if moved and not (set(changes) - {"statements"}):
-            touched = [_resource_of(a) for a in moved["added"] + moved["removed"]]
-            if touched and all(ASSET_KEY_RE.match(r) for r in touched):
-                entry["label"] = "asset-key-only"
+        if moved and not (set(changes) - {"statements"}) and _asset_key_only(moved["added"], moved["removed"]):
+            entry["label"] = "asset-key-only"
         if "trust" in changes:
             entry["label"] = "trust-changed"
         result["changed"].append(entry)
-    removals = bool(result["removed"]) or any(
-        c["changes"].get("statements", {}).get("removed") or c["changes"].get("managedPolicyArns", {}).get("removed")
-        for c in result["changed"]
+    result["new"].sort(key=lambda r: (r["path"], r["name"]))
+    result["removed"].sort(key=lambda r: (r["path"], r["name"]))
+    removals = (
+        bool(result["removed"])
+        or loosened
+        or any(
+            c["changes"].get("statements", {}).get("removed") or c["changes"].get("managedPolicyArns", {}).get("removed") or "trust" in c["changes"]
+            for c in result["changed"]
+        )
     )
-    additions = bool(result["new"]) or bool(result["changed"])
+    additions = bool(result["new"]) or bool(result["changed"]) or bool(option_notes)
     result["exitCode"] = EXIT_DIFF_REMOVALS if removals else (EXIT_DIFF_ADDITIVE if additions else EXIT_OK)
     return result
 

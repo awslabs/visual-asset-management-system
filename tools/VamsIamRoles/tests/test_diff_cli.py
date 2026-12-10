@@ -78,6 +78,19 @@ class DiffTests(TempDirCase):
         new["roles"][0]["statements"].append({"Effect": "Allow", "Action": "x:Y", "Resource": "arn:aws:x:::${Token[TOKEN.2]}"})
         self.assertEqual(self.diff(old, new)[0], 0)
 
+    def test_asset_key_label_needs_the_same_actions_on_both_sides(self):
+        bucket = "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/"
+        old, new = baseline(), baseline()
+        old["roles"][0]["statements"].append({"Effect": "Allow", "Action": "s3:GetObject", "Resource": bucket + "a" * 64 + ".zip"})
+        new["roles"][0]["statements"].append({"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": bucket + "b" * 64 + ".zip"})
+        code, out, _e = self.diff(old, new, "--json")
+        self.assertEqual(code, 11)
+        self.assertNotIn("label", json.loads(out)["changed"][0])
+        # another bucket path with the same key shape is no asset-key change either
+        other = baseline()
+        other["roles"][0]["statements"].append({"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/other/" + "b" * 64 + ".zip"})
+        self.assertNotIn("label", json.loads(self.diff(old, other, "--json")[1])["changed"][0])
+
     def test_a_changed_cdk_asset_key_is_labelled_asset_key_only(self):
         old, new = baseline(), baseline()
         bucket = "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/"
@@ -91,8 +104,52 @@ class DiffTests(TempDirCase):
         new = baseline()
         new["roles"][0]["trust"]["Statement"][0]["Principal"] = {"Service": "other.amazonaws.com"}
         code, out, _e = self.diff(baseline(), new, "--json")
-        self.assertEqual(code, 10)
+        self.assertEqual(code, 11, "a trust change needs a person's review, so a pipeline must not treat it as additive")
         self.assertEqual(json.loads(out)["changed"][0]["label"], "trust-changed")
+
+    def test_a_boundary_or_tag_change_is_not_exit_0(self):
+        added = baseline()
+        added["options"] = dict(added["options"], permissionsBoundary="arn:aws:iam::111111111111:policy/pb", tags={"team": "iam"})
+        code, out, _e = self.diff(baseline(), added, "--json")
+        self.assertEqual(code, 10)
+        self.assertIn("permissions boundary differs between the plans", json.loads(out)["context"])
+        self.assertIn("tags differ between the plans", json.loads(out)["context"])
+        self.assertEqual(self.diff(added, baseline())[0], 11, "removing a boundary or a tag is a removal")
+
+    def test_a_rename_is_a_new_role_and_a_removed_one(self):
+        renamed = baseline()
+        renamed["roles"][0]["name"] = "example-renamed"
+        code, out, _e = self.diff(baseline(), renamed, "--json")
+        document = json.loads(out)
+        self.assertEqual(code, 11)
+        self.assertEqual([r["name"] for r in document["new"]], ["example-renamed"])
+        self.assertEqual(len(document["removed"]), 1)
+        self.assertEqual(document["changed"], [])
+
+    def test_a_name_prefix_change_between_plans_is_reported(self):
+        a, b = self.tmp / "a" / "p.json", self.tmp / "b" / "p.json"
+        run_cli("plan", str(GOLDEN / "commercial"), "--out", str(a))
+        run_cli("plan", str(GOLDEN / "commercial"), "--out", str(b), "--name-prefix", "other")
+        code, out, _e = run_cli("diff", str(a), str(b), "--json")
+        self.assertEqual(code, 11)
+        self.assertIn("name prefix differs between the plans", json.loads(out)["context"])
+
+    def test_a_malformed_plan_is_exit_2_with_a_message_not_a_traceback(self):
+        for mutate in (
+            lambda p: p["roles"][0].pop("trust"),
+            lambda p: p["roles"][0].pop("statements"),
+            lambda p: p["roles"][0].pop("name"),
+            lambda p: p.pop("options"),
+            lambda p: p.pop("generatedFrom"),
+            lambda p: p["roles"][0].__setitem__("statements", ["x"]),
+            lambda p: p["roles"].__setitem__(0, 5),
+        ):
+            broken = baseline()
+            mutate(broken)
+            code, _out, err = self.diff(baseline(), broken)
+            self.assertEqual(code, 2, err)
+            self.assertNotIn("internal error", err)
+            self.assertIn("new.json", err)
 
     def test_check_prints_the_summary_only(self):
         added = baseline()
