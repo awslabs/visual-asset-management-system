@@ -54,6 +54,7 @@ class Change:
     detail: str
     removal: bool = False
     data: Any = None
+    doc: Any = None  # the document to write when it is not the planned one (the additive union of a gain-and-loss change)
 
     def as_dict(self) -> dict:
         return {"role": self.role, "kind": self.kind, "detail": self.detail, "removal": self.removal}
@@ -88,6 +89,28 @@ def _statements(doc: Any) -> list:
 def _shrinks(live_doc: Any, desired_doc: Any) -> bool:
     """True when the live document grants something the desired one does not (replacing it removes a permission)."""
     return not atoms(_statements(live_doc)) <= atoms(_statements(desired_doc))
+
+
+def union_document(live_doc: Any, desired_doc: Any) -> dict:
+    """The live statements plus every planned statement the live document lacks: gains a permission, loses none."""
+    have = {json.dumps(s, sort_keys=True) for s in canonical(live_doc)["Statement"]}
+    live_statements = _statements(live_doc)
+    added = [s for s in _statements(desired_doc) if json.dumps(canonical({"Statement": [s]})["Statement"][0], sort_keys=True) not in have]
+    return {"Version": desired_doc.get("Version", "2012-10-17"), "Statement": live_statements + added}
+
+
+def _policy_changes(role: str, kind: str, label: str, have: Any, want: Any, data: Any, forced_removal: bool) -> list[Change]:
+    """One additive change when the planned document only gains; otherwise the union (if it gains) plus a removal change."""
+    if same_doc(have, want):
+        return []
+    if not _shrinks(have, want):
+        return [Change(role, kind, label, removal=forced_removal, data=data)]
+    out: list[Change] = []
+    union = union_document(have, want)
+    if not same_doc(union, have):
+        out.append(Change(role, kind, label, removal=forced_removal, data=data, doc=union))
+    out.append(Change(role, kind, label, removal=True, data=data))
+    return out
 
 
 def audiences(doc: Any) -> list[str]:
@@ -189,9 +212,8 @@ def compare(desired: Desired, live: Live | None, verify: Callable[[str], bool] |
         have = live.customer.get(policy_name)
         if have is None:
             changes.append(Change(name, "create-policy", policy_name, data=(policy_name, arn)))
-        elif not same_doc(have[0], document):
-            full = have[1] >= MAX_POLICY_VERSIONS
-            changes.append(Change(name, "update-policy", policy_name, removal=full or _shrinks(have[0], document), data=(policy_name, arn)))
+        else:
+            changes += _policy_changes(name, "update-policy", policy_name, have[0], document, (policy_name, arn), have[1] >= MAX_POLICY_VERSIONS)
     for arn in sorted(desired.attached - live.attached):
         changes.append(Change(name, "attach", arn, data=arn))
     for arn in sorted(live.attached - desired.attached):
@@ -200,8 +222,8 @@ def compare(desired: Desired, live: Live | None, verify: Callable[[str], bool] |
         have_doc = live.inline.get(policy_name)
         if have_doc is None:
             changes.append(Change(name, "put-inline", policy_name, data=policy_name))
-        elif not same_doc(have_doc, document):
-            changes.append(Change(name, "put-inline", policy_name, removal=_shrinks(have_doc, document), data=policy_name))
+        else:
+            changes += _policy_changes(name, "put-inline", policy_name, have_doc, document, policy_name, False)
     for policy_name in sorted(set(live.inline) - set(desired.inline)):
         changes.append(Change(name, "delete-inline", policy_name, removal=True, data=policy_name))
     return changes
@@ -245,13 +267,13 @@ def execute(iam: Any, desired: Desired, change: Change, account: str, partition:
         if len(versions) >= MAX_POLICY_VERSIONS:
             oldest = sorted((v for v in versions if not v.get("IsDefaultVersion")), key=lambda v: v["CreateDate"])[0]
             iam.delete_policy_version(PolicyArn=arn, VersionId=oldest["VersionId"])
-        iam.create_policy_version(PolicyArn=arn, PolicyDocument=compact_json(desired.customer[policy_name]), SetAsDefault=True)
+        iam.create_policy_version(PolicyArn=arn, PolicyDocument=compact_json(change.doc or desired.customer[policy_name]), SetAsDefault=True)
     elif kind == "attach":
         iam.attach_role_policy(RoleName=name, PolicyArn=change.data)
     elif kind == "detach":
         iam.detach_role_policy(RoleName=name, PolicyArn=change.data)
     elif kind == "put-inline":
-        iam.put_role_policy(RoleName=name, PolicyName=change.data, PolicyDocument=compact_json(desired.inline[change.data]))
+        iam.put_role_policy(RoleName=name, PolicyName=change.data, PolicyDocument=compact_json(change.doc or desired.inline[change.data]))
     elif kind == "delete-inline":
         iam.delete_role_policy(RoleName=name, PolicyName=change.data)
     else:  # pragma: no cover - every kind compare() produces is handled above

@@ -31,6 +31,10 @@ class AwsCase(TempDirCase):
         self.assertEqual(code, 0, err)
         return plan_path, load(plan_path)
 
+    def write_plan(self, path, plan: dict):
+        path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")
+        return path
+
     def aws(self, world: World, *args: str) -> tuple:
         cli.AWS_FACTORY = world.factory
         return run_cli(*args)
