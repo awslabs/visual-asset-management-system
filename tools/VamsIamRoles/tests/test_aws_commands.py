@@ -446,6 +446,51 @@ class FinalizeAndNarrowTests(AwsCase):
         code, out, _err = self.aws(world, "narrow", str(final_path), "--json")
         self.assertEqual(json.loads(out)["changes"][0]["action"], "already-narrowed")
 
+    def test_a_no_change_upgrade_diffs_clean_only_after_finalize_and_narrow_and_the_tool_says_so(self):
+        # D14: the old plan is the narrowed one; the new plan is the same target planned again from a fresh synth
+        final_path, world = self.finalized()
+        narrowed_path = self.tmp / "narrowed.json"
+        self.assertEqual(self.aws(world, "narrow", str(final_path), "--apply", "--confirm", POOL, "--out", str(narrowed_path), "--json")[0], 0)
+        fresh_path, _plan = self.make_plan()
+        code, out, _err = run_cli("diff", str(narrowed_path), str(fresh_path), "--json")
+        document = json.loads(out)
+        self.assertEqual(code, 11)  # exit codes are unchanged
+        self.assertEqual(len(document["hints"]), 1)
+        self.assertIn("`finalize` and `narrow`", document["hints"][0])
+        self.assertTrue(document["finalizeReversalOnly"])
+        self.assertEqual([c for c in document["changed"] if c.get("label") == "trust-changed"], [])  # the narrowed pool id is not a trust change
+        text = run_cli("diff", str(narrowed_path), str(fresh_path))[1]
+        self.assertIn("hint: ", text)
+        # the removal plan of that diff is refused by apply, and nothing is written
+        removal_path = self.tmp / "removal.json"
+        run_cli("diff", str(narrowed_path), str(fresh_path), "--removal-plan", str(removal_path))
+        world.iam.calls.clear()
+        code, _out, err = self.aws(world, "apply", str(removal_path), "--allow-removal", "--apply", "--json")
+        self.assertEqual(code, 7, err)
+        self.assertIn("only undoes `finalize`", err)
+        self.assertEqual(world.iam.written(), [])
+        # the documented order gives a clean diff: finalize and narrow the new plan first
+        again_path, again_world = self.tmp / "again.json", World(pools=(POOL,), cfn=self.cfn())
+        self.assertEqual(self.aws(again_world, "finalize", str(fresh_path), "--out", str(again_path), "--stack", "vams-core-example-us-east-1", "--json")[0], 0)
+        code, out, _err = run_cli("diff", str(narrowed_path), str(again_path), "--json")
+        self.assertEqual((code, json.loads(out)["hints"]), (0, []))
+
+    def test_a_pattern_change_that_is_not_a_finalize_reversal_is_not_refused(self):
+        final_path, _world = self.finalized()
+        old = load(final_path)
+        new = load(final_path)
+        new["roles"].pop()
+        removal_path = self.tmp / "removal2.json"
+        code, out, _err = run_cli("diff", str(final_path), str(self.write_json("new.json", new)), "--json", "--removal-plan", str(removal_path))
+        self.assertEqual(code, 11)
+        self.assertFalse(json.loads(out)["finalizeReversalOnly"])
+        del old
+
+    def write_json(self, name: str, plan: dict):
+        path = self.tmp / name
+        path.write_text(json.dumps(plan))
+        return path
+
     def test_a_pool_that_is_not_in_the_account_is_refused(self):
         final_path, world = self.finalized()
         world.cognito.pools.clear()
