@@ -41,6 +41,21 @@ EXPECTED_UPGRADING = {
     "backendPipelines/system/genAiMetadata/containers/media/Dockerfile",
 }
 
+# The packages each image upgrades by name: those it has installed whose Amazon Linux 2023 security update is in
+# the named release. A package dropped from an image's list, or an advisory package an image's list misses, fails
+# the check.
+_COMMON_UPGRADES = {
+    "rpm", "rpm-libs", "glibc", "glibc-common", "glibc-langpack-en", "glibc-minimal-langpack", "gpgme", "krb5-libs",
+    "sqlite-libs", "libyaml",
+}
+REQUIRED_UPGRADES = {
+    "backendPipelines/conversion/3dBasic/lambdaContainer/Dockerfile": _COMMON_UPGRADES,
+    "backendPipelines/preview/3dThumbnail/container/Dockerfile.lambda":
+        _COMMON_UPGRADES | {"xorg-x11-server-Xvfb", "xorg-x11-server-common", "libfontenc"},
+    "backendPipelines/system/genAiMetadata/containers/blender/Dockerfile": _COMMON_UPGRADES | {"dbus-libs"},
+    "backendPipelines/system/genAiMetadata/containers/media/Dockerfile": _COMMON_UPGRADES,
+}
+
 PACKAGE_MANAGERS = ("dnf", "microdnf", "yum")
 UPGRADE_COMMANDS = ("upgrade", "update", "upgrade-minimal", "update-minimal", "distro-sync", "dsync")
 # `update` is dnf's alias of `upgrade`; the other forms can downgrade or leave packages behind.
@@ -237,6 +252,12 @@ class TestLambdaImagesUpgradeByNameFromANamedRelease:
     def test_each_image_keeps_its_named_release_upgrade(self, relative):
         assert _upgrades(REPO_ROOT / relative), f"{relative} no longer has a dnf upgrade"
 
+    @pytest.mark.parametrize("relative", sorted(EXPECTED_UPGRADING))
+    def test_each_image_upgrades_its_advisory_packages_by_name(self, relative):
+        named = {name for words in _upgrades(REPO_ROOT / relative) for name in parse(words)[2]}
+        missing = sorted(REQUIRED_UPGRADES[relative] - named)
+        assert not missing, f"{relative} does not upgrade {missing} by name"
+
     def test_every_upgrade_names_a_dated_release_and_its_packages(self):
         bad = {}
         for path in _lambda_dockerfiles():
@@ -359,7 +380,7 @@ class TestTheCheckerItself:
         path = REPO_ROOT / "backendPipelines/system/genAiMetadata/containers/media/Dockerfile"
         text = path.read_text(encoding="utf-8")
         original = ("dnf upgrade -y --releasever=2023.12.20261209 rpm rpm-libs glibc glibc-common glibc-langpack-en "
-                    "glibc-minimal-langpack gpgme krb5-libs sqlite-libs")
+                    "glibc-minimal-langpack gpgme krb5-libs sqlite-libs libyaml")
         assert text.count(original) == 1
         assert all(problems(words) == [] for words in _package_manager_commands_in(text))
         mutated = _package_manager_commands_in(text.replace(original, replacement))
