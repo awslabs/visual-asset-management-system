@@ -1418,18 +1418,13 @@ def _apply_capability_edit(asset, stored_asset, database_id, asset_id, requested
     The new list replaces the stored one. Only the ids it ADDS are checked for availability, the database's
     allowed list and eligibility, so an id whose capability was later retired, removed from the registry or
     turned off survives a save that sends it back unchanged, and can always be removed. Each id added or
-    removed whose capability names a governing route also needs a Tier 1 allow on that route. Raises
+    removed whose capability names a governing route also needs a Tier 1 allow on that route, probed after the
+    added ids are validated. Raises
     AuthorizationDenied, CapabilityNotAvailableError or BucketNotConnectedError."""
     stored = stored_asset.get('assetCapabilities') or []
     new = normalize_capabilities(requested)
     added = sorted(set(new) - set(stored))
     removed = sorted(set(stored) - set(new))
-
-    # Tier 1 probe of the governing routes, after the asset PUT check above; an id with no route is skipped.
-    if added or removed:
-        probe_enforcer = CasbinEnforcer(claims_and_roles)
-        if denied_governing_route(probe_enforcer, added + removed, database_id, asset_id, event) is not None:
-            raise AuthorizationDenied()
 
     if added:
         # Raises BucketNotConnectedError (409) for a disconnected registration, before any capability answer.
@@ -1459,6 +1454,16 @@ def _apply_capability_edit(asset, stored_asset, database_id, asset_id, requested
             added, stored, bucket_details, asset_root_is_derived,
             database_allowed=database_allowed_ids(database_item), expected_root=expected_root,
             location_facts=facts, database_id=database_id)
+
+    # Tier 1 probe of the governing routes, after the asset PUT check in the caller and after the added ids
+    # are validated, so a caller without a route gets the 400 for an unknown, retired, unavailable,
+    # not-allowed or ineligible added id and a 403 only for an id that would otherwise be accepted. Removed
+    # ids are not validated and are on the stored row already; an id with no route is skipped. Nothing is
+    # written by this function.
+    if added or removed:
+        probe_enforcer = CasbinEnforcer(claims_and_roles)
+        if denied_governing_route(probe_enforcer, added + removed, database_id, asset_id, event) is not None:
+            raise AuthorizationDenied()
 
     asset['assetCapabilities'] = new
     edited_attributes['assetCapabilities'] = new

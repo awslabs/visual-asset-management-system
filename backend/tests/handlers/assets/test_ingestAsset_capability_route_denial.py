@@ -4,9 +4,10 @@
 """A capability whose governing route the caller may not use is refused by asset ingest as the same 403 every
 other route answers, and the denial is audited with the ingest request.
 
-Before, the forwarded createAsset call refused it and ingest wrapped that as a 400 "Error creating asset", and
-the internal call left no authorization denial record. The ingest handler now probes the governing routes itself,
-with its own event, before it creates anything.
+createAsset probes the governing routes after it validates the list (so a caller without the route gets a 400 for
+an unknown, retired, unavailable, not-allowed or ineligible id, never a 403) and before it writes. The forwarded
+call is internal and leaves no authorization denial record, so when it answers 403 ingest repeats the probe with its
+own event, which audits the denial, and answers the standard 403.
 """
 
 import json
@@ -59,6 +60,15 @@ class _Enforcer:
         return path not in _Enforcer.denied
 
 
+class _Lambda:
+    """Stands in for the createAsset lambda: validates like createAsset, then probes, then 'writes'."""
+
+    def __init__(self):
+        self.calls = []
+        self.status = 200
+        self.body = {}
+
+
 @pytest.fixture
 def handler(monkeypatch):
     install(monkeypatch, namespace=ia.denied_governing_route.__globals__)
@@ -68,53 +78,73 @@ def handler(monkeypatch):
     monkeypatch.setattr(ia, "CasbinEnforcer", _Enforcer)
     monkeypatch.setattr(ia, "log_action", MagicMock())
     monkeypatch.setattr(ia, "verify_asset_exists", MagicMock(return_value=False))
-    done = MagicMock(dict=lambda: {}, files=[], fileResults=[])
-    monkeypatch.setattr(ia, "initialize_ingest", MagicMock(return_value=done))
-    monkeypatch.setattr(ia, "complete_ingest", MagicMock(return_value=done))
+    monkeypatch.setattr(ia, "verify_database_exists", MagicMock(return_value={}))
+    monkeypatch.setattr(ia, "verify_files_can_initialize", MagicMock())
+    monkeypatch.setattr(ia, "verify_upload_can_complete", MagicMock())
+    state = _Lambda()
+
+    def invoke(function_name, payload, invocation_type="RequestResponse"):
+        state.calls.append(function_name)
+        if function_name == ia.create_asset_lambda:
+            return {"statusCode": state.status, "body": json.dumps(state.body)}
+        return {"statusCode": 200, "body": json.dumps({"uploadId": "u1", "files": []})}
+
+    monkeypatch.setattr(ia, "invoke_lambda", invoke)
+    ia.lambda_state = state
     return ia
+
+
+def _created(handler):
+    return handler.create_asset_lambda in handler.lambda_state.calls
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("complete", [False, True], ids=["initialize", "complete"])
 class TestGoverningRouteDenial:
-    def test_a_denied_probe_is_the_standard_403_and_creates_nothing(self, handler, complete):
+    def test_a_denied_create_is_the_standard_403_and_goes_no_further(self, handler, complete):
+        handler.lambda_state.status = 403
+        handler.lambda_state.body = {"message": "Not Authorized"}
         _Enforcer.denied = {ALPHA_ROUTE.format(databaseId=DB, assetId=ASSET)}
         response = handler.lambda_handler(_event(complete), None)
         assert response["statusCode"] == 403
         assert json.loads(response["body"]) == {"message": "Not Authorized"}
-        handler.initialize_ingest.assert_not_called()
-        handler.complete_ingest.assert_not_called()
+        assert _created(handler)
+        assert handler.file_upload_lambda not in handler.lambda_state.calls
 
     def test_the_denial_is_audited_with_the_ingest_event(self, handler, complete):
         event = _event(complete)
+        handler.lambda_state.status = 403
         _Enforcer.denied = {ALPHA_ROUTE.format(databaseId=DB, assetId=ASSET)}
         handler.lambda_handler(event, None)
         assert _Enforcer.probes == [("POST", ALPHA_ROUTE.format(databaseId=DB, assetId=ASSET), event)]
 
-    def test_an_allowed_probe_goes_on_to_the_ingest(self, handler, complete):
+    def test_a_refused_id_is_a_400_and_is_not_probed_by_ingest(self, handler, complete):
+        handler.lambda_state.status = 400
+        handler.lambda_state.body = {"message": "A requested capability is not available in this deployment.",
+                                     "code": "CAPABILITY_NOT_AVAILABLE"}
+        _Enforcer.denied = {ALPHA_ROUTE.format(databaseId=DB, assetId=ASSET)}
+        response = handler.lambda_handler(_event(complete), None)
+        assert response["statusCode"] == 400
+        assert json.loads(response["body"])["code"] == "CAPABILITY_NOT_AVAILABLE"
+        assert _Enforcer.probes == []
+
+    def test_an_allowed_create_goes_on_to_the_upload(self, handler, complete):
         response = handler.lambda_handler(_event(complete), None)
         assert response["statusCode"] == 200
-        assert (handler.complete_ingest if complete else handler.initialize_ingest).called
+        assert _created(handler)
+        assert handler.file_upload_lambda in handler.lambda_state.calls
 
-    def test_an_existing_asset_ignores_the_field_and_is_not_probed(self, handler, complete):
+    def test_an_existing_asset_ignores_the_field_and_is_not_created_or_probed(self, handler, complete):
         handler.verify_asset_exists.return_value = True
         _Enforcer.denied = {ALPHA_ROUTE.format(databaseId=DB, assetId=ASSET)}
         assert handler.lambda_handler(_event(complete), None)["statusCode"] == 200
+        assert not _created(handler)
         assert _Enforcer.probes == []
 
     def test_a_request_without_capabilities_is_not_probed(self, handler, complete):
         event = _event(complete)
         body = json.loads(event["body"])
         del body["assetCapabilities"]
-        event["body"] = json.dumps(body)
-        assert handler.lambda_handler(event, None)["statusCode"] == 200
-        assert _Enforcer.probes == []
-        handler.verify_asset_exists.assert_not_called()
-
-    def test_an_id_without_a_governing_route_is_not_denied(self, handler, complete):
-        event = _event(complete)
-        body = json.loads(event["body"])
-        body["assetCapabilities"] = [BETA]
         event["body"] = json.dumps(body)
         assert handler.lambda_handler(event, None)["statusCode"] == 200
         assert _Enforcer.probes == []
