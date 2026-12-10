@@ -39,6 +39,7 @@ from .plan import (
     read_plan,
     write_text,
 )
+from .removal import make_removal_plan
 from .finalize import render_finalize, render_narrow, run_finalize, run_narrow
 from .review import render_review
 from .validate import FAIL_LEVELS, render_validate, run_validate
@@ -253,14 +254,9 @@ def cmd_diff(args: argparse.Namespace) -> int:
     if args.out:
         write_text(Path(args.out), dumps(result))
     if args.removal_plan:
-        marked = dict(new, mode="removal")
-        marked["removal"] = {
-            "basePlanSha256": hashlib.sha256(dumps(old).encode("utf-8")).hexdigest(),
-            "diffExitCode": result["exitCode"],
-            "removedRoles": sorted({r["name"] for r in result["removed"]}),
-        }
+        marked = make_removal_plan(old, new, result, hashlib.sha256(dumps(old).encode("utf-8")).hexdigest())
         check_no_secrets(dumps(marked), "removal plan")
-        write_text(Path(args.removal_plan), dumps(marked))
+        _write_plan_files(marked, args.removal_plan, review=False)
     document = dict(result, ok=True, command="diff")
     _emit(args, document, render(result, args.check))
     return result["exitCode"]
@@ -270,13 +266,15 @@ def _aws(args: argparse.Namespace, plan: dict) -> Aws:
     return Aws(plan["generatedFrom"]["partition"], args.region or plan["generatedFrom"].get("region"), args.profile, AWS_FACTORY)
 
 
-def _write_plan_files(plan: dict, out: str) -> dict:
+def _write_plan_files(plan: dict, out: str, review: bool = True) -> dict:
     plan_text = dumps(plan)
-    review_text = render_review(plan)
-    mapping_text = dumps(mapping_document(plan))
+    review_text = render_review(plan) if review else ""
+    mapping_text = dumps(mapping_document(plan)) if review else ""
     for label, text in (("plan", plan_text), ("mapping", mapping_text), ("review", review_text)):
         check_no_secrets(text, label)
     paths = output_paths(Path(out))
+    if not review:  # a removal plan is a plan and its manifest; the mapping and the review belong to the plan it came from
+        paths = {key: path for key, path in paths.items() if key in ("plan", "manifest")}
     manifest = {
         "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "toolVersion": __version__,
@@ -284,8 +282,9 @@ def _write_plan_files(plan: dict, out: str) -> dict:
         "files": sorted(p.name for p in paths.values()),
     }
     write_text(paths["plan"], plan_text)
-    write_text(paths["mapping"], mapping_text)
-    write_text(paths["review"], review_text)
+    if review:
+        write_text(paths["mapping"], mapping_text)
+        write_text(paths["review"], review_text)
     write_text(paths["manifest"], dumps(manifest))
     return paths
 

@@ -48,5 +48,53 @@ class D1GainAndLoss(AwsCase):
         self.assertNotIn(json.dumps(lost, sort_keys=True), json.dumps(world.iam.roles[role["name"]]["inline"][policy], sort_keys=True))
 
 
+class D2RemovalBinding(AwsCase):
+    def removal_setup(self):
+        old_path, old = self.make_plan()
+        world = World()
+        self.assertEqual(self.apply_all(world, old_path)[0], 0)
+        new = copy.deepcopy(old)
+        gone = new["roles"].pop()
+        new_path = self.tmp / "new.json"
+        self.write_plan(new_path, new)
+        removal_path = self.tmp / "removal.json"
+        self.assertEqual(run_cli("diff", str(old_path), str(new_path), "--removal-plan", str(removal_path))[0], 11)
+        return old, new, gone, world, removal_path
+
+    def test_allow_removal_runs_only_the_removals_the_diff_listed(self):
+        old, _new, gone, world, removal_path = self.removal_setup()
+        planned = old["roles"][0]["name"]
+        world.iam.roles[planned]["attached"].add("arn:aws:iam::aws:policy/ReadOnlyAccess")  # attached by a person, not in any plan
+        world.iam.roles[planned]["inline"]["by-hand"] = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"}]}
+        code, out, _err = self.apply_all(world, removal_path, "--allow-removal")
+        result = json.loads(out)
+        self.assertEqual(code, 7)  # the unlisted removals stay blocked
+        self.assertNotIn(gone["name"], world.iam.roles)
+        self.assertIn("arn:aws:iam::aws:policy/ReadOnlyAccess", world.iam.roles[planned]["attached"])
+        self.assertIn("by-hand", world.iam.roles[planned]["inline"])
+        self.assertEqual({b["kind"] for b in result["blocked"]}, {"detach", "delete-inline"})
+
+    def test_the_removal_list_is_bound_to_the_plan_body(self):
+        _old, _new, _gone, world, removal_path = self.removal_setup()
+        plan = load(removal_path)
+        plan["options"]["tags"] = {"edited": "later"}  # any edit after diff
+        self.write_plan(removal_path, plan)
+        code, _out, err = self.apply_all(world, removal_path, "--allow-removal")
+        self.assertEqual(code, 2)
+        self.assertIn("edited after", err)
+        self.assertEqual(world.iam.removals(), [])
+
+    def test_a_self_written_marker_is_not_a_removal_plan(self):
+        old_path, old = self.make_plan()
+        world = World()
+        self.assertEqual(self.apply_all(world, old_path)[0], 0)
+        forged = dict(copy.deepcopy(old), mode="removal", removal={"removals": [{"role": old["roles"][0]["name"], "kind": "delete-role", "detail": ""}], "planBodySha256": "0" * 64})
+        forged_path = self.tmp / "forged.json"
+        self.write_plan(forged_path, forged)
+        code, _out, _err = self.apply_all(world, forged_path, "--allow-removal")
+        self.assertEqual(code, 2)
+        self.assertIn(old["roles"][0]["name"], world.iam.roles)
+
+
 if __name__ == "__main__":
     unittest.main()

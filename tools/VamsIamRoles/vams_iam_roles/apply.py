@@ -15,6 +15,7 @@ from .aws import Aws, AwsError, identity_pool_verifier, is_missing, paged, trans
 from .canon import compact_json
 from .errors import EXIT_DRIFT, EXIT_OK, InputError, PolicyError, TrustGuardError, UsageError
 from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, compact_size
+from .removal import is_listed, read_removal
 from .live import Change, Desired, compare, desired_roles, execute, read_live, trust_audit, verified_audiences
 from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
 from .trust import trust_problems
@@ -101,15 +102,6 @@ def quota_check(summary: dict, desired: list[Desired], lives: dict) -> tuple[lis
     return short, notes
 
 
-def removal_info(plan: dict) -> dict | None:
-    if plan.get("mode") != "removal":
-        return None
-    info = plan.get("removal")
-    if not isinstance(info, dict) or not isinstance(info.get("removedRoles"), list) or not all(isinstance(n, str) for n in info["removedRoles"]):
-        raise InputError("the removal plan has no valid removal section; write it again with `diff --removal-plan`")
-    return info
-
-
 def _delete_role(iam: Any, name: str, account: str, partition: str) -> None:
     for arn in [p["PolicyArn"] for p in paged(iam, "list_attached_role_policies", "AttachedPolicies", RoleName=name)]:
         iam.detach_role_policy(RoleName=name, PolicyArn=arn)
@@ -140,7 +132,7 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
     generated = plan["generatedFrom"]
     account, partition = generated["account"], generated["partition"]
     check_plan(plan, account, partition)
-    info = removal_info(plan)
+    info = read_removal(plan)
     if allow_removal and info is None:
         raise UsageError("--allow-removal needs a removal plan: run `diff OLD NEW --removal-plan FILE` and apply that file")
     known_pools = tuple(plan.get("knownAudiences") or ())
@@ -165,8 +157,9 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
             planned.append((d, change))
     names = {d.name for d in desired}
     prefix = plan["options"].get("namePrefix", "")
-    for name in sorted(set(info["removedRoles"]) - names) if info else []:
-        if not prefix or not name.startswith(prefix) or not ROLE_NAME_RE.fullmatch(name):
+    listed_roles = sorted({e["role"] for e in info["removals"] if e["kind"] == "delete-role"} - names) if info else []
+    for name in listed_roles:
+        if not prefix or not name.startswith(prefix + "-") or not ROLE_NAME_RE.fullmatch(name):
             raise InputError(f"removal plan names a role outside the plan's name prefix: {name!r}")
         try:
             iam.get_role(RoleName=name)
@@ -180,7 +173,7 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
     done: list[dict] = []
     blocked: list[dict] = []
     for d, change in planned:
-        if change.removal and not allow_removal:
+        if change.removal and not (allow_removal and info is not None and is_listed(info, change.role, change.kind, change.data if isinstance(change.data, str) else "")):
             blocked.append(change.as_dict())
             continue
         entry = change.as_dict()
