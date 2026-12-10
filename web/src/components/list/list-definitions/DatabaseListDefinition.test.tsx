@@ -125,6 +125,12 @@ describe("DatabaseListDefinition allowed capabilities column", () => {
         return render(<Cell item={item} />);
     };
 
+    it("is offered with a registry but starts hidden, so the seven default columns still fit", () => {
+        const definition: any = createDatabaseListDefinition({ capabilityRegistry: registry });
+        expect(definition.hiddenColumns).toEqual(["baseAssetsPrefix", "allowedAssetCapabilities"]);
+        expect(createDatabaseListDefinition().hiddenColumns).toEqual(["baseAssetsPrefix"]);
+    });
+
     it("is shown only when the registry holds an entry", () => {
         expect(createDatabaseListDefinition().visibleColumns).not.toContain(
             "allowedAssetCapabilities"

@@ -264,7 +264,13 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         wrapLines: true,
         // Eight columns do not fit a 1280 px page beside the navigation. The prefix is set once at
         // create time and the bucket name already says where files live, so it starts hidden.
-        hiddenColumns: ["baseAssetsPrefix"],
+        // The Allowed Capabilities column is offered with the registry but starts hidden too: with it
+        // the list is an eighth default column and no longer fits at 1280 px. It stays selectable in
+        // the table preferences.
+        hiddenColumns: [
+            "baseAssetsPrefix",
+            ...(capabilityRegistry.length > 0 ? ["allowedAssetCapabilities"] : []),
+        ],
     });
 };
 

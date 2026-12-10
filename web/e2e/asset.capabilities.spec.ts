@@ -170,7 +170,8 @@ test.describe("Asset capabilities", () => {
         // Remove it: unticking asks first.
         await openEdit(page, scratch.databaseId, assetId);
         await expect(checkboxOf(page, cap!.id)).toBeChecked();
-        await checkboxOf(page, cap!.id).uncheck({ force: true });
+        // The box stays ticked until Remove is confirmed, so click it rather than uncheck().
+        await checkboxOf(page, cap!.id).click({ force: true });
         await page.getByTestId("capability-remove-confirm").click();
         await page.getByRole("button", { name: /^Update / }).click();
         await expect(page.getByRole("dialog", { name: /^Update / })).toBeHidden({
@@ -336,7 +337,7 @@ test.describe("Asset capabilities", () => {
             await edit.click();
             const box = role.getByTestId("asset-capabilities-control");
             if (await box.isVisible({ timeout: 10_000 }).catch(() => false)) {
-                await checkboxOf(role, cap!.id).uncheck({ force: true });
+                await checkboxOf(role, cap!.id).click({ force: true });
                 await role.getByTestId("capability-remove-confirm").click();
                 await role.getByRole("button", { name: /^Update / }).click();
                 await expect(role.getByRole("dialog", { name: /^Update / })).toBeVisible();
@@ -355,7 +356,12 @@ test.describe("Database capability lists", () => {
         await gotoFresh(page, "/#/databases/");
         const create = page.getByRole("button", { name: /^Create / });
         await expect(create).toBeVisible({ timeout: 60_000 });
-        test.skip(!(await create.isEnabled()), "This role may not create databases");
+        // Route decisions load after the page: wait for the answer, then decide.
+        const mayCreate = await expect(create)
+            .toBeEnabled({ timeout: 30_000 })
+            .then(() => true)
+            .catch(() => false);
+        test.skip(!mayCreate, "This role may not create databases");
         await create.click();
         const dialog = page.getByRole("dialog", { name: /^Create / });
         await expect(dialog).toBeVisible();
