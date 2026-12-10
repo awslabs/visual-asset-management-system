@@ -369,4 +369,8 @@ def render_audit(result: dict) -> str:
     lines += [f"  TRUST PROBLEM {p['role']}: {p['problem']}" for p in result["trustProblems"]]
     lines += [f"  drift {c['role']}: {c['kind']} {c['detail']}" for c in result["drift"]]
     lines.append(f"trust problems: {len(result['trustProblems'])}, drift: {len(result['drift'])}")
+    blocked = [c for c in result["drift"] if c.get("removal")]
+    if blocked:
+        lines.append(f"{len(blocked)} drift item(s) are removals (statements, policies or roles the plan no longer holds) and stay until a removal plan is applied")
+        lines.append("hint: add the earlier plans that were applied since the last removal pass: diff <first old plan> <final plan> --old <next old plan> ... --removal-plan FILE")
     return "\n".join(lines) + "\n"
