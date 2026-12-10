@@ -55,8 +55,10 @@ tools/VamsIamRoles/
     manifest.py             # plan file hash vs its manifest (`--plan-sha256`, `validate --approve`)
     removal.py              # removal plans: the removals `diff` lists, bound to the plan body by a hash
     validate.py             # offline checks and IAM Access Analyzer ValidatePolicy
+    export.py               # `export` (plain per-role IAM files, index, plan files copied), export-directory input check (`plan_input`, `verify_export`)
+    applied.py              # roles-applied.json written by `apply --apply`; `audit` compares it with plan.mapping.json
     finalize.py             # finalize (exact ARNs from CloudFormation) and narrow (real identity pool id)
-    cli.py                  # argparse commands: inspect, plan, diff, validate, apply, audit, finalize, narrow
+    cli.py                  # argparse commands: inspect, plan, diff, export, validate, apply, audit, finalize, narrow
   tests/
     helpers.py              # in-process CLI runner, synthetic bundle writer
     test_generated_names.py # generated physical names vs the corpus of a deployed stack tree (fixtures/corpus/)
@@ -65,6 +67,7 @@ tools/VamsIamRoles/
     test_plan.py            # golden files, determinism, the six first-setup defects, options, formats
     test_diff_cli.py        # diff exit codes, --json, log redaction, usage errors
     fakeaws.py              # in-memory IAM, STS, Cognito, CloudFormation and Access Analyzer; guards every trust it receives
+    test_export.py          # export, export directory as input, tamper refusals, two-file (no cdk.out) run, roles-applied.json
     test_aws_commands.py    # validate, apply, audit, finalize, narrow: idempotence, removals, guard, partitions, errors
     fixtures/
       example-config.json   # synthetic VAMS config the golden bundles come from (account 111111111111)
@@ -134,6 +137,12 @@ tools/VamsIamRoles/
     characters); tables, topics and log groups keep it whole; state machines are `<logical id>-*`. A change to these
     rules needs a check against `tests/fixtures/corpus/physical-names.json` (real physical names, base name `corpus`;
     `tests/test_generated_names.py`). The live proof (D3) failed a first deploy on the old rule.
+17. **The export directory is a view plus the plan.** `export` copies `plan.json`, its manifest, mapping and review byte for
+    byte and derives `roles/*.json` and `index.json` from the plan (`export.derive_files`, no clock, no path). Every plan
+    command resolves its input through `export.plan_input`, which refuses a directory whose plan, index or per-role file
+    differs from what the plan derives (exit 4). The per-role files are never read as input. A change to the per-role
+    shape changes `derive_files` only. `apply --apply` writes `roles-applied.json` (`applied.py`); `audit` flags a
+    difference from `plan.mapping.json`.
 
 ---
 
