@@ -31,6 +31,7 @@ from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceParamKey
 from common.s3MetadataKeys import VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY, is_own_upload_object  # noqa: F401
+from common.s3MetadataKeys import encode_metadata
 from customLogging.logger import safeLogger
 from common.constants import SYSTEM_USER_ID
 
@@ -590,8 +591,8 @@ def build_job(kind, source, dest, metadata, content_headers, database_id, asset_
               delete_source_on_success=True):
     """The job document a copy execution carries. ``source``/``dest`` are {bucket, key, region}
     (source also versionId/etag/size when known); ``metadata`` is the complete user metadata of the
-    final object and ``content_headers`` the system headers to restate (both exactly what the
-    synchronous path writes)."""
+    final object, encoded here for storage (encode_metadata), and ``content_headers`` the system
+    headers to restate (both exactly what the synchronous path writes)."""
     if kind not in JOB_KINDS:
         raise ValueError(f"Unknown copy job kind {kind}")
     return {
@@ -599,7 +600,7 @@ def build_job(kind, source, dest, metadata, content_headers, database_id, asset_
         "kind": kind,
         "source": dict(source),
         "dest": dict(dest),
-        "metadata": dict(metadata or {}),
+        "metadata": encode_metadata(metadata),
         "contentHeaders": dict(content_headers or {}),
         "databaseId": database_id,
         "assetId": asset_id,
@@ -1261,7 +1262,7 @@ def abort_until_gone(s3_client, bucket, key, upload_id, attempts=ABORT_SWEEP_ATT
     return False
 
 
-# Delayed sweep (#1123 D5, live recheck on demo21). An abort answered, and a ListParts right after it
+# Delayed sweep (#1123 D5, live recheck on a test deployment). An abort answered, and a ListParts right after it
 # answered NoSuchUpload, yet the upload was listed again 2 to 8 minutes later with a part whose copy
 # had been accepted before the stop; one later abort removed it for good. So no immediate answer is
 # final: every stopped or failed job with an upload also gets a delayed sweep, an execution of the

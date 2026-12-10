@@ -43,6 +43,7 @@ from common.eventLogSummary import event_log_summary
 from common.dynamodb import query_all_items
 from common.s3MetadataKeys import (
     SEARCHABLE_VAMS_METADATA_KEYS,
+    decode_metadata_value,
     is_system_metadata_key,
     VAMS_CHANGE_SOURCE_METADATA_KEY,
     VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
@@ -354,9 +355,10 @@ def file_info_from_head(response: Dict[str, Any]) -> Dict[str, Any]:
     # Extract additional metadata from S3 object metadata
     s3_metadata = response.get('Metadata', {})
     for key, value in s3_metadata.items():
-        if not is_system_metadata_key(key):
-            file_info[f"s3_{key}"] = value
         if key in SEARCHABLE_VAMS_METADATA_KEYS:
+            # A non-ASCII primary type is stored encoded (encode_metadata)
+            file_info[f"s3_{key}"] = decode_metadata_value(value)
+        elif not is_system_metadata_key(key):
             file_info[f"s3_{key}"] = value
 
     return file_info

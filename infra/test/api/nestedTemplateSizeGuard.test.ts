@@ -23,7 +23,7 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  *  - the CLI turns on `aws:cdk:enable-path-metadata`, a `Metadata.aws:cdk:path` entry on every resource;
  *  - the stack name is spelled into the ARNs, SSM paths and resource names of every Lambda role, so
  *    template size grows with `app.baseStackName`. The harness's own name is shorter than a real one,
- *    so each cell here uses the reference name `vams-core-demo26-us-east-1` (26 characters, the shape of
+ *    so each cell here uses the reference name `vams-core-test26-us-east-1` (26 characters, the shape of
  *    the sandbox stacks and of the documented default `vams-core-prod-us-east-1`).
  *
  * WHICH CELLS. Guarded cells: the shipped template of each partition (commercial, GovCloud, EU
@@ -77,8 +77,8 @@ interface Cell {
     mutate?: (c: any) => void;
 }
 
-/** The reference base name; with `-<region>` appended this gives `vams-core-demo26-us-east-1`. */
-const REFERENCE_BASE_NAME = "demo26";
+/** The reference base name; with `-<region>` appended this gives `vams-core-test26-us-east-1`. */
+const REFERENCE_BASE_NAME = "test26";
 
 /**
  * Name the stack the way `getConfig()` does: the Region is appended to `app.baseStackName`, the core

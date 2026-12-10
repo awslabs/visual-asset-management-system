@@ -133,7 +133,7 @@ class TestStep:
 
 
 # --------------------------------------------------------------------------------------------------
-# Assembly expansion (BSC1): every level places the level below twice
+# Assembly expansion: every level places the level below twice
 # --------------------------------------------------------------------------------------------------
 
 def _fan_out_step(leaf_text: str, depth: int) -> str:

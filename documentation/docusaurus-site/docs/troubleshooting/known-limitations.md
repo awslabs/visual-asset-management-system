@@ -81,6 +81,10 @@ With ordinary keys, 1,500 parts and 1,000 files give a response of about 4.5 MB,
 Because one file is initialized in one request, the cap also bounds a single file's part count: at 1 GiB parts, which the web app uses for files over 15 GB, one file can be up to 1,500 GiB.
 :::
 
+### Object Metadata Size
+
+VAMS stores each file's asset ID, database ID, uploading user and, for a copy or move, its source asset and path in the file's Amazon S3 object metadata, which Amazon S3 limits to 2 KB as sent. A value with non-ASCII characters is sent as an RFC 2047 encoded word, about 1.33 times its UTF-8 length. An upload whose metadata would be over the limit is refused at initialize with `400` ("The file could not be stored: its asset ID, file path or user name is too long for the object metadata Amazon S3 allows") before any multipart upload exists; a copy or move over the limit is refused with `400` and nothing is written. Only very long non-ASCII asset IDs, user names or source paths reach the limit.
+
 ### Bulk Download Request Size Limits
 
 A bulk download request (`keys`) returns one presigned URL per file, and each URL carries the file's Amazon S3 key, percent-encoded, beside a signed query string. The 1,500-key cap bounds the number of URLs. The backend also measures the response it built and refuses one over **6 MiB less 64 KiB** (6,225,920 bytes) with `400` ("Download request too large; split the keys across several requests"), which keeps the response under the **AWS Lambda synchronous response limit (6 MB)**. A request of 1,500 files stays inside the budget with keys of letters and digits, even at the 1,024-byte Amazon S3 key limit. Keys with characters a URL percent-encodes reach it at fewer files, and keys of non-ASCII characters reach it soonest, because each such character costs up to twelve bytes in a URL. Send such a request as several smaller ones.
