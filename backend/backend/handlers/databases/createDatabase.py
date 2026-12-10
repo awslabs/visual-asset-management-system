@@ -12,6 +12,7 @@ from common.constants import STANDARD_JSON_RESPONSE
 from common.assetCapabilities import (
     CapabilityNotAvailableError,
     capability_error_body,
+    denied_governing_route_for_database,
     resolve_new_database_capabilities,
 )
 from common.apiRoutes import API_DATABASE
@@ -197,6 +198,15 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             # so the answer does not tell them apart.
             if not bucket_choice_allowed(casbin_enforcer, request_model.defaultBucketId):
                 return validation_error(body={'message': BUCKET_NOT_AVAILABLE_MESSAGE}, event=event)
+
+            # A capability named in the default list also needs the Tier 1 governing route of its registry
+            # entry, judged on the creator's own roles (the check an asset's capability toggle makes). An
+            # omitted default list is `[]`, so nothing is probed for it, and bucket sync and SYSTEM_USER
+            # create_database() calls name none. A denial is a plain 403, audited, and writes nothing.
+            if request_model.defaultAssetCapabilities and denied_governing_route_for_database(
+                    casbin_enforcer, request_model.defaultAssetCapabilities, request_model.databaseId,
+                    event) is not None:
+                return authorization_error()
 
             # Process request
             response = create_database(request_model)
