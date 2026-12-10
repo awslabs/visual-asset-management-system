@@ -374,9 +374,9 @@ The split between the two constraint pairs is what makes the pattern work. Read 
 
 Compliance management for one database: the database's schemas, read access to `GLOBAL` schemas (bindable, not editable), schema binding on the database and its assets, evaluation and sweeps, quarantine release and exceptions, and approval of the database's cascades.
 
-**Key constraints (16 constraints):**
+**Key constraints (17 constraints):**
 
--   `web` -- Allow GET on paths starting with `/compliance` or `/databases` (the compliance pages and the database compliance overview)
+-   `web` -- Allow GET on paths starting with `/compliance`, on the path that `equals` `/databases` (the Databases page), and, in a second constraint, on paths that start with `/databases/` and end with `/compliance` (the database compliance overview). No other page under `/databases/` (asset, upload, pipeline and workflow pages) is granted
 -   `api` -- Allow GET, PUT, POST, and DELETE on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile` (one `criteriaOr` constraint)
 -   `api` -- Allow GET on the path that `equals` `/database`: the database list, from which the Databases page links to the database's compliance overview. The exact match leaves every route below it (`/database/{databaseId}/...`) and `/buckets` ungranted
 -   `complianceSchema` -- Allow GET, PUT, POST, DELETE where `databaseId equals {DATABASE_ID}`
@@ -389,15 +389,15 @@ Compliance management for one database: the database's schemas, read access to `
 -   `api` -- Allow POST where `route__path ends_with /execute` and `route__path starts_with /workflows/{DATABASE_ID}/` or `/workflows/GLOBAL/`: the workflow execute route only (no workflow create, update, archive or re-run route)
 -   `workflow`, `pipeline` -- Allow GET where `databaseId equals {DATABASE_ID}`, and where `databaseId equals GLOBAL`, so the role may run those workflows and save pipeline rules that name them; no workflow or pipeline write
 
-Binding a schema is authorized on the database's `complianceBinding` object (`PUT` binds and `DELETE` unbinds, on the database and on each of its assets), on a `GET` of the schema in its scope, and on a `GET` of the database or asset the binding targets. The Database Admin template carries the same compliance constraints for its database. A binding changes compliance records only, so the `asset` and `database` constraints are read-only and the role adds no write on the database or its assets to any other role a user holds. The database list returns only the databases the caller may `GET`, which for this role is `{DATABASE_ID}`. A user who holds only this role binds, changes and removes the database's schema on the database compliance overview, with the API or with `vamscli compliance bind`; the Databases page shows the role **Create** disabled and no **Edit** or **Delete Selected** action, and links the database name to the compliance overview, because the role cannot search the database's assets. For the same reason the Databases page shows the role no **Metadata** link, and the compliance pages show the database name in the breadcrumb and each asset name as plain text rather than as links to pages the role cannot open. The role reads an asset's evaluation history and revokes an exception from the asset's row on the database compliance overview (**History**, **Revoke exception**), since it cannot open the asset's Compliance tab.
+Binding a schema is authorized on the database's `complianceBinding` object (`PUT` binds and `DELETE` unbinds, on the database and on each of its assets), on a `GET` of the schema in its scope, and on a `GET` of the database or asset the binding targets. The Database Admin template carries the same compliance constraints for its database. The bind itself changes compliance records only, so the `asset` and `database` constraints are read-only and the role adds no direct write on the database or its assets to any other role a user holds. With automatic evaluation on (the default), a database bind queues an evaluation of each asset it reaches, and a change to an asset's binding queues one of that asset. An evaluation of a schema with pipeline rules runs their workflows as the system user, and a workflow that writes its outputs into its input asset (the built-in 3D conversion workflow that `3d-model-quality` names does) writes them into each evaluated asset; see [Compliance: Authorization model](../concepts/compliance.md#authorization-model). The database list returns only the databases the caller may `GET`, which for this role is `{DATABASE_ID}`. A user who holds only this role binds, changes and removes the database's schema on the database compliance overview, with the API or with `vamscli compliance bind`; the Databases page shows the role **Create** disabled and no **Edit** or **Delete Selected** action, and links the database name to the compliance overview, because the role cannot search the database's assets. For the same reason the Databases page shows the role no **Metadata** link, and the compliance pages show the database name in the breadcrumb and each asset name as plain text rather than as links to pages the role cannot open. The role reads an asset's evaluation history and revokes an exception from the asset's row on the database compliance overview (**History**, **Revoke exception**), since it cannot open the asset's Compliance tab.
 
 ### Compliance read-only
 
 Read-only compliance access: the database's and `GLOBAL` schemas, and the evaluation history, compliance state, quarantine list, cascades and audit trail of one database. The Database User template carries the same compliance constraints for its database.
 
-**Key constraints (11 constraints):**
+**Key constraints (12 constraints):**
 
--   `web` -- Allow GET on paths starting with `/compliance` or `/databases`
+-   `web` -- As for the Compliance Admin: `/compliance`, the `/databases` page and the database compliance overview
 -   `api` -- Allow GET on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile`
 -   `api` -- Allow POST on paths starting with `/auth/routes` or `/auth/loginProfile` (non-mutating)
 -   `api` -- Allow GET on the path that `equals` `/database`: the database list, from which the Databases page links to the database's compliance overview. As for the Compliance Admin, the exact match leaves every route below it and `/buckets` ungranted
@@ -414,9 +414,9 @@ The role reads each asset's evaluation history from **History** on the database 
 
 Management of `GLOBAL` compliance schemas and read access to every database's compliance, for a central compliance team (`compliance-global-admin.json`, `ROLE_NAME` only).
 
-**Key constraints (14 constraints):**
+**Key constraints (15 constraints):**
 
--   `web` -- Allow GET on paths starting with `/compliance` or `/databases`
+-   `web` -- As for the Compliance Admin: `/compliance`, the `/databases` page and the database compliance overview
 -   `api` -- Allow GET on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile`, and POST on `/auth/routes` and `/auth/loginProfile`
 -   `api` -- Allow POST, PUT, DELETE on paths starting with `/compliance/schemas`
 -   `api` -- Allow GET on the path that `equals` `/database`
@@ -607,9 +607,9 @@ VAMS includes pre-built permission templates that you can import to quickly set 
 | Database Tag Admin        | `database-tag-admin.json`      | `DATABASE_ID`, `ROLE_NAME`    | Database-scoped tag and tag type management with global read (7 constraints)                                                                                                                                                          |
 | Global Read-Only          | `global-readonly.json`         | `ROLE_NAME`                   | Read-only access across all databases, plus unsubscribing yourself from asset notifications (18 constraints)                                                                                                                          |
 | Deny Tagged Asset Editing | `deny-tagged-assets.json`      | `ROLE_NAME`, `TAG_VALUE`      | Overlay: deny editing of assets with a specific tag (1 constraint)                                                                                                                                                                    |
-| Compliance Admin          | `compliance-admin.json`        | `DATABASE_ID`, `ROLE_NAME`    | Compliance schema management, schema binding, evaluation, quarantine actions and cascade approval for one database; runs the database's and `GLOBAL` workflows so it can save pipeline rules (16 constraints)                         |
-| Compliance Readonly       | `compliance-readonly.json`     | `DATABASE_ID`, `ROLE_NAME`    | Read-only compliance access for one database (11 constraints)                                                                                                                                                                         |
-| Compliance Global Admin   | `compliance-global-admin.json` | `ROLE_NAME`                   | `GLOBAL` schema management and read-only compliance across every database; runs `GLOBAL` workflows so it can save pipeline rules (14 constraints)                                                                                     |
+| Compliance Admin          | `compliance-admin.json`        | `DATABASE_ID`, `ROLE_NAME`    | Compliance schema management, schema binding, evaluation, quarantine actions and cascade approval for one database; runs the database's and `GLOBAL` workflows so it can save pipeline rules (17 constraints)                         |
+| Compliance Readonly       | `compliance-readonly.json`     | `DATABASE_ID`, `ROLE_NAME`    | Read-only compliance access for one database (12 constraints)                                                                                                                                                                         |
+| Compliance Global Admin   | `compliance-global-admin.json` | `ROLE_NAME`                   | `GLOBAL` schema management and read-only compliance across every database; runs `GLOBAL` workflows so it can save pipeline rules (15 constraints)                                                                                     |
 | Audit Reader              | `audit-reader.json`            | `ROLE_NAME`, `ALLOWED_GROUPS` | Search and read the audit log groups matching `ALLOWED_GROUPS` (default `.*`, every group): the Audit Log Search page, the audit routes, the sign-in probes and one `auditLog` constraint (6 constraints). Use an `mfaRequired` role. |
 
 Templates are located in the `documentation/permissionsTemplates/` directory.
