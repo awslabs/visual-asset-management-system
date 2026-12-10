@@ -258,6 +258,10 @@ backend/
 │   │   ├── snsSubject.py                           # SNS Subject rules for every publisher: whitespace/control runs
 │   │   │                                           #   fold to one space, 99 UTF-16 units, cut on whole characters
 │   │   ├── indexing/documentIds.py                 # OpenSearch doc ids + vector fileVersionKey / segment keys
+│   │   ├── indexing/openSearchDocumentWrites.py    # index_document / delete_document: one-operation _bulk writes, id in
+│   │   │                                           #   the body, never the URL path (OpenSearch Serverless refuses a decoded
+│   │   │                                           #   path holding a reserved name like _stats, #2602); failed item raised
+│   │   │                                           #   as the single-document API's exception. Every indexer write uses it
 │   │   ├── indexing/fileEnumeration.py             # enumerate_latest_live_files (reindexers)
 │   │   ├── vectorsearch/embeddings.py              # Bedrock embedding adapters; vendored byte-identical into the system pipeline
 │   │   ├── vectorsearch/vectorStore.py             # VectorStore protocol + DynamoDbVectorStore (SearchVectors, MAX_TOP_K)
