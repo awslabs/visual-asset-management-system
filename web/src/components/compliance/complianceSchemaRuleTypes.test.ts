@@ -48,6 +48,19 @@ describe("rule types", () => {
         expect(body.rules[draft.name]).not.toHaveProperty("inputFiles");
     });
 
+    it("starts the file-structure example with a pattern that matches extensions in any letter case", () => {
+        // The backend searches the pattern with Python `re`, where a leading `(?i)` makes it
+        // case-insensitive; the browser never compiles it, so the flag is mirrored here with "i".
+        const [check] = EXAMPLE_RULES.fileStructure.checks as Record<string, any>[];
+        const [pattern] = check.requiredPaths as string[];
+        expect(pattern.startsWith("(?i)")).toBe(true);
+        const regex = new RegExp(pattern.slice("(?i)".length), "i");
+        for (const key of ["m/part.stl", "m/PART.STL", "Model.Glb", "a/b/scan.OBJ"]) {
+            expect(regex.test(key)).toBe(true);
+        }
+        expect(regex.test("m/readme.txt")).toBe(false);
+    });
+
     it("gives every example check of a builder-edited type a clean bill", () => {
         for (const type of CHECK_EDITED_RULE_TYPES) {
             const validate = CHECK_VALIDATORS[type];
