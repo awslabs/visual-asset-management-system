@@ -1343,7 +1343,7 @@ class TestAnAssetVersionRevertIsEvaluatedOnce:
         mocks["run_evaluation"].assert_not_called()
 
 
-# The round-12 re-smoke sequence on a pipeline-rule asset (D11, asset xed6b8739 on sbxf at 19:55Z), with
+# The round-12 re-smoke sequence on a pipeline-rule asset (D11, asset xed6b8739 on a test deployment at 19:55Z), with
 # T1 the last user upload and T2 the revert's stamp: the revert's copies land at T2 - 0.2 s, the stamp's
 # stream MODIFY starts an evaluation at T2 + 0.8 s, that evaluation's pipeline rule launches a
 # workflow whose output completion re-stamps `lastChangeSource: workflowExecution` / `lastChangeAt` at
@@ -1532,7 +1532,7 @@ class TestEachCoverageDecisionLogsOneLine:
         assert _coverage_lines(mocks) == []
 
 
-# D13 as the sbxf trigger log recorded it, on a pipeline-rule asset whose workflow-launch Lambdas
+# D13 as the test deployment's trigger log recorded it, on a pipeline-rule asset whose workflow-launch Lambdas
 # were cold: the upload's objects land, the upload completion stamps the row, the stream MODIFY
 # starts an evaluation 0.4 s later, and the object's file-indexer message arrives while that
 # evaluation's first workflow launch is still in flight.

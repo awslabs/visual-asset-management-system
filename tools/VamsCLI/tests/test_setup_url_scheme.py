@@ -21,7 +21,7 @@ def setup_mocks(generic_command_mocks):
 
 AMPLIFY = {
     "region": "us-west-2",
-    "api": "https://2jf1k4c5lj.execute-api.us-west-2.amazonaws.com/api",
+    "api": "https://example.execute-api.us-west-2.amazonaws.com/api",
     "cognitoUserPoolId": "us-west-2_test",
     "cognitoAppClientId": "test-client-id",
 }

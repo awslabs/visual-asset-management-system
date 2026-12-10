@@ -1262,7 +1262,7 @@ def abort_until_gone(s3_client, bucket, key, upload_id, attempts=ABORT_SWEEP_ATT
     return False
 
 
-# Delayed sweep (#1123 D5, live recheck on demo21). An abort answered, and a ListParts right after it
+# Delayed sweep (#1123 D5, live recheck on a test deployment). An abort answered, and a ListParts right after it
 # answered NoSuchUpload, yet the upload was listed again 2 to 8 minutes later with a part whose copy
 # had been accepted before the stop; one later abort removed it for good. So no immediate answer is
 # final: every stopped or failed job with an upload also gets a delayed sweep, an execution of the
