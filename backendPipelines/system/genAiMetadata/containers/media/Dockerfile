@@ -24,12 +24,13 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 # shadow-utils supplies useradd; the AL2023 minimal base image does not carry it. The digest's Amazon Linux
-# release lock predates the rpm security update, so rpm and rpm-libs are then upgraded from one named Amazon
-# Linux 2023 release, which keeps two builds of one commit on the same packages. dnf upgrade never
+# release lock predates the security updates of rpm, glibc, gpgme, krb5 and sqlite, so those packages are
+# then upgraded from one named Amazon Linux 2023 release, which keeps two builds of one commit on the same
+# packages. dnf upgrade never
 # downgrades: once the pinned base carries these versions the upgrade installs nothing, and it can go with
 # the next digest move. tar and xz unpack the FFmpeg archive below.
 RUN dnf install -y shadow-utils tar xz \
-    && dnf upgrade -y --releasever=2023.12.20261127 rpm rpm-libs \
+    && dnf upgrade -y --releasever=2023.12.20261209 rpm rpm-libs glibc glibc-common glibc-langpack-en glibc-minimal-langpack gpgme krb5-libs sqlite-libs \
     && dnf clean all
 
 # Every wheel here is self-contained (manylinux: Pillow, pypdfium2, imageio-ffmpeg), so no native development
