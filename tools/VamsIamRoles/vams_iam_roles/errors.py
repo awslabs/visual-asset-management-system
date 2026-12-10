@@ -10,6 +10,7 @@ EXIT_POLICY = 4  # policy validation or wildcard review failed
 EXIT_TRUST = 5  # trust guard refused
 EXIT_AWS = 6  # AWS error or quota shortfall (AWS commands, not in this package yet)
 EXIT_DRIFT = 7  # audit drift (AWS commands, not in this package yet)
+EXIT_INTERNAL = 70  # a defect in the tool; never a usage error
 EXIT_DIFF_ADDITIVE = 10
 EXIT_DIFF_REMOVALS = 11
 

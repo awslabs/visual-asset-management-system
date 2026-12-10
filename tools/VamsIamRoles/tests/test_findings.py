@@ -1,6 +1,5 @@
 """What the review file and --fail-on-wildcard surface, and the rules that guess."""
 
-import json
 import unittest
 
 from helpers import GOLDEN, TempDirCase, load, role, run_cli, write_bundle

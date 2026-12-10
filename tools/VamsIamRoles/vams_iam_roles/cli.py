@@ -20,6 +20,7 @@ from .bundle import partition_for_region, read_bundle
 from .diff import diff_plans, render
 from .errors import (
     EXIT_CODE_TABLE,
+    EXIT_INTERNAL,
     EXIT_OK,
     EXIT_USAGE,
     InputError,
@@ -42,9 +43,14 @@ LOG = logging.getLogger("vams_iam_roles")
 
 
 class _Parser(argparse.ArgumentParser):
+    json_errors = False  # set by main() when --json is on the command line
+
     def error(self, message: str):  # argparse exits 2 by default; 2 means unsupported input here
         self.print_usage(sys.stderr)
-        self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
+        text = f"{self.prog}: error: {message}"
+        if _Parser.json_errors:
+            sys.stdout.write(dumps({"ok": False, "command": None, "exitCode": EXIT_USAGE, "error": {"kind": "usage", "message": text}}))
+        self.exit(EXIT_USAGE, text + "\n")
 
 
 def _common() -> argparse.ArgumentParser:
@@ -112,7 +118,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     for role in bundle.roles:
         kinds[role.kind] += 1
     regions = sorted({s.region for s in bundle.stacks.values()})
-    partition = partition_for_region(bundle.primary_stack.region)
+    partition = partition_for_region(bundle.primary_stack.region, None)
     document = {
         "ok": True,
         "command": "inspect",
@@ -219,6 +225,7 @@ COMMANDS = {"inspect": cmd_inspect, "plan": cmd_plan, "diff": cmd_diff}
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
+    _Parser.json_errors = "--json" in (sys.argv[1:] if argv is None else argv)
     args = parser.parse_args(argv)
     logging.basicConfig(
         stream=sys.stderr,
@@ -238,8 +245,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.verbose:
             LOG.exception("unexpected failure")
         if args.json_output:
-            sys.stdout.write(dumps({"ok": False, "command": args.command, "exitCode": EXIT_USAGE, "error": {"kind": "internal", "message": error.__class__.__name__}}))
-        return EXIT_USAGE
+            sys.stdout.write(dumps({"ok": False, "command": args.command, "exitCode": EXIT_INTERNAL, "error": {"kind": "internal", "message": error.__class__.__name__}}))
+        return EXIT_INTERNAL
 
 
 if __name__ == "__main__":

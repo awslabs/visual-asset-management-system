@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__
-from .bundle import PARTITIONS, ROLE_NAMED, ROLE_TO_CREATE, Bundle, partition_for_region
+from .bundle import ROLE_NAMED, ROLE_TO_CREATE, Bundle, partition_for_region
 from .errors import EXIT_POLICY, InputError, PolicyError, TrustGuardError, UnresolvedError, UsageError
 from .layout import build_layout
 from .resolver import Finding, Resolver, statement_findings
@@ -55,8 +55,6 @@ class PlanResult:
 
 
 def validate_options(options: PlanOptions, partition: str, account: str) -> None:
-    if options.partition and options.partition not in PARTITIONS:
-        raise UsageError(f"--partition must be one of {', '.join(PARTITIONS)}")
     if options.role_path != "/":
         raise UsageError("--role-path must be '/': VAMS does not support IAM role paths")
     if options.scope_match not in ("prefix", "contains"):
@@ -92,7 +90,7 @@ def _mapping_values(mapping: dict) -> dict:
 
 
 def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
-    partition = options.partition or partition_for_region(bundle.primary_stack.region)
+    partition = partition_for_region(bundle.primary_stack.region, options.partition)
     validate_options(options, partition, bundle.account)
     resolver = Resolver(bundle, partition, options.scope_match)
 
@@ -123,6 +121,8 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
     seen_names: dict[str, str] = {}
     for report_role in sorted(selected, key=lambda r: r.path):
         name = report_role.name if options.mapped_report else role_name(report_role.path, options)
+        if options.mapped_report and (len(name) > MAX_ROLE_NAME or not ROLE_NAME_RE.fullmatch(name)):
+            raise InputError(f"mapped role name {name!r} is not a valid IAM role name (1-{MAX_ROLE_NAME} characters of letters, digits and +=,.@_-)")
         if name in seen_names:
             raise InputError(f"role name {name!r} is generated twice ({seen_names[name]} and {report_role.path})")
         seen_names[name] = report_role.path
@@ -171,6 +171,7 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         "schemaVersion": SCHEMA_VERSION,
         "toolVersion": __version__,
         "mode": "create",
+        "status": "ok",
         "generatedFrom": {
             "account": bundle.account,
             "assemblyVersion": bundle.assembly_version,
@@ -197,6 +198,7 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
     errors = [(r["path"], f) for r in roles for f in r["findings"] if f["severity"] == "error"]
     reviews = [(r["path"], f) for r in roles for f in r["findings"] if f["severity"] == "review"]
     if errors:
+        plan["status"] = "error"  # apply refuses such a plan
         exit_code = EXIT_POLICY
         messages.append(f"{len(errors)} finding(s) of severity error (first: {errors[0][0]}: {errors[0][1]['kind']})")
     if options.fail_on_wildcard and reviews:

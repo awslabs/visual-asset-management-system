@@ -406,3 +406,57 @@ class UnresolvedEverywhereTests(TempDirCase):
         code, err, out = self.plan([role("vams-core-example-us-east-1/A/R", [], trust=[{"Action": "sts:AssumeRole", "Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}}][:0])])
         self.assertEqual(code, 5, err)
         self.assertFalse(out.exists())
+
+
+class RobustnessTests(TempDirCase):
+    def test_a_partition_override_must_match_the_region(self):
+        out = self.tmp / "p.json"
+        code, _o, err = run_cli(*plan_args(GOLDEN / "govcloud", out, "--partition", "aws"))
+        self.assertEqual(code, 1)
+        self.assertIn("does not match Region", err)
+        self.assertFalse(out.exists())
+        self.assertEqual(run_cli(*plan_args(GOLDEN / "govcloud", out, "--partition", "aws-us-gov"))[0], 0)
+        self.assertEqual(run_cli(*plan_args(GOLDEN / "govcloud", out, "--partition", "bogus"))[0], 1)
+
+    def test_an_unknown_region_is_an_error_not_aws(self):
+        for region in ("us-isob-east-1", "xx-nowhere-1"):
+            bundle = write_bundle(self.tmp / region, [role("vams-core-example-us-east-1/A/R")], {}, region=region)
+            code, _o, err = run_cli("inspect", str(bundle))
+            self.assertEqual(code, 2, err)
+            self.assertIn("no partition this tool knows", err)
+        # naming the partition is the way forward for a Region the tool does not know
+        bundle = write_bundle(self.tmp / "iso", [role("vams-core-example-us-east-1/A/R")], {}, region="us-iso-east-1")
+        self.assertEqual(run_cli(*plan_args(bundle, self.tmp / "iso.json", "--partition", "aws"))[0], 0)
+
+    def test_a_mapped_role_name_is_checked(self):
+        for bad in ("x" * 65, "has space", "bad/slash"):
+            bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R", name=bad)], {})
+            code, _o, err = run_cli(*plan_args(bundle, self.tmp / "p.json", "--mapped-report"))
+            self.assertEqual(code, 2, bad)
+            self.assertIn("not a valid IAM role name", err)
+
+    def test_a_plan_with_error_findings_is_marked(self):
+        stmt = {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:(PARTITION):iam::111111111111:role"}
+        bundle = write_bundle(self.tmp / "m", [role("vams-core-example-us-east-1/A/R", [stmt], name="example-one")], {})
+        out = self.tmp / "p.json"
+        self.assertEqual(run_cli(*plan_args(bundle, out, "--mapped-report"))[0], 4)
+        self.assertEqual(load(out)["status"], "error")
+        self.assertEqual(load(GOLDEN / "commercial" / "expected" / "plan.json")["status"], "ok")
+
+    def test_a_usage_error_prints_json_under_json(self):
+        code, out, err = run_cli("plan", "--json")
+        self.assertEqual(code, 1)
+        document = json.loads(out)
+        self.assertEqual((document["ok"], document["exitCode"], document["error"]["kind"]), (False, 1, "usage"))
+        self.assertIn("--out", document["error"]["message"])
+        code, out, _e = run_cli("plan")
+        self.assertEqual((code, out), (1, ""), "no JSON without --json")
+
+    def test_an_internal_error_has_its_own_exit_code(self):
+        from unittest import mock
+
+        with mock.patch("vams_iam_roles.cli.read_bundle", side_effect=RuntimeError("boom")):
+            code, out, err = run_cli("inspect", str(GOLDEN / "commercial"), "--json")
+        self.assertEqual(code, 70)
+        self.assertEqual(json.loads(out)["error"]["kind"], "internal")
+        self.assertNotIn("boom", err + out)

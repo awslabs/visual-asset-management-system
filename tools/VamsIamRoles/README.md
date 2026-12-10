@@ -52,7 +52,7 @@ the roles that other roles are allowed to pass (`iam:PassRole`), which the first
 | `plan <cdk.out> --out <plan.json>` | Resolve references and tokens, apply the trust guard, lay out the policies, write the files above.                                                                                            |
 | `diff <old plan> <new plan>`       | New, changed and removed roles, and changes of the plan options (names, boundary, tags, scope). Permissions are compared, not their grouping. A renamed role is a new role and a removed one. |
 
-Options of `plan`: `--mapped-report`, `--mapping FILE`, `--partition`, `--name-prefix`, `--name-suffix`, `--tag KEY=VALUE`
+Options of `plan`: `--mapped-report`, `--mapping FILE`, `--partition` (must match the Region; needed only for a Region the tool does not know), `--name-prefix`, `--name-suffix`, `--tag KEY=VALUE`
 (repeatable), `--permissions-boundary ARN`, `--role-path /` (the only supported path), `--scope-match prefix|contains`,
 `--fail-on-wildcard`. Every command takes `--json` (one JSON document on stdout, also on failure) and `-v`.
 Logs go to stderr and never carry a CDK token, a credential or a policy body.

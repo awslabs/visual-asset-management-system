@@ -17,7 +17,7 @@ fileMatchPattern: ["tools/VamsIamRoles/**"]
 -   Never runs CDK and never needs the VAMS repository: the input is the bundle the deploying team hands over.
 -   Standard library only (`dependencies = []`). Python `>=3.12`, the minimum `tools/VamsCLI` declares. `pathlib` only, no shell calls, output files written as bytes with `\n` line ends.
 -   Version bound to VAMS: `vams_iam_roles/__init__.py` `__version__` rolls with the other version files (root `CLAUDE.md` "Rolling the VAMS version"; `infra/test/config/vamsVersionSync.test.ts` checks it).
--   Commands: `inspect`, `plan`, `diff`. Exit codes: 0 ok, 1 usage, 2 unsupported input, 3 unresolved reference or token, 4 policy findings, 5 trust guard refused, 10 diff additions only, 11 diff removals.
+-   Commands: `inspect`, `plan`, `diff`. Exit codes: 0 ok, 1 usage, 2 unsupported input, 3 unresolved reference or token, 4 policy findings, 5 trust guard refused, 10 diff additions or option changes, 11 diff removals or a trust change, 70 internal error.
 
 ## Rules
 

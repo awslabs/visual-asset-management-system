@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .errors import InputError
+from .errors import InputError, UsageError
 
 REPORT_FILE = "iam-policy-report.json"
 MISSING_ROLE_NAME = "missing role"
@@ -42,11 +42,30 @@ PARTITION_BY_REGION_PREFIX = (("us-gov-", "aws-us-gov"), ("eusc-", "aws-eusc"), 
 PARTITIONS = ("aws", "aws-us-gov", "aws-eusc", "aws-cn")
 
 
-def partition_for_region(region: str) -> str:
+_COMMERCIAL_REGION = re.compile(r"^(us|eu|ap|sa|ca|me|af|il|mx)-[a-z]+-\d+$")
+
+
+def partition_for_region(region: str, override: str | None = None) -> str:
+    """The partition of a Region, or of the override when it agrees with the Region.
+
+    A Region the tool does not know (for example the isolated partitions) is an error unless the caller
+    names a partition; a named partition must match a Region the tool does know.
+    """
+    known = None
     for prefix, partition in PARTITION_BY_REGION_PREFIX:
         if region.startswith(prefix):
-            return partition
-    return "aws"
+            known = partition
+    if known is None and _COMMERCIAL_REGION.match(region):
+        known = "aws"
+    if override:
+        if override not in PARTITIONS:
+            raise UsageError(f"--partition must be one of {', '.join(PARTITIONS)}")
+        if known is not None and override != known:
+            raise UsageError(f"--partition {override} does not match Region {region}, which is in partition {known}")
+        return override
+    if known is None:
+        raise InputError(f"Region {region!r} is in no partition this tool knows ({', '.join(PARTITIONS)}); name one with --partition")
+    return known
 
 
 @dataclass
