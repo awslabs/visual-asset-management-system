@@ -281,12 +281,35 @@ const ARN_TYPES: Record<string, ArnType> = {
         refIs: "arn",
         arn: (p, r, a, n) => `arn:${p}:states:${r}:${a}:stateMachine:${n}`,
     },
+    // CloudFormation's `Arn` attribute of a log group ends in `:*`, as in the policies CDK writes.
+    "AWS::Logs::LogGroup": {
+        nameProperty: "logGroupName",
+        refIs: "name",
+        arn: (p, r, a, n) => `arn:${p}:logs:${r}:${a}:log-group:${n}:*`,
+    },
+    "AWS::ECR::Repository": {
+        nameProperty: "repositoryName",
+        refIs: "name",
+        arn: (p, r, a, n) => `arn:${p}:ecr:${r}:${a}:repository/${n}`,
+    },
+    "AWS::CodeBuild::Project": {
+        nameProperty: "name",
+        refIs: "name",
+        arn: (p, r, a, n) => `arn:${p}:codebuild:${r}:${a}:project/${n}`,
+    },
+    "AWS::Events::EventBus": {
+        nameProperty: "name",
+        refIs: "name",
+        arn: (p, r, a, n) => `arn:${p}:events:${r}:${a}:event-bus/${n}`,
+    },
 };
 
 /** Types listed as `unresolved` with their own kind (the Batch names are generated at deploy). */
 const NAMED_UNRESOLVED_KINDS: Record<string, string> = {
     "AWS::Batch::JobQueue": "batch-job-queue-name",
     "AWS::Batch::JobDefinition": "batch-job-definition-name",
+    // Secrets Manager appends six random characters to the name of every secret's ARN.
+    "AWS::SecretsManager::Secret": "generated-arn-suffix",
 };
 
 const PSEUDO_PARAMETERS = new Set([
@@ -518,6 +541,52 @@ const asArray = (value: unknown): any[] =>
 
 const sortedUnique = (values: string[]): string[] => Array.from(new Set(values)).sort();
 
+/** An IAM role ARN with no role name: what an unmapped role's `roleArn` evaluates to. */
+const NAMELESS_ROLE_ARN = /^arn:[^:]+:iam::[^:]*:role$/;
+
+/**
+ * Evaluate the values of a Condition block. A value that cannot be evaluated is replaced by a
+ * `<kind:ref>` marker that matches no real value, and is listed as `condition-value`: never emitted
+ * as a raw CloudFormation intrinsic, and never dropped (a dropped condition widens the statement).
+ */
+function evaluateConditions(
+    evaluator: StackEvaluator,
+    conditions: any,
+    unresolved: BundleUnresolved[]
+): any {
+    const evaluateLeaf = (leaf: any, where: string): any => {
+        if (leaf === null || typeof leaf !== "object") return leaf;
+        if (Array.isArray(leaf)) return leaf.map((item) => evaluateLeaf(item, where));
+        try {
+            return evaluator.evaluate(leaf);
+        } catch (e) {
+            const kind = e instanceof Unresolvable ? e.kind : "intrinsic-function";
+            const ref = e instanceof Unresolvable ? e.ref : describeError(e);
+            const marker =
+                e instanceof Unresolvable && e.pattern !== undefined
+                    ? e.pattern
+                    : `<${kind}:${ref}>`;
+            unresolved.push({ kind: "condition-value", ref: where, pattern: marker });
+            return marker;
+        }
+    };
+    if (conditions === null || typeof conditions !== "object" || Array.isArray(conditions)) {
+        return evaluateLeaf(conditions, "Condition");
+    }
+    const out: Record<string, any> = {};
+    for (const [operator, keys] of Object.entries<any>(conditions)) {
+        if (keys === null || typeof keys !== "object" || Array.isArray(keys)) {
+            out[operator] = evaluateLeaf(keys, operator);
+            continue;
+        }
+        out[operator] = {};
+        for (const [key, value] of Object.entries<any>(keys)) {
+            out[operator][key] = evaluateLeaf(value, `${operator}/${key}`);
+        }
+    }
+    return out;
+}
+
 interface ResolvedStatement {
     statement: BundleStatement;
     /** Evaluated `Resource` strings, in statement order (for passed-role matching). */
@@ -533,6 +602,7 @@ function resolveStatement(
 ): ResolvedStatement {
     const unresolved: BundleUnresolved[] = [];
     const resources: string[] = [];
+    const namelessRoleArns = new Set<string>();
     const resolvedStatement: any = evaluator.stack.resolve(raw);
     const actions = sortedUnique(asArray(resolvedStatement?.Action).map((a) => String(a)));
     const isDynamo = actions.length > 0 && actions.every((a) => a.startsWith("dynamodb:"));
@@ -583,7 +653,13 @@ function resolveStatement(
             continue;
         }
         try {
-            resources.push(evaluator.evaluate(value));
+            const evaluated = evaluator.evaluate(value);
+            resources.push(evaluated);
+            if (NAMELESS_ROLE_ARN.test(evaluated)) {
+                // The ARN names no role: the `passedRoles` entry of this statement says which.
+                namelessRoleArns.add(evaluated);
+                unresolved.push({ kind: "role-name-not-mapped", ref: evaluated });
+            }
         } catch (e) {
             if (e instanceof Unresolvable) {
                 unresolved.push(
@@ -600,17 +676,19 @@ function resolveStatement(
     const entry: BundleResolvedStatement = {
         effect: String(resolvedStatement?.Effect ?? "Allow"),
         actions,
-        resources: sortedUnique(resources),
+        resources: sortedUnique(resources.filter((r) => !namelessRoleArns.has(r))),
     };
     if (resolvedStatement?.Condition !== undefined) {
-        entry.conditions = resolvedStatement.Condition;
+        entry.conditions = evaluateConditions(evaluator, resolvedStatement.Condition, unresolved);
     }
     const sortedUnresolved = uniqueUnresolved(unresolved);
     return {
         statement: {
             rolePath,
             index,
-            resolved: resources.length > 0 || sortedUnresolved.length === 0 ? [entry] : [],
+            // Always one entry: the effect, the actions and the conditions are never lost, even when
+            // no resource could be evaluated (`resources: []` is not "no permission").
+            resolved: [entry],
             unresolved: sortedUnresolved,
         },
         resources,
@@ -872,81 +950,149 @@ export function captureIamRoleBundle(
     }
 }
 
+/** One statement of a role as AWS CDK renders it into the report, with no stack to evaluate against. */
+function renderedStatement(
+    rolePath: string,
+    index: number,
+    raw: any,
+    partition: string
+): BundleStatement {
+    const unresolved: BundleUnresolved[] = [];
+    const resources: string[] = [];
+    const render = (text: string): string =>
+        partition === "unknown" ? text : text.replace(/\(PARTITION\)/g, partition);
+    const isReference = (text: string): boolean => /\(.*\)|\$\{Token\[/.test(text);
+    for (const item of asArray(raw?.Resource)) {
+        const text = typeof item === "string" ? item : JSON.stringify(item);
+        const reference = /^\((.+)\.([A-Za-z0-9:]+)\)$/.exec(text);
+        if (reference) {
+            unresolved.push({
+                kind: "rendered-reference",
+                ref: `${reference[1]}.${reference[2]}`,
+            });
+        } else if (isReference(render(text))) {
+            unresolved.push({
+                kind: "rendered-reference",
+                ref: render(text).replace(/\$\{Token\[[^\]]*\]\}/g, "<token>"),
+            });
+        } else {
+            resources.push(render(text));
+        }
+    }
+    const entry: BundleResolvedStatement = {
+        effect: String(raw?.Effect ?? "Allow"),
+        actions: sortedUnique(asArray(raw?.Action).map((a) => String(a))),
+        resources: sortedUnique(resources),
+    };
+    if (raw?.Condition !== undefined) {
+        // Values AWS CDK rendered as a reference or a token are not evaluated: list them, never emit them.
+        const conditions: Record<string, any> = {};
+        for (const [operator, keys] of Object.entries<any>(raw.Condition)) {
+            conditions[operator] = {};
+            for (const [key, value] of Object.entries<any>(keys ?? {})) {
+                conditions[operator][key] =
+                    asArray(value).length > 1 || Array.isArray(value)
+                        ? asArray(value).map((v) => renderConditionLeaf(v, `${operator}/${key}`))
+                        : renderConditionLeaf(value, `${operator}/${key}`);
+            }
+        }
+        entry.conditions = conditions;
+    }
+    function renderConditionLeaf(leaf: any, where: string): any {
+        if (typeof leaf !== "string" && (leaf === null || typeof leaf !== "object")) return leaf;
+        const text = typeof leaf === "string" ? render(leaf) : JSON.stringify(leaf);
+        if (typeof leaf === "string" && !isReference(text)) return text;
+        const marker = `<rendered-reference:${text.replace(/\$\{Token\[[^\]]*\]\}/g, "<token>")}>`;
+        unresolved.push({ kind: "condition-value", ref: where, pattern: marker });
+        return marker;
+    }
+    return { rolePath, index, resolved: [entry], unresolved: uniqueUnresolved(unresolved) };
+}
+
 /**
- * Add the roles AWS CDK created DURING synthesis (for example the provider role of the S3 auto-delete
- * custom resource) to a bundle built before it. They exist only in the report by then, with their
- * statements already rendered by CDK: a construct reference arrives as `(path/To/Resource.Arn)` and
- * the partition as `(PARTITION)`. A rendered reference is listed as `rendered-reference`; nothing else
- * about such a statement needs evaluation.
+ * Reconcile the bundle, built before `app.synth()`, with the role report AWS CDK holds after it.
+ *
+ * AWS CDK adds roles and statements DURING synthesis: the provider role of the S3 auto-delete custom
+ * resource, and the `DenyEniChangesByFunctionCode` statement the Lambda network interface aspect
+ * attaches to every VPC Lambda role. They exist only in the report by then, with their statements
+ * already rendered: a construct reference arrives as `(path/To/Resource.Arn)` and the partition as
+ * `(PARTITION)`. They are added from the report, a rendered reference is listed as
+ * `rendered-reference`, and nothing else about such a statement needs evaluation.
+ *
+ * The bundle is then checked against the report: one bundle statement for each report statement of
+ * each role. When it cannot be sure (a role or statement it holds that the report no longer has, or
+ * a count that still differs) the bundle is `partial` with a reason.
  */
 export function addLateRoles(bundle: IamRoleBundle, app: cdk.App): IamRoleBundle {
     const synthesizer: any = app.node.tryFindChild(POLICY_SYNTHESIZER_ID);
     const roleReport: Record<string, any> | undefined = synthesizer?.roleReport;
-    if (!roleReport || typeof roleReport !== "object") return bundle;
-    const known = new Set(bundle.roles.map((r) => r.path));
-    const late = Object.keys(roleReport).filter((p) => !known.has(p));
-    if (late.length === 0) return bundle;
-
+    if (!roleReport || typeof roleReport !== "object") {
+        return {
+            ...bundle,
+            partialReasons: sortedUnique([
+                ...bundle.partialReasons,
+                "the CDK policy report could not be read after synthesis",
+            ]),
+            status: "partial",
+        };
+    }
+    const reasons = [...bundle.partialReasons];
     const roles = [...bundle.roles];
     const statements = [...bundle.statements];
-    for (const rolePath of late) {
-        const entry = roleReport[rolePath];
-        const captured: CapturedRole = {
-            path: rolePath,
-            roleName: String(entry.roleName ?? ""),
-            missing: !!entry.missing,
-            stack: undefined,
-            statements: [],
-        };
-        const status = roleStatus(captured);
-        roles.push({
-            path: rolePath,
-            status,
-            mappedName: status === "mapped" ? captured.roleName : null,
-        });
-        asArray(entry.policyStatements).forEach((raw, index) => {
-            const unresolved: BundleUnresolved[] = [];
-            const resources: string[] = [];
-            for (const item of asArray(raw?.Resource)) {
-                const text = typeof item === "string" ? item : JSON.stringify(item);
-                const reference = /^\((.+)\.([A-Za-z0-9:]+)\)$/.exec(text);
-                if (reference) {
-                    unresolved.push({
-                        kind: "rendered-reference",
-                        ref: `${reference[1]}.${reference[2]}`,
-                    });
-                } else if (/\(.*\)|\$\{Token\[/.test(text)) {
-                    const pattern =
-                        bundle.partition === "unknown"
-                            ? text
-                            : text.replace("(PARTITION)", bundle.partition);
-                    unresolved.push({
-                        kind: "rendered-reference",
-                        ref: pattern.replace(/\$\{Token\[[^\]]*\]\}/g, "<token>"),
-                    });
-                } else {
-                    resources.push(text);
-                }
-            }
-            const entryOut: BundleResolvedStatement = {
-                effect: String(raw?.Effect ?? "Allow"),
-                actions: sortedUnique(asArray(raw?.Action).map((a) => String(a))),
-                resources: sortedUnique(resources),
-            };
-            if (raw?.Condition !== undefined) entryOut.conditions = raw.Condition;
-            statements.push({
-                rolePath,
-                index,
-                resolved: resources.length > 0 || unresolved.length === 0 ? [entryOut] : [],
-                unresolved: uniqueUnresolved(unresolved),
+    const known = new Set(bundle.roles.map((r) => r.path));
+
+    // Statements the bundle holds, per role: the next index to add is one past the last held.
+    const held = new Map<string, number>();
+    for (const statement of bundle.statements) {
+        held.set(
+            statement.rolePath,
+            Math.max(held.get(statement.rolePath) ?? 0, statement.index + 1)
+        );
+    }
+
+    for (const [rolePath, entry] of Object.entries(roleReport)) {
+        const reported = asArray(entry.policyStatements);
+        if (!known.has(rolePath)) {
+            const status = roleStatus({
+                path: rolePath,
+                roleName: String(entry.roleName ?? ""),
+                missing: !!entry.missing,
+                stack: undefined,
+                statements: [],
             });
-        });
+            roles.push({
+                path: rolePath,
+                status,
+                mappedName: status === "mapped" ? String(entry.roleName ?? "") : null,
+            });
+        }
+        const have = held.get(rolePath) ?? 0;
+        for (let index = have; index < reported.length; index++) {
+            statements.push(renderedStatement(rolePath, index, reported[index], bundle.partition));
+        }
+        const count = statements.filter((s) => s.rolePath === rolePath).length;
+        if (count !== reported.length) {
+            reasons.push(
+                `${rolePath}: the bundle has ${count} statements and the CDK report ${reported.length}`
+            );
+        }
+    }
+    for (const role of bundle.roles) {
+        if (!(role.path in roleReport)) {
+            reasons.push(`${role.path} is in the bundle but no longer in the CDK report`);
+        }
     }
     roles.sort((a, b) => a.path.localeCompare(b.path));
     statements.sort((a, b) =>
         a.rolePath === b.rolePath ? a.index - b.index : a.rolePath.localeCompare(b.rolePath)
     );
-    return { ...bundle, roles, statements };
+    return {
+        ...bundle,
+        partialReasons: sortedUnique(reasons),
+        roles,
+        statements,
+        status: reasons.length === 0 ? "complete" : "partial",
+    };
 }
 
 /**

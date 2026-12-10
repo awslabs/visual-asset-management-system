@@ -43,6 +43,15 @@ const CELLS: Cell[] = [
     { name: "govcloud", template: "govcloud", partition: "aws-us-gov" },
     { name: "eusovereign", template: "eusovereign", partition: "aws-eusc" },
     {
+        name: "commercial-vpc",
+        template: "commercial",
+        partition: "aws",
+        mutate: (c) => {
+            c.app.useGlobalVpc.enabled = true;
+            c.app.useGlobalVpc.useForAllLambdas = true;
+        },
+    },
+    {
         name: "commercial-every-pipeline",
         template: "commercial",
         partition: "aws",
@@ -165,6 +174,69 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
         }
     });
 
+    test("D1: each role has one bundle statement for each report statement, with its effect", () => {
+        for (const synth of [discovery, mapped]) {
+            const bundle = bundleOf(synth);
+            for (const role of synth.policyReport!.roles) {
+                const reported = role.identityPolicyStatements as any[];
+                const held = bundle.statements.filter((s) => s.rolePath === role.roleConstructPath);
+                expect(held.map((s) => s.index)).toEqual(reported.map((_, i) => i));
+                held.forEach((s, i) => {
+                    expect(s.resolved).toHaveLength(1);
+                    expect(s.resolved[0].effect).toBe(reported[i].Effect);
+                    expect(s.resolved[0].actions).toEqual([reported[i].Action].flat().sort());
+                });
+            }
+        }
+    });
+
+    test("D1: the Deny that the Lambda network interface aspect adds is in the bundle", () => {
+        const deny = (synth: SynthResult) =>
+            bundleOf(synth).statements.filter((s) => s.resolved.some((r) => r.effect === "Deny"));
+        const reportDenies = discovery.policyReport!.roles.flatMap((r) =>
+            (r.identityPolicyStatements as any[]).filter((s) => s.Effect === "Deny")
+        );
+        expect(deny(discovery)).toHaveLength(reportDenies.length);
+        expect(deny(mapped)).toHaveLength(reportDenies.length);
+    });
+
+    test("D1: a role CDK creates during synthesis is in the bundle with its statements", () => {
+        const late = discovery.policyReport!.roles.filter((r) =>
+            /Custom::S3AutoDeleteObjectsCustomResourceProvider\/Role$/.test(r.roleConstructPath)
+        );
+        expect(late.length).toBeGreaterThan(0);
+        for (const role of late) {
+            expect(bundleOf(discovery).roles.map((r) => r.path)).toContain(role.roleConstructPath);
+            expect(
+                bundleOf(discovery).statements.filter((s) => s.rolePath === role.roleConstructPath)
+            ).toHaveLength((role.identityPolicyStatements as any[]).length);
+        }
+    });
+
+    test("D2, D3: every statement keeps its effect, and conditions hold no CloudFormation intrinsic", () => {
+        for (const synth of [discovery, mapped]) {
+            for (const statement of bundleOf(synth).statements) {
+                expect(statement.resolved.length).toBeGreaterThan(0);
+                for (const entry of statement.resolved) {
+                    expect(["Allow", "Deny"]).toContain(entry.effect);
+                    expect(JSON.stringify(entry.conditions ?? {})).not.toMatch(
+                        /"(Ref|Fn::[A-Za-z]+)"/
+                    );
+                }
+            }
+        }
+    });
+
+    test("D4: the nameless role ARN is never a resolved resource", () => {
+        for (const synth of [discovery, mapped]) {
+            for (const statement of bundleOf(synth).statements) {
+                for (const entry of statement.resolved) {
+                    expect(entry.resources.filter((r) => /:iam::\d*:role$/.test(r))).toEqual([]);
+                }
+            }
+        }
+    });
+
     test("nothing is widened: a * in the bundle is a * in the report", () => {
         const report = discovery.policyReport!.roles;
         for (const statement of bundleOf(discovery).statements) {
@@ -210,7 +282,7 @@ describe("IAM role bundle, bytes and switch", () => {
     });
 
     test("the every-pipeline cell lists the Batch queue and job definition names, never as tokens", () => {
-        const synth = synthCell(CELLS[3], true, {});
+        const synth = synthCell(CELLS[4], true, {});
         const kinds = new Set(
             bundleOf(synth).statements.flatMap((s) => s.unresolved.map((u) => u.kind))
         );
