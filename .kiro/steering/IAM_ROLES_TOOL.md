@@ -34,7 +34,7 @@ fileMatchPattern: ["tools/VamsIamRoles/**"]
 11. The AWS commands are tested against `tests/fakeaws.py` (it guards every trust document it receives), never against AWS. A new IAM call needs a method on the fake and a test.
 12. The plan is re-checked before the first write: file hash against its manifest, trust, and permissions (`permissions.py`: managed policies need the allow rule, wildcard and privilege-changing statements are refused). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists.
 13. Quotas come from IAM `GetAccountSummary` (documented limits are only the fallback) and every document is checked before the first write.
-14. The `aws` extra is `boto3>=1.37.30` (first release with the EU Sovereign endpoints) with a `uv.lock`; CI runs the suite with and without boto3.
+14. The `aws` extra is `boto3>=1.37.30` (a release that resolves the EU Sovereign endpoints; 1.37.27 is the first) with a `uv.lock`; CI runs the suite with and without boto3.
 15. The tool changes no VAMS authorization decision.
 
 ## Testing

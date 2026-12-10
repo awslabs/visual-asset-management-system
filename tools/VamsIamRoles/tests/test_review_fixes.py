@@ -514,5 +514,37 @@ class D11WildcardOnEverything(AwsCase):
         self.assertEqual(self.apply_all(World(), plan_path)[0], 0)
 
 
+class D12DocsAndOfflineTrustSize(AwsCase):
+    def test_no_document_calls_1_37_30_the_first_release(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[3]
+        for relative in ("tools/VamsIamRoles/README.md", "tools/VamsIamRoles/CLAUDE.md", "tools/VamsIamRoles/pyproject.toml", ".kiro/steering/IAM_ROLES_TOOL.md"):
+            for line in (root / relative).read_text(encoding="utf-8").splitlines():
+                if "1.37.30" in line:
+                    self.assertNotRegex(line, r"(?i)\bfirst (botocore |boto3 )?release\b", f"{relative}: {line}")
+
+    def trust_of_length(self, length: int):
+        plan_path, plan = self.make_plan()
+        role = plan["roles"][-1]
+        statement = role["trust"]["Statement"][0]
+        statement["Sid"] = ""
+        base = len(json.dumps(role["trust"], separators=(",", ":")))
+        statement["Sid"] = "x" * (length - base)
+        self.assertEqual(len(json.dumps(role["trust"], separators=(",", ":"))), length)
+        self.write_plan(plan_path, plan)
+        return plan_path
+
+    def test_validate_offline_refuses_a_trust_document_over_the_iam_maximum(self):
+        refused = self.trust_of_length(4097)
+        code, out, _err = run_cli("validate", str(refused), "--offline", "--json")
+        self.assertEqual(code, 4)
+        problem = json.loads(out)["offlineProblems"][0]
+        self.assertEqual((problem["check"], "4097" in problem["problem"]), ("size", True))
+        self.assertEqual(self.apply_all(World(), refused)[0], 6)  # apply refuses it too, from the account limit
+        accepted = self.trust_of_length(4096)
+        self.assertEqual(run_cli("validate", str(accepted), "--offline", "--json")[0], 0)  # the account limit stays an apply-time check
+
+
 if __name__ == "__main__":
     unittest.main()

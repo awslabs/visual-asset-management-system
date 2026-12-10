@@ -27,7 +27,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-# 1.37.30 is the first botocore release that resolves the IAM and STS endpoints of eusc-de-east-1 (EU Sovereign);
+# 1.37.30 is a release that resolves the IAM and STS endpoints of eusc-de-east-1 (EU Sovereign; 1.37.27 is the first);
 # an older one would send IAM calls to the commercial global endpoint.
 aws = ["boto3>=1.37.30"]
 

@@ -135,7 +135,7 @@ review when synthesis succeeds but the permissions changed.
 -   **Access Analyzer may be missing.** `validate` says so when IAM Access Analyzer is not available in a partition or
     Region and still runs the offline checks; `--require-access-analyzer` makes that exit 6. A call that Access Analyzer
     refuses (`AccessDeniedException`) is exit 6, not a notice. `validate` runs the permission rules above too.
--   **boto3 1.37.30 or later.** It is the first release that resolves the IAM and STS endpoints of `eusc-de-east-1`. The
+-   **boto3 1.37.30 or later.** Releases from 1.37.27 resolve the IAM and STS endpoints of `eusc-de-east-1` (1.37.26 sends IAM to the commercial endpoint); 1.37.30 is the floor. The
     tool refuses an older one that resolves a wrong endpoint for GovCloud or EU Sovereign.
 -   **Partition validation needed (GovCloud, EU Sovereign).** The commands are unit-tested against an in-memory IAM and the
     endpoint names are checked, but they have not run against a GovCloud or EU Sovereign account: the IAM and STS

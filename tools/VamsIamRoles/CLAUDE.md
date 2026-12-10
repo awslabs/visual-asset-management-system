@@ -117,7 +117,7 @@ tools/VamsIamRoles/
     refused). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`).
 13. **Quotas come from the account.** `apply.quota_check` reads `GetAccountSummary`; the documented limits in
     `DEFAULT_QUOTAS` are only the fallback for a missing key. Every document is checked before the first write.
-14. **The `aws` extra has a floor and a lock.** `boto3>=1.37.30` is the first release with the EU Sovereign endpoints
+14. **The `aws` extra has a floor and a lock.** `boto3>=1.37.30` is a release that resolves the EU Sovereign endpoints (1.37.27 is the first, 1.37.26 is not)
     (`aws.check_endpoint` refuses an older one). After a change run `uv lock`; CI runs the suite with and without boto3
     (`VAMS_IAM_ROLES_EXPECT_BOTO3` says which).
 15. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer

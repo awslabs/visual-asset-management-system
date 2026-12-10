@@ -21,6 +21,8 @@ from .trust import trust_problems
 
 # The service or its endpoint does not exist in this partition or Region; any other error is a real failure.
 UNAVAILABLE_CODES = frozenset({"UnrecognizedClientException", "UnknownOperationException", "UnknownServiceError", "InvalidClientTokenId", "OptInRequired"})
+# The most any account can raise the trust document limit to (default 2,048): https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html
+TRUST_SIZE_MAXIMUM = 4_096
 FAIL_LEVELS = {
     "error": ("ERROR",),
     "security-warning": ("ERROR", "SECURITY_WARNING"),
@@ -36,6 +38,9 @@ def offline_checks(plan: dict, known_audiences: tuple = ()) -> list[dict]:
         name = role["name"]
         for text in trust_problems(role["trust"], account, partition, known_audiences):
             problems.append({"role": name, "check": "trust", "problem": text})
+        trust_size = len(compact_json(role["trust"]))
+        if trust_size > TRUST_SIZE_MAXIMUM:
+            problems.append({"role": name, "check": "size", "problem": f"the trust document has {trust_size} characters, above the IAM maximum of {TRUST_SIZE_MAXIMUM} (the account's own limit is checked by `apply`)"})
         inline = role.get("inline") or {}
         customer = role.get("customerPolicies") or {}
         if inline and compact_size([s for doc in inline.values() for s in doc["Statement"]]) > INLINE_LIMIT:
