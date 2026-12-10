@@ -95,5 +95,5 @@ aws = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "boto3", marker = "extra == 'aws'", specifier = ">=1.26.0" }]
+requires-dist = [{ name = "boto3", marker = "extra == 'aws'", specifier = ">=1.37.30" }]
 provides-extras = ["aws"]

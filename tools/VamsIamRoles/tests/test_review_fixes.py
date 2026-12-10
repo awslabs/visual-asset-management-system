@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import unittest
 
@@ -223,6 +224,35 @@ class D5Boto3InCi(unittest.TestCase):
         if expected is None:
             self.skipTest("not a CI job that pins boto3")
         self.assertEqual(importlib.util.find_spec("boto3") is not None, expected == "1")
+
+
+class D6Boto3Floor(unittest.TestCase):
+    def test_the_floor_is_not_older_than_the_release_that_knows_eu_sovereign(self):
+        import re
+        from pathlib import Path
+
+        text = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+        found = re.search(r'aws = \["boto3>=([\d.]+)"\]', text)
+        floor = tuple(int(n) for n in found.group(1).split("."))
+        self.assertGreaterEqual(floor, (1, 37, 30))
+
+    def test_an_old_boto3_that_resolves_the_wrong_endpoint_is_refused(self):
+        from vams_iam_roles.aws import AwsError, check_endpoint
+
+        with self.assertRaises(AwsError):
+            check_endpoint("aws-eusc", "iam", "https://iam.amazonaws.com")
+        with self.assertRaises(AwsError):
+            check_endpoint("aws-us-gov", "sts", "https://sts.amazonaws.com")
+        check_endpoint("aws-eusc", "iam", "https://iam.eusc-de-east-1.amazonaws.eu")
+        check_endpoint("aws", "iam", "https://iam.amazonaws.com")
+
+    @unittest.skipUnless(importlib.util.find_spec("boto3"), "boto3 is not installed")
+    def test_the_installed_boto3_resolves_each_partition_endpoint(self):
+        from vams_iam_roles.aws import Aws
+
+        for partition, marker in (("aws-eusc", ".amazonaws.eu"), ("aws-us-gov", "us-gov"), ("aws", "amazonaws.com")):
+            for service in ("iam", "sts"):
+                self.assertIn(marker, Aws(partition, None).client(service).meta.endpoint_url)
 
 
 if __name__ == "__main__":

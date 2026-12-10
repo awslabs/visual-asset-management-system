@@ -60,6 +60,19 @@ def _service_error(error: BaseException) -> ToolError | None:
     return None
 
 
+# A botocore older than the partition resolves the wrong IAM endpoint (EU Sovereign calls would go to the commercial one).
+ENDPOINT_MARKER = {"aws-eusc": ".amazonaws.eu", "aws-us-gov": "us-gov"}
+
+
+def check_endpoint(partition: str, service: str, url: str) -> None:
+    marker = ENDPOINT_MARKER.get(partition)
+    if service in ("iam", "sts") and marker and marker not in url:
+        raise AwsError(
+            f"the installed boto3 does not know the {partition} endpoints (it resolved {service} to {url}); "
+            "upgrade boto3: pip install -U 'vams-iam-roles[aws]'"
+        )
+
+
 class Aws:
     """Clients for one run. `factory` is replaced in tests by a fake that returns an in-memory client."""
 
@@ -77,7 +90,9 @@ class Aws:
         except ImportError:
             raise AwsError("boto3 is not installed: pip install 'vams-iam-roles[aws]'") from None
         session = boto3.session.Session(profile_name=self.profile, region_name=region)
-        return session.client(service, region_name=region, config=Config(retries={"mode": "adaptive", "max_attempts": 10}))
+        client = session.client(service, region_name=region, config=Config(retries={"mode": "adaptive", "max_attempts": 10}))
+        check_endpoint(self.partition, service, client.meta.endpoint_url)
+        return client
 
     def client(self, service: str, region: str | None = None):
         if service == "iam":

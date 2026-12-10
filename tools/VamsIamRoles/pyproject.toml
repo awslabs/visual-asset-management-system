@@ -27,7 +27,9 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-aws = ["boto3>=1.26.0"]
+# 1.37.30 is the first botocore release that resolves the IAM and STS endpoints of eusc-de-east-1 (EU Sovereign);
+# an older one would send IAM calls to the commercial global endpoint.
+aws = ["boto3>=1.37.30"]
 
 # uv is a development, CI and audit tool only: the package keeps its ranged dependency. The lock pins the
 # boto3 set that CI audits for vulnerabilities.
