@@ -196,7 +196,7 @@ export async function listAssets(databaseId?: string): Promise<[boolean, AssetSu
             ? await fetchDatabaseAssets({ databaseId: scoped })
             : await fetchAllAssets({});
         if (Array.isArray(result)) return [true, result as AssetSummary[]];
-        return [false, "Failed to load assets."];
+        return [false, typeof result === "string" && result ? result : "Failed to load assets."];
     } catch (e: any) {
         return [false, e?.message || "Failed to load assets."];
     }

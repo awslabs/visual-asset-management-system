@@ -15,6 +15,10 @@ from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import log_action, log_auth_changes, audited_handler
+from common.pagingToken import (
+    bind_request, issue_token, read_optional_token, InvalidPagingTokenError,
+    PagingTokenUnavailableError,
+)
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2,
@@ -539,15 +543,42 @@ def delete_user_roles(request_model: DeleteUserRolesRequestModel, claims_and_rol
         raise VAMSGeneralErrorResponse(f"Error deleting user roles.")
 
 
+def _read_user_roles_cursor(starting_token):
+    """The (createdOn, userId) of the last user a previous page returned, or None for page one.
+
+    The startingToken is a sealed token (common.pagingToken) this listing issued to this caller;
+    anything else, or a sealed cursor of another shape, raises InvalidPagingTokenError (400).
+    """
+    cursor = read_optional_token(starting_token)
+    if cursor is None:
+        return None
+    if not (isinstance(cursor, list) and len(cursor) == 2 and all(isinstance(part, str) for part in cursor)):
+        logger.warning("Refused a pagination token: not a user-role cursor")
+        raise InvalidPagingTokenError()
+    return tuple(cursor)
+
+
 def get_user_roles(query_params):
     """Get all user roles with pagination
-    
+
+    The listing is built in memory: every row the caller may GET, grouped per user and sorted by
+    (createdOn, userId). A page is the next `maxItems` users after the cursor; `pageSize` does not
+    apply. The NextToken seals the (createdOn, userId) of the page's last user, and the next page
+    starts strictly after it, so users that share a createdOn are each returned once.
+
+    shortcut: a user's createdOn is that of the first of its rows the scan returns, so a user whose
+    rows change during a walk can move in the order and appear twice or not at all in that walk;
+    a stored per-user sort key would remove this.
+
     Args:
         query_params: Query parameters for pagination
         
     Returns:
         Dictionary with Items and optional NextToken
     """
+    # Read the token before any table read: a refused token answers 400 Invalid pagination token.
+    cursor = _read_user_roles_cursor(query_params.get("startingToken"))
+
     deserializer = TypeDeserializer()
     paginator = dynamodb_client.get_paginator('scan')
     
@@ -576,9 +607,7 @@ def get_user_roles(query_params):
                 if len(page_iterator["Items"]) > 0:
                     raw_user_roles.extend(page_iterator["Items"])
         
-        # Group by userId. One enforcer serves the whole request (#2565): building it per row
-        # repeated the user's enforcer-cache lookup, and for a request whose claims check failed,
-        # a fresh deny-all service, once for every row of the table.
+        # Group by userId. One enforcer decides every row of the request.
         grouped_by_user = {}
         casbin_enforcer = CasbinEnforcer(claims_and_roles) if len(claims_and_roles["tokens"]) > 0 else None
 
@@ -598,36 +627,33 @@ def get_user_roles(query_params):
                 grouped_by_user[user_id] = {
                     "userId": user_id,
                     "roleName": [deserialized_document["roleName"]],
-                    # createdOn is also the pagination token below, so a row stored
-                    # without it takes a CONSTANT default. A computed one (a timestamp
-                    # of now) differs on every request, so the token a client received
-                    # for one page would match nothing on the next and the page would
-                    # come back empty.
+                    # A row stored without createdOn (pre-V2 or hand-inserted) sorts
+                    # first, under a constant default, and never fails the sort.
                     "createdOn": deserialized_document.get("createdOn") or ""
                 }
 
-        # Sort the list results by createdOn for pagination. createdOn is not unique -- the
-        # grouping keeps the first row's value per userId -- so userId breaks the tie and makes
-        # the order total, which is what keeps the page boundaries identical between requests.
-        items = sorted(grouped_by_user.values(), key=lambda x: (x["createdOn"], x["userId"]))
+        # Sort by createdOn. createdOn is not unique -- the grouping keeps the first row's value
+        # per userId -- so userId breaks the tie and makes the order total, which is what keeps
+        # the page boundaries identical between requests.
+        users = sorted(grouped_by_user.values(), key=lambda x: (x["createdOn"], x["userId"]))
 
-        # Custom pagination: the page starts at the first user whose createdOn is the
-        # startingToken (no such user gives an empty page), and holds maxItems users; the
-        # createdOn of the user after the page is the NextToken.
-        if "startingToken" in query_params and query_params["startingToken"]:
-            token = query_params["startingToken"]
-            start = next((index for index, item in enumerate(items) if item["createdOn"] == token),
-                         len(items))
-            items = items[start:]
+        # Resume strictly after the last user the previous page returned. That user need not
+        # still exist: the walk continues with the users that follow it in the order.
+        if cursor is not None:
+            users = [user for user in users if (user["createdOn"], user["userId"]) > cursor]
 
-        grouped_data = {"Items": items}
         max_items = int(query_params["maxItems"])
-        if 0 < max_items < len(items):
-            grouped_data["NextToken"] = items[max_items]["createdOn"]
-            grouped_data["Items"] = items[:max_items]
+        result = {"Items": users[:max_items]}
+        if len(users) > max_items:
+            last = result["Items"][-1]
+            result["NextToken"] = issue_token([last["createdOn"], last["userId"]])
 
-        return grouped_data
-        
+        return result
+
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        # A token that cannot be issued is a server error; the catch-all below would turn it
+        # into a 400.
+        raise
     except Exception as e:
         logger.exception(f"Error getting user roles: {e}")
         raise VAMSGeneralErrorResponse(f"Error retrieving user roles.")
@@ -851,6 +877,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for user roles service APIs"""
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

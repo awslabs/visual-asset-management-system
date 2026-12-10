@@ -1,11 +1,11 @@
 {
     "metadata": {
         "name": "Engineering Asset Standard",
-        "description": "Baseline compliance schema for engineering assets. Requires ownership, classification and lifecycle metadata, and places every engineering asset within an assembly hierarchy.",
+        "description": "Requires ownership, classification and retention metadata and a parent assembly link on engineering assets. It checks that the fields are present, not their values.",
         "version": "2.2.0"
     },
     "schemaName": "engineering-asset-standard",
-    "description": "Requires owner, classification and retention metadata for all engineering assets and a parent assembly link, and records whether each parent-assembly link carries its placement.",
+    "description": "Requires owner, classification and retention metadata for all engineering assets and a parent assembly link, and records whether each parent-assembly link carries its placement. A root assembly has no parent, so bind it at asset level to a copy of the schema without the assembly-membership rule.",
     "schemaBody": {
         "schemaFormat": "vams-rules-v1",
         "rules": {
@@ -45,7 +45,7 @@
                 "checks": [
                     {
                         "name": "has-parent-assembly",
-                        "description": "The asset belongs to at least one parent assembly.",
+                        "description": "The asset belongs to at least one parent assembly. A root assembly has no parent and fails this rule: bind it at asset level to a copy of this schema without this rule.",
                         "direction": "parents",
                         "relationshipType": "parentChild",
                         "minCount": 1

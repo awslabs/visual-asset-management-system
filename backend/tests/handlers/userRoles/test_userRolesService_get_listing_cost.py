@@ -1,21 +1,21 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The user-role listing builds one enforcer per request and pages without rescanning its list (#2565).
+"""The user-role listing builds one enforcer per request and groups rows in linear time (#2565).
 
-`get_user_roles` built a `CasbinEnforcer` for every scanned row, grouped rows by userId with a
-linear search through the users already collected, and cut the page by removing items from the
-list one at a time. The listing still reads the whole table (an index-backed read is left open in
-#2565), but the work after the read is now linear in the rows read.
+`get_user_roles` built a `CasbinEnforcer` for every scanned row and grouped rows by userId with a
+linear search through the users already collected. The listing still reads the whole table (an
+index-backed read is left open in #2565), but the grouping after the read is now linear in the
+rows read.
 
 Pinned here:
 
 * **One enforcer per request**, however many rows the table holds, and still one `enforce` call
   per row (each row is still decided).
-* **The answer is unchanged.** A walk of every page, for several page sizes and starting tokens,
-  is compared with the listing as the previous implementation computed it (`_reference_listing`,
-  a copy of that code), over a table with multi-role users, tied and missing `createdOn` values
-  and rows the caller may not read.
+* **The answer is unchanged.** A walk of every page on the sealed continuation token, for several
+  page sizes, is compared page by page with the listing as the per-row-enforcer loop computes it
+  (`_reference_pages`, a copy of that grouping, sort and cursor), over a table with multi-role
+  users, tied and missing `createdOn` values and rows the caller may not read.
 """
 
 import json
@@ -26,6 +26,9 @@ from unittest.mock import MagicMock, patch
 from backend.backend.handlers.userRoles import userRolesService
 
 
+_PAGE_LIMIT = 100
+
+
 def _row(user_id, role_name, created_on=None):
     row = {"userId": {"S": user_id}, "roleName": {"S": role_name}}
     if created_on is not None:
@@ -34,21 +37,48 @@ def _row(user_id, role_name, created_on=None):
 
 
 class _CountingEnforcer:
-    """Permits every row except those of users in `denied`, and counts constructions and calls."""
+    """Allows the route and every row except those of users in `denied`.
 
-    constructed = 0
+    Records which enforcer instances decided rows, and how many rows were decided.
+    """
+
+    deciders = set()
     calls = 0
     denied = frozenset()
 
-    def __init__(self, claims_and_roles):
-        type(self).constructed += 1
+    def __init__(self, claims_and_roles=None):
+        pass
 
-    def enforce(self, obj, action):
+    def enforceAPI(self, event, *args, **kwargs):
+        return True
+
+    def enforce(self, obj, action=None, *args, **kwargs):
+        type(self).deciders.add(id(self))
         type(self).calls += 1
         return obj["userId"] not in type(self).denied
 
 
+def _event(max_items, starting_token=None):
+    params = {"maxItems": str(max_items), "pageSize": "1000"}
+    if starting_token is not None:
+        params["startingToken"] = starting_token
+    return {
+        "requestContext": {"http": {"method": "GET", "path": "/user-roles"},
+                           "authorizer": {"lambda": {"vams:tokens": json.dumps(["tester"])}},
+                           "requestId": "req"},
+        "pathParameters": {},
+        "queryStringParameters": params,
+        "headers": {},
+    }
+
+
+def _claims_of(event):
+    return {"tokens": json.loads(event["requestContext"]["authorizer"]["lambda"]["vams:tokens"]),
+            "roles": [], "externalAttributes": [], "mfaEnabled": True}
+
+
 def _list(rows, max_items, starting_token=None, denied=frozenset()):
+    """One request through `lambda_handler`, which binds the token as a deployed Lambda does."""
     paginate_result = MagicMock()
     paginate_result.build_full_result.return_value = {"Items": list(rows)}
     paginator = MagicMock()
@@ -56,32 +86,19 @@ def _list(rows, max_items, starting_token=None, denied=frozenset()):
     client = MagicMock()
     client.get_paginator.return_value = paginator
 
-    _CountingEnforcer.constructed = 0
+    _CountingEnforcer.deciders = set()
     _CountingEnforcer.calls = 0
     _CountingEnforcer.denied = frozenset(denied)
-    params = {"maxItems": str(max_items), "pageSize": "1000"}
-    if starting_token is not None:
-        params["startingToken"] = starting_token
-    event = {
-        "requestContext": {"http": {"method": "GET", "path": "/user-roles"}},
-        "pathParameters": None,
-        "queryStringParameters": params,
-        "headers": {"authorization": "Bearer test-token"},
-    }
-    saved_claims = userRolesService.claims_and_roles
     with patch.object(userRolesService, "dynamodb_client", client), \
+            patch.object(userRolesService, "request_to_claims", _claims_of), \
             patch.object(userRolesService, "CasbinEnforcer", _CountingEnforcer):
-        userRolesService.claims_and_roles = {"tokens": ["tester"]}
-        try:
-            response = userRolesService.handle_get_request(event)
-        finally:
-            userRolesService.claims_and_roles = saved_claims
+        response = userRolesService.lambda_handler(_event(max_items, starting_token), MagicMock())
     assert response["statusCode"] == 200, response
     return json.loads(response["body"])["message"]
 
 
-def _reference_listing(rows, max_items, starting_token=None, denied=frozenset()):
-    """The listing as the implementation before #2565 computed it (grouping, sort and paging)."""
+def _reference_users(rows, denied=frozenset()):
+    """Users in listing order, grouped as the per-row-enforcer loop grouped them."""
     grouped = {"Items": []}
     for raw in rows:
         doc = {k: list(v.values())[0] for k, v in raw.items()}
@@ -94,27 +111,22 @@ def _reference_listing(rows, max_items, starting_token=None, denied=frozenset())
         else:
             grouped["Items"].append({"userId": doc["userId"], "roleName": [doc["roleName"]],
                                      "createdOn": doc.get("createdOn") or ""})
-    grouped["Items"].sort(key=lambda x: (x["createdOn"], x["userId"]))
-    if starting_token:
-        for item in grouped["Items"][:]:
-            if item["createdOn"] != starting_token:
-                grouped["Items"].remove(item)
-            else:
-                break
-    next_is_token = False
-    removing = False
-    count = 0
-    for item in grouped["Items"][:]:
-        count += 1
-        if next_is_token:
-            grouped["NextToken"] = item["createdOn"]
-            next_is_token = False
-            removing = True
-        if removing:
-            grouped["Items"].remove(item)
-        if count == int(max_items):
-            next_is_token = True
-    return grouped
+    return sorted(grouped["Items"], key=lambda x: (x["createdOn"], x["userId"]))
+
+
+def _reference_pages(rows, max_items, denied=frozenset()):
+    """Every page of a walk: (items, whether a NextToken follows), resuming after the last user."""
+    users = _reference_users(rows, denied)
+    pages, cursor = [], None
+    while True:
+        remaining = users if cursor is None else \
+            [user for user in users if (user["createdOn"], user["userId"]) > cursor]
+        page = remaining[:max_items]
+        more = len(remaining) > max_items
+        pages.append((page, more))
+        if not more:
+            return pages
+        cursor = (page[-1]["createdOn"], page[-1]["userId"])
 
 
 def _table():
@@ -133,12 +145,12 @@ def _table():
 @pytest.mark.unit
 class TestOneEnforcerPerRequest:
 
-    def test_the_enforcer_is_built_once_for_the_whole_table(self):
+    def test_one_enforcer_decides_every_row_of_the_table(self):
         rows = _table()
         payload = _list(rows, max_items=1000)
 
-        assert _CountingEnforcer.constructed == 1, (
-            f"{_CountingEnforcer.constructed} enforcers were built for {len(rows)} rows; one "
+        assert len(_CountingEnforcer.deciders) == 1, (
+            f"{len(_CountingEnforcer.deciders)} enforcers decided {len(rows)} rows; one "
             "request needs one"
         )
         assert _CountingEnforcer.calls == len(rows), "every row must still be decided"
@@ -166,18 +178,14 @@ class TestTheAnswerIsUnchanged:
 
     @pytest.mark.parametrize("max_items", [1, 2, 3, 7, 39, 40, 41, 1000])
     @pytest.mark.parametrize("denied", [frozenset(), frozenset({"u-03", "u-10", "u-11"})])
-    def test_every_page_matches_the_previous_implementation(self, max_items, denied):
+    def test_every_page_matches_the_per_row_enforcer_listing(self, max_items, denied):
         rows = _table()
+        want = _reference_pages(rows, max_items, denied)
         token = None
-        for _page in range(100):
+        for number, (want_items, want_more) in enumerate(want, start=1):
             got = _list(rows, max_items, token, denied)
-            want = _reference_listing(rows, max_items, token, denied)
-            assert got == want, f"page from token {token!r} differs"
+            assert got["Items"] == want_items, f"page {number} differs"
+            assert ("NextToken" in got) == want_more, f"page {number}: NextToken presence differs"
             token = got.get("NextToken")
-            if not token:
-                break
-
-    @pytest.mark.parametrize("token", ["2026-01-01T00:00:05", "2027-01-01T00:00:00", "no-such-token"])
-    def test_a_starting_token_gives_the_same_page(self, token):
-        rows = _table()
-        assert _list(rows, 4, token) == _reference_listing(rows, 4, token)
+        assert token is None
+        assert len(want) <= _PAGE_LIMIT

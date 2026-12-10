@@ -316,7 +316,7 @@ export function setupSecurityAndLoggingEnvironmentAndPermissions(
  * creates, and the role may read that one secret. Decrypting it with the deployment's CMK is covered
  * by `kmsKeyLambdaPermissionAddToResourcePolicy`, which every listing Lambda already has; with no CMK
  * the secret uses the AWS managed key and needs no key grant. Call it only for a Lambda that serves a
- * listing returning NextToken.
+ * listing returning NextToken or reading a startingToken.
  */
 export function grantPagingTokenSecretRead(
     lambdaFunction: lambda.Function,

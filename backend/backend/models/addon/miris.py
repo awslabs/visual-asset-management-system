@@ -45,6 +45,10 @@ STATE_NOT_BOUND = "notBound"
 STATE_UNKNOWN = "unknown"
 # The viewer key route's answer when the file's current object is archived or absent.
 STATE_FILE_NOT_FOUND = "fileNotFound"
+# The viewer key route's answer when the file is live but the version its stream was built from
+# (`miris_source_version_id`) is not at the file's key: the file was moved or renamed, which copies
+# its metadata to the new key, or that version was deleted. The file is uploaded to Miris again.
+STATE_SOURCE_VERSION_NOT_FOUND = "sourceVersionNotFound"
 # A Miris processing state reported for an asset Miris has deleted; reported as `notBound`.
 MIRIS_STATE_DELETED = "deleted"
 
@@ -156,14 +160,17 @@ class MirisUploadReleaseFileModel(BaseModel, extra="ignore"):
 
 
 class MirisUploadReleaseRequestModel(BaseModel, extra="ignore"):
-    """The files an upload run asks to release, all of one asset's location in one bucket."""
+    """The files an upload run asks to release, all of one asset's location in one bucket, and the
+    workflow execution the run belongs to, whose recorded user and input asset the release checks."""
 
     databaseId: str = Field(min_length=1, max_length=256)
     assetId: str = Field(min_length=1, max_length=256)
     bucket: str = Field(min_length=3, max_length=63)
+    workflowExecutionId: str = Field(min_length=1, max_length=64)
     files: List[MirisUploadReleaseFileModel] = Field(min_items=1, max_items=MAX_UPLOAD_RELEASE_FILES)
 
-    _trim_ids = validator("databaseId", "assetId", pre=True, allow_reuse=True)(trim_name)
+    _trim_ids = validator("databaseId", "assetId", "workflowExecutionId", pre=True,
+                          allow_reuse=True)(trim_name)
 
     @root_validator(skip_on_failure=True)
     def _validate_fields(cls, values):
@@ -171,6 +178,7 @@ class MirisUploadReleaseRequestModel(BaseModel, extra="ignore"):
             {
                 "databaseId": {"value": values.get("databaseId"), "validator": "ID"},
                 "assetId": {"value": values.get("assetId"), "validator": "ASSET_ID"},
+                "workflowExecutionId": {"value": values.get("workflowExecutionId"), "validator": "GUID"},
             }
         )
         if not valid:

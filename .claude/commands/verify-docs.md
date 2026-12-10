@@ -50,7 +50,7 @@ Verify VAMS documentation accuracy against source code.
 
 **Add-on pages** (the "New or reclassified add-on" row of `documentation/CLAUDE.md`):
 
--   For each add-on under `infra/lib/nestedStacks/addon/`, its own pages exist in the sidebar's Add-ons category and cover what it adds; core pages carry the add-on only in the registry and rule-mandated entries that row lists, and a core user-guide page describes no add-on page and links at most once, without naming an add-on, to `docs/developer/addons-overview.md`
+-   For each add-on under `infra/lib/nestedStacks/addon/`, its own pages exist under `docs/developer/addon/` (`<addon>.md`, or an `<addon>/` folder) in the sidebar's Add-ons category and cover what it adds; core pages carry the add-on only in the registry and rule-mandated entries that row lists, and a core user-guide page describes no add-on page and links at most once, without naming an add-on, to `docs/developer/addons-overview.md`
 -   Run `cd infra && npx jest test/docs` for the core placement guard (`coreDocsAddonPlacement.test.ts`), and `npx jest test/addon/<addon>/docs` for an add-on that has docs guard tests
 
 **Diagrams** (convention in `documentation/CLAUDE.md` Writing Style item 10):

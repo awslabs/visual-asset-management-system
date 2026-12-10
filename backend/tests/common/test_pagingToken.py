@@ -246,7 +246,7 @@ class TestKeySource:
             assert pagingToken.read_optional_token("") is None
 
 
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only  # pragma: allowlist secret - test fixture, a placeholder secret ARN in the all-zero account, not a credential
 
 
 def _secret_client(monkeypatch, side_effect=None):
@@ -320,3 +320,36 @@ def test_seal_and_open_time_per_token(capsys):
         print(f"\n[paging token timing] seal {seal_us:.1f} us/token, open {open_us:.1f} us/token, "
               f"token length {len(tokens[0])} chars, n={n}")
     assert seal_us < 2000 and open_us < 2000
+
+
+class TestReadFailureLabel:
+    @staticmethod
+    def _fail(monkeypatch, error):
+        client = _secret_client(monkeypatch, side_effect=error)
+        with patch("boto3.client", return_value=client):
+            with pytest.raises(pagingToken.PagingTokenUnavailableError) as failed:
+                _issue()
+        return str(failed.value)
+
+    @staticmethod
+    def _client_error(code, message="denied for " + SECRET_ARN):
+        from botocore.exceptions import ClientError
+
+        return ClientError({"Error": {"Code": code, "Message": message}, "ResponseMetadata": {"RequestId": "req-123"}},
+                           "GetSecretValue")
+
+    @pytest.mark.parametrize("code", ["AccessDeniedException", "ResourceNotFoundException"])
+    def test_the_aws_error_code_is_named(self, monkeypatch, code):
+        message = self._fail(monkeypatch, self._client_error(code))
+        assert message == f"could not read the paging token key: ClientError ({code})"
+        assert SECRET_ARN not in message and "denied for" not in message and "req-123" not in message
+
+    def test_an_unsafe_code_becomes_unknown(self, monkeypatch):
+        for code in ["Bad Code\n{x}", "a" * 65, "", None, 5]:
+            message = self._fail(monkeypatch, self._client_error(code))
+            assert message == "could not read the paging token key: ClientError (Unknown)"
+
+    def test_a_non_client_error_keeps_its_class_name(self, monkeypatch):
+        message = self._fail(monkeypatch, TimeoutError("timed out talking to " + SECRET_ARN))
+        assert message == "could not read the paging token key: TimeoutError"
+        assert SECRET_ARN not in message

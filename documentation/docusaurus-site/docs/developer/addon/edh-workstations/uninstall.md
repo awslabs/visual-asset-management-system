@@ -4,13 +4,13 @@ sidebar_label: Uninstall
 
 # Uninstall the EDH Workstations Add-on
 
-This page describes how to remove what the EDH Workstations add-on (`app.addons.useEdhWorkstations`) leaves outside the VAMS stack when you uninstall VAMS. The steps follow the order of [Uninstall the solution](../../deployment/uninstall.md): complete the pre-uninstall steps while the deployment is still running, destroy the stack, then run the cleanup on this page together with the core cleanup steps. The pre-uninstall steps also apply before you remove the add-on by disabling it and redeploying, which deletes the add-on's nested stack; see [Disable or remove the add-on](enable.md#disable-or-remove-the-add-on).
+This page describes how to remove what the EDH Workstations add-on (`app.addons.useEdhWorkstations`) leaves outside the VAMS stack when you uninstall VAMS. The steps follow the order of [Uninstall the solution](../../../deployment/uninstall.md): complete the pre-uninstall steps while the deployment is still running, destroy the stack, then run the cleanup on this page together with the core cleanup steps. The pre-uninstall steps also apply before you remove the add-on by disabling it and redeploying, which deletes the add-on's nested stack; see [Disable or remove the add-on](enable.md#disable-or-remove-the-add-on).
 
 ## Pre-uninstall steps
 
 When the EDH Workstations add-on (`app.addons.useEdhWorkstations.enabled`) is deployed, complete these steps while the deployment is still reachable. The desktops, software stacks and directory users the add-on creates live in EDH rather than in the VAMS stack, and once the stack is gone nothing enforces workstation leases, revokes session credentials or retires the images VAMS registered.
 
-Complete the core [Pre-uninstall backup](../../deployment/uninstall.md#pre-uninstall-backup) as well. Its [Record stack resource identifiers](../../deployment/uninstall.md#record-stack-resource-identifiers) step records the AWS CodeBuild projects of the add-on's container image builds together with those of the pipelines, and [Delete the EDH log groups](#delete-the-edh-log-groups) relies on that record.
+Complete the core [Pre-uninstall backup](../../../deployment/uninstall.md#pre-uninstall-backup) as well. Its [Record stack resource identifiers](../../../deployment/uninstall.md#record-stack-resource-identifiers) step records the AWS CodeBuild projects of the add-on's container image builds together with those of the pipelines, and [Delete the EDH log groups](#delete-the-edh-log-groups) relies on that record.
 
 ### Delete the EDH desktops
 
@@ -73,15 +73,15 @@ When the EDH cluster runs in another VPC, a rule that references the group acros
 
 ## Destroy the stack
 
-Destroy the stack as described in [Step 1: Destroy the CDK stack](../../deployment/uninstall.md#step-1-destroy-the-cdk-stack). If the destroy fails with a `DependencyViolation` on an EDH security group: for `EdhAddonLambdaSecurityGroup`, revoke the EDH ALB ingress rule that references it (see [Revoke the EDH ALB ingress rule](#revoke-the-edh-alb-ingress-rule)). For the EDH AMI build security group, wait until no AMI build is running: a build instance holds the group until it terminates. Then retry.
+Destroy the stack as described in [Step 1: Destroy the CDK stack](../../../deployment/uninstall.md#step-1-destroy-the-cdk-stack). If the destroy fails with a `DependencyViolation` on an EDH security group: for `EdhAddonLambdaSecurityGroup`, revoke the EDH ALB ingress rule that references it (see [Revoke the EDH ALB ingress rule](#revoke-the-edh-alb-ingress-rule)). For the EDH AMI build security group, wait until no AMI build is running: a build instance holds the group until it terminates. Then retry.
 
 ## Clean up after teardown
 
-Run the core cleanup steps of [Uninstall the solution](../../deployment/uninstall.md), Step 2 through Step 11, together with the steps below. The core steps also remove these add-on resources:
+Run the core cleanup steps of [Uninstall the solution](../../../deployment/uninstall.md), Step 2 through Step 11, together with the steps below. The core steps also remove these add-on resources:
 
--   **Amazon DynamoDB tables** — the add-on's session and AMI recipe tables use a `RETAIN` removal policy and carry no custom name, like every VAMS table, so they survive `cdk destroy`, never block a redeploy, and are deleted with the other tables in [Step 3](../../deployment/uninstall.md#step-3-delete-dynamodb-tables).
--   **AMI recipe bundles** — the artefacts bucket holds the EDH AMI recipe bundles under `addon/edh/amiRecipes/`, which go with the bucket in [Step 2](../../deployment/uninstall.md#step-2-delete-s3-buckets).
--   **Resource-name parameters** — the add-on's [AWS Systems Manager parameters](resources.md#aws-systems-manager-parameters) (`addon/dynamoTables/edhSessionStorage`, `addon/dynamoTables/edhAmiRecipeStorage` and `securityGroups/edhAddonLambda`) sit under the deployment's `.../resourceNames/` prefix and are deleted with the stack; [Step 6](../../deployment/uninstall.md#step-6-delete-aws-systems-manager-parameters) removes them with the other parameters if a stack deletion fails partway.
+-   **Amazon DynamoDB tables** — the add-on's session and AMI recipe tables use a `RETAIN` removal policy and carry no custom name, like every VAMS table, so they survive `cdk destroy`, never block a redeploy, and are deleted with the other tables in [Step 3](../../../deployment/uninstall.md#step-3-delete-dynamodb-tables).
+-   **AMI recipe bundles** — the artefacts bucket holds the EDH AMI recipe bundles under `addon/edh/amiRecipes/`, which go with the bucket in [Step 2](../../../deployment/uninstall.md#step-2-delete-s3-buckets).
+-   **Resource-name parameters** — the add-on's [AWS Systems Manager parameters](resources.md#aws-systems-manager-parameters) (`addon/dynamoTables/edhSessionStorage`, `addon/dynamoTables/edhAmiRecipeStorage` and `securityGroups/edhAddonLambda`) sit under the deployment's `.../resourceNames/` prefix and are deleted with the stack; [Step 6](../../../deployment/uninstall.md#step-6-delete-aws-systems-manager-parameters) removes them with the other parameters if a stack deletion fails partway.
 
 The [root key sync](resources.md#root-key-sync)'s function and Run Command document are deleted with the stack. The sync keeps no key: each run's RSA key existed only in that run's memory. The root key secret is the operator's and stays in place. The Run Command history of past syncs, which holds the public key and ciphertext only, stays in the account until AWS Systems Manager expires it.
 
@@ -91,7 +91,7 @@ The AMIs and snapshots VAMS built, the EC2 Image Builder objects, the AWS Batch 
 
 The add-on's image builds write to two families of log groups that the services create themselves rather than the stack, so their retention is **never expire** and `cdk destroy` leaves them in place:
 
--   `/aws/codebuild/<project name>` — AWS CodeBuild build logs, one per entry of `app.addons.useEdhWorkstations.containers.buildAndPushImages[]`. The project names are among those recorded in [Record stack resource identifiers](../../deployment/uninstall.md#record-stack-resource-identifiers), and the log group list in [Step 4](../../deployment/uninstall.md#step-4-delete-amazon-cloudwatch-log-groups) includes them.
+-   `/aws/codebuild/<project name>` — AWS CodeBuild build logs, one per entry of `app.addons.useEdhWorkstations.containers.buildAndPushImages[]`. The project names are among those recorded in [Record stack resource identifiers](../../../deployment/uninstall.md#record-stack-resource-identifiers), and the log group list in [Step 4](../../../deployment/uninstall.md#step-4-delete-amazon-cloudwatch-log-groups) includes them.
 -   `/aws/imagebuilder/<prefix>-<recipeId>` — EC2 Image Builder build logs of the EDH AMI recipes, where the prefix is `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-edh` lower-cased.
 
 ```bash
@@ -107,7 +107,7 @@ done
 
 ### Delete orphaned EDH Amazon ECR repositories
 
-Each EDH container image (`app.addons.useEdhWorkstations.containers.buildAndPushImages[]`) has an explicitly named repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-edh-<image name>` lower-cased, with `-kms` appended when `app.useKmsCmkEncryption.enabled` is `true`. The prefix listing below finds both forms. With the CMK enabled, deleting a repository retires the grant Amazon ECR holds on the VAMS key, so the caller needs `kms:RetireGrant` on the key. Like the pipeline repositories in [Step 5](../../deployment/uninstall.md#step-5-delete-orphaned-amazon-ecr-repositories), it uses the `DESTROY` removal policy with `emptyOnDelete`, so a clean teardown removes it with its images. The listing below matches names case-sensitively, so it lower-cases the prefix first. Delete any repository left behind before redeploying with the same configuration name and account:
+Each EDH container image (`app.addons.useEdhWorkstations.containers.buildAndPushImages[]`) has an explicitly named repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-edh-<image name>` lower-cased, with `-kms` appended when `app.useKmsCmkEncryption.enabled` is `true`. The prefix listing below finds both forms. With the CMK enabled, deleting a repository retires the grant Amazon ECR holds on the VAMS key, so the caller needs `kms:RetireGrant` on the key. Like the pipeline repositories in [Step 5](../../../deployment/uninstall.md#step-5-delete-orphaned-amazon-ecr-repositories), it uses the `DESTROY` removal policy with `emptyOnDelete`, so a clean teardown removes it with its images. The listing below matches names case-sensitively, so it lower-cases the prefix first. Delete any repository left behind before redeploying with the same configuration name and account:
 
 ```bash
 EDH_PREFIX=$(echo "<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-edh" | tr '[:upper:]' '[:lower:]')
@@ -143,7 +143,7 @@ A deregistered job definition keeps its name and revision number, so a later dep
 
 A deployment with the EDH Workstations add-on's session bootstrap enabled creates one AWS Secrets Manager secret per launched Linux desktop at runtime, named `<secretNamePrefix><bootstrapId>` — with the default prefix `vams/edh-session/`, that is `vams/edh-session/<bootstrapId>`. The add-on removes a secret when its desktop is deleted or found orphaned, but a desktop still running at teardown leaves its secret behind, and those secrets are encrypted under the add-on's `EdhSessionSecretsKey`, which `cdk destroy` schedules for deletion. Remove the secrets before that key's pending-deletion window ends.
 
-The `EdhSessionSecretsKey` sits in the `EdhWorkstationsBuilderNestedStack` nested stack with a `DESTROY` removal policy, which is why `cdk destroy` schedules it for deletion; it is not the key that [Step 8: Delete the AWS KMS key](../../deployment/uninstall.md#step-8-delete-the-aws-kms-key) resolves. Deployments share the default prefix unless `sessionBootstrap.secretNamePrefix` is changed, so select this deployment's secrets by the key that encrypts them. The `EdhSessionSecretsKey` carries the `vams:stackname` tag and the description `VAMS EDH workstation session secrets`, so the tag loop in [Identify the key](../../deployment/uninstall.md#identify-the-key) prints its key id alongside the VAMS-generated key:
+The `EdhSessionSecretsKey` sits in the `EdhWorkstationsBuilderNestedStack` nested stack with a `DESTROY` removal policy, which is why `cdk destroy` schedules it for deletion; it is not the key that [Step 8: Delete the AWS KMS key](../../../deployment/uninstall.md#step-8-delete-the-aws-kms-key) resolves. Deployments share the default prefix unless `sessionBootstrap.secretNamePrefix` is changed, so select this deployment's secrets by the key that encrypts them. The `EdhSessionSecretsKey` carries the `vams:stackname` tag and the description `VAMS EDH workstation session secrets`, so the tag loop in [Identify the key](../../../deployment/uninstall.md#identify-the-key) prints its key id alongside the VAMS-generated key:
 
 ```bash
 SESSION_KEY_ID="<EdhSessionSecretsKey key id>"
@@ -160,7 +160,7 @@ for S in $(aws secretsmanager list-secrets --filters Key=name,Values=vams/edh-se
 done
 ```
 
-The temporary session API keys those secrets carried, named `temporary-session-edh-<bootstrapId>`, or `temporary-session-edh-<bootstrapId>-r<YYYYmmddHHMMSS>` for a key a lease renewal re-issued, authorize nothing once the API is gone, and their rows go with the API key table in [Step 3](../../deployment/uninstall.md#step-3-delete-dynamodb-tables). While the deployment is still running they are listed on the API Keys page or with `vamscli api-key list`, and they expire on their own at their `expiresAt`.
+The temporary session API keys those secrets carried, named `temporary-session-edh-<bootstrapId>`, or `temporary-session-edh-<bootstrapId>-r<YYYYmmddHHMMSS>` for a key a lease renewal re-issued, authorize nothing once the API is gone, and their rows go with the API key table in [Step 3](../../../deployment/uninstall.md#step-3-delete-dynamodb-tables). While the deployment is still running they are listed on the API Keys page or with `vamscli api-key list`, and they expire on their own at their `expiresAt`.
 
 ### Remove EDH AMIs
 
@@ -250,7 +250,7 @@ The following remain in the EDH cluster after teardown unless they were removed 
 
 ## Verification
 
-After the core [Verification](../../deployment/uninstall.md#verification), check for remaining EDH AMIs and EC2 Image Builder log groups:
+After the core [Verification](../../../deployment/uninstall.md#verification), check for remaining EDH AMIs and EC2 Image Builder log groups:
 
 ```bash
 # EDH Workstations add-on: check for remaining AMIs and EC2 Image Builder log groups
@@ -267,7 +267,7 @@ Both commands should return empty results when the uninstall is complete.
 
 ## Cost impact after uninstall
 
-The add-on leaves these charges in addition to those in [Cost impact after uninstall](../../deployment/uninstall.md#cost-impact-after-uninstall):
+The add-on leaves these charges in addition to those in [Cost impact after uninstall](../../../deployment/uninstall.md#cost-impact-after-uninstall):
 
 | Resource                                | Charges stop after `cdk destroy` |                                    Charges continue until manual cleanup                                     |
 | --------------------------------------- | :------------------------------: | :----------------------------------------------------------------------------------------------------------: |
@@ -277,7 +277,7 @@ The add-on leaves these charges in addition to those in [Cost impact after unins
 
 ## Related resources
 
--   [Uninstall the solution](../../deployment/uninstall.md)
+-   [Uninstall the solution](../../../deployment/uninstall.md)
 -   [Enable the EDH Workstations Add-on](enable.md)
 -   [EDH Workstations Add-on](overview.md)
 -   [EDH Workstations Add-on Resources](resources.md)

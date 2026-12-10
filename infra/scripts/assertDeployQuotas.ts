@@ -28,9 +28,10 @@
  * It also counts the Region's AWS CloudTrail trails when `app.addStackCloudTrailLogs` creates one: a
  * fresh deploy into a Region that already holds five fails on the trail, late in the core stack.
  *
- * It also reads the free addresses of imported isolated subnets when `app.useGlobalVpc.useForAllLambdas`
- * is on (see checkImportedSubnetAddresses): a fresh deploy into subnets too small for the Lambda network
- * interfaces fails about 25 minutes in.
+ * It also reads the free addresses of the imported subnets (see checkImportedSubnetAddresses) and compares
+ * them with what the enabled features place in each subnet group (scripts/subnetAddressEstimate.ts): a
+ * fresh deploy into subnets that are too small fails about 25 minutes in. Below the low-end figure fails;
+ * below the high-end figure warns.
  *
  * Usage: `npm run check.quotas [-- --config-file <name>]` (or `--config-file=<name>`), with the same value
  * the deploy passes as CDK context `configFile` (default `config.json`).
@@ -42,6 +43,7 @@
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import { configFileFromArgs, resolveConfigFilePath } from "../config/configFile";
+import { estimateSubnetAddresses, SubnetGroup } from "./subnetAddressEstimate";
 
 /** One quota that a config value must fit inside. */
 interface QuotaCheck {
@@ -280,14 +282,6 @@ export function checkCloudTrailTrails(
     };
 }
 
-/**
- * Free addresses an imported isolated subnet needs when `app.useGlobalVpc.useForAllLambdas` places every
- * Lambda in the VPC. Each in-VPC function gets its own security group, so Lambda creates one network
- * interface per function in each subnet (about 95 in a default deployment); the rest is headroom. The
- * exact count follows the enabled features, which only a synth knows, so this is a floor, not a sum.
- */
-export const IMPORTED_SUBNET_MIN_FREE_ADDRESSES = 100;
-
 export interface SubnetCheckResult {
     status: "SKIP" | "OK" | "WARN" | "FAIL" | "UNKNOWN";
     message: string;
@@ -313,13 +307,31 @@ function coreStackExists(region: string, stackName: string, exec: ExecFn): boole
     }
 }
 
+/** The configuration keys that list the imported subnets of each group. */
+const SUBNET_ID_KEYS: Record<SubnetGroup, string> = {
+    isolated: "optionalExternalIsolatedSubnetIds",
+    private: "optionalExternalPrivateSubnetIds",
+    public: "optionalExternalPublicSubnetIds",
+};
+
+function listedSubnetIds(vpc: any, group: SubnetGroup): string[] {
+    return String(vpc?.[SUBNET_ID_KEYS[group]] ?? "")
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => id !== "" && id !== "UNDEFINED" && id !== "null");
+}
+
 /**
- * Imported isolated subnets must have room for the in-VPC Lambda interfaces. A synth cannot see free
+ * Imported subnets must have room for what the enabled features place in them. A synth cannot see free
  * addresses (it runs offline), so a subnet that is too small used to fail a fresh deployment about 25
  * minutes in with "subnet ... is out of IP addresses", roll the stack back, and meanwhile use up
  * addresses other workloads in a shared subnet needed. The gate asks EC2 before the deploy.
  *
- * An upgrade already holds its interfaces in those subnets, so a low count there is a warning only.
+ * The need comes from the configuration (estimateSubnetAddresses, the figures of the networking page):
+ * a subnet with fewer free addresses than the low-end figure FAILS; one between the low-end and the
+ * high-end figure (twice the low-end, the buffer for replacement during an upgrade and uneven spread)
+ * WARNS and the check still passes. An upgrade already holds its interfaces in the subnets, so a count
+ * below the low-end is a warning there.
  */
 export function checkImportedSubnetAddresses(
     config: any,
@@ -329,73 +341,129 @@ export function checkImportedSubnetAddresses(
 ): SubnetCheckResult {
     const vpc = config?.app?.useGlobalVpc;
     const vpcId = String(vpc?.optionalExternalVpcId ?? "").trim();
-    const rawIds = String(vpc?.optionalExternalIsolatedSubnetIds ?? "").trim();
-    if (!vpc?.enabled || !vpc?.useForAllLambdas || !vpcId || vpcId === "UNDEFINED") {
+    if (!vpc?.enabled || !vpcId || vpcId === "UNDEFINED" || vpcId === "null") {
         return {
             status: "SKIP",
             message:
-                "imported subnet addresses: not checked (needs useGlobalVpc with an external VPC and useForAllLambdas)",
+                "imported subnet addresses: not checked (needs useGlobalVpc with an external VPC)",
         };
     }
-    const subnetIds = rawIds
-        .split(",")
-        .map((id) => id.trim())
-        .filter((id) => id !== "" && id !== "UNDEFINED");
-    if (subnetIds.length === 0) {
-        return { status: "SKIP", message: "imported subnet addresses: no isolated subnet ids set" };
-    }
-
-    let subnets: { SubnetId?: string; AvailableIpAddressCount?: number }[];
-    try {
-        const out = exec("aws", [
-            "ec2",
-            "describe-subnets",
-            "--region",
-            region,
-            "--subnet-ids",
-            ...subnetIds,
-            "--output",
-            "json",
-        ]);
-        subnets = JSON.parse(out).Subnets ?? [];
-    } catch {
-        return {
-            status: "UNKNOWN",
-            message:
-                "could not describe the imported isolated subnets. Grant ec2:DescribeSubnets or check manually " +
-                `that each has at least ${IMPORTED_SUBNET_MIN_FREE_ADDRESSES} free addresses.`,
-        };
-    }
-
-    const tooSmall = subnets.filter(
-        (subnet) => (subnet.AvailableIpAddressCount ?? 0) < IMPORTED_SUBNET_MIN_FREE_ADDRESSES
+    const estimate = estimateSubnetAddresses(config);
+    const groups = (["isolated", "private", "public"] as SubnetGroup[]).filter(
+        (g) => listedSubnetIds(vpc, g).length > 0 && estimate[g].low > 0
     );
-    if (tooSmall.length === 0) {
+    if (groups.length === 0) {
         return {
-            status: "OK",
-            message: `imported isolated subnets: ${subnets.length} checked, each has at least ${IMPORTED_SUBNET_MIN_FREE_ADDRESSES} free addresses`,
+            status: "SKIP",
+            message:
+                "imported subnet addresses: no imported subnet group needs addresses for the enabled features",
         };
     }
-    const detail = tooSmall
-        .map((subnet) => `${subnet.SubnetId} has ${subnet.AvailableIpAddressCount ?? 0}`)
-        .join(", ");
-    const message =
-        `imported isolated subnet(s) with too few free addresses (${detail}; ` +
-        `${IMPORTED_SUBNET_MIN_FREE_ADDRESSES} needed). app.useGlobalVpc.useForAllLambdas creates one network ` +
-        "interface per Lambda function in each subnet. Use larger or emptier subnets, or set useForAllLambdas to false.";
 
-    const baseStackName = config?.app?.baseStackName || env.STACK_NAME;
-    const exists =
-        config?.name && baseStackName
-            ? coreStackExists(region, `${config.name}-core-${baseStackName}-${region}`, exec)
-            : undefined;
-    if (exists === true) {
-        return {
-            status: "WARN",
-            message: `${message} This stack already exists, so its interfaces may be part of the count.`,
-        };
+    const failing: string[] = [];
+    const flagged = new Set<SubnetGroup>();
+    const warning: string[] = [];
+    const ok: string[] = [];
+    const unknown: string[] = [];
+    for (const group of groups) {
+        const need = estimate[group];
+        let subnets: { SubnetId?: string; AvailableIpAddressCount?: number }[];
+        try {
+            const out = exec("aws", [
+                "ec2",
+                "describe-subnets",
+                "--region",
+                region,
+                "--subnet-ids",
+                ...listedSubnetIds(vpc, group),
+                "--output",
+                "json",
+            ]);
+            subnets = JSON.parse(out).Subnets ?? [];
+        } catch (error) {
+            const stderr = String(
+                (error as { stderr?: unknown })?.stderr ?? (error as Error)?.message
+            );
+            if (/InvalidSubnetID\.NotFound/i.test(stderr)) {
+                // A wrong id is a configuration error, not a missing permission.
+                const named = stderr.match(/subnet-[0-9a-z]+/gi) ?? [];
+                unknown.push(
+                    `imported ${group} subnet id(s) not found in ${region}` +
+                        (named.length > 0 ? ` (${Array.from(new Set(named)).join(", ")})` : "") +
+                        `: check ${SUBNET_ID_KEYS[group]} and env.region`
+                );
+                continue;
+            }
+            // Keep going: a FAIL already found for another group must not be dropped (exit 1 beats exit 2).
+            unknown.push(
+                `could not describe the imported ${group} subnets. Grant ec2:DescribeSubnets or check ` +
+                    `manually that each has at least ${need.low} free addresses (${need.high} recommended)`
+            );
+            continue;
+        }
+        const free = (s: { AvailableIpAddressCount?: number }) => s.AvailableIpAddressCount ?? 0;
+        const below = subnets.filter((s) => free(s) < need.low);
+        const between = subnets.filter((s) => free(s) >= need.low && free(s) < need.high);
+        const describe = (list: typeof subnets) =>
+            list.map((s) => `${s.SubnetId} has ${free(s)}`).join(", ");
+        if (below.length > 0 || between.length > 0) flagged.add(group);
+        if (below.length > 0) {
+            failing.push(
+                `imported ${group} subnet(s) with too few free addresses (${describe(below)}; ` +
+                    `${need.low} needed, ${need.high} recommended)`
+            );
+        }
+        if (between.length > 0) {
+            warning.push(
+                `imported ${group} subnet(s) below the recommended free addresses (${describe(
+                    between
+                )}; ` + `${need.low} needed, ${need.high} recommended)`
+            );
+        }
+        if (below.length === 0 && between.length === 0) {
+            ok.push(
+                `${group}: ${subnets.length} checked, each has at least ${need.high} free addresses`
+            );
+        }
     }
-    return { status: "FAIL", message };
+
+    // The advice names only what drives the flagged groups: the Lambda pairings count in the isolated
+    // subnets, and in the private subnets for the private pipelines' functions, only with useForAllLambdas.
+    const lambdaPairs =
+        vpc.useForAllLambdas === true && (flagged.has("isolated") || flagged.has("private"));
+    const advice =
+        "The need follows the enabled features (see 'IP Addresses by Option' in the networking " +
+        "documentation)" +
+        (lambdaPairs
+            ? "; with useForAllLambdas Lambda keeps one network interface per distinct subnet and " +
+              "security group pair in each subnet"
+            : "") +
+        ". Use larger or emptier subnets, or turn off a feature or lower its concurrency.";
+    const unknownText = unknown.length > 0 ? ` ${unknown.join("; ")}.` : "";
+    if (failing.length > 0) {
+        const message = `${failing.concat(warning).join("; ")}. ${advice}${unknownText}`;
+        const baseStackName = config?.app?.baseStackName || env.STACK_NAME;
+        const exists =
+            config?.name && baseStackName
+                ? coreStackExists(region, `${config.name}-core-${baseStackName}-${region}`, exec)
+                : undefined;
+        if (exists === true) {
+            return {
+                // A group that could not be read is not verified, so it still ends in exit 2.
+                status: unknown.length > 0 ? "UNKNOWN" : "WARN",
+                message: `${message} This stack already exists, so its interfaces may be part of the count.`,
+            };
+        }
+        return { status: "FAIL", message };
+    }
+    if (unknown.length > 0) {
+        const found = warning.length > 0 ? `${warning.join("; ")}. ${advice}` : "";
+        return { status: "UNKNOWN", message: `${found}${unknownText}`.trim() };
+    }
+    if (warning.length > 0) {
+        return { status: "WARN", message: `${warning.join("; ")}. ${advice}` };
+    }
+    return { status: "OK", message: `imported subnets: ${ok.join("; ")}` };
 }
 
 function main(): void {

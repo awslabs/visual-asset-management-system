@@ -45,6 +45,8 @@ export default function TableList(props: any) {
         customHeaderActions,
         onSelectionChange,
         customFilterControls,
+        // The last load failed: the empty table says nothing was loaded rather than that none exist.
+        loadFailed = false,
     } = props;
     const {
         columnDefinitions,
@@ -127,7 +129,12 @@ export default function TableList(props: any) {
                 trackBy: listDefinition.elementId,
             },
             filtering: {
-                empty: (
+                empty: loadFailed ? (
+                    <EmptyState
+                        title={`${pluralNameTitleCase} not loaded`}
+                        subtitle={`The ${pluralName} could not be loaded.`}
+                    />
+                ) : (
                     <EmptyState
                         title={`No ${pluralName}`}
                         subtitle={`No ${pluralName} to display.`}
@@ -652,4 +659,5 @@ TableList.propTypes = {
     onSelectionChange: PropTypes.func,
     hideDeleteButton: PropTypes.bool,
     customFilterControls: PropTypes.element,
+    loadFailed: PropTypes.bool,
 };
