@@ -29,7 +29,7 @@ fileMatchPattern: ["tools/VamsIamRoles/**"]
 6.  Messages carry no secret: no CDK token text, no policy body, no credential at any log level.
 7.  Supported formats are an explicit list in `bundle.py`; a format outside it is exit 2. Adding one is an entry plus a golden bundle. `infra/test/config/vamsIamRolesToolFormat.test.ts` fails when the cloud assembly major that the installed `aws-cdk-lib` writes, or its major, is not in that list.
 8.  Golden bundles in `tests/fixtures/golden/<cell>/` are reduced real synths (`tests/fixtures/build_golden.py`); after an intended output change run `tests/fixtures/regenerate_expected.py` and review the diff of `expected/`.
-9.  A new or changed command, option, exit code or output file updates `README.md`, the docs-site user guide `documentation/docusaurus-site/docs/deployment/precreated-iam-roles-tool.md`, `tools/VamsIamRoles/CLAUDE.md`, this document, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.
+9.  A new or changed command, option, exit code or output file updates `README.md`, the docs-site user guide (documentation follows in a later change), `tools/VamsIamRoles/CLAUDE.md`, this document, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.
 10. The tool changes no VAMS authorization decision.
 
 ## Testing
