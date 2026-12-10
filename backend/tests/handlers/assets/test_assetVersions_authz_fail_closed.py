@@ -46,7 +46,7 @@ _ASSET_EXPORT_SOURCE = os.path.join(
 )
 
 # Reuse the fail-open source detector and its controls from the assetFiles suite so
-# both CRITICAL fail-open findings are measured by the same rule.
+# the fail-open findings are measured by the same rule.
 from tests.handlers.assets.test_assetFiles_authz_fail_closed import (  # noqa: E402
     _FAIL_OPEN_SNIPPET,
     _fail_open_authz_functions,

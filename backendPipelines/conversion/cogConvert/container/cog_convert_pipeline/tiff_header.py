@@ -4,7 +4,7 @@
 """Header-only reading of a TIFF: size, layout, georeferencing and the shared "is a COG" check.
 
 This is the container's copy of the definition written in the raster contract
-(planning/feature-cog-raster-map/specs/raster-contract.md section 1.2). The SYSTEM metadata extractor
+(section 1.2). The SYSTEM metadata extractor
 (Python), this container and the web viewer (TypeScript) cannot share code, so each carries the same
 definition and the same fixtures. Only `struct` is used: the file is never decoded and GDAL is not
 opened until the file has passed this check.

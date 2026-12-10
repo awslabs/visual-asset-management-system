@@ -75,8 +75,8 @@ const SAGEMAKER_SUB_PROCESS_NAG_REASON =
     "SageMaker job and pipeline-execution names are recorded on execution registration rows at run " +
     "time rather than known at deploy time, so the Stop (and Describe) actions are scoped to this " +
     "account and Region's training-job and pipeline-execution namespaces and the handler only ever " +
-    "passes an ARN read from a registration row on the execution being aborted or read (ARCC BSC6 " +
-    "cnt_aYRj0iNeXVuaiu).";
+    "passes an ARN read from a registration row on the execution being aborted or read (least-privilege " +
+    "guidance).";
 
 /**
  * The WorkflowExecutionLocksStorageTable actions the lock code issues, and nothing more: a launch takes
