@@ -570,7 +570,7 @@ def copy_s3_object_version(source_bucket: str, source_key: str, source_version_i
         source_version_id: Source object version ID
         dest_bucket: Destination bucket name
         dest_key: Destination object key
-        change_user_id: Acting user id; None records "SYSTEM_USER"
+        change_user_id: Acting user id; None records SYSTEM_USER_ID
         
     Returns:
         New version ID if successful, None otherwise
@@ -582,7 +582,7 @@ def copy_s3_object_version(source_bucket: str, source_key: str, source_version_i
         metadata.update({key: "" for key in CHANGE_PROVENANCE_METADATA_KEYS})
         metadata.update({
             VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_FILE_REVERT,
-            VAMS_CHANGE_USER_ID_METADATA_KEY: change_user_id or "SYSTEM_USER",
+            VAMS_CHANGE_USER_ID_METADATA_KEY: change_user_id or SYSTEM_USER_ID,
             VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY: source_version_id,
         })
 
