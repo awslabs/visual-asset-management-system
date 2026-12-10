@@ -14,7 +14,7 @@ import type { Config } from "../config";
 // ============================================================================================
 // Constants that shape the deployment
 //
-// Every value here reaches synthesized infrastructure, as a default the add-on reads.
+// Every value here is a default the add-on stack reads once the stack exists; no code reads them yet.
 // ============================================================================================
 
 /**
@@ -48,6 +48,12 @@ const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled"> = {
 // Nothing here reaches synthesized infrastructure. Each one exists so getConfig() can reject a bad
 // value at synth, where the error names the offending field.
 // ============================================================================================
+
+/**
+ * The partitions the add-on may be enabled in. An explicit `enabled: true` elsewhere (aws-cn, the ISO
+ * partitions) is refused until support there is confirmed.
+ */
+export const ASSET_DATA_CATALOG_PARTITIONS = ["aws", "aws-us-gov", "aws-eusc"];
 
 /** The smallest `query.bytesScannedCutoffPerQuery`: Athena bills a minimum of 10 MB per query. */
 const MIN_BYTES_SCANNED_CUTOFF = 10_000_000;
@@ -147,6 +153,13 @@ export function validateAssetDataCatalogConfig(config: Config): void {
         );
     }
     if (!block.enabled) return;
+    if (!ASSET_DATA_CATALOG_PARTITIONS.includes(config.env.partition)) {
+        throw new Error(
+            `Configuration Error: app.addons.useAssetDataCatalog is not available in the '${config.env.partition}' ` +
+                `partition. It is offered in ${ASSET_DATA_CATALOG_PARTITIONS.join(", ")}. ` +
+                "Set app.addons.useAssetDataCatalog.enabled to false."
+        );
+    }
     const { launcher, catalog, query } = block;
     if (typeof catalog.useFargateExtractor !== "boolean") {
         throw new Error(
@@ -235,6 +248,12 @@ export function validateAssetDataCatalogConfig(config: Config): void {
                 `(${query.maxConcurrentQueries}) is above ${ATHENA_DML_QUOTA_WARNING_THRESHOLD}, the default ` +
                 "Amazon Athena active DML query quota per account and Region. Queries over the quota fail " +
                 "until the quota is raised."
+        );
+    }
+    if (config.env.partition === "aws-eusc") {
+        console.warn(
+            "Configuration Warning: app.addons.useAssetDataCatalog is enabled in aws-eusc. The add-on is " +
+                "synth-verified only in this partition; its services have not been validated there."
         );
     }
     if (config.env.partition === "aws-us-gov") {

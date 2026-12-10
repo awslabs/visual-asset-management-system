@@ -19,10 +19,15 @@ import * as fs from "fs";
 import * as path from "path";
 import * as Config from "../../../config/config";
 import { addonVpcRequiringFeatures } from "../../../config/addon/addonConfig";
+import {
+    applyAssetDataCatalogDefaults,
+    validateAssetDataCatalogConfig,
+} from "../../../config/addon/assetDataCatalogConfig";
 import commercialTemplate from "../../../config/config.template.commercial.json";
 import govcloudTemplate from "../../../config/config.template.govcloud.json";
 import eusovereignTemplate from "../../../config/config.template.eusovereign.json";
 import { newTestApp } from "../../support/testApp";
+import { applyAddonRestrictedPartitionDefaults } from "../../../../documentation/docusaurus-site/src/components/ConfigBuilder/addon";
 import { makeDefaultConfig } from "../../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
 import {
     RULES,
@@ -220,6 +225,18 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
         "data-catalog-export-control-govcloud",
         (c) => {
             c.env.region = "us-gov-west-1";
+        },
+    ],
+    [
+        "data-catalog-partition",
+        (c) => {
+            c.env.region = "cn-north-1";
+        },
+    ],
+    [
+        "data-catalog-synth-verified-eusc",
+        (c) => {
+            c.env.region = "eusc-de-east-1";
         },
     ],
     [
@@ -461,9 +478,81 @@ describe("the default commercial configuration needs no VPC", () => {
         expect(addonVpcRequiringFeatures(cfg)).toEqual([]);
     });
 
-    test("the commercial template and the committed config.json leave the global VPC off", () => {
+    test("the commercial template leaves the global VPC off", () => {
         expect((commercialTemplate as any).app.useGlobalVpc.enabled).toBe(false);
         expect((commercialTemplate as any).app.useGlobalVpc.useForAllLambdas).toBe(false);
+    });
+});
+
+describe("partitions", () => {
+    // getConfig() stops on other partition rules (model ids, certificates) before it reaches the add-on in
+    // aws-cn and the ISO partitions, so the add-on's own validation is called directly with a stub.
+    const stub = (partition: string, enabled: boolean): any => ({
+        env: { partition },
+        app: {
+            addons: { useAssetDataCatalog: { ...JSON.parse(JSON.stringify(DEFAULTS)), enabled } },
+        },
+    });
+    const warnings = (fn: () => void): string[] => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        fn();
+        const messages = warn.mock.calls.map(([m]) => String(m));
+        warn.mockRestore();
+        return messages;
+    };
+
+    test.each(["aws-cn", "aws-iso", "aws-iso-b", "aws-iso-e", "aws-iso-f"])(
+        "an explicit enabled in %s is refused",
+        (partition) => {
+            expect(() => validateAssetDataCatalogConfig(stub(partition, true))).toThrow(
+                new RegExp(`useAssetDataCatalog is not available in the '${partition}' partition`)
+            );
+        }
+    );
+
+    test.each(["aws-cn", "aws-iso"])("%s accepts the add-on while it is off", (partition) => {
+        expect(() => validateAssetDataCatalogConfig(stub(partition, false))).not.toThrow();
+    });
+
+    test("aws, aws-us-gov and aws-eusc accept it, each with its own warning", () => {
+        const aws = warnings(() => validateAssetDataCatalogConfig(stub("aws", true)));
+        expect(aws).toEqual([]);
+        const gov = warnings(() => validateAssetDataCatalogConfig(stub("aws-us-gov", true)));
+        expect(gov.some((m) => /export-controlled/.test(m))).toBe(true);
+        expect(gov.some((m) => /synth-verified only/.test(m))).toBe(false);
+        const eu = warnings(() => validateAssetDataCatalogConfig(stub("aws-eusc", true)));
+        expect(eu.some((m) => /synth-verified only/.test(m))).toBe(true);
+        expect(eu.some((m) => /export-controlled/.test(m))).toBe(false);
+    });
+
+    test("an absent block resolves to off in aws-cn and the ISO partitions", () => {
+        for (const partition of ["aws-cn", "aws-iso"]) {
+            const cfg: any = { env: { partition }, app: { govCloud: {}, addons: {} } };
+            applyAssetDataCatalogDefaults(cfg);
+            expect(cfg.app.addons.useAssetDataCatalog.enabled).toBe(false);
+        }
+    });
+
+    test("the ConfigBuilder refuses and warns by the Region's partition", () => {
+        const cfg = makeDefaultConfig("commercial");
+        A(cfg).enabled = true;
+        const fired = (region: string) => {
+            cfg.env.region = region;
+            return evaluateRules(cfg).map((r) => r.id);
+        };
+        expect(fired("us-east-1")).not.toContain("data-catalog-partition");
+        expect(fired("cn-north-1")).toContain("data-catalog-partition");
+        expect(fired("us-iso-east-1")).toContain("data-catalog-partition");
+        expect(fired("us-gov-west-1")).not.toContain("data-catalog-partition");
+        expect(fired("eusc-de-east-1")).not.toContain("data-catalog-partition");
+        expect(fired("eusc-de-east-1")).toContain("data-catalog-synth-verified-eusc");
+        expect(fired("us-east-1")).not.toContain("data-catalog-synth-verified-eusc");
+    });
+
+    test("the restricted-partition hook leaves a preset without the block alone", () => {
+        const cfg: any = { app: { addons: {} } };
+        expect(() => applyAddonRestrictedPartitionDefaults(cfg)).not.toThrow();
+        expect(cfg.app.addons.useAssetDataCatalog).toBeUndefined();
     });
 });
 
@@ -473,7 +562,7 @@ describe("ConfigBuilder mirror", () => {
     test("every data catalog builder rule is registered", () => {
         const registered = RULES.map((r) => r.id);
         for (const id of ids) expect(registered).toContain(id);
-        expect(new Set(ids).size).toBe(15);
+        expect(new Set(ids).size).toBe(17);
     });
 
     test.each(BUILDER_CASES)(

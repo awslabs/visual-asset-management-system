@@ -75,9 +75,17 @@ export function applyAddonDerived(input: ConfigShape, changes: DerivedChange[]):
 }
 
 /**
+ * One function per add-on that is on in the commercial preset and must be off in the restricted ones.
+ * Each tolerates a preset without its block.
+ */
+const ADDON_RESTRICTED_PARTITION_DEFAULTS: ReadonlyArray<(cfg: ConfigShape) => void> = [
+    applyAssetDataCatalogRestrictedPartitionDefaults,
+];
+
+/**
  * Sets each add-on's value for a restricted-partition preset (GovCloud, EU Sovereign) where it differs
  * from the commercial default; `defaults.ts` calls it while it builds the GovCloud preset.
  */
 export function applyAddonRestrictedPartitionDefaults(cfg: ConfigShape): void {
-    applyAssetDataCatalogRestrictedPartitionDefaults(cfg);
+    for (const apply of ADDON_RESTRICTED_PARTITION_DEFAULTS) apply(cfg);
 }

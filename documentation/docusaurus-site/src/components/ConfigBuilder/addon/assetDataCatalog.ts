@@ -14,6 +14,7 @@
  */
 
 import type { ConfigShape, DerivedChange, FieldMeta, Rule } from "../types";
+import { getByPath } from "../pathUtils";
 import { g, isAbsent, partitionForRegionName } from "../ruleHelpers";
 import type { VpcRequiringFeature } from "../ruleHelpers";
 
@@ -55,7 +56,8 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
  * default in the commercial partition only, as `getConfig()` defaults it.
  */
 export function applyAssetDataCatalogRestrictedPartitionDefaults(cfg: ConfigShape): void {
-    cfg.app.addons.useAssetDataCatalog.enabled = false;
+    const block = getByPath(cfg, BLOCK);
+    if (block && typeof block === "object") block.enabled = false;
 }
 
 const enabled = (c: ConfigShape): boolean => !!g(c, `${BLOCK}.enabled`);
@@ -267,6 +269,31 @@ export const ASSET_DATA_CATALOG_RULES: Rule[] = [
         },
         message:
             "addons.useAssetDataCatalog.query.maxConcurrentQueries is above 20, the default Amazon Athena active DML query quota per account and Region. Queries over the quota fail until the quota is raised.",
+    },
+    {
+        // assetDataCatalogConfig.ts: "is not available in the '...' partition"
+        id: "data-catalog-partition",
+        severity: "error",
+        fieldPaths: [`${BLOCK}.enabled`, "env.region"],
+        appliesWhen: (c) => {
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return (
+                enabled(c) &&
+                partition !== undefined &&
+                !["aws", "aws-us-gov", "aws-eusc"].includes(partition)
+            );
+        },
+        message:
+            "addons.useAssetDataCatalog is not available in this deployment Region's partition; it is offered in aws, aws-us-gov and aws-eusc. Set app.addons.useAssetDataCatalog.enabled to false.",
+    },
+    {
+        // assetDataCatalogConfig.ts: "is enabled in aws-eusc. The add-on is synth-verified only"
+        id: "data-catalog-synth-verified-eusc",
+        severity: "warning",
+        fieldPaths: [`${BLOCK}.enabled`, "env.region"],
+        appliesWhen: (c) => enabled(c) && partitionForRegionName(g(c, "env.region")) === "aws-eusc",
+        message:
+            "addons.useAssetDataCatalog is enabled in aws-eusc. The add-on is synth-verified only in this partition; its services have not been validated there.",
     },
     {
         // assetDataCatalogConfig.ts: "is enabled in aws-us-gov. Athena database names ..."
