@@ -9,7 +9,7 @@
   levelled. Each splat is drawn as a flat, unlit disc with the coverage of its Gaussian.
 * An ``.lcc``/``.lcc2`` scene is read at one level of detail: the finest within twice the splat
   budget. For ``.lcc2`` only that level's chunk files are fetched, and every chunk file name the
-  description lists must stay inside the asset before splat-transform is started (ARCC BSC1).
+  description lists must stay inside the asset before splat-transform is started (input validation).
 
 Render and conversion tests need the real pyvista/VTK and the image's Node.js + splat-transform.
 """

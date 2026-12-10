@@ -4,7 +4,7 @@
 """#1123 in-dev D5 and D6: a stopped copy leaves no part behind, and the cancel path signs its abort
 for the destination bucket's Region.
 
-D5. The fresh smoke on demo21 cancelled or stopped three copies (the Executions UI abort, a console
+D5. The fresh smoke on a test deployment cancelled or stopped three copies (the Executions UI abort, a console
 stop of the copy execution, a console stop of the workflow execution). Each time the multipart upload
 stayed listed with its parts (7, 13 and 18 GiB) minutes later. StopExecution does not stop a CopyBatch
 task already running, and S3 keeps a part whose UploadPartCopy was in flight during an abort ("you

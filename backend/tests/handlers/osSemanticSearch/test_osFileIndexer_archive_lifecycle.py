@@ -594,6 +594,8 @@ class TestOrphanCleanupFallback:
         assert deleted == 0
         client.search.assert_not_called()
         client.delete.assert_not_called()
+        # Deletes go through the bulk API (common/indexing/openSearchDocumentWrites.py, #2602).
+        client.bulk.assert_not_called()
 
     @pytest.mark.parametrize("deleted_prefix,expected_id", [
         ("prefix-a/", "dbA#a1#/file.txt"),

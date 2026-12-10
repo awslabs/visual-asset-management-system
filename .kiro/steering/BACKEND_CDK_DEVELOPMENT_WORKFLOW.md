@@ -1341,6 +1341,9 @@ Mirrors `backend/CLAUDE.md` "Workflow Execution Input Metadata: Opt-in Sections"
     Conditional or versioned writes are not used, because OpenSearch Serverless and provisioned
     domains do not offer the same document versioning. A test that stubs the file write also patches
     `reconcile_written_file_document`.
+-   **A document id never goes into a request path.** Indexer writes and deletes go through
+    `index_document` / `delete_document` (`common/indexing/openSearchDocumentWrites.py`), which send
+    the id in a `_bulk` body; never `client.index(id=…)` or `client.delete(id=…)` (#2602).
 -   **A query keeps each word in its field.** Never put a raw value with spaces into
     `query_string` text. The general keyword query uses `FieldClassifier.keyword_search_clause`
     over the terms `common.searchTerms.parse_search_terms` reads (a word, or a phrase in one pair of
