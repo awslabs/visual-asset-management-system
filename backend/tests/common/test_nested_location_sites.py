@@ -31,10 +31,6 @@ REVIEWED = {
         "deletes at a moved asset's former file key and its previews (outside the location) only the versions the "
         "asset's own relocated copies name; a version another asset or a user wrote there is named by no copy and "
         "stays, so no location decides what is deleted",
-    "common/catalogPaths.py":
-        "pure key arithmetic for one asset-relative path (the catalog folder's key, and the path of a key the "
-        "caller already holds); it lists nothing, so the callers that walk an asset's files leave the nested "
-        "assets' files out",
     "common/s3PathPatterns.py": "pure path joining; callers decide ownership",
     "handlers/addon/garnetFramework/garnetDataIndexFile.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",

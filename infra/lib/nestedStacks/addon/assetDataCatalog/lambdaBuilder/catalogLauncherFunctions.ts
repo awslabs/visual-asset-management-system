@@ -17,7 +17,6 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     kmsKeyLambdaPermissionAddToResourcePolicy,
     setupSecurityAndLoggingEnvironmentAndPermissions,
-    suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
@@ -47,14 +46,14 @@ export interface CatalogLauncherEnvironment {
  * The catalog launcher sends a launch that waits for a concurrency slot, or defers on a held whole-asset lock,
  * back to the queue it consumes. Lambda's recursive-loop detection counts a Lambda to SQS to the same Lambda
  * chain and stops it after about 16 hops, so a long wait would end part-way. ALLOW turns the detection off
- * for this function (and the reconcile sweep that imports this helper); the handler bounds its chain itself
- * (`MAX_SLOT_WAITS` and `MAX_DEFERS` in `catalogLaunch.py`) and sends what it cannot place to its DLQ.
+ * for this function; the handler bounds its chain itself (`MAX_SLOT_WAITS` and `MAX_DEFERS` in
+ * `catalogLaunch.py`) and sends what it cannot place to its DLQ. The reconcile sweep, which will re-send to
+ * its own queue too, is to import this helper in a later slice.
  *
  * Set in the partitions that have the detection, where it is on by default: commercial (`aws`) and the AWS
  * European Sovereign Cloud (`aws-eusc`). The AWS GovCloud (US) user guide lists it as not available, so
  * `aws-us-gov` and any other partition omit the property and the function template stays unchanged there.
- * Only a function that re-sends to its own queue takes it; the asset file sync and the prune function keep
- * the default.
+ * Only a function that re-sends to its own queue takes it; the functions that do not keep the default.
  */
 export function dataCatalogRecursiveLoop(config: Config.Config): lambda.RecursiveLoop | undefined {
     const partition = config.env.partition;
@@ -95,8 +94,8 @@ export function buildCatalogLauncherFunction(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    // The function has no S3 access and its one table grant names exact actions on the table ARN, so it
+    // needs no grant-wildcard suppression beyond the Lambda helper's.
     suppressCdkNagLambda(fun);
-    // The function, not the scope, so the entries land on its own role.
-    suppressCdkNagErrorsByGrantReadWrite(fun);
     return fun;
 }

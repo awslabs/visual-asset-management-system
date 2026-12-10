@@ -28,8 +28,8 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 This section records the rules the add-on stack keeps, each with the test that pins it.
 
 -   The add-on takes ApiBuilder2 function names, never function objects: `executeWorkflowV2FunctionName`, `executionAbortFunctionName` (the execution service function) and `executionDetailsFunctionName`, composed into ARNs with `IAMArn(name).lambda`, and the vamsSchema import name `importGlobalPipelineWorkflowV2FunctionName`. Cross-calls use `lambdaCrossCall` with `SYSTEM_USER`.
--   Which add-on function holds which invoke grant: the catalog launcher on `executeWorkflowV2`; asset sync alone on the execution service function (abort); the reconcile sweep alone on the execution details function (status read).
--   The add-on stack sets `AddonBuilderNestedStack.invokesVamsSchemaImportFunction` (the one flag for any ApiBuilder2 function invoked by name), so AddonBuilder deploys after ApiBuilder2. Pinned by `infra/test/addon/addonBuilderWiring.test.ts`.
+-   Planned grants (the add-on stack that creates the other functions is a later slice): the catalog launcher on `executeWorkflowV2` (built here); asset sync alone on the execution service function (abort); the reconcile sweep alone on the execution details function (status read).
+-   The add-on stack will set `AddonBuilderNestedStack.invokesVamsSchemaImportFunction` (the one flag for any ApiBuilder2 function invoked by name) when it is built in a later slice, so AddonBuilder deploys after ApiBuilder2. Today `infra/test/addon/addonBuilderWiring.test.ts` forces the flag from a subclass to prove the dependency; no test yet pins the add-on setting it.
 
 ## Catalog pipeline
 

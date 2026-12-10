@@ -36,7 +36,7 @@ ENVIRONMENT = {
     "LAUNCHER_QUEUE_URL": QUEUE_URL,
     "LAUNCHER_DLQ_URL": DLQ_URL,
 }
-BODY = {"schemaVersion": 1, "databaseId": "db1", "assetId": "a1", "relativeFileKey": "/bag/run1.mcap",
+BODY = {"schemaVersion": 1, "databaseId": "db1", "assetId": "ast1", "relativeFileKey": "/bag/run1.mcap",
         "versionId": "v1", "runId": "run1", "chunk": 0, "deferCount": 0, "slotWaits": 0, "reason": "upload"}
 
 
@@ -54,7 +54,7 @@ def _load(monkeypatch, **overrides):
     if module.asset_table is not None:
         module.asset_table = MagicMock()
         module.asset_table.get_item.return_value = {
-            "Item": {"databaseId": "db1", "assetId": "a1", "assetCapabilities": ["dataCatalogued"]}}
+            "Item": {"databaseId": "db1", "assetId": "ast1", "assetCapabilities": ["dataCatalogued"]}}
     return module
 
 
@@ -118,11 +118,23 @@ class TestLaunch:
         assert launcher.invoke_config.read_timeout == 900
 
     def test_ids_come_from_the_environment_never_the_message(self, launcher):
-        body = dict(BODY, workflowId="evil", pipelineId="evil", templateId="evil")
-        _run(launcher, _record(body=body))
+        _run(launcher, _record())
         event = json.loads(launcher.lambda_client.invoke.call_args.kwargs["Payload"])
         assert event["pathParameters"] == {"workflowDatabaseId": "GLOBAL", "workflowId": "system-asset-data-catalog"}
-        assert "evil" not in json.dumps(event)
+
+    def test_a_message_that_names_an_id_is_refused_not_obeyed(self, launcher):
+        body = json.dumps(dict(BODY, workflowId="evil", pipelineId="evil", templateId="evil"))
+        response = _run(launcher, _record(body=body))
+        assert _failures(response) == []
+        launcher.lambda_client.invoke.assert_not_called()
+        assert _sent(launcher)[0]["MessageAttributes"]["reason"]["StringValue"] == "invalidMessage"
+
+    def test_a_real_validation_refusal_is_rejected_not_retried(self, launcher):
+        launcher.lambda_client.invoke.return_value = _answer(
+            400, {"message": {"executionValidationErrors": [{"field": "x"}]}})
+        response = _run(launcher, _record())
+        assert _failures(response) == [] and _sent(launcher) == []
+        assert _result(launcher) == "rejected"
 
     def test_a_records_less_event_is_not_a_batch(self, launcher):
         response = launcher.lambda_handler({}, MagicMock())
@@ -256,10 +268,23 @@ class TestInvalidMessages:
 
 class TestCapabilityPredicate:
     def test_an_asset_without_the_capability_is_dropped(self, launcher):
-        launcher.asset_table.get_item.return_value = {"Item": {"databaseId": "db1", "assetId": "a1"}}
+        launcher.asset_table.get_item.return_value = {"Item": {"databaseId": "db1", "assetId": "ast1"}}
         assert _failures(_run(launcher, _record())) == []
         launcher.lambda_client.invoke.assert_not_called()
         assert _result(launcher) == "dropped"
+
+    def test_an_archived_status_row_is_dropped(self, launcher):
+        launcher.asset_table.get_item.return_value = {
+            "Item": {"databaseId": "db1", "assetId": "ast1", "status": "archived",
+                     "assetCapabilities": ["dataCatalogued"]}}
+        assert _failures(_run(launcher, _record())) == []
+        launcher.lambda_client.invoke.assert_not_called()
+
+    def test_a_failed_row_read_is_redelivered_not_dropped(self, launcher):
+        launcher.asset_table.get_item.side_effect = ClientError(
+            {"Error": {"Code": "ProvisionedThroughputExceededException", "Message": "x"}}, "GetItem")
+        assert _failures(_run(launcher, _record())) == ["m1"]
+        launcher.lambda_client.invoke.assert_not_called()
 
     def test_a_missing_row_is_dropped(self, launcher):
         launcher.asset_table.get_item.return_value = {}
@@ -268,7 +293,8 @@ class TestCapabilityPredicate:
 
     def test_the_row_is_read_by_the_live_key(self, launcher):
         _run(launcher, _record())
-        launcher.asset_table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"})
+        launcher.asset_table.get_item.assert_called_once_with(
+            Key={"databaseId": "db1", "assetId": "ast1"}, ConsistentRead=True)
 
     def test_a_launcher_with_no_required_capability_reads_no_table(self, monkeypatch):
         module = _load(monkeypatch, LAUNCHER_REQUIRED_ASSET_CAPABILITIES="")

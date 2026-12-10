@@ -126,9 +126,14 @@ export class CatalogLauncherConstruct extends Construct {
                 resources: [IAMArn(props.executeWorkflowV2FunctionName).lambda],
             })
         );
-        // The capability predicate reads one asset row per message.
+        // The capability predicate reads one asset row per message (GetItem, strongly consistent): that one
+        // action on the table ARN, with no Scan, Query or index wildcard.
         if (props.requiredAssetCapabilities.length > 0) {
-            storageResources.dynamo.assetStorageTable.grantReadData(this.function);
+            iam.Grant.addToPrincipal({
+                grantee: this.function,
+                actions: ["dynamodb:GetItem"],
+                resourceArns: [storageResources.dynamo.assetStorageTable.tableArn],
+            });
         }
 
         // One event source mapping. GovCloud and EU Sovereign Lambda reject `Tags` on a mapping, so the

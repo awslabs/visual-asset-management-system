@@ -51,7 +51,8 @@ def _early_return_messages(tree, *function_names):
 
 
 def test_every_listed_pre_start_text_is_an_early_return_of_the_execute_handler(tree):
-    early = _early_return_messages(tree, "execute_workflow", "_resolve_and_authorize_pipelines")
+    early = _early_return_messages(tree, "execute_workflow", "_resolve_and_authorize_pipelines",
+                                   "_resolve_and_authorize_assets")
     shared = {sp.SYSTEM_EXECUTION_INVALID_MESSAGE, el.LOCK_CONFLICT_MESSAGE, *el.LOCK_CONFLICT_MESSAGE_BY_SCOPE.values()}
     missing = {m for m in cl.PRE_START_REFUSAL_MESSAGES if m not in early and m not in shared}
     assert not missing, f"no longer an early return of execute_workflow: {missing}"
@@ -70,9 +71,12 @@ def test_the_validation_envelopes_are_early_returns(tree):
         assert envelope in texts
 
 
-def test_the_list_matches_the_zip_service_list():
-    """The two launchers read the same execute answers; a text added to one list is a decision for both."""
+def test_the_list_holds_the_zip_service_list():
+    """The catalog list is the zip service's plus the early refusals a catalog launch can meet."""
     from backend.tests.handlers.zipDownloads import zipHarness
     zipDownloadService = zipHarness.load_handlers().svc
-    assert cl.PRE_START_REFUSAL_MESSAGES == zipDownloadService.PRE_START_REFUSAL_MESSAGES
+    assert zipDownloadService.PRE_START_REFUSAL_MESSAGES <= cl.PRE_START_REFUSAL_MESSAGES
+    assert cl.PRE_START_REFUSAL_MESSAGES - zipDownloadService.PRE_START_REFUSAL_MESSAGES == {
+        "A referenced pipeline uses the DeadlineCloud execution type, which is not enabled for this deployment.",
+        "The output asset bucket is invalid."}
     assert cl.PRE_START_REFUSAL_ENVELOPES == zipDownloadService.PRE_START_REFUSAL_ENVELOPES

@@ -58,10 +58,46 @@ class TestCatalogKey:
         assert cp.catalog_key(_row("assets/projects/p7/"), "schema.json", FLAT) == \
             "assets/projects/p7/catalog/schema.json"
 
-    @pytest.mark.parametrize("relative", ["../x", "/abs", "a//b", "", "a/../b", "a/"])
+    @pytest.mark.parametrize("relative", ["../x", "/abs", "a//b", "", "a/../b", "a/", "./x", "a/./b", ".", "..",
+                                          "a\\b", "a\x00b", "a\nb", "a\x7fb"])
     def test_a_relative_path_that_is_not_plain_raises(self, relative):
         with pytest.raises(cp.CatalogPathError):
             cp.catalog_key(_row("assets/a1/"), relative, FLAT)
+
+    def test_a_key_over_the_s3_limit_raises_and_the_limit_itself_passes(self):
+        row = _row("assets/a1/")
+        prefix = "assets/a1/catalog/"
+        fits = "k" * (cp.MAX_KEY_BYTES - len(prefix))
+        assert len(cp.catalog_key(row, fits, FLAT).encode()) == cp.MAX_KEY_BYTES
+        with pytest.raises(cp.CatalogPathError):
+            cp.catalog_key(row, fits + "k", FLAT)
+        # Multi-byte characters count as bytes, not characters.
+        with pytest.raises(cp.CatalogPathError):
+            cp.catalog_key(row, "\u00e9" * (cp.MAX_KEY_BYTES // 2), FLAT)
+
+    def test_a_key_held_by_a_nested_asset_is_refused(self):
+        """The writer passes the asset's NestedLocations; a catalog key inside another asset's location is not
+        a write target."""
+        row = _row("assets/a1/")
+        entry = assetLocations.LocationEntry("dbA", "child1", "b1", "assets/a1/catalog/child/")
+        nested = assetLocations.NestedLocations("assets/a1/", [entry], source="rows")
+        assert nested  # anti-vacuous: the nested location counts
+        with pytest.raises(cp.CatalogPathError):
+            cp.catalog_key(row, "child/part-0.parquet", FLAT, nested=nested)
+        # Control: a sibling key and the same key with no nested locations are fine.
+        assert cp.catalog_key(row, "other/part-0.parquet", FLAT, nested=nested) == \
+            "assets/a1/catalog/other/part-0.parquet"
+        assert cp.catalog_key(row, "child/part-0.parquet", FLAT) == "assets/a1/catalog/child/part-0.parquet"
+        empty = assetLocations.NestedLocations("assets/a1/", [], source="rows")
+        assert cp.catalog_key(row, "child/part-0.parquet", FLAT, nested=empty)
+
+    def test_location_state_names_the_three_cases(self):
+        assert cp.location_state(_row("assets/a1/")) == cp.LOCATION_FOLDER
+        assert cp.location_state(_row("/assets/a1/")) == cp.LOCATION_FOLDER
+        assert cp.location_state(_row("assets/a1")) == cp.LOCATION_SINGLE_FILE
+        assert cp.location_state(_row(None)) == cp.LOCATION_MISSING
+        assert cp.location_state(_row("")) == cp.LOCATION_MISSING
+        assert cp.location_state(None) == cp.LOCATION_MISSING
 
     @pytest.mark.parametrize("row", [_row("assets/a1"), _row(None)])
     def test_a_non_folder_location_has_no_catalog_key(self, row):

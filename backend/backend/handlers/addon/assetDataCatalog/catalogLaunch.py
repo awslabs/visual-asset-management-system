@@ -21,9 +21,10 @@ import random
 from typing import Any, Dict, Optional, Tuple
 
 from aws_lambda_powertools.utilities.parser import BaseModel, validator
-from pydantic import Field
+from pydantic import Field, StrictInt, StrictStr, conint
 
 from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE
+from common.validators import id_pattern
 from common.workflows import executionLocks as el
 from common.workflows import systemPipelines as sp
 
@@ -54,10 +55,13 @@ ERROR_CODE_EXECUTION_LOCK_CONFLICT = "EXECUTION_LOCK_CONFLICT"
 _DELAY_FIRST_SECONDS = 30
 _DELAY_MAX_SECONDS = 900
 
-# The 4xx answers executeWorkflow gives only BEFORE start_execution, so no run exists for them: the same
-# list as the zip service's (handlers/assets/zipDownloadService.py), pinned to executeWorkflow.py by
-# tests/handlers/addon/assetDataCatalog/test_catalog_launch_answers.py. Every other 4xx text can also come
-# out of the handler's exception mapping after a run started, so it is retried, never dropped.
+# The 400 answers executeWorkflow gives only BEFORE start_execution, so no run exists for them and no retry
+# changes them: the zip service's list (handlers/assets/zipDownloadService.py) plus the two fixed early
+# refusals a catalog launch can meet, pinned to executeWorkflow.py by
+# tests/handlers/addon/assetDataCatalog/test_catalog_launch_answers.py. The two validation envelopes arrive
+# as {"message": {"executionValidationErrors": [...]}} (a dict under `message`), never at the top of the
+# body. Every other 4xx text (some are built at run time, and the exception mapping can also give a 400
+# after a run started) is retried, never dropped.
 PRE_START_REFUSAL_MESSAGES = frozenset({
     sp.SYSTEM_EXECUTION_INVALID_MESSAGE,
     "Workflow is archived and cannot be executed.",
@@ -65,6 +69,9 @@ PRE_START_REFUSAL_MESSAGES = frozenset({
     "Workflow has no deployed state machine.",
     "Workflow has no pipelines to execute.",
     "A referenced pipeline could not be found.",
+    ("A referenced pipeline uses the DeadlineCloud execution type, which is not enabled for this "
+     "deployment."),
+    "The output asset bucket is invalid.",
     ("Workflow's deployed state machine is out of sync with its record. Update the workflow "
      "to redeploy its state machine before executing it."),
     el.LOCK_CONFLICT_MESSAGE,
@@ -79,19 +86,27 @@ class InvalidLaunchMessage(ValueError):
     """The SQS body is not a valid v1 catalog launch message."""
 
 
-class CatalogLaunchMessageModel(BaseModel, extra='ignore'):
-    """Message v1. It has no ``triggerType`` field (RC-26) and no workflow, pipeline, template or conflict
-    field: those come only from the launcher's environment."""
-    schemaVersion: int
-    databaseId: str
-    assetId: str
-    relativeFileKey: str  # starts with "/"; "/" is the whole asset
-    versionId: str = ""
-    runId: str = Field(..., regex=r"^[-_a-zA-Z0-9]{1,64}$")
-    chunk: int = Field(0, ge=0)
-    deferCount: int = Field(0, ge=0)
-    slotWaits: int = Field(0, ge=0)
-    reason: str
+# An S3 object key and a version id are at most 1,024 bytes; the message holds neither longer.
+_MAX_KEY_LENGTH = 1024
+# A strict (no bool, no string) integer of at least 0.
+_NonNegativeInt = conint(strict=True, ge=0)
+
+
+class CatalogLaunchMessageModel(BaseModel, extra='forbid'):
+    """Message v1. Strict: an unknown key, a coerced number (``true``, ``"1"``) or an out-of-range text is
+    invalid and goes to the DLQ. It has no ``triggerType`` field (RC-26) and no workflow, pipeline, template
+    or conflict field: those come only from the launcher's environment, so a message that names one is
+    refused, never ignored."""
+    schemaVersion: StrictInt
+    databaseId: StrictStr = Field(..., regex=id_pattern)
+    assetId: StrictStr = Field(..., regex=id_pattern)
+    relativeFileKey: StrictStr = Field(..., min_length=1, max_length=_MAX_KEY_LENGTH)  # "/" is the whole asset
+    versionId: StrictStr = Field("", max_length=_MAX_KEY_LENGTH)
+    runId: StrictStr = Field(..., regex=r"^[-_a-zA-Z0-9]{1,64}$")
+    chunk: _NonNegativeInt = 0
+    deferCount: _NonNegativeInt = 0
+    slotWaits: _NonNegativeInt = 0
+    reason: StrictStr
 
     @validator("schemaVersion")
     def _version_is_one(cls, value):
@@ -103,6 +118,14 @@ class CatalogLaunchMessageModel(BaseModel, extra='ignore'):
     def _key_starts_with_slash(cls, value):
         if not value.startswith("/"):
             raise ValueError("relativeFileKey must start with /")
+        if len(value.encode("utf-8")) > _MAX_KEY_LENGTH:
+            raise ValueError("relativeFileKey is longer than an S3 key can be")
+        return value
+
+    @validator("versionId")
+    def _version_fits(cls, value):
+        if len(value.encode("utf-8")) > _MAX_KEY_LENGTH:
+            raise ValueError("versionId is longer than an S3 version id can be")
         return value
 
     @validator("reason")
@@ -172,39 +195,47 @@ def build_execute_event(message: CatalogLaunchMessageModel, *, workflow_database
     }
 
 
-def _decode_body(payload: Dict[str, Any]) -> Dict[str, Any]:
-    body = payload.get("body")
+def _decode_body(payload: Any) -> Dict[str, Any]:
+    """The answer's body as a dict: a dict as given, a JSON object in a string, anything else {}."""
+    body = payload.get("body") if isinstance(payload, dict) else None
     if isinstance(body, dict):
         return body
     if isinstance(body, str):
         try:
             decoded = json.loads(body)
-        except ValueError:
+        except (ValueError, RecursionError):
             return {}
         return decoded if isinstance(decoded, dict) else {}
     return {}
 
 
-def classify_execute_response(payload: Dict[str, Any]) -> str:
-    """One of the five RESPONSE_* values for an executeWorkflowV2 answer.
+def classify_execute_response(payload: Any) -> str:
+    """One of the five RESPONSE_* values for an executeWorkflowV2 answer. It never raises, whatever the shape.
 
     "rejected" is read only from an answer given before a run starts, so nothing that can follow a started
     run is dropped. A 409 whose message is BUCKET_NOT_CONNECTED_MESSAGE is rejected (no retry connects a
-    bucket; the reconcile sweep catalogs the asset after a reconnect); every other 409 is retry."""
+    bucket; the reconcile sweep catalogs the asset after a reconnect); every other 409 is retry. An unknown
+    shape, status or text is retry."""
     status = payload.get("statusCode") if isinstance(payload, dict) else None
-    body = _decode_body(payload) if isinstance(payload, dict) else {}
+    if isinstance(status, bool) or not isinstance(status, int):
+        return RESPONSE_RETRY
+    body = _decode_body(payload)
     message = body.get("message")
+    # `message` is text for most answers and a dict for the two validation envelopes; only text is compared
+    # with the known texts, so a dict (unhashable) or a list is never looked up in a set.
+    text = message if isinstance(message, str) else ""
+    envelope = isinstance(message, dict) and any(key in message for key in PRE_START_REFUSAL_ENVELOPES)
     if status == 200:
         return RESPONSE_LAUNCHED
     if status == 400:
-        if body.get("code") == ERROR_CODE_EXECUTION_LOCK_CONFLICT or message in _LOCK_CONFLICT_MESSAGES:
+        if body.get("code") == ERROR_CODE_EXECUTION_LOCK_CONFLICT or text in _LOCK_CONFLICT_MESSAGES:
             return RESPONSE_CONFLICT
-        if message in PRE_START_REFUSAL_MESSAGES or any(key in body for key in PRE_START_REFUSAL_ENVELOPES):
+        if text in PRE_START_REFUSAL_MESSAGES or envelope:
             return RESPONSE_REJECTED
         return RESPONSE_RETRY
-    if status == 409 and message == BUCKET_NOT_CONNECTED_MESSAGE:
+    if status == 409 and text == BUCKET_NOT_CONNECTED_MESSAGE:
         return RESPONSE_REJECTED
-    if status == 429 and message == el.SYSTEM_SLOTS_BUSY_MESSAGE:
+    if status == 429 and text == el.SYSTEM_SLOTS_BUSY_MESSAGE:
         return RESPONSE_WAIT
     return RESPONSE_RETRY
 

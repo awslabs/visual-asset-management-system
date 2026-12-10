@@ -45,7 +45,7 @@ function register(stack: cdk.Stack, crossRegion = true): void {
             account: "222222222222",
             region: REGION,
         }),
-        "/",
+        "assets",
         "db",
         "222222222222",
         KEY_SAME,
@@ -190,12 +190,35 @@ describe("catalogWrite scope", () => {
         expect(writes.length).toBeGreaterThan(0); // control
         for (const s of writes) {
             expect(([] as string[]).concat(s.Action).sort()).toEqual([
+                "s3:AbortMultipartUpload",
                 "s3:DeleteObjectVersion",
                 "s3:PutObject",
                 "s3:PutObjectAcl",
             ]);
-            for (const r of resources(s))
-                expect(r).toMatch(/\/\*\/catalog\/\*"?\]?\}?\)?"?$|catalog\/\*/);
+            for (const r of resources(s)) expect(r).toContain("/*/catalog/*");
+        }
+    });
+
+    test("a registration with a base prefix is held to it; one with none reaches the bucket root", () => {
+        const b = build();
+        const writes = statementsOf(b, b.functions.catalogWrite).filter((s) =>
+            ([] as string[]).concat(s.Action).includes("s3:PutObject")
+        );
+        const all = writes.flatMap(resources).join("\n");
+        // The external registration (base prefix "assets"): the prefix sits before the wildcard.
+        expect(all).toContain("vams-external-assets/assets/*/catalog/*");
+        expect(all).not.toContain("vams-external-assets/*/catalog/*");
+        // The VAMS bucket (base prefix "/"): the bucket root.
+        expect(all).toMatch(/AssetBucket[^\n]*\/\*\/catalog\/\*/);
+        expect(all).not.toContain("assets/*/catalog/*\n".repeat(2));
+    });
+
+    test("only catalogWrite holds AbortMultipartUpload", () => {
+        const b = build();
+        for (const mode of MODES) {
+            expect(
+                withAction(statementsOf(b, b.functions[mode]), "s3:AbortMultipartUpload").length > 0
+            ).toBe(mode === "catalogWrite");
         }
     });
 
@@ -258,6 +281,8 @@ describe("suppressions", () => {
         );
         expect(write.map((r) => r.reason)).toEqual([CATALOG_ACCESS_WRITE_NAG_REASON]);
         expect(write[0].applies_to).toHaveLength(4);
+        expect(write[0].reason).toContain("base prefix");
+        expect(write[0].reason).not.toMatch(/only each asset/i);
         const probe = suppressionsOn(b, b.functions.probe).filter(
             (r) => r.id === "AwsSolutions-IAM5"
         );
@@ -284,7 +309,7 @@ describe("suppressions", () => {
             .findError("*", Match.stringLikeRegexp("AwsSolutions-IAM5"))
             .map((f) => f.entry.data as string);
     };
-    const objectScope = /s3:::vams-external-assets\/\*|AssetBucket.*\.Arn>\/\*/;
+    const objectScope = /s3:::vams-external-assets\/|AssetBucket.*\.Arn>\/(\*|assets)/;
 
     test.each([[ACCOUNT], [undefined]])(
         "no IAM5 finding names an object scope of an eligible bucket (account %s)",
@@ -294,6 +319,19 @@ describe("suppressions", () => {
             expect(findings).toEqual([]);
         }
     );
+
+    test("a wildcard in the base prefix stays a finding (control)", () => {
+        const b = build();
+        const findings = iam5Findings(b, () => {
+            (b.functions.catalogWrite as lambda.Function).addToRolePolicy(
+                new iam.PolicyStatement({
+                    actions: ["s3:PutObject"],
+                    resources: ["arn:aws:s3:::vams-external-assets/*/*/catalog/*"],
+                })
+            );
+        });
+        expect(findings.some((f) => f.includes("vams-external-assets/*/*/catalog/*"))).toBe(true);
+    });
 
     test.each([[ACCOUNT], [undefined]])(
         "a wildcard-bucket statement stays a finding (control, account %s)",

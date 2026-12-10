@@ -21,7 +21,7 @@ pytestmark = pytest.mark.unit
 
 
 def _message(**overrides):
-    body = {"schemaVersion": 1, "databaseId": "db1", "assetId": "a1", "relativeFileKey": "/bag/run1.mcap",
+    body = {"schemaVersion": 1, "databaseId": "db1", "assetId": "ast1", "relativeFileKey": "/bag/run1.mcap",
             "versionId": "v1", "runId": "run1", "chunk": 0, "reason": "upload"}
     body.update(overrides)
     return cl.parse_launch_message(json.dumps(body))
@@ -53,8 +53,16 @@ class TestClassification:
         (_answer(400, {"message": el.LOCK_CONFLICT_MESSAGE}), "conflict"),
         *[(_answer(400, {"message": text}), "conflict") for text in el.LOCK_CONFLICT_MESSAGE_BY_SCOPE.values()],
         (_answer(400, {"message": "Workflow is disabled and cannot be executed."}), "rejected"),
-        (_answer(400, {"executionValidationErrors": [{"field": "x"}]}), "rejected"),
-        (_answer(400, {"templateResolutionErrors": [{"templateId": "t"}]}), "rejected"),
+        # The real shapes of executeWorkflow.py: the envelope sits under `message`.
+        (_answer(400, {"message": {"executionValidationErrors": [{"field": "x"}]}}), "rejected"),
+        (_answer(400, {"message": {"templateResolutionErrors": [{"templateId": "t"}]}}), "rejected"),
+        (_answer(400, {"message": "The output asset bucket is invalid."}), "rejected"),
+        (_answer(400, {"message": "A referenced pipeline uses the DeadlineCloud execution type, which is "
+                                  "not enabled for this deployment."}), "rejected"),
+        # The envelope keys at the top of the body are not a shape the handler sends.
+        (_answer(400, {"executionValidationErrors": [{"field": "x"}]}), "retry"),
+        # A dict message that is not an envelope is not a known refusal.
+        (_answer(400, {"message": {"other": 1}}), "retry"),
         (_answer(429, {"message": el.SYSTEM_SLOTS_BUSY_MESSAGE}), "wait"),
         (_answer(409, {"message": bucketRegistrations.BUCKET_NOT_CONNECTED_MESSAGE}), "rejected"),
         # negative controls
@@ -83,6 +91,50 @@ class TestClassification:
             for status in (400, 409, 429):
                 assert (cl.classify_execute_response(_answer(status, body, as_string=True))
                         == cl.classify_execute_response(_answer(status, body)))
+
+    def test_the_envelope_answers_are_built_from_the_handler_source(self):
+        """Parse the two validation_error(...) sites of executeWorkflow.py, build the body each sends and
+        classify it: the tests never pin a shape the handler does not send."""
+        import ast
+        path = os.path.join(os.path.dirname(cl.__file__), "..", "..", "workflows", "executeWorkflow.py")
+        tree = ast.parse(open(path, encoding="utf-8").read())
+        envelopes = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "validation_error":
+                for keyword in node.keywords:
+                    if keyword.arg == "body" and isinstance(keyword.value, ast.Dict):
+                        for key, value in zip(keyword.value.keys, keyword.value.values):
+                            if (isinstance(key, ast.Constant) and key.value == "message"
+                                    and isinstance(value, ast.Dict)):
+                                envelopes.update(k.value for k in value.keys if isinstance(k, ast.Constant))
+        assert envelopes == set(cl.PRE_START_REFUSAL_ENVELOPES)
+        for name in envelopes:
+            assert cl.classify_execute_response(_answer(400, {"message": {name: ["x"]}})) == "rejected"
+            assert cl.classify_execute_response(_answer(400, {"message": {name: ["x"]}}, as_string=True)) == "rejected"
+
+    ODD_VALUES = [None, True, 0, 1.5, "", "text", [], ["a"], [{"a": 1}], {}, {"a": 1}, {"message": {}},
+                  {"message": []}, {"message": None}, {"message": 5}, {"message": [{"x": 1}]},
+                  {"message": {"executionValidationErrors": {"a": [1]}}}, {"message": {"": {"": ""}}},
+                  {"code": {"x": 1}}, {"code": ["EXECUTION_LOCK_CONFLICT"]}]
+
+    @pytest.mark.parametrize("status", [200, 400, 403, 404, 409, 429, 500, 503, None, "400", 400.0, True, [], {}])
+    def test_no_shape_can_raise(self, status):
+        valid = {"launched", "conflict", "rejected", "wait", "retry"}
+        for value in self.ODD_VALUES:
+            for payload in ({"statusCode": status, "body": value},
+                            {"statusCode": status, "body": json.dumps(value)},
+                            {"statusCode": status, "body": json.dumps({"message": value})},
+                            {"statusCode": status, "body": {"message": value}}):
+                assert cl.classify_execute_response(payload) in valid, payload
+
+    @pytest.mark.parametrize("payload", [None, [], "x", 5, {"statusCode": 400, "body": "{" * 100000}, {}])
+    def test_a_non_answer_is_retry(self, payload):
+        assert cl.classify_execute_response(payload) == "retry"
+
+    def test_an_unknown_or_non_integer_status_is_never_classified_by_text(self):
+        for status in ("400", 400.0, True):
+            assert cl.classify_execute_response(
+                {"statusCode": status, "body": {"message": el.LOCK_CONFLICT_MESSAGE}}) == "retry"
 
     def test_a_non_object_body_is_retry(self):
         assert cl.classify_execute_response({"statusCode": 400, "body": "[1]"}) == "retry"
@@ -147,13 +199,28 @@ class TestMessages:
                     "runId": "a/b", "reason": "upload"}),
         json.dumps({"schemaVersion": 1, "databaseId": "d", "assetId": "a", "relativeFileKey": "f",
                     "runId": "r", "reason": "upload"}),
-        json.dumps({"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/f",
+        json.dumps({"databaseId": "db1", "assetId": "ast1", "relativeFileKey": "/f",
                     "reindexRunId": "unarchive-0123456789ab", "chunk": 0}),
         None,
     ])
     def test_invalid_messages(self, body):
         with pytest.raises(cl.InvalidLaunchMessage):
             cl.parse_launch_message(body)
+
+    @pytest.mark.parametrize("override", [
+        {"schemaVersion": True}, {"schemaVersion": "1"}, {"schemaVersion": 1.0},
+        {"chunk": True}, {"chunk": "0"}, {"chunk": -1}, {"deferCount": False}, {"slotWaits": "1"},
+        {"databaseId": ""}, {"assetId": ""}, {"databaseId": "a"}, {"assetId": "x" * 64}, {"assetId": "a b c"},
+        {"databaseId": 5}, {"relativeFileKey": ""}, {"relativeFileKey": "/" + "k" * 1024},
+        {"relativeFileKey": "/" + "\u00e9" * 600}, {"versionId": "v" * 1025}, {"versionId": 7},
+        {"runId": ""}, {"runId": "r" * 65}, {"reason": 3}, {"reason": None}, {"unknownKey": 1}])
+    def test_strict_validation(self, override):
+        with pytest.raises(cl.InvalidLaunchMessage):
+            _message(**override)
+
+    def test_the_limits_themselves_are_valid(self):
+        assert _message(relativeFileKey="/" + "k" * 1023, versionId="v" * 1024, runId="r" * 64,
+                        assetId="x" * 63).chunk == 0
 
     def test_every_reason_parses(self):
         for reason in cl.LAUNCH_REASONS:
@@ -215,18 +282,20 @@ class TestEvents:
     def test_execute_body(self):
         body = json.loads(self._event()["body"])
         assert body == {
-            "inputFiles": [{"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/bag/run1.mcap",
+            "inputFiles": [{"databaseId": "db1", "assetId": "ast1", "relativeFileKey": "/bag/run1.mcap",
                             "versionId": "v1"}],
-            "outputAssetId": "a1", "outputDatabaseId": "db1", "triggerType": "manual",
+            "outputAssetId": "ast1", "outputDatabaseId": "db1", "triggerType": "manual",
             "executionGroupId": cl.compose_execution_group_id("run1"),
             "pipelineExecutionParameters": {
                 "system-asset-data-catalog": {"templateId": "system-asset-data-catalog-default"}}}
         assert "templateTags" not in body and "systemExecution" not in body
 
-    def test_ids_never_from_message(self):
-        extras = {"workflowId": "evil", "pipelineId": "evil", "templateId": "evil", "conflictPolicy": "drop",
-                  "triggerType": "System-Evil"}
-        assert self._event(**extras) == self._event()
+    @pytest.mark.parametrize("extra", [{"workflowId": "evil"}, {"pipelineId": "evil"}, {"templateId": "evil"},
+                                       {"conflictPolicy": "drop"}, {"triggerType": "System-Evil"}])
+    def test_ids_never_from_message(self, extra):
+        """A message that names one is invalid (never ignored), so it cannot select what runs."""
+        with pytest.raises(cl.InvalidLaunchMessage):
+            self._event(**extra)
 
     def test_a_large_slot_count_names_candidates(self):
         event = cl.build_execute_event(

@@ -21,8 +21,8 @@ The answer decides what happens to the message (``catalogLaunch.classify_execute
 - wait (every concurrency slot held): sent again with a delay of 30 s doubling to 900 s and the original
   deleted, so waiting never counts toward the queue's receive limit; past MAX_SLOT_WAITS a batch item
   failure moves it to the dead-letter queue.
-- retry (a throttle, a 5xx, a 403 or 404, an invocation fault): a batch item failure, so SQS redelivers it
-  and, after three receives, dead-letters it. The DLQ alarm surfaces a catalog workflow that is missing.
+- retry (a throttle, a 5xx, a 403 or 404, an unknown answer, an invocation fault): a batch item failure, so
+  SQS redelivers it and, after three receives, dead-letters it. An alarm on the DLQ is planned (task 26b).
 
 An invalid message goes to the dead-letter queue with reason ``invalidMessage`` and is never invoked. The
 execute Invoke is not idempotent, so the client delivers one attempt (``invoke_config``); only a connection
@@ -103,13 +103,18 @@ def _send_to_dlq(body: str, reason: str) -> None:
 
 
 def _asset_has_required_capabilities(message: cl.CatalogLaunchMessageModel) -> bool:
-    """Whether the live asset row exists and carries every required capability. An archived asset lives under
-    ``{databaseId}#deleted``, so it has no row here. The pipeline's own fail-fast stays authoritative."""
+    """Whether the live asset row exists and carries every required capability.
+
+    The read is strongly consistent: a launch is sent right after the row that adds the capability or the
+    asset is written, and an eventually consistent miss would drop the message for good. After a consistent
+    read a missing row means the asset is gone (an archived asset lives under ``{databaseId}#deleted``, so it
+    has no row here), and a row whose ``status`` is ``archived`` is treated the same; both end the message. A
+    failed read raises, so the message is redelivered. The pipeline's own fail-fast stays authoritative."""
     if not required_asset_capabilities:
         return True
     item = asset_table.get_item(
-        Key={"databaseId": message.databaseId, "assetId": message.assetId}).get("Item")
-    if not item:
+        Key={"databaseId": message.databaseId, "assetId": message.assetId}, ConsistentRead=True).get("Item")
+    if not item or item.get("status") == "archived":
         return False
     return set(required_asset_capabilities) <= set(item.get("assetCapabilities") or [])
 
