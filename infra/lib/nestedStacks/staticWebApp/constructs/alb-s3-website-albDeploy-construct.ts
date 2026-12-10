@@ -87,6 +87,11 @@ const ALB_SECURITY_HEADERS: Record<string, string> = {
  * `RECOMMENDED_TLS` value: commercial, AWS GovCloud (US) and the AWS European Sovereign Cloud. An
  * unknown policy name is rejected at deploy time, so a partition joins this list only once the name is
  * confirmed there; the China and ISO partitions are not listed for that reason.
+ *
+ * For the AWS European Sovereign Cloud, the partition's copy of the ALB security policy page lists the
+ * policy (https://docs.aws.eu/elasticloadbalancing/latest/application/describe-ssl-policies.html), and
+ * its Elastic Load Balancing differences page names no difference for security policies
+ * (https://docs.aws.eu/esc/latest/userguide/elasticloadbalancing.html).
  */
 const PARTITIONS_WITH_RECOMMENDED_TLS_POLICY: ReadonlySet<string> = new Set([
     "aws",
