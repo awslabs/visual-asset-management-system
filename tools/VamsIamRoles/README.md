@@ -14,6 +14,8 @@ The tool never runs CDK and never needs the VAMS repository. `inspect`, `plan` a
 `validate`, `apply`, `audit`, `finalize` and `narrow` call AWS with the standard boto3 credential chain. Run
 `npx cdk synth` on the VAMS checkout, hand the `cdk.out` folder to the IAM team, and run the tool on it.
 
+The user guide is the docs-site page [IAM roles tool](../../documentation/docusaurus-site/docs/deployment/precreated-iam-roles-tool.md); the manual procedure it automates is [Deploy with pre-created IAM roles](../../documentation/docusaurus-site/docs/deployment/precreated-iam-roles.md).
+
 ## Install
 
 Python 3.12 or later. The offline commands use the standard library only. The commands that call AWS need `boto3`,

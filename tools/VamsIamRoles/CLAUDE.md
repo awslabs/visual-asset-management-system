@@ -34,7 +34,7 @@ produced by `npx cdk synth` and writes a plan of roles, a `precreatedRoles` mapp
 tools/VamsIamRoles/
   pyproject.toml            # package metadata, console script `vams-iam-roles`, no dependencies, extra `aws` = boto3
   uv.lock                   # CI audit lock for the `aws` extra (uv 0.13.8; `uv lock` after a dependency change)
-  README.md                 # user-facing summary (the user guide is the docs-site page, see below)
+  README.md                 # user-facing summary (the user guide is `docs/deployment/precreated-iam-roles-tool.md` on the docs site)
   vams_iam_roles/
     __init__.py             # __version__ (rolls with VAMS_VERSION)
     __main__.py             # `python -m vams_iam_roles`
@@ -100,7 +100,7 @@ tools/VamsIamRoles/
     credential. After an intended output change run `python tests/fixtures/regenerate_expected.py` and review the diff of
     `expected/`.
 9.  **Docs and steering move with the tool**: a new or changed command, option, exit code or output file updates
-    `README.md`, the docs-site user guide (documentation follows in a later change),
+    `README.md`, the docs-site user guide (`documentation/docusaurus-site/docs/deployment/precreated-iam-roles-tool.md`, and the step table on `precreated-iam-roles.md`),
     this file, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.
 10. **AWS writes are additive and guarded.** `apply` is a dry run unless `--apply`; it never deletes, detaches or
     removes. A removal needs `--allow-removal` and a plan written by `diff --removal-plan`, and a removed role must carry

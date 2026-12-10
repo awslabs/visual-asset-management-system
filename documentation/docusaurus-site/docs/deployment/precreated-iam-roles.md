@@ -4,6 +4,8 @@ This page is the procedure for an organization whose IAM team must create every 
 
 Figures marked "in the proof" come from one full test run on a deployed test environment: roles built from the report, a fresh deployment, an update to a newer VAMS version and the role changes it needed.
 
+The [IAM roles tool](precreated-iam-roles-tool.md) (`vams-iam-roles`) automates the report translation, the role creation, the update comparison and the narrowing after the first deploy that this page describes by hand. Its page names the step each command performs.
+
 The fields of `app.iamRoleConfig` and `infra/config/policy/iamRoleConfig.json` are defined in [Advanced IAM role customization](configuration-reference.md#advanced-iam-role-customization-appiamroleconfig). This page does not repeat them.
 
 :::info[Use this only when role creation is restricted]
@@ -40,7 +42,7 @@ Keep each report next to the configuration it came from. The construct paths sta
 1. In `infra/config/config.json`, set `app.iamRoleConfig.useCustomVamsStackRoles` to `true`. Set the rest of the configuration (account, Region, `baseStackName`, features) as it will be deployed.
 2. In `infra/config/policy/iamRoleConfig.json`, set `vamsStacks.generateReportOnly` to `true` and leave `vamsStacks.precreatedRoles` as `{}`.
 3. From the `infra/` directory, run `npx cdk synth`. The synthesis needs the web build in `web/dist`, so build the web app first.
-4. Read `infra/cdk.out/iam-policy-report.txt` (for people) and `infra/cdk.out/iam-policy-report.json` (for tooling).
+4. Read `infra/cdk.out/iam-policy-report.txt` (for people) and `infra/cdk.out/iam-policy-report.json` (for tooling). The [IAM roles tool](precreated-iam-roles-tool.md) reads the `cdk.out` folder and its `inspect` command checks it.
 
 :::danger[Never deploy the discovery synth]
 With `generateReportOnly` set to `true`, a role that other resources reference by name resolves to `arn:<partition>:iam::<account>:role` with no role name, so the templates point at roles that do not exist. Deploy only after the roles are mapped and `generateReportOnly` is `false`.
@@ -58,7 +60,7 @@ Each entry has the role's construct path (`roleConstructPath`), its trust policy
     -   A child state machine name inside an AWS Step Functions execution ARN (1). Resolve it to the machine's name from the template.
 -   **Passed roles have no name in the discovery report.** In discovery mode every role shows as `missing role`, even a mapped one, and an `iam:PassRole` statement for a role VAMS creates names no role.
 
-Translate the report into policies in a step of your own that resolves the tokens (drop, substitute or use a pattern) and writes the resource scopes described under [Scope each role](#scope-each-role). Build the final policies from the report of a **mapped synthesis** (all roles created and mapped, `generateReportOnly` set to `false`), not from the discovery report. The mapped synthesis writes the same report again, names every mapped role and resolves the passed roles to their mapped names. It still holds the CDK tokens.
+The tool's `plan` command does this translation. Otherwise, translate the report into policies in a step of your own that resolves the tokens (drop, substitute or use a pattern) and writes the resource scopes described under [Scope each role](#scope-each-role). Build the final policies from the report of a **mapped synthesis** (all roles created and mapped, `generateReportOnly` set to `false`), not from the discovery report. The mapped synthesis writes the same report again, names every mapped role and resolves the passed roles to their mapped names. It still holds the CDK tokens.
 
 ## Bootstrap roles
 
@@ -98,7 +100,7 @@ A scope that is too narrow shows only at run time. In the proof the failures wer
 
 ### Steps
 
-1. **The IAM team creates each role in the report** following the rules above, and the roles the report does not list ([next section](#what-the-report-does-not-list)).
+1. **The IAM team creates each role in the report** following the rules above (the tool's `validate` and `apply` commands do this from a plan), and the roles the report does not list ([next section](#what-the-report-does-not-list)).
 2. **Map every role.** In `vamsStacks.precreatedRoles`, add one `"<construct path>": "<role name>"` entry per role. Copy the paths from your own report. The value is a role name, not an ARN. Set `generateReportOnly` to `false`.
 3. Run `npx cdk synth`. Synthesis fails and names each role that has no entry, so a missing mapping cannot reach a deployment. A successful synthesis has no `AWS::IAM::Role` resource; check with `grep -l '"AWS::IAM::Role"' cdk.out/*.template.json` from `infra/`, which should list no file. One `AWS::IAM::InstanceProfile` remains for each GPU Batch pipeline (see the next section).
 4. Run the mapped synthesis report through the translation step and update the roles with the final scopes and validated policies.
@@ -136,7 +138,7 @@ In the proof, an upgrade to a newer VAMS version changed 22 roles and added none
 2. **Check out the new version** and read its entries in [Update the solution](update-the-solution.md), which name new roles and role changes where a version has them.
 3. **Run the mapped synthesis again** on the new code with the same configuration and mapping. If it fails, a new role needs a mapping: create it and add it first. Do not compare discovery reports, because they list every role as unmapped.
 4. **Compare the two mapped reports.** Normalise the CDK token numbers first (replace each `${Token[TOKEN.<n>]}` with a fixed marker), or every token line differs. The result is three lists: new roles, new or changed statements and managed policies on existing roles, and removed roles. Roles that read a CDK asset object (the CodeBuild source of an image build, bucket deployments) name the object key in a statement, and that key changes whenever the source changes, so expect those roles to change on every update.
-5. **The IAM team applies the additions first**: create the new roles, then add the new statements to the existing roles. Keep the old statements for now.
+5. **The IAM team applies the additions first** (the tool's `diff` and `apply` commands): create the new roles, then add the new statements to the existing roles. Keep the old statements for now.
 6. **Add the new mappings**, run `npx cdk synth` (it must succeed) and deploy.
 7. **After the deployment succeeds**, run the end-to-end checks from step 7 of the deployment procedure, then remove the statements and roles that the new report no longer lists. Keeping them until then is meant to let a rollback to the previous version keep working; this was not tested.
 
@@ -195,5 +197,6 @@ Treat these as untested and run your own proof before relying on the procedure f
 
 -   [Advanced IAM role customization](configuration-reference.md#advanced-iam-role-customization-appiamroleconfig)
 -   [Deploy the solution](deploy-the-solution.md)
+-   [IAM roles tool (`vams-iam-roles`)](precreated-iam-roles-tool.md)
 -   [Update the solution](update-the-solution.md)
 -   [Prerequisites](prerequisites.md)
