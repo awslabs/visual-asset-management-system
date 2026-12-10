@@ -1,0 +1,70 @@
+{
+  "Resources": {
+    "AssetAuxiliaryBucket81B76230": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource"
+      },
+      "Type": "AWS::S3::Bucket"
+    },
+    "AssetBucket1D025086": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/AssetBucket/Resource"
+      },
+      "Type": "AWS::S3::Bucket"
+    },
+    "AssetStorageTable53D33AD8": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/AssetStorageTable/Resource"
+      },
+      "Properties": {
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "example"
+          }
+        ]
+      },
+      "Type": "AWS::DynamoDB::Table"
+    },
+    "MetadataSchemaStorageTableV281360BA1": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/MetadataSchemaStorageTableV2/Resource"
+      },
+      "Properties": {
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "example"
+          }
+        ]
+      },
+      "Type": "AWS::DynamoDB::Table"
+    },
+    "OrchestrationBus5687FC3C": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/OrchestrationBus/Resource"
+      },
+      "Properties": {
+        "Name": "vams-example-us-east-1-orchestration"
+      },
+      "Type": "AWS::Events::EventBus"
+    },
+    "S3AssetBucketsStorageTable237D6353": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/S3AssetBucketsStorageTable/Resource"
+      },
+      "Properties": {
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "example"
+          }
+        ]
+      },
+      "Type": "AWS::DynamoDB::Table"
+    },
+    "VAMSEncryptionKMSKey04E4F494": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource"
+      },
+      "Type": "AWS::KMS::Key"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "Resources": {
+    "SplatToolboxCodeBuildCodeBuildsplattoolboxCE38FD0F": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/CodeBuild-splat-toolbox/Resource"
+      },
+      "Type": "AWS::CodeBuild::Project"
+    },
+    "SplatToolboxCodeBuildEcrReposplattoolbox4795A7B1": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/EcrRepo-splat-toolbox/Resource"
+      },
+      "Type": "AWS::ECR::Repository"
+    },
+    "SplatToolboxPipelineBatchPipelineSplatToolboxBatchJobQueueB6156BA5": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/BatchPipeline_SplatToolbox/BatchJobQueue"
+      },
+      "Type": "AWS::Batch::JobQueue"
+    },
+    "SplatToolboxPipelineconstructPipelineA2D56711": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/constructPipeline/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "SplatToolboxPipelinepipelineEnd39BC2685": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/pipelineEnd/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    }
+  }
+}

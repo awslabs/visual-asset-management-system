@@ -1,0 +1,243 @@
+"""Builds the role plan from a bundle, and writes the plan, mapping and review files.
+
+The plan body holds no timestamp, no absolute path and no CDK token number, so the same bundle and
+options give byte-identical output. The time of generation is only in the side manifest.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import __version__
+from .bundle import PARTITIONS, ROLE_NAMED, ROLE_TO_CREATE, Bundle, partition_for_region
+from .errors import EXIT_POLICY, InputError, PolicyError, TrustGuardError, UnresolvedError, UsageError
+from .layout import build_layout
+from .resolver import Finding, Resolver, statement_findings
+from .trust import trust_problems
+
+SCHEMA_VERSION = 1
+MAX_ROLE_NAME = 64
+MAX_POLICY_NAME = 128
+ROLE_NAME_RE = re.compile(r"^[\w+=,.@-]+$")
+TAG_KEY_RE = re.compile(r"^[\w.:/=+@ -]{1,128}$")
+TAG_VALUE_RE = re.compile(r"^[\w.:/=+@ -]{0,256}$")
+SECRET_PATTERNS = (
+    re.compile(r"\b(AKIA|ASIA)[A-Z0-9]{16}\b"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"(?i)aws_secret_access_key"),
+    re.compile(r"(?i)aws_session_token"),
+)
+
+
+@dataclass
+class PlanOptions:
+    partition: str | None = None
+    name_prefix: str = "vams-pcr"
+    name_suffix: str = ""
+    tags: dict = field(default_factory=dict)
+    permissions_boundary: str = ""
+    role_path: str = "/"
+    scope_match: str = "prefix"
+    mapped_report: bool = False
+    mapping: dict | None = None
+    fail_on_wildcard: bool = False
+
+
+@dataclass
+class PlanResult:
+    plan: dict
+    exit_code: int
+    messages: list
+
+
+def validate_options(options: PlanOptions, partition: str, account: str) -> None:
+    if options.partition and options.partition not in PARTITIONS:
+        raise UsageError(f"--partition must be one of {', '.join(PARTITIONS)}")
+    if options.role_path != "/":
+        raise UsageError("--role-path must be '/': VAMS does not support IAM role paths")
+    if options.scope_match not in ("prefix", "contains"):
+        raise UsageError("--scope-match must be prefix or contains")
+    if not re.fullmatch(r"[A-Za-z0-9+=,.@_-]{1,40}", options.name_prefix):
+        raise UsageError("--name-prefix must be 1-40 characters of letters, digits and +=,.@_-")
+    if options.name_suffix and not re.fullmatch(r"[A-Za-z0-9+=,.@_-]{1,16}", options.name_suffix):
+        raise UsageError("--name-suffix must be 1-16 characters of letters, digits and +=,.@_-")
+    for key, value in options.tags.items():
+        if not TAG_KEY_RE.fullmatch(key) or key.lower().startswith("aws:") or not TAG_VALUE_RE.fullmatch(value):
+            raise UsageError(f"invalid tag {key!r}")
+    if len(options.tags) > 40:
+        raise UsageError("at most 40 tags per role")
+    boundary = options.permissions_boundary
+    if boundary and not re.fullmatch(rf"arn:{re.escape(partition)}:iam::({account}|aws):policy/[\w+=,.@/-]+", boundary):
+        raise UsageError(f"--permissions-boundary must be a managed policy ARN in partition {partition} and account {account}")
+
+
+def role_name(path: str, options: PlanOptions) -> str:
+    digest = hashlib.sha1(path.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
+    name = f"{options.name_prefix}-{digest}" + (f"-{options.name_suffix}" if options.name_suffix else "")
+    if len(name) > MAX_ROLE_NAME or not ROLE_NAME_RE.fullmatch(name):
+        raise UsageError(f"generated role name {name!r} is not a valid IAM role name")
+    return name
+
+
+def _mapping_values(mapping: dict) -> dict:
+    if "vamsStacks" in mapping:
+        mapping = mapping["vamsStacks"].get("precreatedRoles", {})
+    if not isinstance(mapping, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in mapping.items()):
+        raise InputError("mapping file is not a construct path to role name object")
+    return mapping
+
+
+def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
+    partition = options.partition or partition_for_region(bundle.primary_stack.region)
+    validate_options(options, partition, bundle.account)
+    resolver = Resolver(bundle, partition, options.scope_match)
+
+    if options.mapped_report:
+        selected = [r for r in bundle.roles if r.kind == ROLE_NAMED]
+        unmapped = [r.path for r in bundle.roles if r.kind == ROLE_TO_CREATE]
+        if unmapped:
+            raise UnresolvedError(
+                f"{len(unmapped)} role(s) of the report are not mapped yet (first: {unmapped[0]}): add them to precreatedRoles and synthesize again"
+            )
+        if options.mapping is not None:
+            wanted = _mapping_values(options.mapping)
+            have = {r.path: r.name for r in selected}
+            if have != wanted:
+                diffs = sorted(set(have) ^ set(wanted)) or sorted(p for p in have if have[p] != wanted[p])
+                raise InputError(f"mapping and mapped report disagree (first: {diffs[0]})")
+    else:
+        named = [r for r in bundle.roles if r.kind == ROLE_NAMED]
+        if named:
+            raise InputError(f"the report names {len(named)} role(s) already (first: {named[0].path}): this is a mapped report, use --mapped-report")
+        selected = [r for r in bundle.roles if r.kind == ROLE_TO_CREATE]
+    if not selected:
+        raise InputError("the report lists no role to create")
+
+    roles: list[dict] = []
+    placeholders: list[dict] = []
+    trust_issues: list[str] = []
+    seen_names: dict[str, str] = {}
+    for report_role in sorted(selected, key=lambda r: r.path):
+        name = report_role.name if options.mapped_report else role_name(report_role.path, options)
+        if name in seen_names:
+            raise InputError(f"role name {name!r} is generated twice ({seen_names[name]} and {report_role.path})")
+        seen_names[name] = report_role.path
+        own_placeholders: list[dict] = []
+        trust = resolver.resolve_trust(report_role, own_placeholders)
+        statements = resolver.resolve_statements(report_role)
+        managed = sorted({resolver.string(a, report_role.path, report_role.path) for a in report_role.managed_policy_arns})
+        stack = bundle.stack_for(report_role.path)
+        for problem in trust_problems({"Statement": trust}, bundle.account, partition):
+            trust_issues.append(f"{report_role.path}: {problem}")
+        findings = statement_findings(statements)
+        findings += [Finding(kind, "review", detail) for path, _index, kind, detail in resolver.notes if path == report_role.path]
+        for placeholder in own_placeholders:
+            findings.append(Finding("trust-placeholder", "review", f"{placeholder['key']} holds a placeholder until finalize"))
+            placeholders.append(dict(placeholder, role=report_role.path, roleName=name))
+        if options.mapped_report:
+            findings = [Finding(f.kind, "error", f.detail, f.statement) if f.kind == "nameless-role-arn" else f for f in findings]
+        layout = build_layout(name, statements, f"{options.name_prefix}-inline", len(managed))
+        for error in layout.errors:
+            findings.append(Finding("layout", "error", error))
+        for policy_name in layout.customer_policies:
+            if len(policy_name) > MAX_POLICY_NAME:
+                findings.append(Finding("layout", "error", f"policy name {policy_name} is longer than {MAX_POLICY_NAME}"))
+        roles.append(
+            {
+                "path": report_role.path,
+                "name": name,
+                "stack": stack.name,
+                "trust": {"Version": "2012-10-17", "Statement": trust},
+                "managedPolicyArns": managed,
+                "statements": statements,
+                "inline": layout.inline,
+                "customerPolicies": layout.customer_policies,
+                "compactSize": layout.size,
+                "findings": [f.as_dict() for f in sorted(findings, key=lambda f: (f.statement if f.statement is not None else -1, f.kind, f.detail))],
+            }
+        )
+    resolver.raise_if_errors()
+    if trust_issues:
+        raise TrustGuardError("trust guard refused " + str(len(trust_issues)) + " problem(s): " + "; ".join(trust_issues[:20]))
+
+    plan = {
+        "schemaVersion": SCHEMA_VERSION,
+        "toolVersion": __version__,
+        "mode": "create",
+        "generatedFrom": {
+            "account": bundle.account,
+            "assemblyVersion": bundle.assembly_version,
+            "cdkLibVersion": bundle.cdk_lib_version,
+            "mappedReport": options.mapped_report,
+            "partition": partition,
+            "region": bundle.primary_stack.region,
+            "stacks": [{"name": s.name, "region": s.region} for s in sorted(bundle.stacks.values(), key=lambda s: s.name)],
+            "vamsVersion": bundle.vams_version,
+        },
+        "options": {
+            "namePrefix": options.name_prefix,
+            "nameSuffix": options.name_suffix,
+            "permissionsBoundary": options.permissions_boundary,
+            "rolePath": options.role_path,
+            "scopeMatch": options.scope_match,
+            "tags": dict(sorted(options.tags.items())),
+        },
+        "roles": roles,
+        "placeholders": sorted(placeholders, key=lambda p: (p["role"], p["key"])),
+    }
+    exit_code = 0
+    messages: list[str] = []
+    errors = [(r["path"], f) for r in roles for f in r["findings"] if f["severity"] == "error"]
+    reviews = [(r["path"], f) for r in roles for f in r["findings"] if f["kind"] == "wildcard-resource-review"]
+    if errors:
+        exit_code = EXIT_POLICY
+        messages.append(f"{len(errors)} finding(s) of severity error (first: {errors[0][0]}: {errors[0][1]['kind']})")
+    if options.fail_on_wildcard and reviews:
+        exit_code = EXIT_POLICY
+        messages.append(f"{len(reviews)} Resource * statement(s) need review (--fail-on-wildcard)")
+    return PlanResult(plan, exit_code, messages)
+
+
+def mapping_document(plan: dict) -> dict:
+    return {"vamsStacks": {"generateReportOnly": False, "precreatedRoles": {r["path"]: r["name"] for r in plan["roles"]}}}
+
+
+def dumps(document: object) -> str:
+    return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+
+
+def check_no_secrets(text: str, label: str) -> None:
+    for pattern in SECRET_PATTERNS:
+        if pattern.search(text):
+            raise PolicyError(f"{label} holds something that looks like a credential; nothing was written")
+
+
+def write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))  # bytes: no newline translation on Windows
+
+
+def output_paths(out: Path) -> dict[str, Path]:
+    stem = out.name[:-5] if out.name.endswith(".json") else out.name
+    return {
+        "plan": out,
+        "mapping": out.with_name(stem + ".mapping.json"),
+        "review": out.with_name(stem + ".review.md"),
+        "manifest": out.with_name(stem + ".manifest.json"),
+    }
+
+
+def read_plan(path: str | Path) -> dict:
+    try:
+        plan = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise InputError(f"plan is not readable JSON: {Path(path).name}: {exc.__class__.__name__}") from None
+    if not isinstance(plan, dict) or "schemaVersion" not in plan or not isinstance(plan.get("roles"), list):
+        raise InputError(f"{Path(path).name} is not a vams-iam-roles plan")
+    if not isinstance(plan["schemaVersion"], int) or plan["schemaVersion"] > SCHEMA_VERSION:
+        raise InputError(f"{Path(path).name} has plan schema version {plan['schemaVersion']!r}; this tool reads up to {SCHEMA_VERSION}")
+    return plan

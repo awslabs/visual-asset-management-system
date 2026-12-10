@@ -1,0 +1,16 @@
+{
+  "Resources": {
+    "WebAppBucket8F6FA179": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StaticWeb/WebAppBucket/Resource"
+      },
+      "Type": "AWS::S3::Bucket"
+    },
+    "WebAppWebAppDistributionCF60F683": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/StaticWeb/WebApp/WebAppDistribution/Resource"
+      },
+      "Type": "AWS::CloudFront::Distribution"
+    }
+  }
+}

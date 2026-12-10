@@ -1,0 +1,139 @@
+# IAM role plan review
+
+- Account: 111111111111, partition: aws, Region: us-east-1
+- VAMS version: 2.7.0, aws-cdk-lib: 2.278.0, cloud assembly: 55.0.0
+- Roles in this plan: 31
+- Roles with customer-managed policies (over 10240 characters inline): 0
+- Roles without any policy statement: 3
+- Placeholders to replace after the first deploy: 1
+
+## Resource * (REVIEW)
+
+Statements whose actions support resource-level permissions but are scoped to `*`.
+
+- `vams-core-example-us-east-1/ApiBuilder2/LargeObjectCopyPartsStateMachine/Role` statement 1: Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
+- `vams-core-example-us-east-1/ApiBuilder2/LargeObjectCopyStateMachine/Role` statement 3: Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
+- `vams-core-example-us-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 3: Resource * on: cloudwatch:PutMetricData, logs:CreateLogDelivery, logs:CreateLogGroup, logs:CreateLogStream, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeLogStreams, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutLogEvents, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
+- `vams-core-example-us-east-1/AuthBuilder/Cognito/UserPool/smsRole` statement 0: Resource * on: sns:Publish
+- `vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiMetadataPipeline/SystemGenAiMetadataProcessing-StateMachine/Role` statement 1: Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
+- `vams-core-example-us-east-1/StaticWeb/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C5308MiB4096MiB/ServiceRole` statement 0: Resource * on: cloudfront:CreateInvalidation, cloudfront:GetInvalidation
+
+## Patterns
+
+Resources that end in a wildcard because the name is generated at deploy time. `finalize` narrows them.
+
+- `arn:aws:aoss:us-east-1:111111111111:collection/*`
+- `arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0`
+- `arn:aws:bedrock:us-east-1:111111111111:guardrail/*`
+- `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*`
+- `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*`
+- `arn:aws:cloudfront::111111111111:distribution/*`
+- `arn:aws:cognito-idp:us-east-1:111111111111:userpool/us-east-1_*`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/AssetIndex`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/BucketIdGSI`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/OpenQueriesIndex`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/PipelineExecByWorkflowExecGSI`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/UserAssetIndex`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/WorkflowExecutionIdIndex`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/WorkflowExecutionLocksByHolderGSI`
+- `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/stream/*`
+- `arn:aws:events:us-east-1:111111111111:event-bus/*vams*`
+- `arn:aws:lambda:us-east-1:111111111111:function:*vams*`
+- `arn:aws:lambda:us-east-1:111111111111:function:vams-*`
+- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*`
+- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:*vams*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:*vams*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-13b98d4960:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-13b98d4960:*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-727da50712:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-727da50712:*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthOther-a25258914e:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthOther-a25258914e:*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthentication-64e63c19d5:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthentication-64e63c19d5:*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthorization-552af739e9:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthorization-552af739e9:*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditErrors-f7946e7b77:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditErrors-f7946e7b77:*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownload-33ac46e039:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownload-33ac46e039:*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownloadStreamed-fd55ad3dba:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownloadStreamed-fd55ad3dba:*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileUpload-1739289239:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileUpload-1739289239:*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudTrailLogs767d657f8c:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows9c5478359d:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows9c5478359d:*:*`
+- `arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/*`
+- `arn:aws:s3:::vams-core-example-us-east-1-*`
+- `arn:aws:s3:::vams-core-example-us-east-1-*/*`
+- `arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*`
+- `arn:aws:s3:::vams-core-example-us-east-1-*/vams.assetExports/*`
+- `arn:aws:s3:::vams-core-example-us-east-1-*/vams.preparedDownloads/*`
+- `arn:aws:sagemaker:us-east-1:111111111111:pipeline/*/execution/*`
+- `arn:aws:sagemaker:us-east-1:111111111111:training-job/*`
+- `arn:aws:secretsmanager:us-east-1:111111111111:secret:ApiOriginVerifySecret*`
+- `arn:aws:secretsmanager:us-east-1:111111111111:secret:PagingTokenSecret*`
+- `arn:aws:sns:us-east-1:111111111111:AssetTopic*`
+- `arn:aws:sns:us-east-1:111111111111:vams-core-example-us-east-1-*`
+- `arn:aws:sqs:us-east-1:111111111111:*vams*`
+- `arn:aws:sqs:us-east-1:111111111111:vams-core-example-us-east-1-*`
+- `arn:aws:ssm:us-east-1:111111111111:parameter/*vams*`
+- `arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*`
+- `arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*`
+- `arn:aws:states:us-east-1:111111111111:execution:*`
+- `arn:aws:states:us-east-1:111111111111:execution:*vams*`
+- `arn:aws:states:us-east-1:111111111111:execution:LargeObjectCopy-vams-core-example-us-east-1:*`
+- `arn:aws:states:us-east-1:111111111111:execution:LargeObjectCopyParts-vams-core-example-us-east-1*`
+- `arn:aws:states:us-east-1:111111111111:execution:vams-*`
+- `arn:aws:states:us-east-1:111111111111:stateMachine:*`
+- `arn:aws:states:us-east-1:111111111111:stateMachine:*vams*`
+- `arn:aws:states:us-east-1:111111111111:stateMachine:vams-*`
+- `arn:aws:wafv2:us-east-1:111111111111:*/webacl/*`
+- `arn:aws:wafv2:us-east-1:111111111111:regional/managedruleset/*/*`
+
+## Placeholders
+
+- `vams-core-example-us-east-1/AuthBuilder/Cognito/DefaultUnauthenticatedRole` (vams-pcr-55ba57f4f8a9): cognito-identity-pool-id under StringEquals cognito-identity.amazonaws.com:aud (reference `CognitoIdentityPool2E2E339F`)
+
+## Other findings
+
+- REVIEW `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole`: nameless-role-arn: role ARN without a role name (discovery report)
+- REVIEW `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole`: nameless-role-arn: role ARN without a role name (discovery report)
+- REVIEW `vams-core-example-us-east-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole`: object-placeholder: a nested stack id that the report prints as an object was scoped to the stacks of this deployment
+
+## Sizes
+
+Characters without white space. Inline limit 10240, customer-managed policy limit 6144.
+
+| Role | Characters | Layout |
+| --- | ---: | --- |
+| `vams-pcr-71d78d60ba61` | 3996 | inline |
+| `vams-pcr-1226ae752fb9` | 3262 | inline |
+| `vams-pcr-eb30bb14cc0b` | 3195 | inline |
+| `vams-pcr-9e865fcee1cb` | 3124 | inline |
+| `vams-pcr-32dc7bb11894` | 3043 | inline |
+| `vams-pcr-59f62b44707c` | 2800 | inline |
+| `vams-pcr-535573bdabab` | 2623 | inline |
+| `vams-pcr-a87f60f5ab8e` | 2595 | inline |
+| `vams-pcr-ec91ec690ee1` | 2560 | inline |
+| `vams-pcr-0551457535d9` | 2553 | inline |
+| `vams-pcr-6732c2d556f3` | 2528 | inline |
+| `vams-pcr-507a6db6f3b5` | 2241 | inline |
+| `vams-pcr-1b2ac3bd1917` | 2234 | inline |
+| `vams-pcr-1c5d7c65318f` | 2174 | inline |
+| `vams-pcr-be5ab5c96972` | 1933 | inline |
+| `vams-pcr-a63a7fb5b2c4` | 1245 | inline |
+| `vams-pcr-4b9c09a31c0d` | 1219 | inline |
+| `vams-pcr-0bff31595684` | 1166 | inline |
+| `vams-pcr-4bfaa24f5031` | 1045 | inline |
+| `vams-pcr-d4a5b6ddea2b` | 787 | inline |
+| `vams-pcr-7e76c5bba160` | 673 | inline |
+| `vams-pcr-b81ded098e34` | 613 | inline |
+| `vams-pcr-37331249e40b` | 500 | inline |
+| `vams-pcr-8b2a63a8478a` | 402 | inline |
+| `vams-pcr-ccaedc168563` | 263 | inline |
+

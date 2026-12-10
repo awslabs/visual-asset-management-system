@@ -1,0 +1,13 @@
+{
+  "Resources": {
+    "CloudWatchVAMSVpcDEAE5376": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-eusc-de-east-1/VPCBuilder/CloudWatchVAMSVpc/Resource"
+      },
+      "Properties": {
+        "LogGroupName": "/aws/vendedlogs/VAMSCloudWatchVPCLogsd9b1300e6b"
+      },
+      "Type": "AWS::Logs::LogGroup"
+    }
+  }
+}

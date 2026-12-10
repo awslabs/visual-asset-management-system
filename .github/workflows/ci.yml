@@ -833,3 +833,29 @@ jobs:
             - name: Run VamsMCP pytest tests
               working-directory: tools/VamsMCP
               run: pytest -q --tb=short
+
+    # The vams-iam-roles suite (tools/VamsIamRoles): offline, standard library only, so there is no
+    # dependency set to lock and nothing to install. Every job in this workflow runs on an Ubuntu image
+    # (infra/test/ci/ciWorkflow.test.ts checks the Python build list for those images only), so the
+    # tool's Windows and macOS behaviour rests on its code (pathlib, no shell, bytes written with LF
+    # line ends) and is not run here.
+    vamsiamroles-test:
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - name: Checkout repo
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/checkout@v4
+
+            - name: Setup Python Version
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.12.16
+
+            - name: Run vams-iam-roles tests
+              working-directory: tools/VamsIamRoles
+              run: python -m unittest discover -s tests -v

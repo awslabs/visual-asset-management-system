@@ -1,0 +1,19 @@
+{
+  "Resources": {
+    "AOSOpenSearchDomainCFB4AC01": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-gov-west-1/SearchBuilder/AOS/OpenSearchDomain/Resource"
+      },
+      "Type": "AWS::OpenSearchService::Domain"
+    },
+    "AssetIndexerSqsQueue13459530": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-gov-west-1/SearchBuilder/AssetIndexerSqsQueue/Resource"
+      },
+      "Properties": {
+        "QueueName": "vams-example-us-gov-west-1-assetIndexer"
+      },
+      "Type": "AWS::SQS::Queue"
+    }
+  }
+}

@@ -17,7 +17,7 @@ VAMS is an AWS-native Visual Asset Management System for managing, visualizing, 
 
 VAMS version: see `infra/config/config.ts` and `tools/VamsCLI/vamscli/version.py`. Python 3.12 (Lambda), 3.13+ (dev). Node 22.x (Lambda). npm `>=11.10.0 <12` (11.10.0 adds min-release-age support; npm 12 skips dependency install scripts that no `allowScripts` entry approves, so `engines.npm` and `engine-strict` refuse it). React 18.3 (Vite build). Pydantic **1.10.13 (v1, NOT v2)** — uses `@root_validator`, `@validator`, `class Config`. CDK: `aws-cdk-lib`.
 
-**Rolling the VAMS version** — the version string is duplicated across eight files; update all of them together in the same change:
+**Rolling the VAMS version** — the version string is duplicated across nine files; update all of them together in the same change:
 
 1. Root `package.json` (`"version"` field)
 2. Root `package-lock.json` (both `project-root` `"version"` fields: top-level and `packages[""]`)
@@ -27,6 +27,7 @@ VAMS version: see `infra/config/config.ts` and `tools/VamsCLI/vamscli/version.py
 6. `tools/VamsMCP/pyproject.toml` (`[project]` `version`)
 7. `tools/VamsMCP/vams_mcp/__init__.py` (`__version__` — what the running MCP server reports; Pattern 7 rule 6)
 8. `documentation/VAMS_API.yaml` (`info.version`; `infra/test/config/vamsVersionSync.test.ts` checks it)
+9. `tools/VamsIamRoles/vams_iam_roles/__init__.py` (`__version__`; the package metadata reads it, so there is no second copy)
 
 The sub-package `package.json`/`package-lock.json` files under `infra/`, `web/`, and `documentation/docusaurus-site/` carry their own versions and are not part of the roll, nor are third-party pins that happen to share the digits (`urllib3`, `pdal`, `cadquery`). Each release also gets a new `## [X.Y.Z] (YYYY-MM-DD)` section at the top of `CHANGELOG.md` and a matching row plus `### X.Y.Z` section in `documentation/docusaurus-site/docs/additional/revisions.md`.
 
@@ -50,6 +51,8 @@ root/
 │   │   └── CLAUDE.md          # CLI development guide
 │   ├── VamsMCP/               # MCP server exposing the VAMS API as agent tools (reuses vamscli)
 │   │   └── CLAUDE.md          # MCP development guide
+│   ├── VamsIamRoles/          # Standalone `vams-iam-roles` tool: cdk.out of a VAMS synth -> plan of pre-created IAM roles
+│   │   └── CLAUDE.md          # IAM roles tool development guide (stdlib only, trust guard, golden bundles)
 │   ├── VamsAgentSkill/        # Portable agent skill that operates VAMS via vamscli
 │   │   └── SKILL.md           # Canonical skill definition (see /vams-agent)
 │   ├── ExternalIntegrations/  # ArcGIS Pro connector, Isaac Sim integration
@@ -441,6 +444,7 @@ The mapping covers every `CLAUDE.md` in the repository plus `tools/VamsAgentSkil
 | `web/src/visualizerPlugin/CLAUDE.md`                                                                                                                               | `.kiro/steering/WEB_FRONTEND.md` (viewer plugin section)                                           |
 | `tools/VamsCLI/CLAUDE.md`                                                                                                                                          | `.kiro/steering/CLI_DEVELOPMENT_WORKFLOW.md`                                                       |
 | `tools/VamsMCP/CLAUDE.md`                                                                                                                                          | `.kiro/steering/CLI_DEVELOPMENT_WORKFLOW.md` ("Step 9: MCP and Connector Propagation")             |
+| `tools/VamsIamRoles/CLAUDE.md`                                                                                                                                     | `.kiro/steering/IAM_ROLES_TOOL.md`                                                                 |
 | `tools/VamsAgentSkill/SKILL.md`                                                                                                                                    | No Kiro mirror — the skill is agent-portable and self-discovers commands                           |
 | `documentation/CLAUDE.md`                                                                                                                                          | `.kiro/steering/DOCUMENTATION_WORKFLOW.md`                                                         |
 | An add-on's own `CLAUDE.md` files, beside its code (`backend/backend/handlers/addon/<addon>/`, `infra/lib/nestedStacks/addon/<addon>/`, `web/src/addons/<addon>/`) | `.kiro/steering/ADDON_<ADDON>.md` (one per add-on, a section per component)                        |

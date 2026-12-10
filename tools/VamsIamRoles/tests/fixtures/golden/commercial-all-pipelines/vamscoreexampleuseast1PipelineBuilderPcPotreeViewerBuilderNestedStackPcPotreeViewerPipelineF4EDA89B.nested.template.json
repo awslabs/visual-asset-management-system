@@ -1,0 +1,28 @@
+{
+  "Resources": {
+    "BatchFargatePipelinePDALBatchJobQueue9C2EB349": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/BatchFargatePipeline_PDAL/BatchJobQueue/Resource"
+      },
+      "Type": "AWS::Batch::JobQueue"
+    },
+    "BatchFargatePipelinePotreeBatchJobQueueC430EA22": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/BatchFargatePipeline_Potree/BatchJobQueue/Resource"
+      },
+      "Type": "AWS::Batch::JobQueue"
+    },
+    "constructPipeline4738D7F4": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/constructPipeline/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "pipelineEnd120D47C7": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/pipelineEnd/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "Resources": {
+    "RestApiGatewayapiGatewayAuthorizerRest9AB602A3": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-eusc-de-east-1/RestApi/RestApiGateway/apiGatewayAuthorizerRest/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    }
+  }
+}

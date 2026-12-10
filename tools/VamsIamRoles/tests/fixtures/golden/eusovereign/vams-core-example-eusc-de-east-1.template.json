@@ -1,0 +1,20 @@
+{
+  "Description": "(SO9299) (uksb-1608h3hqer) (VAMS-CORE) (version:2.7.0) Primary Components for the Visual Asset Management Systems",
+  "Resources": {
+    "CloudTrailLogGroup343A29D6": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-eusc-de-east-1/CloudTrailLogGroup/Resource"
+      },
+      "Properties": {
+        "LogGroupName": "/aws/vendedlogs/VAMSCloudTrailLogs0dd40c4377"
+      },
+      "Type": "AWS::Logs::LogGroup"
+    },
+    "StorageResourcesBuilderNestedStackStorageResourcesBuilderNestedStackResourceA451A880": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder.NestedStack/StorageResourcesBuilder.NestedStackResource"
+      },
+      "Type": "AWS::CloudFormation::Stack"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "Description": "(SO9299) (uksb-1608h3hqer) (VAMS-ORIGINVERIFY) (version:2.7.0) API origin verification secret for the Visual Asset Management Systems",
+  "Resources": {
+    "ApiOriginVerifySecret65C3A3BD": {
+      "Metadata": {
+        "aws:cdk:path": "vams-origin-verify-example-us-east-1/ApiOriginVerifySecret/Resource"
+      },
+      "Type": "AWS::SecretsManager::Secret"
+    }
+  }
+}

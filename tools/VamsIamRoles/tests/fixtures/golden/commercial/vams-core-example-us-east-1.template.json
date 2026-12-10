@@ -1,0 +1,14 @@
+{
+  "Description": "(SO9299) (uksb-1608h3hqer) (VAMS-CORE) (version:2.7.0) Primary Components for the Visual Asset Management Systems",
+  "Resources": {
+    "CloudTrailLogGroup343A29D6": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/CloudTrailLogGroup/Resource"
+      },
+      "Properties": {
+        "LogGroupName": "/aws/vendedlogs/VAMSCloudTrailLogs767d657f8c"
+      },
+      "Type": "AWS::Logs::LogGroup"
+    }
+  }
+}

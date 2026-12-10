@@ -1,0 +1,362 @@
+"""Plan generation: golden files, determinism, the six defects of the 2026-12-09 proof, options."""
+
+import json
+import re
+import unittest
+
+from helpers import ACCOUNT, CELLS, GOLDEN, PARTITION, TempDirCase, load, role, run_cli, write_bundle
+
+TOKEN = re.compile(r"\$\{Token\[")
+
+
+def plan_args(bundle, out, *extra):
+    return ["plan", str(bundle), "--out", str(out), *extra]
+
+
+class GoldenTests(TempDirCase):
+    def test_each_cell_matches_its_expected_files(self):
+        for cell in CELLS:
+            with self.subTest(cell=cell):
+                out = self.tmp / cell / "plan.json"
+                code, _out, err = run_cli(*plan_args(GOLDEN / cell, out))
+                self.assertEqual(code, 0, err)
+                expected = GOLDEN / cell / "expected"
+                for produced, name in (("plan.json", "plan.json"), ("plan.mapping.json", "plan.mapping.json"), ("plan.review.md", "plan.review.md")):
+                    self.assertEqual((out.parent / produced).read_bytes(), (expected / name).read_bytes(), f"{cell}/{name} differs from the golden file")
+
+    def test_same_input_gives_byte_identical_output(self):
+        for cell in CELLS:
+            first, second = self.tmp / cell / "a" / "plan.json", self.tmp / cell / "b" / "plan.json"
+            run_cli(*plan_args(GOLDEN / cell, first))
+            run_cli(*plan_args(GOLDEN / cell, second))
+            for name in ("plan.json", "plan.mapping.json", "plan.review.md"):
+                self.assertEqual((first.parent / name).read_bytes(), (second.parent / name).read_bytes(), name)
+
+    def test_the_plan_body_has_no_timestamp_only_the_side_manifest_has(self):
+        out = self.tmp / "plan.json"
+        run_cli(*plan_args(GOLDEN / "commercial", out))
+        self.assertNotIn("generatedAt", out.read_text())
+        manifest = load(self.tmp / "plan.manifest.json")
+        self.assertIn("generatedAt", manifest)
+
+    def test_cells_use_their_partition_in_every_arn(self):
+        for cell in CELLS:
+            plan = load(GOLDEN / cell / "expected" / "plan.json")
+            partition = PARTITION[cell]
+            self.assertEqual(plan["generatedFrom"]["partition"], partition)
+            text = json.dumps(plan)
+            for other in set(PARTITION.values()) - {partition}:
+                self.assertNotIn(f"arn:{other}:", text, f"{cell} holds an {other} ARN")
+            self.assertIn(f"arn:{partition}:", text)
+
+    def test_no_token_or_construct_reference_is_left(self):
+        for cell in CELLS:
+            text = (GOLDEN / cell / "expected" / "plan.json").read_text()
+            self.assertIsNone(TOKEN.search(text), cell)
+            self.assertNotIn("(PARTITION)", text)
+            self.assertIsNone(re.search(r"\(vams-[^)]*\.(Arn|Ref|StreamArn)\)", text), cell)
+            self.assertNotIn("[object Object]", text)
+
+    def test_every_resource_is_an_arn_or_an_allowed_star_or_a_reviewed_one(self):
+        for cell in CELLS:
+            plan = load(GOLDEN / cell / "expected" / "plan.json")
+            for entry in plan["roles"]:
+                reviewed = {f["statement"] for f in entry["findings"] if f["kind"] == "wildcard-resource-review"}
+                for index, stmt in enumerate(entry["statements"]):
+                    resources = stmt.get("Resource", [])
+                    for value in resources if isinstance(resources, list) else [resources]:
+                        if value == "*":
+                            labelled = {f["statement"] for f in entry["findings"] if f["kind"] in ("wildcard-resource-allowed", "wildcard-resource-review")}
+                            self.assertIn(index, labelled, f"{entry['path']} statement {index}")
+                        else:
+                            self.assertTrue(value.startswith("arn:"), f"{entry['path']}: {value}")
+                self.assertIsInstance(reviewed, set)
+
+    def test_generated_names_are_anchored_on_the_stack_name_never_a_leading_wildcard(self):
+        plan = load(GOLDEN / "commercial" / "expected" / "plan.json")
+        tables = {r for e in plan["roles"] for s in e["statements"] for r in (s["Resource"] if isinstance(s["Resource"], list) else [s["Resource"]]) if ":dynamodb:" in r and r.endswith("*") and "/index/" not in r and "/stream/" not in r}
+        self.assertIn("arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*", tables)
+        buckets = [r for e in plan["roles"] for s in e["statements"] for r in (s["Resource"] if isinstance(s["Resource"], list) else [s["Resource"]]) if r.startswith("arn:aws:s3:::vams-core-example")]
+        self.assertTrue(buckets)
+
+    def test_scope_match_contains_restores_the_wider_pattern(self):
+        out = self.tmp / "plan.json"
+        run_cli(*plan_args(GOLDEN / "commercial", out, "--scope-match", "contains"))
+        self.assertIn("table/*vams-core-example-us-east-1*", out.read_text())
+
+    def test_names_derive_from_the_construct_path_and_options(self):
+        out = self.tmp / "plan.json"
+        run_cli(*plan_args(GOLDEN / "commercial", out, "--name-prefix", "acme", "--name-suffix", "prod"))
+        for entry in load(out)["roles"]:
+            self.assertRegex(entry["name"], r"^acme-[0-9a-f]{12}-prod$")
+        again = self.tmp / "again" / "plan.json"
+        run_cli(*plan_args(GOLDEN / "commercial", again, "--name-prefix", "acme", "--name-suffix", "prod"))
+        self.assertEqual(out.read_bytes(), again.read_bytes())
+
+    def test_tags_and_boundary_are_recorded_and_validated(self):
+        out = self.tmp / "plan.json"
+        boundary = f"arn:aws:iam::{ACCOUNT}:policy/example-boundary"
+        code, _o, err = run_cli(*plan_args(GOLDEN / "commercial", out, "--tag", "team=iam", "--tag", "env=test", "--permissions-boundary", boundary))
+        self.assertEqual(code, 0, err)
+        options = load(out)["options"]
+        self.assertEqual(options["tags"], {"env": "test", "team": "iam"})
+        self.assertEqual(options["permissionsBoundary"], boundary)
+        for bad in (["--permissions-boundary", "arn:aws:iam::999999999999:policy/x"], ["--permissions-boundary", "arn:aws-us-gov:iam::111111111111:policy/x"], ["--tag", "aws:x=1"], ["--tag", "novalue"]):
+            code, _o, _e = run_cli(*plan_args(GOLDEN / "commercial", self.tmp / "bad.json", *bad))
+            self.assertEqual(code, 1, bad)
+
+    def test_a_role_path_other_than_root_is_refused(self):
+        code, _o, err = run_cli(*plan_args(GOLDEN / "commercial", self.tmp / "p.json", "--role-path", "/team/"))
+        self.assertEqual(code, 1)
+        self.assertIn("role path", err.lower())
+        self.assertFalse((self.tmp / "p.json").exists())
+
+
+class ProofDefectTests(TempDirCase):
+    """One test per defect the sandbox proof had to correct by hand."""
+
+    def plan(self, roles, resources, *extra):
+        bundle = write_bundle(self.tmp / "bundle", roles, resources)
+        out = self.tmp / "plan.json"
+        code, stdout, err = run_cli(*plan_args(bundle, out, *extra))
+        return code, (load(out) if out.exists() else None), err
+
+    def test_1_tokens_are_resolved_from_context_and_numbers_do_not_matter(self):
+        table = "vams-core-example-us-east-1/S/Table/Resource"
+        resources = {table: {"Type": "AWS::DynamoDB::Table", "Properties": {"GlobalSecondaryIndexes": [{"IndexName": "i"}]}}}
+        statements = [{"Effect": "Allow", "Action": "dynamodb:GetItem", "Resource": [f"({table[:-9]}/Resource.Arn)", "${Token[TOKEN.%d]}"]}]
+        results = []
+        for number in (101, 9999):
+            statements[0]["Resource"][1] = "${Token[TOKEN.%d]}" % number
+            code, plan, err = self.plan([role("vams-core-example-us-east-1/S/Fn/ServiceRole", [dict(statements[0])])], resources)
+            self.assertEqual(code, 0, err)
+            results.append(json.dumps(plan, sort_keys=True))
+        self.assertEqual(results[0], results[1])
+        resource = load(self.tmp / "plan.json")["roles"][0]["statements"][0]["Resource"]
+        self.assertEqual(sorted(resource), ["arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*", "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*"])
+
+    def test_1_an_index_token_on_a_table_without_indexes_is_dropped(self):
+        path = "vams-core-example-us-east-1/S/Table"
+        resources = {path + "/Resource": {"Type": "AWS::DynamoDB::Table"}}
+        stmt = {"Effect": "Allow", "Action": "dynamodb:Query", "Resource": [f"({path}/Resource.Arn)", "${Token[TOKEN.5]}"]}
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/S/F/ServiceRole", [stmt])], resources)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(plan["roles"][0]["statements"][0]["Resource"], "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*")
+
+    def test_1_an_unknown_token_is_exit_3_naming_role_statement_and_action_but_not_the_token(self):
+        stmt = {"Effect": "Allow", "Action": "kms:Decrypt", "Resource": "${Token[TOKEN.31337]}"}
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/S/F/ServiceRole", [stmt])], {})
+        self.assertEqual(code, 3)
+        self.assertIn("vams-core-example-us-east-1/S/F/ServiceRole statement 0", err)
+        self.assertIn("kms:Decrypt", err)
+        self.assertNotIn("31337", err)
+        self.assertFalse((self.tmp / "plan.json").exists(), "nothing is written when a token is left")
+
+    def test_1_no_silent_fallback_for_an_unknown_type_attribute_pair(self):
+        path = "vams-core-example-us-east-1/S/Thing"
+        stmt = {"Effect": "Allow", "Action": "x:Y", "Resource": f"({path}/Resource.Arn)"}
+        code, _plan, err = self.plan([role("vams-core-example-us-east-1/S/F/ServiceRole", [stmt])], {path + "/Resource": {"Type": "AWS::Unknown::Thing"}})
+        self.assertEqual(code, 3)
+        self.assertIn("AWS::Unknown::Thing", err)
+
+    def test_2_references_become_arns(self):
+        path = "vams-core-example-us-east-1/S/Bucket"
+        stmt = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": [f"({path}/Resource.Arn)", f"({path}/Resource.Arn)/*"]}
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/S/F/ServiceRole", [stmt])], {path + "/Resource": {"Type": "AWS::S3::Bucket"}})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(plan["roles"][0]["statements"][0]["Resource"], ["arn:aws:s3:::vams-core-example-us-east-1-*", "arn:aws:s3:::vams-core-example-us-east-1-*/*"])
+
+    def test_3_names_without_the_stack_name_use_the_template_name_or_the_logical_id(self):
+        sm, log = "vams-core-example-us-east-1/A/Machine", "vams-core-example-us-east-1/A/Logs"
+        resources = {
+            sm + "/Resource": {"Type": "AWS::StepFunctions::StateMachine", "id": "ProcessingMachineAB12CD34"},
+            log + "/Resource": {"Type": "AWS::Logs::LogGroup", "Properties": {"LogGroupName": "/aws/vendedlogs/example/audit"}},
+        }
+        stmts = [
+            {"Effect": "Allow", "Action": "states:StartExecution", "Resource": f"({sm}/Resource.Ref)"},
+            {"Effect": "Allow", "Action": "logs:PutLogEvents", "Resource": f"({log}/Resource.Arn)"},
+        ]
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/A/F/ServiceRole", stmts)], resources)
+        self.assertEqual(code, 0, err)
+        found = json.dumps(plan["roles"][0]["statements"])
+        self.assertIn("stateMachine:ProcessingMachineAB12CD34-*", found)
+        self.assertIn("log-group:/aws/vendedlogs/example/audit:*", found)
+        self.assertNotIn("*vams*", found)
+
+    def test_3_a_name_inside_an_arn_uses_the_name(self):
+        log = "vams-core-example-us-east-1/A/BuildLogs"
+        stmt = {"Effect": "Allow", "Action": "logs:PutLogEvents", "Resource": f"arn:(PARTITION):logs:us-east-1:111111111111:log-group:({log}/Resource.Ref)"}
+        code, _p, err = self.plan([role("vams-core-example-us-east-1/A/F/ServiceRole", [stmt])], {log + "/Resource": {"Type": "AWS::Logs::LogGroup"}})
+        self.assertEqual(code, 3, "an attribute without a rule is refused, not guessed")
+        self.assertIn("attribute Ref", err)
+
+    def test_4_the_cognito_audience_is_a_placeholder_never_a_wildcard(self):
+        trust = [
+            {
+                "Action": "sts:AssumeRoleWithWebIdentity",
+                "Effect": "Allow",
+                "Principal": {"Federated": "cognito-identity.amazonaws.com"},
+                "Condition": {"StringEquals": {"cognito-identity.amazonaws.com:aud": {"Ref": "CognitoIdentityPoolABC"}}, "ForAnyValue:StringLike": {"cognito-identity.amazonaws.com:amr": "unauthenticated"}},
+            }
+        ]
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/Auth/Unauth", [], trust=trust)], {})
+        self.assertEqual(code, 0, err)
+        condition = plan["roles"][0]["trust"]["Statement"][0]["Condition"]
+        self.assertEqual(condition["StringEquals"]["cognito-identity.amazonaws.com:aud"], "us-east-1:00000000-0000-0000-0000-000000000000")
+        self.assertNotIn("*", json.dumps(plan["roles"][0]["trust"]))
+        self.assertEqual(plan["placeholders"][0]["kind"], "cognito-identity-pool-id")
+
+    def test_4_a_wildcard_audience_in_the_report_is_refused_with_exit_5_and_nothing_is_written(self):
+        trust = [{"Action": "sts:AssumeRoleWithWebIdentity", "Effect": "Allow", "Principal": {"Federated": "cognito-identity.amazonaws.com"}, "Condition": {"StringEquals": {"cognito-identity.amazonaws.com:aud": "us-east-1:*"}}}]
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/Auth/Unauth", [], trust=trust)], {})
+        self.assertEqual(code, 5)
+        self.assertIn("trust guard refused", err)
+        self.assertFalse((self.tmp / "plan.json").exists())
+
+    def test_5_a_role_without_statements_gets_no_policy(self):
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/A/Empty/Role", [])], {})
+        self.assertEqual(code, 0, err)
+        entry = plan["roles"][0]
+        self.assertEqual((entry["inline"], entry["customerPolicies"], entry["statements"]), ({}, {}, []))
+
+    def test_5_a_nameless_role_arn_is_a_review_item_in_discovery_and_an_error_in_a_mapped_report(self):
+        stmt = {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:(PARTITION):iam::111111111111:role"}
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/A/F/ServiceRole", [stmt])], {})
+        self.assertEqual(code, 0, err)
+        self.assertIn("nameless-role-arn", [f["kind"] for f in plan["roles"][0]["findings"]])
+        mapped = write_bundle(self.tmp / "mapped", [role("vams-core-example-us-east-1/A/F/ServiceRole", [stmt], name="example-role-one")], {})
+        out = self.tmp / "mapped-plan.json"
+        code, _o, err = run_cli(*plan_args(mapped, out, "--mapped-report"))
+        self.assertEqual(code, 4, err)
+        self.assertTrue(out.exists(), "a plan with errors is written so it can be read, and refused by exit 4")
+        self.assertEqual(load(out)["roles"][0]["name"], "example-role-one")
+
+    def test_6_a_pattern_under_an_exact_operator_moves_to_the_like_operator(self):
+        subnet = "vams-core-example-us-east-1/Vpc/Subnet"
+        stmt = {"Effect": "Allow", "Action": "ec2:CreateNetworkInterface", "Resource": "*", "Condition": {"ArnEquals": {"ec2:Subnet": f"arn:(PARTITION):ec2:us-east-1:111111111111:subnet/({subnet}/Resource.Ref)"}, "StringEquals": {"ec2:AuthorizedService": "lambda.amazonaws.com"}}}
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/A/F/ServiceRole", [stmt])], {subnet + "/Resource": {"Type": "AWS::EC2::Subnet"}})
+        self.assertEqual(code, 0, err)
+        condition = plan["roles"][0]["statements"][0]["Condition"]
+        self.assertEqual(condition["ArnLike"], {"ec2:Subnet": "arn:aws:ec2:us-east-1:111111111111:subnet/subnet-*"})
+        self.assertEqual(condition["StringEquals"], {"ec2:AuthorizedService": "lambda.amazonaws.com"}, "an exact placeholder stays under the exact operator")
+        self.assertNotIn("ArnEquals", condition)
+
+    def test_6_a_wildcard_the_authors_wrote_under_an_exact_operator_is_not_widened(self):
+        stmt = {"Effect": "Allow", "Action": "x:Y", "Resource": "arn:aws:x:::a", "Condition": {"StringEquals": {"x:key": "a*"}}}
+        code, plan, _err = self.plan([role("vams-core-example-us-east-1/A/F/ServiceRole", [stmt])], {})
+        self.assertEqual(code, 0)
+        self.assertEqual(plan["roles"][0]["statements"][0]["Condition"], {"StringEquals": {"x:key": "a*"}})
+
+    def test_6_a_role_over_the_inline_limit_is_split_into_customer_managed_policies(self):
+        statements = [{"Effect": "Allow", "Action": f"s3:Get{i}", "Resource": f"arn:aws:s3:::example-bucket-{i}-" + "x" * 60} for i in range(180)]
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/A/Big/Role", statements)], {})
+        self.assertEqual(code, 0, err)
+        entry = plan["roles"][0]
+        self.assertGreater(entry["compactSize"], 10_240)
+        self.assertEqual(entry["inline"], {})
+        self.assertGreaterEqual(len(entry["customerPolicies"]), 2)
+        for name, document in entry["customerPolicies"].items():
+            self.assertLessEqual(len(json.dumps(document, separators=(",", ":"))), 6_144, name)
+        merged = {json.dumps(s, sort_keys=True) for d in entry["customerPolicies"].values() for s in d["Statement"]}
+        self.assertEqual(merged, {json.dumps(s, sort_keys=True) for s in entry["statements"]}, "the split loses nothing")
+
+    def test_the_managed_policy_quota_is_a_policy_error(self):
+        statements = [{"Effect": "Allow", "Action": f"s3:Get{i}", "Resource": f"arn:aws:s3:::example-bucket-{i}-" + "x" * 200} for i in range(400)]
+        code, plan, err = self.plan([role("vams-core-example-us-east-1/A/Huge/Role", statements, managed=["arn:(PARTITION):iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"])], {})
+        self.assertEqual(code, 4, err)
+        self.assertIn("layout", [f["kind"] for f in plan["roles"][0]["findings"]])
+
+
+class FormatAndInputTests(TempDirCase):
+    def test_unknown_assembly_version_is_exit_2(self):
+        bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R")], {}, assembly="99.0.0")
+        code, _o, err = run_cli("inspect", str(bundle))
+        self.assertEqual(code, 2)
+        self.assertIn("unsupported cloud assembly version", err)
+
+    def test_unknown_cdk_lib_major_is_exit_2(self):
+        bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R")], {}, cdk_lib="3.1.0")
+        self.assertEqual(run_cli("inspect", str(bundle))[0], 2)
+
+    def test_a_report_missing_a_documented_key_is_exit_2(self):
+        bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R")], {})
+        report = load(bundle / "iam-policy-report.json")
+        del report["roles"][0]["managedPolicyArns"]
+        (bundle / "iam-policy-report.json").write_text(json.dumps(report))
+        code, _o, err = run_cli("plan", str(bundle), "--out", str(self.tmp / "p.json"))
+        self.assertEqual(code, 2)
+        self.assertIn("managedPolicyArns", err)
+
+    def test_missing_files_and_non_directories_are_exit_2(self):
+        self.assertEqual(run_cli("inspect", str(self.tmp / "nope"))[0], 2)
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        self.assertEqual(run_cli("inspect", str(empty))[0], 2)
+
+    def test_a_discovery_plan_refuses_a_mapped_report_and_the_reverse(self):
+        mapped = write_bundle(self.tmp / "m", [role("vams-core-example-us-east-1/A/R", name="example-one")], {})
+        self.assertEqual(run_cli("plan", str(mapped), "--out", str(self.tmp / "p.json"))[0], 2)
+        discovery = write_bundle(self.tmp / "d", [role("vams-core-example-us-east-1/A/R")], {})
+        self.assertEqual(run_cli("plan", str(discovery), "--out", str(self.tmp / "p.json"), "--mapped-report")[0], 3)
+
+    def test_the_mapped_report_path_reads_names_from_the_report_and_checks_a_mapping(self):
+        bundle = write_bundle(self.tmp / "m", [role("vams-core-example-us-east-1/A/R", name="example-one")], {})
+        mapping = self.tmp / "mapping.json"
+        mapping.write_text(json.dumps({"vamsStacks": {"precreatedRoles": {"vams-core-example-us-east-1/A/R": "example-one"}}}))
+        out = self.tmp / "p.json"
+        self.assertEqual(run_cli("plan", str(bundle), "--out", str(out), "--mapped-report", "--mapping", str(mapping))[0], 0)
+        self.assertEqual(load(out)["roles"][0]["name"], "example-one")
+        mapping.write_text(json.dumps({"vams-core-example-us-east-1/A/R": "other-name"}))
+        self.assertEqual(run_cli("plan", str(bundle), "--out", str(out), "--mapped-report", "--mapping", str(mapping))[0], 2)
+
+    def test_the_mapping_fragment_is_ready_to_paste(self):
+        out = self.tmp / "p.json"
+        run_cli("plan", str(GOLDEN / "commercial"), "--out", str(out))
+        mapping = load(self.tmp / "p.mapping.json")
+        self.assertFalse(mapping["vamsStacks"]["generateReportOnly"])
+        plan = load(out)
+        self.assertEqual(mapping["vamsStacks"]["precreatedRoles"], {r["path"]: r["name"] for r in plan["roles"]})
+
+    def test_fail_on_wildcard_exits_4_but_still_writes_the_files(self):
+        out = self.tmp / "p.json"
+        code, _o, err = run_cli("plan", str(GOLDEN / "commercial"), "--out", str(out), "--fail-on-wildcard")
+        self.assertEqual(code, 4, err)
+        self.assertTrue(out.exists())
+
+    def test_a_credential_in_the_output_is_refused(self):
+        stmt = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::AKIAABCDEFGHIJKLMNOP"}
+        bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R", [stmt])], {})
+        code, _o, err = run_cli("plan", str(bundle), "--out", str(self.tmp / "p.json"))
+        self.assertEqual(code, 4)
+        self.assertIn("looks like a credential", err)
+        self.assertFalse((self.tmp / "p.json").exists())
+
+    def test_service_linked_roles_are_counted_and_not_planned(self):
+        linked = role("vams-core-example-us-east-1/A/Linked", name="AWSServiceRoleForApplicationAutoScaling_DynamoDBTable", trust=[])
+        bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R"), linked], {})
+        code, out, _e = run_cli("inspect", str(bundle), "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["roles"], {"toCreate": 1, "serviceLinked": 1, "named": 0})
+        out_plan = self.tmp / "p.json"
+        run_cli("plan", str(bundle), "--out", str(out_plan))
+        self.assertEqual([r["path"] for r in load(out_plan)["roles"]], ["vams-core-example-us-east-1/A/R"])
+
+
+class ObjectPlaceholderTests(TempDirCase):
+    def test_a_nested_stack_id_printed_as_an_object_is_scoped_and_flagged(self):
+        stmt = {"Effect": "Allow", "Action": "cloudformation:DescribeStacks", "Resource": ["[object Object]", "(vams-core-example-us-east-1.AWS::StackId)"]}
+        bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R", [stmt])], {})
+        out = self.tmp / "p.json"
+        self.assertEqual(run_cli("plan", str(bundle), "--out", str(out))[0], 0)
+        entry = load(out)["roles"][0]
+        self.assertEqual(entry["statements"][0]["Resource"], ["arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*", "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*"])
+        self.assertIn("object-placeholder", [f["kind"] for f in entry["findings"]])
+
+    def test_an_object_value_anywhere_else_is_refused(self):
+        stmt = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "[object Object]"}
+        bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R", [stmt])], {})
+        self.assertEqual(run_cli("plan", str(bundle), "--out", str(self.tmp / "p.json"))[0], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

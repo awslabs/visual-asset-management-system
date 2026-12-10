@@ -1,0 +1,16 @@
+{
+  "Resources": {
+    "assetLinksService43913C69": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/ApiBuilder/assetLinksService/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "sendEmailB8798357": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/ApiBuilder/sendEmail/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    }
+  }
+}

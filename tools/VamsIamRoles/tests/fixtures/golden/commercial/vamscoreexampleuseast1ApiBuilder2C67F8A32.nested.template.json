@@ -1,0 +1,46 @@
+{
+  "Resources": {
+    "LargeObjectCopyPartsStateMachineEB022F0F": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/ApiBuilder2/LargeObjectCopyPartsStateMachine/Resource"
+      },
+      "Properties": {
+        "StateMachineName": "LargeObjectCopyParts-vams-core-example-us-east-1"
+      },
+      "Type": "AWS::StepFunctions::StateMachine"
+    },
+    "importGlobalPipelineWorkflow15C3C6ED": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/ApiBuilder2/importGlobalPipelineWorkflow/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "largeObjectCopy474657F0": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/ApiBuilder2/largeObjectCopy/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "processWorkflowExecutionOutput1652F2D3": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/ApiBuilder2/processWorkflowExecutionOutput/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "vamsPipelineWorkflows4284D403": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/ApiBuilder2/vamsPipelineWorkflows/Resource"
+      },
+      "Properties": {
+        "LogGroupName": "/aws/vendedlogs/vamsPipelineWorkflows9c5478359d"
+      },
+      "Type": "AWS::Logs::LogGroup"
+    },
+    "workflowServiceAF499A9D": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/ApiBuilder2/workflowService/Resource"
+      },
+      "Type": "AWS::Lambda::Function"
+    }
+  }
+}
