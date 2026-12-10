@@ -255,5 +255,23 @@ class D6Boto3Floor(unittest.TestCase):
                 self.assertIn(marker, Aws(partition, None).client(service).meta.endpoint_url)
 
 
+class D7AccountPrincipals(AwsCase):
+    def test_an_own_account_principal_is_idempotent_as_an_account_id_or_as_an_arn(self):
+        for principal in (ACCOUNT, f"arn:aws:iam::{ACCOUNT}:root"):
+            plan_path, plan = self.make_plan()
+            role = plan["roles"][0]
+            role["trust"]["Statement"].append({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": principal}})
+            self.write_plan(plan_path, plan)
+            world = World()
+            self.assertEqual(self.apply_all(world, plan_path)[0], 0)
+            stored = world.iam.roles[role["name"]]["trust"]["Statement"][-1]["Principal"]["AWS"]
+            self.assertEqual(stored, f"arn:aws:iam::{ACCOUNT}:root")  # what IAM returns
+            world.iam.calls.clear()
+            code, out, _err = self.apply_all(world, plan_path)
+            self.assertEqual((code, json.loads(out)["changes"], world.iam.written()), (0, [], []), principal)
+            code, out, _err = self.aws(world, "audit", str(plan_path), "--json")
+            self.assertEqual((code, json.loads(out)["drift"]), (0, []), principal)
+
+
 if __name__ == "__main__":
     unittest.main()

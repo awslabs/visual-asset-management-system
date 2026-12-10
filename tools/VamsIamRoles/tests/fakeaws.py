@@ -71,6 +71,17 @@ class FakeIam:
     def removals(self) -> list:
         return [c for c in self.calls if c[0] in REMOVAL_CALLS]
 
+    def _as_stored(self, doc):
+        """IAM stores an AWS principal given as an account id as the root ARN of that account."""
+        doc = json.loads(json.dumps(doc))
+        for statement in doc.get("Statement", []):
+            principal = statement.get("Principal")
+            if isinstance(principal, dict) and "AWS" in principal:
+                values = principal["AWS"] if isinstance(principal["AWS"], list) else [principal["AWS"]]
+                values = [f"arn:{self.partition}:iam::{v}:root" if v.isdigit() and len(v) == 12 else v for v in values]
+                principal["AWS"] = values if len(values) > 1 else values[0]
+        return doc
+
     def _check_trust(self, doc):
         self.sent_trust.append(doc)
         if self.guard_trust:
@@ -136,13 +147,13 @@ class FakeIam:
         assert Path == "/"
         if RoleName in self.roles:
             raise FakeError("EntityAlreadyExists", "CreateRole")
-        self.roles[RoleName] = {"trust": doc, "tags": {t["Key"]: t["Value"] for t in Tags}, "boundary": PermissionsBoundary, "attached": set(), "inline": {}}
+        self.roles[RoleName] = {"trust": self._as_stored(doc), "tags": {t["Key"]: t["Value"] for t in Tags}, "boundary": PermissionsBoundary, "attached": set(), "inline": {}}
 
     def update_assume_role_policy(self, RoleName, PolicyDocument):
         self._log("update_assume_role_policy", RoleName=RoleName)
         doc = json.loads(PolicyDocument)
         self._check_trust(doc)
-        self.roles[RoleName]["trust"] = doc
+        self.roles[RoleName]["trust"] = self._as_stored(doc)
 
     def tag_role(self, RoleName, Tags):
         self._log("tag_role", RoleName=RoleName)

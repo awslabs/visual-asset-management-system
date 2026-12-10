@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
+
+_ROOT_ARN = re.compile(r"^arn:[\w-]+:iam::(\d{12}):root$")
 
 
 def _canon(value: Any) -> Any:
@@ -21,6 +24,16 @@ def _canon(value: Any) -> Any:
     return value
 
 
+def _principal(statement: Any) -> Any:
+    """IAM returns an AWS principal given as an account id as the root ARN of that account: compare both as the id."""
+    principal = statement.get("Principal") if isinstance(statement, dict) else None
+    if isinstance(principal, dict) and "AWS" in principal:
+        raw = principal["AWS"]
+        values = [_ROOT_ARN.sub(r"\1", v) if isinstance(v, str) else v for v in (raw if isinstance(raw, list) else [raw])]
+        statement = dict(statement, Principal=dict(principal, AWS=values if isinstance(raw, list) else values[0]))
+    return statement
+
+
 def canonical(doc: Any) -> Any:
     """Order- and wrapper-insensitive form of a policy or trust document."""
     if isinstance(doc, str):
@@ -29,7 +42,7 @@ def canonical(doc: Any) -> Any:
     statements = doc.get("Statement", [])
     if isinstance(statements, dict):
         statements = [statements]
-    doc["Statement"] = sorted((_canon(s) for s in statements), key=lambda s: json.dumps(s, sort_keys=True))
+    doc["Statement"] = sorted((_canon(_principal(s)) for s in statements), key=lambda s: json.dumps(s, sort_keys=True))
     doc.setdefault("Version", "2012-10-17")
     return {key: (value if key == "Statement" else _canon(value)) for key, value in sorted(doc.items())}
 
