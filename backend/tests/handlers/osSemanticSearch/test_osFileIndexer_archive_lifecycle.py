@@ -19,6 +19,7 @@ import types
 from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.handlers.osSemanticSearch.bulkWriteShim import route_bulk_to_single_document_calls
 
 from backend.tests.ssmParametersStub import serve_parameters_from
 from botocore.exceptions import ClientError
@@ -513,7 +514,7 @@ class TestOrphanCleanupFallback:
             "a1", "bucket", "prefix-a/")
 
     def test_orphan_search_drains_and_deletes_by_id(self, fileIndexer):
-        client = MagicMock()
+        client = route_bulk_to_single_document_calls(MagicMock())
         # First search returns two hits, second returns none (drained)
         client.search.side_effect = [
             {"hits": {"hits": [{"_id": "d1"}, {"_id": "d2"}]}},
@@ -531,7 +532,7 @@ class TestOrphanCleanupFallback:
     def test_orphan_search_stops_on_stale_repeat_hits(self, fileIndexer):
         # Deleted docs may linger in results until index refresh; identical
         # hits on the next round must terminate the loop, not spin.
-        client = MagicMock()
+        client = route_bulk_to_single_document_calls(MagicMock())
         client.search.return_value = {"hits": {"hits": [{"_id": "d1"}]}}
         fileIndexer.opensearch_manager = MagicMock()
         fileIndexer.opensearch_manager.is_available.return_value = True
@@ -593,6 +594,8 @@ class TestOrphanCleanupFallback:
         assert deleted == 0
         client.search.assert_not_called()
         client.delete.assert_not_called()
+        # Deletes go through the bulk API (common/indexing/openSearchDocumentWrites.py, #2602).
+        client.bulk.assert_not_called()
 
     @pytest.mark.parametrize("deleted_prefix,expected_id", [
         ("prefix-a/", "dbA#a1#/file.txt"),
@@ -636,7 +639,7 @@ class TestOrphanCleanupFallback:
                 and all(doc.get(f) == v for f, v in terms.items())
             ]}}
 
-        client = MagicMock()
+        client = route_bulk_to_single_document_calls(MagicMock())
         client.search.side_effect = search
         client.delete.side_effect = (
             lambda index, id, ignore=None: deleted_ids.add(id))

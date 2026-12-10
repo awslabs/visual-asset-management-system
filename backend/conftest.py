@@ -355,6 +355,15 @@ def setup_mock_imports():
     sys.modules['common.indexing.fileEnumeration'] = file_enumeration_module
     indexing_pkg_module.fileEnumeration = file_enumeration_module
 
+    # openSearchDocumentWrites sends the indexers' single-document writes through an injected client
+    # and imports opensearchpy only inside its functions, so load the REAL module by path.
+    document_writes_module = import_module_from_path(
+        'common.indexing.openSearchDocumentWrites',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'indexing', 'openSearchDocumentWrites.py')
+    )
+    sys.modules['common.indexing.openSearchDocumentWrites'] = document_writes_module
+    indexing_pkg_module.openSearchDocumentWrites = document_writes_module
+
     # databaseAccess is the search routes' database pre-filter. The real module builds DynamoDB
     # clients and binds CasbinEnforcer at import, so the default here is the mock stand-in; tests of
     # the pre-filter load the real module by path.
