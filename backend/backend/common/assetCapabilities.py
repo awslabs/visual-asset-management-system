@@ -52,6 +52,7 @@ from common.addonAssetCapabilities import (
     ADDON_ASSET_CAPABILITY_LOCATION_CHECKS,
     AssetLocationFacts,
 )
+from common.apiRouteTypes import API_ROUTE_PROBE_SEGMENT
 from custom.customAssetCapabilities import CUSTOM_ASSET_CAPABILITIES
 from customLogging.logger import safeLogger
 
@@ -587,6 +588,15 @@ def render_governing_route(capability_id: str, database_id: str, asset_id: str) 
         return None
     method, template = route
     return method, template.replace("{databaseId}", database_id).replace("{assetId}", asset_id)
+
+
+def denied_governing_route_for_database(enforcer: Any, capability_ids: Iterable[str], database_id: str,
+                                        audit_event: Optional[dict] = None) -> Optional[str]:
+    """``denied_governing_route`` for a capability a database editor adds to ``defaultAssetCapabilities``.
+    No asset exists yet, so the route's ``{assetId}`` takes ``API_ROUTE_PROBE_SEGMENT``, the placeholder the
+    ``/auth/routes`` listing evaluates a path parameter with (a template holds only ``{databaseId}`` and
+    ``{assetId}``). Never auto-approves a cross-call (``enforceAPIPath`` ignores ``lambdaCrossCall``)."""
+    return denied_governing_route(enforcer, capability_ids, database_id, API_ROUTE_PROBE_SEGMENT, audit_event)
 
 
 def denied_governing_route(enforcer: Any, capability_ids: Iterable[str], database_id: str, asset_id: str,

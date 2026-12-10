@@ -1678,7 +1678,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not allowed to create/update database.
+                    description: "Not allowed to create/update database, or a capability named in defaultAssetCapabilities has a governing route the caller may not use. Nothing is written."
                 "500":
                     description: Error processing request.
                     content:
@@ -1807,7 +1807,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: "Not authorized to update database. Decided before the database is looked up, so a refused caller gets this whether or not the database exists. Nothing is written."
+                    description: "Not authorized to update database. Decided before the database is looked up, so a refused caller gets this whether or not the database exists. Also returned when a capability newly added to defaultAssetCapabilities has a governing route the caller may not use (audited with the route). Nothing is written."
                     content:
                         application/json:
                             schema:
