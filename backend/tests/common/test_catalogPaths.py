@@ -46,34 +46,34 @@ class TestAssetRootKey:
 
 class TestCatalogKey:
     def test_flat_layout(self):
-        assert cp.catalog_key(_row("assets/a1/"), "parquet/t1/part-0.parquet", FLAT) == \
+        assert cp.catalog_key(_row("assets/a1/"), "parquet/t1/part-0.parquet", FLAT, None) == \
             "assets/a1/catalog/parquet/t1/part-0.parquet"
 
     def test_by_database_layout(self):
         row = _row("team1/dbA/a9/", asset_id="a9")
-        assert cp.catalog_key(row, "parquet/t1/part-0.parquet", BY_DATABASE) == \
+        assert cp.catalog_key(row, "parquet/t1/part-0.parquet", BY_DATABASE, None) == \
             "team1/dbA/a9/catalog/parquet/t1/part-0.parquet"
 
     def test_an_existing_folder_root_is_used_as_stored(self):
-        assert cp.catalog_key(_row("assets/projects/p7/"), "schema.json", FLAT) == \
+        assert cp.catalog_key(_row("assets/projects/p7/"), "schema.json", FLAT, None) == \
             "assets/projects/p7/catalog/schema.json"
 
     @pytest.mark.parametrize("relative", ["../x", "/abs", "a//b", "", "a/../b", "a/", "./x", "a/./b", ".", "..",
                                           "a\\b", "a\x00b", "a\nb", "a\x7fb"])
     def test_a_relative_path_that_is_not_plain_raises(self, relative):
         with pytest.raises(cp.CatalogPathError):
-            cp.catalog_key(_row("assets/a1/"), relative, FLAT)
+            cp.catalog_key(_row("assets/a1/"), relative, FLAT, None)
 
     def test_a_key_over_the_s3_limit_raises_and_the_limit_itself_passes(self):
         row = _row("assets/a1/")
         prefix = "assets/a1/catalog/"
         fits = "k" * (cp.MAX_KEY_BYTES - len(prefix))
-        assert len(cp.catalog_key(row, fits, FLAT).encode()) == cp.MAX_KEY_BYTES
+        assert len(cp.catalog_key(row, fits, FLAT, None).encode()) == cp.MAX_KEY_BYTES
         with pytest.raises(cp.CatalogPathError):
-            cp.catalog_key(row, fits + "k", FLAT)
+            cp.catalog_key(row, fits + "k", FLAT, None)
         # Multi-byte characters count as bytes, not characters.
         with pytest.raises(cp.CatalogPathError):
-            cp.catalog_key(row, "\u00e9" * (cp.MAX_KEY_BYTES // 2), FLAT)
+            cp.catalog_key(row, "\u00e9" * (cp.MAX_KEY_BYTES // 2), FLAT, None)
 
     def test_a_key_held_by_a_nested_asset_is_refused(self):
         """The writer passes the asset's NestedLocations; a catalog key inside another asset's location is not
@@ -87,9 +87,23 @@ class TestCatalogKey:
         # Control: a sibling key and the same key with no nested locations are fine.
         assert cp.catalog_key(row, "other/part-0.parquet", FLAT, nested=nested) == \
             "assets/a1/catalog/other/part-0.parquet"
-        assert cp.catalog_key(row, "child/part-0.parquet", FLAT) == "assets/a1/catalog/child/part-0.parquet"
+        assert cp.catalog_key(row, "child/part-0.parquet", FLAT, None) == "assets/a1/catalog/child/part-0.parquet"
         empty = assetLocations.NestedLocations("assets/a1/", [], source="rows")
         assert cp.catalog_key(row, "child/part-0.parquet", FLAT, nested=empty)
+
+    def test_nested_locations_of_another_location_are_refused(self):
+        """A NestedLocations built for a sibling asset must not stand in for this asset's own."""
+        row = _row("assets/a1/")
+        other = assetLocations.NestedLocations("assets/a2/", [], source="rows")
+        with pytest.raises(cp.CatalogPathError):
+            cp.catalog_key(row, "x", FLAT, other)
+        # The leading slash of a stored location does not make the same root another one.
+        same = assetLocations.NestedLocations("/assets/a1/", [], source="rows")
+        assert cp.catalog_key(row, "x", FLAT, same) == "assets/a1/catalog/x"
+
+    def test_nested_is_a_required_argument(self):
+        with pytest.raises(TypeError):
+            cp.catalog_key(_row("assets/a1/"), "x", FLAT)
 
     def test_location_state_names_the_three_cases(self):
         assert cp.location_state(_row("assets/a1/")) == cp.LOCATION_FOLDER
@@ -102,7 +116,7 @@ class TestCatalogKey:
     @pytest.mark.parametrize("row", [_row("assets/a1"), _row(None)])
     def test_a_non_folder_location_has_no_catalog_key(self, row):
         with pytest.raises(cp.CatalogPathError):
-            cp.catalog_key(row, "x", FLAT)
+            cp.catalog_key(row, "x", FLAT, None)
 
 
 class TestCanonicalRelativeKey:

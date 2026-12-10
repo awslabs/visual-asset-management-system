@@ -369,8 +369,10 @@ describe.each(CELLS)("CatalogLauncherConstruct with CDK Nag on ($name)", (cell) 
         const findings = Annotations.fromStack(stack)
             .findError("*", Match.stringLikeRegexp("AwsSolutions-(IAM|SQS)"))
             .map((f) => f.entry.data as string)
-            // The audit log-group `:*` grants of the shared logging helper are suppressed once, at the
-            // add-on stack level, which the slice that builds the add-on stack adds (not by this construct).
+            // The audit log-group `:*` grants come from setupSecurityAndLoggingEnvironmentAndPermissions, which
+            // suppresses them itself with a regex on `AuditLogGroup` in the log-group id. This fixture names its
+            // log groups `Audit<Name>`, so the regex does not match them and the finding shows; a real stack
+            // names them under that regex.
             .filter((message) => !/Resource::<Audit\w+\.Arn>:\*/.test(message));
         expect(findings).toEqual([]);
         const all = Annotations.fromStack(stack).findError(

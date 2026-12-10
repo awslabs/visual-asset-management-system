@@ -24,7 +24,7 @@ from aws_lambda_powertools.utilities.parser import BaseModel, validator
 from pydantic import Field, StrictInt, StrictStr, conint
 
 from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE
-from common.validators import id_pattern
+from common.validators import id_pattern, validate_asset_id
 from common.workflows import executionLocks as el
 from common.workflows import systemPipelines as sp
 
@@ -99,7 +99,7 @@ class CatalogLaunchMessageModel(BaseModel, extra='forbid'):
     refused, never ignored."""
     schemaVersion: StrictInt
     databaseId: StrictStr = Field(..., regex=id_pattern)
-    assetId: StrictStr = Field(..., regex=id_pattern)
+    assetId: StrictStr  # the asset id rule of the API (validate_asset_id), not the database id pattern
     relativeFileKey: StrictStr = Field(..., min_length=1, max_length=_MAX_KEY_LENGTH)  # "/" is the whole asset
     versionId: StrictStr = Field("", max_length=_MAX_KEY_LENGTH)
     runId: StrictStr = Field(..., regex=r"^[-_a-zA-Z0-9]{1,64}$")
@@ -112,6 +112,15 @@ class CatalogLaunchMessageModel(BaseModel, extra='forbid'):
     def _version_is_one(cls, value):
         if value != SYSTEM_LAUNCH_SCHEMA_VERSION:
             raise ValueError("unsupported schemaVersion")
+        return value
+
+    @validator("assetId")
+    def _asset_id_is_valid(cls, value):
+        # Asset ids follow the API's asset rule (up to 255 characters; spaces, dots, commas and apostrophes
+        # allowed; bucket sync names new assets under it), which is broader than the database id pattern.
+        valid, _message = validate_asset_id("assetId", value)
+        if not valid:
+            raise ValueError("assetId is invalid")
         return value
 
     @validator("relativeFileKey")

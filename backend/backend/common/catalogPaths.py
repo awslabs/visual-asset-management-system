@@ -70,13 +70,15 @@ def _plain_segment(segment: str) -> bool:
 
 
 def catalog_key(asset_row: Optional[Dict[str, Any]], relative: str,
-                registration: Optional[Dict[str, Any]], nested: Any = None) -> str:
+                registration: Optional[Dict[str, Any]], nested: Any) -> str:
     """The object key of ``catalog/<relative>`` in the asset.
 
     Raises CatalogPathError when the stored location is not a folder (a single-file asset, or a row with no
     stored location: see ``location_state``); when ``relative`` is empty, starts with ``/``, or has an empty,
-    ``.`` or ``..`` segment, a backslash or a control character; when the key is over MAX_KEY_BYTES; and, with
-    ``nested`` (the asset's ``NestedLocations``), when the key is held by another asset."""
+    ``.`` or ``..`` segment, a backslash or a control character; when the key is over MAX_KEY_BYTES; when
+    ``nested`` was built for another location than the asset's own root; and when the key is held by another
+    asset. ``nested`` is required: pass the asset's ``NestedLocations``, or an explicit ``None`` only for a
+    caller that has no nested lookup (a read path that writes nothing)."""
     if location_state(asset_row) != LOCATION_FOLDER:
         raise CatalogPathError("the asset's stored location is not a folder")
     if not isinstance(relative, str) or not relative or relative.startswith("/") \
@@ -87,8 +89,11 @@ def catalog_key(asset_row: Optional[Dict[str, Any]], relative: str,
         raise CatalogPathError("the catalog path names no key")
     if len(key.encode("utf-8")) > MAX_KEY_BYTES:
         raise CatalogPathError("the catalog key is longer than an S3 key can be")
-    if nested is not None and nested.holder(key) is not None:
-        raise CatalogPathError("the catalog key is held by another asset")
+    if nested is not None:
+        if nested.location != assetLocations.normalize_location(asset_root_key(asset_row, registration)):
+            raise CatalogPathError("the nested locations were built for another location")
+        if nested.holder(key) is not None:
+            raise CatalogPathError("the catalog key is held by another asset")
     return key
 
 
