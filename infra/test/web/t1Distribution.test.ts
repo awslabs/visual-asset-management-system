@@ -396,9 +396,9 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
         }
     });
 
-    test("the CSP attribute and all six listener-rule priorities survive on the same listener", () => {
+    test("the CSP attribute and all seven listener-rule priorities survive on the same listener", () => {
         // Co-existence fence: `sslPolicy` is set on the SAME listener object that carries the CSP
-        // attribute and the six ApplicationListenerRules. If a fix rebuilt the listener rather than
+        // attribute and the seven ApplicationListenerRules. If a fix rebuilt the listener rather than
         // adding a prop, this is what notices.
         const s = S.commercialAlb();
         expect(albCsp(s)).toContain("script-src");
@@ -406,7 +406,7 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
             .ofType(LISTENER_RULE)
             .map((r) => r.properties.Priority)
             .sort((a, b) => a - b);
-        expect(priorities).toEqual([1, 2, 3, 4, 5, 6]);
+        expect(priorities).toEqual([2, 3, 10, 20, 30, 40, 50]);
     });
 });
 

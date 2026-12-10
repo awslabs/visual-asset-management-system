@@ -10,6 +10,8 @@
  *   * the anonymous routes registered under `/api/`, which CloudFront forwards under their own path
  *     while every other `/api/*` path is forwarded without the prefix, and the path patterns the ALB
  *     redirects to the stage;
+ *   * what a request loses on the ALB redirect: a followed 302 turns a `POST` into a `GET`, and a
+ *     browser drops `Authorization` on a redirect to another origin;
  *   * the configuration field that names an operator-supplied execute-api VPC endpoint for a
  *     `PRIVATE` API, and the one that serves the API on a custom domain;
  *   * the core stack output that carries the invoke URL;
@@ -17,7 +19,8 @@
  *   * the Stage Path Fronting section, which both OpenAPI base URL texts point at.
  * No page may say a front absorbs the stage, that a CLI profile or other client reaching the API
  * through a front survives a change of the invoke URL (setup stores the base URL that amplify-config
- * returns), or that the CloudFront `/api/*` behavior reaches only the bootstrap routes.
+ * returns), that the CloudFront `/api/*` behavior reaches only the bootstrap routes, or that the ALB
+ * matches `/api*`.
  *
  * Durable (root CLAUDE.md Rule 13): the stage, the routes, the redirects, the field, the output and the
  * section can change again, and either wrong wording can be written again.
@@ -100,13 +103,14 @@ function apiPrefixedRoutes(): string[] {
     );
 }
 
-/** The path patterns of the ALB listener rules that redirect to the REST API stage. */
+/** The path patterns of the ALB listener rules that redirect to the REST API host. */
 function albRedirectPatterns(): string[] {
     return Array.from(
-        read(ALB).matchAll(
-            /path: `\/\$\{props\.apiStageName\}\/#\{path\}`[\s\S]*?pathPatterns\(\[([^\]]*)\]\)/g
-        ),
-        (m) => Array.from(m[1].matchAll(/"([^"]+)"/g), (p) => p[1])
+        read(ALB).matchAll(/host: `\$\{props\.apiUrl\}`[\s\S]*?pathPatterns\(\[([^\]]*)\]\)/g),
+        (m) =>
+            m[1].trim() === "...Config.API_STAGE_PREFIXED_ROUTE_PATHS"
+                ? [...API_STAGE_PREFIXED_ROUTE_PATHS]
+                : Array.from(m[1].matchAll(/"([^"]+)"/g), (p) => p[1])
     ).flat();
 }
 
@@ -160,7 +164,9 @@ describe("The API base URL documentation matches the stage and the fronting", ()
         expect(API_GATEWAY_STAGE_NAME).not.toBe("");
         expect(apiPrefixedRoutes()).toContain("/api/amplify-config");
         expect(apiPrefixedRoutes().sort()).toEqual([...API_STAGE_PREFIXED_ROUTE_PATHS].sort());
-        expect(albRedirectPatterns()).toContain("/secure-config*");
+        expect(albRedirectPatterns().sort()).toEqual(
+            [...API_STAGE_PREFIXED_ROUTE_PATHS, "/api/*", "/secure-config*"].sort()
+        );
         expect(externalEndpointField()).not.toBe("");
         expect(customDomainField()).not.toBe("");
         expect(catchAllManagedPolicies()).toEqual(["CachingDisabled", "AllViewerExceptHostHeader"]);
@@ -225,6 +231,18 @@ describe("The API base URL documentation matches the stage and the fronting", ()
         expect(text).toContain("(../architecture/networking.md#stage-path-fronting)");
     });
 
+    test.each<[string, () => string]>([
+        ...BASE_URL_TEXTS,
+        [
+            "networking.md Stage Path Fronting",
+            () => section(page("architecture/networking.md"), "### Stage Path Fronting"),
+        ],
+    ])("%s says what a request loses on the ALB redirect", (_, text) => {
+        for (const term of ["302", "`POST`", "`GET`", "`Authorization`"]) {
+            expect(text()).toContain(term);
+        }
+    });
+
     test("both OpenAPI base URL texts point at Stage Path Fronting", () => {
         expect(page("architecture/networking.md").split("\n")).toContain("### Stage Path Fronting");
         expect(firstServer().description).toContain("Stage Path Fronting");
@@ -251,6 +269,7 @@ describe("The API base URL documentation matches the stage and the fronting", ()
         const bootstrapOnly = (s: string) =>
             s.includes("/api/*") &&
             /\b(reach(es)? only|only reach(es)?|for the bootstrap calls only)\b/i.test(s);
+        const albApiStar = (s: string) => /\bALB\b/.test(s) && s.includes("`/api*`");
 
         test("the sentence checks flag the wordings they forbid (control)", () => {
             expect(absorbs("The front absorbs the stage path.")).toBe(true);
@@ -269,6 +288,8 @@ describe("The API base URL documentation matches the stage and the fronting", ()
                 )
             ).toBe(true);
             expect(bootstrapOnly("The `/api/*` behavior forwards every other path.")).toBe(false);
+            expect(albApiStar("The ALB answers `/api*` with a redirect.")).toBe(true);
+            expect(albApiStar("The ALB answers `/api/*` with a redirect.")).toBe(false);
         });
 
         test("no page or OpenAPI text says the CloudFront /api/* behavior reaches only some routes", () => {
@@ -279,6 +300,19 @@ describe("The API base URL documentation matches the stage and the fronting", ()
             const offenders = texts.flatMap(([rel, text]) =>
                 sentences(text)
                     .filter(bootstrapOnly)
+                    .map((s) => `${rel}: ${s.trim()}`)
+            );
+            expect(offenders).toEqual([]);
+        });
+
+        test("no page or OpenAPI text says the ALB matches /api*", () => {
+            const texts: Array<[string, string]> = [
+                ...docsPages().map((rel): [string, string] => [rel, page(rel)]),
+                [OPENAPI, read(OPENAPI)],
+            ];
+            const offenders = texts.flatMap(([rel, text]) =>
+                sentences(text)
+                    .filter(albApiStar)
                     .map((s) => `${rel}: ${s.trim()}`)
             );
             expect(offenders).toEqual([]);
