@@ -15,6 +15,7 @@ from .aws import Aws, AwsError, identity_pool_verifier, is_missing, paged, trans
 from .canon import compact_json
 from .errors import EXIT_DRIFT, EXIT_OK, InputError, PolicyError, TrustGuardError, UsageError
 from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, compact_size
+from .permissions import role_permission_problems
 from .removal import is_listed, read_removal
 from .live import Change, Desired, compare, desired_roles, execute, read_live, trust_audit, verified_audiences
 from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
@@ -59,6 +60,9 @@ def check_plan(plan: dict, account: str, partition: str) -> None:
         for doc in list((role.get("inline") or {}).values()) + list((role.get("customerPolicies") or {}).values()):
             if not isinstance(doc, dict) or not doc.get("Statement"):
                 raise InputError(f"{name}: a policy document has no statement")
+    problems = [p for role in plan["roles"] for p in role_permission_problems(role, account, partition)]
+    if problems:
+        raise PolicyError(f"{len(problems)} permission problem(s) in the plan; nothing was changed: " + "; ".join(problems[:20]))
 
 
 def guard_plan(plan: dict, account: str, partition: str, known: tuple) -> None:

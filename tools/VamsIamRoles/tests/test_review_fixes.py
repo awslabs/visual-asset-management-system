@@ -96,5 +96,73 @@ class D2RemovalBinding(AwsCase):
         self.assertIn(old["roles"][0]["name"], world.iam.roles)
 
 
+class D3PlanIntegrity(AwsCase):
+    def run_apply(self, world, plan_path, *extra):
+        return self.aws(world, "apply", str(plan_path), "--apply", "--json", *extra)
+
+    def test_a_plan_edited_after_it_was_written_is_refused_until_it_is_re_validated(self):
+        plan_path, plan = self.make_plan()
+        world = World()
+        self.assertEqual(self.run_apply(world, plan_path)[0], 0)  # unedited: the manifest matches
+        plan["options"]["tags"] = {"team": "iam"}
+        self.write_plan(plan_path, plan)
+        world = World()
+        code, _out, err = self.run_apply(world, plan_path)
+        self.assertEqual(code, 4)
+        self.assertIn("edited", err)
+        self.assertEqual(world.iam.calls, [])
+        self.assertEqual(self.run_apply(world, plan_path, "--plan-sha256", "0" * 64)[0], 4)
+        self.assertEqual(run_cli("validate", str(plan_path), "--offline", "--approve", "--json")[0], 0)
+        self.assertEqual(self.run_apply(world, plan_path)[0], 0)
+        self.assertEqual(next(iter(world.iam.roles.values()))["tags"], {"team": "iam"})
+
+    def test_a_plan_that_cannot_be_validated_cannot_be_approved(self):
+        plan_path, plan = self.make_plan()
+        plan["roles"][0]["managedPolicyArns"].append("arn:aws:iam::aws:policy/AdministratorAccess")
+        self.write_plan(plan_path, plan)
+        code, out, _err = run_cli("validate", str(plan_path), "--offline", "--approve", "--json")
+        self.assertEqual(code, 4)
+        self.assertNotIn("approved", json.loads(out))
+        world = World()
+        self.assertEqual(self.run_apply(world, plan_path)[0], 4)
+        self.assertEqual(world.iam.calls, [])
+
+    def edited(self, edit):
+        plan_path, plan = self.make_plan()
+        edit(plan)
+        self.write_plan(plan_path, plan)
+        world = World()
+        return self.apply_all(world, plan_path), world, plan_path
+
+    def test_unplanned_managed_policies_are_refused_before_any_aws_call(self):
+        for arn in ("arn:aws:iam::aws:policy/AdministratorAccess", "arn:aws:iam::aws:policy/ReadOnlyAccess", "arn:aws:iam::aws:policy/service-role/AmazonSageMakerFullAccess", "arn:aws:iam::999999999999:policy/other"):
+            (code, _out, err), world, _path = self.edited(lambda p, a=arn: p["roles"][0]["managedPolicyArns"].append(a))
+            self.assertIn(code, (2, 4), arn)  # 2: outside the account or partition, 4: refused by the allow rule
+            self.assertEqual(world.iam.calls, [], arn)
+
+    def test_the_policies_a_plan_already_attaches_pass_the_allow_rule(self):
+        for cell in ("commercial", "commercial-all-pipelines", "govcloud", "eusovereign"):
+            plan_path, _plan = self.make_plan(cell)
+            self.assertEqual(run_cli("validate", str(plan_path), "--offline", "--json")[0], 0, cell)
+
+    def test_wildcard_and_privilege_escalation_statements_are_refused(self):
+        bad = [
+            {"Effect": "Allow", "Action": "*", "Resource": "*"},
+            {"Effect": "Allow", "Action": ["s3:GetObject", "iam:*"], "Resource": "*"},
+            {"Effect": "Allow", "Action": "iam:AttachRolePolicy", "Resource": "*"},
+            {"Effect": "Allow", "NotAction": "iam:DeleteUser", "Resource": "*"},
+        ]
+        for statement in bad:
+            def edit(plan, st=statement):
+                role = next(r for r in plan["roles"] if r["inline"])
+                name = next(iter(role["inline"]))
+                role["inline"][name]["Statement"].append(st)
+                role["statements"].append(st)
+
+            (code, _out, _err), world, _path = self.edited(edit)
+            self.assertEqual(code, 4, statement)
+            self.assertEqual(world.iam.calls, [], statement)
+
+
 if __name__ == "__main__":
     unittest.main()

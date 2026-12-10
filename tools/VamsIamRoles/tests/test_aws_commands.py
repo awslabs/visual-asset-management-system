@@ -13,6 +13,7 @@ from vams_iam_roles import cli
 from vams_iam_roles.aws import IAM_REGION
 from vams_iam_roles.canon import doc_hash, same_doc
 from vams_iam_roles.finalize import narrow_resource
+from vams_iam_roles.manifest import file_sha256
 from vams_iam_roles.trust import PLACEHOLDER_POOL_ID, trust_problems
 
 ACCOUNT = "111111111111"
@@ -40,14 +41,15 @@ class AwsCase(TempDirCase):
         return run_cli(*args)
 
     def apply_all(self, world: World, plan_path, *extra: str) -> tuple:
-        return self.aws(world, "apply", str(plan_path), "--apply", "--json", *extra)
+        # the reviewed hash is passed explicitly: most tests edit the plan file after `plan` on purpose
+        return self.aws(world, "apply", str(plan_path), "--apply", "--json", "--plan-sha256", file_sha256(plan_path), *extra)
 
 
 class ApplyTests(AwsCase):
     def test_dry_run_is_the_default_and_writes_nothing(self):
         plan_path, plan = self.make_plan()
         world = World()
-        code, out, _err = self.aws(world, "apply", str(plan_path), "--json")
+        code, out, _err = self.aws(world, "apply", str(plan_path), "--json", "--plan-sha256", file_sha256(plan_path))
         result = json.loads(out)
         self.assertEqual(code, 0)
         self.assertEqual(result["mode"], "dry-run")
@@ -244,7 +246,7 @@ class ApplyTests(AwsCase):
             plan_path, plan = self.make_plan(cell)
             self.assertEqual(plan["generatedFrom"]["partition"], partition)
             world = World(partition=partition)
-            self.assertEqual(self.aws(world, "apply", str(plan_path), "--json")[0], 0)
+            self.assertEqual(self.aws(world, "apply", str(plan_path), "--json", "--plan-sha256", file_sha256(plan_path))[0], 0)
             self.assertIn(("iam", IAM_REGION[partition]), world.regions)
             self.assertEqual(IAM_REGION[partition], region)
 

@@ -39,6 +39,7 @@ from .plan import (
     read_plan,
     write_text,
 )
+from .manifest import approve, verify_plan_file
 from .removal import make_removal_plan
 from .finalize import render_finalize, render_narrow, run_finalize, run_narrow
 from .review import render_review
@@ -107,6 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     validate = sub.add_parser("validate", parents=[common, aws_common], help="offline checks and IAM Access Analyzer validation of a plan")
     validate.add_argument("plan", help="plan file")
+    validate.add_argument("--approve", action="store_true", help="when every check passes, record this plan file's hash in its manifest so `apply` accepts it")
     validate.add_argument("--offline", action="store_true", help="skip Access Analyzer (no AWS call)")
     validate.add_argument("--require-access-analyzer", action="store_true", help="exit 6 when Access Analyzer cannot be used")
     validate.add_argument("--fail-on", default="error", choices=sorted(FAIL_LEVELS), help="lowest Access Analyzer finding type that exits 4 (default error)")
@@ -114,6 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     apply_ = sub.add_parser("apply", parents=[common, aws_common], help="create or update the roles of a plan (dry run unless --apply)")
     apply_.add_argument("plan", help="plan file")
     apply_.add_argument("--apply", action="store_true", dest="write", help="write to IAM (without it nothing is written)")
+    apply_.add_argument("--plan-sha256", metavar="HEX", help="SHA-256 of the plan file you reviewed (instead of the manifest beside it)")
     apply_.add_argument("--allow-removal", action="store_true", help="also execute removals; needs a plan written by `diff --removal-plan`")
 
     audit = sub.add_parser("audit", parents=[common, aws_common], help="compare the live roles with a plan (exit 7 drift, 5 trust problem)")
@@ -293,12 +296,16 @@ def cmd_validate(args: argparse.Namespace) -> int:
     plan = read_plan(args.plan)
     aws = None if args.offline else _aws(args, plan)
     result, code = run_validate(plan, aws, offline=args.offline, fail_on=args.fail_on, require_aa=args.require_access_analyzer)
+    if args.approve and code == EXIT_OK:
+        approve(args.plan, __version__)
+        result["approved"] = True
     _emit(args, result, render_validate(result))
     return code
 
 
 def cmd_apply(args: argparse.Namespace) -> int:
     plan = read_plan(args.plan)
+    verify_plan_file(args.plan, args.plan_sha256)
     result, code = run_apply(plan, _aws(args, plan), write=args.write, allow_removal=args.allow_removal)
     _emit(args, result, render_apply(result))
     return code
