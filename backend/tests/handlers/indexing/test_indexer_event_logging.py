@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import json
 import pytest
+from tests.handlers.osSemanticSearch.bulkWriteShim import route_bulk_to_single_document_calls
 
 from tests.handlers.osSemanticSearch.test_osIndexer_batch_failure_reporting import _load_indexer, _response
 from tests.handlers.indexing.test_sqsBucketSync_recreation_guard import _load as _load_bucket_sync
@@ -221,7 +222,7 @@ def _logged_calls(mock_logger):
 @pytest.mark.unit
 class TestIndexerSearchServiceErrorsCarryNoValues:
     def _client(self):
-        client = MagicMock()
+        client = route_bulk_to_single_document_calls(MagicMock())
         client.index.side_effect = _immense_term_error()
         manager = MagicMock()
         manager.is_available.return_value = True
@@ -264,7 +265,7 @@ class TestIndexerSearchServiceErrorsCarryNoValues:
             400, "mapper_parsing_exception",
             {"error": {"root_cause": [{"type": "mapper_parsing_exception",
                                        "reason": "invalid_shape_exception " + bad_shape}]}})
-        client = MagicMock()
+        client = route_bulk_to_single_document_calls(MagicMock())
         client.index.side_effect = [geo_error, {"result": "created"}]
         manager = MagicMock()
         manager.is_available.return_value = True

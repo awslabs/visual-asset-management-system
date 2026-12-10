@@ -1407,7 +1407,7 @@ Fields that can be referenced in ABAC policy rules: `databaseId`, `assetName`, `
 
 -   **Compliance objects.** The compliance handlers annotate `complianceSchema` objects with `complianceSchemaName`, `complianceEvaluation` objects with `databaseId` + `complianceState`, `complianceCascade` objects with `cascadeId`, and `complianceBinding` objects with `databaseId`.
 -   **`complianceState` is real on a few routes only.** It carries the asset's state only on the quarantine list, release and exception routes and on the single-asset state GET. Every other evaluation route passes `""`, and the docs say so, so a constraint on `complianceState` decides only those routes.
--   **Binding checks.** A schema bind or unbind checks `complianceBinding` `PUT`/`DELETE` on the database (an asset binding uses the asset's database), the schema, and a `GET` of the target `database`/`asset` row. It never checks a write on the target, because a binding writes compliance records only.
+-   **Binding checks.** A schema bind or unbind checks `complianceBinding` `PUT`/`DELETE` on the database (an asset binding uses the asset's database), the schema, and a `GET` of the target `database`/`asset` row. It never checks a write on the target, because the bind itself writes compliance records only. With automatic evaluation on, a database bind queues an evaluation of each asset it reaches and an asset binding change one of that asset, and those evaluations run the schema's pipeline rules as the system user.
 
 #### **Quarantine-Blocks-Download Guard Callers (`common/compliance/quarantineGuard.py`)**
 

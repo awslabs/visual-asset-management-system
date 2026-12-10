@@ -3850,7 +3850,7 @@ const CORE_RULES: Rule[] = [
             g(c, "app.authProvider.useCognito.enabled") &&
             g(c, "app.authProvider.useCognito.retainLegacyGroupsAttribute") == undefined,
         message:
-            "useCognito.retainLegacyGroupsAttribute is not set, so it defaults to true and the user pool keeps declaring the custom:groups attribute that existing deployments' user pools carry. Leave it unset or true for an existing deployment. A new deployment must set it to false, or creating the user pool fails with Amazon Cognito's attribute name error.",
+            "useCognito.retainLegacyGroupsAttribute is not set, so it defaults to true and the user pool declares the custom:groups attribute. That is right only for a user pool first created before v2.6.6, which already declares it. A deployment created on v2.6.6 or later, and a new deployment, must set it to false, because Amazon Cognito rejects the attribute name: adding it to a user pool created without it fails the update, and creating a user pool with it fails.",
     },
     ...additionalTokenAudienceRules(
         "app.authProvider.useCognito",
