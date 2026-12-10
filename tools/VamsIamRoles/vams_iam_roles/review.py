@@ -33,6 +33,7 @@ def render_review(plan: dict) -> str:
         "sns-asset-topic": "SNS resource scoped by rule to the AssetTopic* topics",
         "object-placeholder": "Value the report prints as an object",
         "nameless-role-arn": "Role ARN without a role name (discovery report)",
+        "needs-mapped-report": "Statement that passes a role with no name yet (written by the plan made from the mapped report)",
         "not-element": "NotAction or NotResource statement",
     }
     review = {}

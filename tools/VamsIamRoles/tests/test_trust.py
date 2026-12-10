@@ -76,6 +76,31 @@ class TrustGuardTests(unittest.TestCase):
         stmt["Condition"] = {"ArnLike": {"aws:SourceArn": f"arn:aws:states:us-east-1:{ACCOUNT}:stateMachine:*"}, "StringEquals": {"aws:SourceAccount": ACCOUNT}}
         self.assertEqual(self.problems(stmt), [])
 
+    def test_the_own_account_pair_cdk_writes_for_step_functions_is_accepted_in_every_partition(self):
+        for partition in ("aws", "aws-us-gov", "aws-eusc"):
+            stmt = {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "states.amazonaws.com"}}
+            stmt["Condition"] = {"ArnLike": {"aws:SourceArn": f"arn:{partition}:states:us-east-1:{ACCOUNT}:stateMachine:*"}, "StringEquals": {"aws:SourceAccount": ACCOUNT}}
+            self.assertEqual(trust_problems({"Statement": [stmt]}, ACCOUNT, partition), [], partition)
+
+    def test_a_wildcard_source_arn_without_a_matching_source_account_is_refused(self):
+        arn = f"arn:aws:states:us-east-1:{ACCOUNT}:stateMachine:*"
+        cases = {
+            "no source account": {"ArnLike": {"aws:SourceArn": arn}},
+            "foreign source account": {"ArnLike": {"aws:SourceArn": arn}, "StringEquals": {"aws:SourceAccount": "222222222222"}},
+            "source account under a like operator": {"ArnLike": {"aws:SourceArn": arn}, "StringLike": {"aws:SourceAccount": ACCOUNT}},
+            "source account list with another account": {"ArnLike": {"aws:SourceArn": arn}, "StringEquals": {"aws:SourceAccount": [ACCOUNT, "222222222222"]}},
+        }
+        for name, condition in cases.items():
+            with self.subTest(name):
+                stmt = lambda_stmt()
+                stmt["Condition"] = condition
+                self.assertTrue(self.problems(stmt))
+
+    def test_a_foreign_account_in_the_source_arn_is_refused_even_with_our_source_account(self):
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"ArnLike": {"aws:SourceArn": "arn:aws:states:us-east-1:222222222222:stateMachine:*"}, "StringEquals": {"aws:SourceAccount": ACCOUNT}}
+        self.assertTrue(any("outside account" in p for p in self.problems(stmt)))
+
     def test_source_arn_wildcard_under_an_exact_operator_is_refused(self):
         stmt = lambda_stmt()
         stmt["Condition"] = {"ArnEquals": {"aws:SourceArn": f"arn:aws:states:us-east-1:{ACCOUNT}:stateMachine:*"}}

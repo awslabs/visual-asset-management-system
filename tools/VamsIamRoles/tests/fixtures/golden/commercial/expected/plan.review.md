@@ -21,15 +21,15 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 - `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 3: arn:aws:logs:us-east-1:111111111111:log-group:*vams*:* on: logs:FilterLogEvents
 - `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:execution:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
-- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 6: arn:aws:lambda:us-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
-- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole` statement 6: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
+- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 5: arn:aws:lambda:us-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
+- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole` statement 5: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
 - `vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiAssetSummary/SystemGenAiAssetSummarySummarizeAsset/ServiceRole` statement 1: arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0 on: bedrock:InvokeModel
 - `vams-core-example-us-east-1/SearchBuilder/assetIndexer/ServiceRole` statement 2: arn:aws:ssm:us-east-1:111111111111:parameter/*vams* on: ssm:GetParameter
 
-### Role ARN without a role name (discovery report) (2)
+### Statement that passes a role with no name yet (written by the plan made from the mapped report) (2)
 
-- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 0: role ARN without a role name (discovery report)
-- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole` statement 0: role ARN without a role name (discovery report)
+- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
+- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
 
 ### Value the report prints as an object (1)
 
@@ -137,12 +137,12 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | `vams-pcr-eb30bb14cc0b` | 3195 | inline |
 | `vams-pcr-9e865fcee1cb` | 3124 | inline |
 | `vams-pcr-32dc7bb11894` | 3043 | inline |
-| `vams-pcr-59f62b44707c` | 2800 | inline |
+| `vams-pcr-59f62b44707c` | 2713 | inline |
 | `vams-pcr-535573bdabab` | 2623 | inline |
-| `vams-pcr-a87f60f5ab8e` | 2595 | inline |
 | `vams-pcr-ec91ec690ee1` | 2560 | inline |
 | `vams-pcr-0551457535d9` | 2553 | inline |
 | `vams-pcr-6732c2d556f3` | 2528 | inline |
+| `vams-pcr-a87f60f5ab8e` | 2432 | inline |
 | `vams-pcr-507a6db6f3b5` | 2241 | inline |
 | `vams-pcr-1b2ac3bd1917` | 2234 | inline |
 | `vams-pcr-1c5d7c65318f` | 2174 | inline |

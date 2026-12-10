@@ -121,9 +121,29 @@ def _statement_problems(index: int, statement: dict, account: str, partition: st
                 out.extend(found)
                 if key in COGNITO_AUDIENCE_KEYS and not found and _is_string_equals(operator):
                     audience_ok = True
+    if _has_wildcard_source_arn(condition) and not _pins_source_account(condition, account):
+        out.append(f"{tag}: aws:SourceArn with a wildcard needs aws:SourceAccount equal to {account} under StringEquals in the same statement")
     if federated and not audience_ok:
         out.append(f"{tag}: Cognito federated principal without an exact audience condition under StringEquals")
     return out
+
+
+def _has_wildcard_source_arn(condition: dict) -> bool:
+    for operator, pairs in condition.items():
+        if isinstance(pairs, dict) and _is_like(operator):
+            for key, raw in pairs.items():
+                if key.lower() in SOURCE_ARN_KEYS and any(isinstance(v, str) and ("*" in v or "?" in v) for v in _values(raw)):
+                    return True
+    return False
+
+
+def _pins_source_account(condition: dict, account: str) -> bool:
+    for operator, pairs in condition.items():
+        if isinstance(pairs, dict) and _is_string_equals(operator):
+            for key, raw in pairs.items():
+                if key.lower() == "aws:sourceaccount" and _values(raw) == [account]:
+                    return True
+    return False
 
 
 def _aws_principal_in_account(value: str, account: str) -> bool:

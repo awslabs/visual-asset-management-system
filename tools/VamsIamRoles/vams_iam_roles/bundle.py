@@ -109,6 +109,10 @@ class Bundle:
     iam_roles_in_templates: int = 0
     token_count: int = 0
     vams_version: str = ""
+    # (passing role path, statement index in its identityPolicyStatements) -> construct path of the passed role, from the
+    # `vams-iam-role-bundle.json` sidecar of the same synth (VAMS 2.8.0 and later); empty when the sidecar is absent or not usable.
+    passed_roles: dict = field(default_factory=dict)
+    sidecar: str = "absent"  # absent | used | ignored: <reason>
 
     @property
     def account(self) -> str:
@@ -241,4 +245,32 @@ def read_bundle(cdk_out: str | Path) -> Bundle:
                 bundle.resources[cdk_path] = TemplateResource(
                     logical_id, resource.get("Type", ""), resource.get("Properties") or {}, template.name
                 )
+    _read_sidecar(directory, bundle)
     return bundle
+
+
+SIDECAR_FILE = "vams-iam-role-bundle.json"
+
+
+def _read_sidecar(directory: Path, bundle: Bundle) -> None:
+    """Read `passedRoles` of the sidecar when it is schema 1, complete, and written by the VAMS version of this synth; else ignore it."""
+    path = directory / SIDECAR_FILE
+    if not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        bundle.sidecar = "ignored: not readable JSON"
+        return
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+        bundle.sidecar = "ignored: schema version is not 1"
+    elif not bundle.vams_version or data.get("vamsVersion") != bundle.vams_version:
+        bundle.sidecar = "ignored: vamsVersion differs from the synthesized stacks"
+    elif data.get("status") != "complete" or not isinstance(data.get("passedRoles"), list):
+        bundle.sidecar = "ignored: not complete"
+    else:
+        for entry in data["passedRoles"]:
+            if isinstance(entry, dict) and isinstance(entry.get("passedBy"), str) and isinstance(entry.get("statementIndex"), int):
+                target = entry.get("passedRolePath")
+                bundle.passed_roles[(entry["passedBy"], entry["statementIndex"])] = target if isinstance(target, str) else None
+        bundle.sidecar = "used"

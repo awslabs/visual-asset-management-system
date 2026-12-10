@@ -2786,144 +2786,138 @@
       }
     },
     {
-      "compactSize": 2800,
+      "compactSize": 2713,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "role ARN without a role name (discovery report)",
-          "kind": "nameless-role-arn",
-          "severity": "review",
-          "statement": 0
+          "detail": "1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them",
+          "kind": "needs-mapped-report",
+          "severity": "review"
         },
         {
           "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 1
+          "statement": 0
         },
         {
           "detail": "arn:aws:secretsmanager:us-east-1:111111111111:secret:PagingTokenSecret*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 2
+          "statement": 1
         },
         {
           "detail": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 3
+          "statement": 2
         },
         {
           "detail": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "Resource * on actions without resource-level permissions",
           "kind": "wildcard-resource-allowed",
           "severity": "info",
-          "statement": 5
+          "statement": 4
         },
         {
           "detail": "arn:aws:lambda:us-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource",
           "kind": "leading-wildcard",
           "severity": "review",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-13b98d4960:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-727da50712:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthOther-a25258914e:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthentication-64e63c19d5:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthorization-552af739e9:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditErrors-f7946e7b77:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownload-33ac46e039:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownloadStreamed-fd55ad3dba:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileUpload-1739289239:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 8
+          "statement": 7
         },
         {
           "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 8
+          "statement": 7
         },
         {
           "detail": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 9
+          "statement": 8
         }
       ],
       "inline": {
         "vams-pcr-inline": {
           "Statement": [
-            {
-              "Action": "iam:PassRole",
-              "Effect": "Allow",
-              "Resource": "arn:aws:iam::111111111111:role"
-            },
             {
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
@@ -3031,13 +3025,21 @@
       ],
       "name": "vams-pcr-59f62b44707c",
       "path": "vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole",
+      "pending": [
+        {
+          "index": 19,
+          "reason": "needs-mapped-report",
+          "statement": {
+            "Action": "iam:PassRole",
+            "Effect": "Allow",
+            "Resource": [
+              "arn:aws:iam::111111111111:role"
+            ]
+          }
+        }
+      ],
       "stack": "vams-core-example-us-east-1",
       "statements": [
-        {
-          "Action": "iam:PassRole",
-          "Effect": "Allow",
-          "Resource": "arn:aws:iam::111111111111:role"
-        },
         {
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
@@ -3151,125 +3153,114 @@
       }
     },
     {
-      "compactSize": 2595,
+      "compactSize": 2432,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "role ARN without a role name (discovery report)",
-          "kind": "nameless-role-arn",
-          "severity": "review",
-          "statement": 0
+          "detail": "1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them",
+          "kind": "needs-mapped-report",
+          "severity": "review"
         },
         {
           "detail": "arn:aws:secretsmanager:us-east-1:111111111111:secret:PagingTokenSecret*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 1
+          "statement": 0
         },
         {
           "detail": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 2
+          "statement": 1
         },
         {
           "detail": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 3
+          "statement": 2
         },
         {
           "detail": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 3
+          "statement": 2
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-13b98d4960:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-727da50712:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthOther-a25258914e:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthentication-64e63c19d5:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthorization-552af739e9:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditErrors-f7946e7b77:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownload-33ac46e039:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownloadStreamed-fd55ad3dba:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileUpload-1739289239:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 5
+          "statement": 4
         },
         {
           "detail": "arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine",
           "kind": "leading-wildcard",
           "severity": "review",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws:states:us-east-1:111111111111:stateMachine:vams-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         }
       ],
       "inline": {
         "vams-pcr-inline": {
           "Statement": [
-            {
-              "Action": "iam:PassRole",
-              "Condition": {
-                "StringEquals": {
-                  "iam:PassedToService": "states.amazonaws.com"
-                }
-              },
-              "Effect": "Allow",
-              "Resource": "arn:aws:iam::111111111111:role"
-            },
             {
               "Action": "secretsmanager:GetSecretValue",
               "Effect": "Allow",
@@ -3355,18 +3346,26 @@
       ],
       "name": "vams-pcr-a87f60f5ab8e",
       "path": "vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole",
+      "pending": [
+        {
+          "index": 12,
+          "reason": "needs-mapped-report",
+          "statement": {
+            "Action": "iam:PassRole",
+            "Condition": {
+              "StringEquals": {
+                "iam:PassedToService": "states.amazonaws.com"
+              }
+            },
+            "Effect": "Allow",
+            "Resource": [
+              "arn:aws:iam::111111111111:role"
+            ]
+          }
+        }
+      ],
       "stack": "vams-core-example-us-east-1",
       "statements": [
-        {
-          "Action": "iam:PassRole",
-          "Condition": {
-            "StringEquals": {
-              "iam:PassedToService": "states.amazonaws.com"
-            }
-          },
-          "Effect": "Allow",
-          "Resource": "arn:aws:iam::111111111111:role"
-        },
         {
           "Action": "secretsmanager:GetSecretValue",
           "Effect": "Allow",

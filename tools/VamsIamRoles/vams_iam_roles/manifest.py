@@ -39,13 +39,17 @@ def verify_plan_file(path: str | Path, explicit_sha: str | None) -> None:
         )
 
 
-def approve(path: str | Path, tool_version: str) -> Path:
+def approve(path: str | Path, tool_version: str, allowed_managed: list | None = None) -> Path:
     manifest_path = output_paths(Path(path))["manifest"]
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         manifest = {"toolVersion": tool_version, "files": [Path(path).name]}
     manifest["planSha256"] = file_sha256(path)
+    if allowed_managed:
+        manifest["allowedManagedPolicies"] = sorted(allowed_managed)  # also in the plan file, which planSha256 covers
+    else:
+        manifest.pop("allowedManagedPolicies", None)
     manifest["validatedAt"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     write_text(manifest_path, dumps(manifest))
     return manifest_path
