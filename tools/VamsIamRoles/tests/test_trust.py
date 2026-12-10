@@ -1,4 +1,4 @@
-"""Trust guard: the sev2 cases of 2026-12-09 and the rest of the rules."""
+"""Trust guard: a wildcard Cognito audience, foreign principals and accounts, and the rest of the rules."""
 
 import copy
 import random

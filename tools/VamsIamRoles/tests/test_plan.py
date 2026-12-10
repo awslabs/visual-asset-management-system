@@ -1,4 +1,4 @@
-"""Plan generation: golden files, determinism, the six defects of the 2026-12-09 proof, options."""
+"""Plan generation: golden files, determinism, the six defects of a first manual role setup, options."""
 
 import json
 import re
@@ -114,8 +114,8 @@ class GoldenTests(TempDirCase):
         self.assertFalse((self.tmp / "p.json").exists())
 
 
-class ProofDefectTests(TempDirCase):
-    """One test per defect the sandbox proof had to correct by hand."""
+class FirstSetupDefectTests(TempDirCase):
+    """One test per defect that a first manual role setup from the raw report had to correct by hand."""
 
     def plan(self, roles, resources, *extra):
         bundle = write_bundle(self.tmp / "bundle", roles, resources)
@@ -326,7 +326,7 @@ class FormatAndInputTests(TempDirCase):
         self.assertTrue(out.exists())
 
     def test_a_credential_in_the_output_is_refused(self):
-        stmt = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::AKIAABCDEFGHIJKLMNOP"}
+        stmt = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::" + "AKIA" + "A" * 16}
         bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R", [stmt])], {})
         code, _o, err = run_cli("plan", str(bundle), "--out", str(self.tmp / "p.json"))
         self.assertEqual(code, 4)

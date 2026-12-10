@@ -47,8 +47,8 @@ tools/VamsIamRoles/
     cli.py                  # argparse commands: inspect, plan, diff
   tests/
     helpers.py              # in-process CLI runner, synthetic bundle writer
-    test_trust.py           # trust guard cases, incl. the 2026-12-09 wildcard audience
-    test_plan.py            # golden files, determinism, the six proof defects, options, formats
+    test_trust.py           # trust guard cases, incl. the wildcard Cognito audience
+    test_plan.py            # golden files, determinism, the six first-setup defects, options, formats
     test_diff_cli.py        # diff exit codes, --json, log redaction, usage errors
     fixtures/
       example-config.json   # synthetic VAMS config the golden bundles come from (account 111111111111)
@@ -87,7 +87,7 @@ tools/VamsIamRoles/
     credential. After an intended output change run `python tests/fixtures/regenerate_expected.py` and review the diff of
     `expected/`.
 9.  **Docs and steering move with the tool**: a new or changed command, option, exit code or output file updates
-    `README.md`, the docs-site user guide `documentation/docusaurus-site/docs/deployment/precreated-iam-roles-tool.md`,
+    `README.md`, the docs-site user guide (documentation follows in a later change),
     this file, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.
 10. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer
     and Casbin are unaffected.
