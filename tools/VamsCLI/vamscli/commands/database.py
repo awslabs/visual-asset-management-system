@@ -4,7 +4,11 @@ import json
 import click
 from typing import Dict, Any, Optional, List, Tuple
 
-from ..constants import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS, BUCKET_STATUS_ACTIVE, BUCKET_QUERY_SHOW_DISCONNECTED
+from ..constants import (
+    API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS, BUCKET_STATUS_ACTIVE, BUCKET_QUERY_SHOW_DISCONNECTED,
+    ERROR_CODE_CAPABILITY_NOT_AVAILABLE, ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_DATABASE,
+    ERROR_CODE_CAPABILITY_DEFAULT_NOT_ALLOWED,
+)
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
 from ..utils.json_output import output_status, output_result, output_error
@@ -50,8 +54,9 @@ def _append_bucket_status(lines: List[str], data: Dict[str, Any], indent: str) -
         lines.append(f"{indent}Bucket Status: {status} (file and workflow actions are refused until the bucket is registered again)")
 
 
-CAPABILITY_CODES_HELP = ("Refusals carry a code: CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_AVAILABLE_FOR_DATABASE "
-                         "or CAPABILITY_DEFAULT_NOT_ALLOWED (HTTP 400)")
+CAPABILITY_CODES_HELP = (f"Refusals carry a code: {ERROR_CODE_CAPABILITY_NOT_AVAILABLE}, "
+                         f"{ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_DATABASE} or "
+                         f"{ERROR_CODE_CAPABILITY_DEFAULT_NOT_ALLOWED} (HTTP 400)")
 
 
 def _capability_list_conflicts(allowed, clear_allowed, default, clear_default) -> None:

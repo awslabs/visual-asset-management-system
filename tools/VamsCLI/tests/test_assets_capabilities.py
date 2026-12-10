@@ -210,3 +210,45 @@ class TestCapabilityErrorCode:
             as_json = cli_runner.invoke(cli, ['assets', 'update', 'a1', '-d', 'db1', '--clear-capabilities',
                                               '--json-output'])
             assert json.loads(as_json.output)['code'] == 'CAPABILITY_NOT_AVAILABLE'
+
+
+class TestCodeWinsOverWordingMatch:
+    """The `code` is read first, so server wording cannot send a capability refusal down another mapping."""
+
+    @pytest.mark.parametrize('message', ['asset already exists here', 'Bucket b1 not found'])
+    @pytest.mark.parametrize('code', CODES)
+    def test_asset_and_database_400(self, monkeypatch, code, message):
+        client = _client(monkeypatch, 400, {'message': message, 'code': code})
+        for call, error in ((lambda: client.create_asset({'databaseId': 'db1'}), InvalidAssetDataError),
+                            (lambda: client.update_asset('db1', 'a1', {'assetName': 'n'}), InvalidAssetDataError),
+                            (lambda: client.create_database({'databaseId': 'db1'}), InvalidDatabaseDataError),
+                            (lambda: client.update_database({'databaseId': 'db1', 'description': 'd'}),
+                             InvalidDatabaseDataError)):
+            with pytest.raises(error) as raised:
+                call()
+            assert type(raised.value) is error
+            assert raised.value.json_fields == {'code': code}
+
+    def test_without_a_capability_code_the_wording_mappings_are_unchanged(self, monkeypatch):
+        from vamscli.utils.exceptions import (AssetAlreadyExistsError, DatabaseAlreadyExistsError,
+                                              BucketNotFoundError)
+        body = {'message': 'asset already exists here'}
+        with pytest.raises(AssetAlreadyExistsError):
+            _client(monkeypatch, 400, body).create_asset({'databaseId': 'db1'})
+        with pytest.raises(DatabaseAlreadyExistsError):
+            _client(monkeypatch, 400, body).create_database({'databaseId': 'db1'})
+        with pytest.raises(BucketNotFoundError):
+            _client(monkeypatch, 400, {'message': 'Bucket b1 not found', 'code': 'SOMETHING_ELSE'}) \
+                .update_database({'databaseId': 'db1', 'description': 'd'})
+
+
+class TestHelpNamesComeFromConstants:
+    def test_help_lists_every_code_of_its_command(self, cli_runner):
+        from vamscli import constants
+        out = ' '.join(cli_runner.invoke(cli, ['assets', 'update', '--help']).output.split())
+        for name in ('NOT_AVAILABLE', 'NOT_ALLOWED_IN_DATABASE', 'NOT_AVAILABLE_FOR_ASSET'):
+            assert getattr(constants, f'ERROR_CODE_CAPABILITY_{name}') in out
+        from vamscli.commands.database import database
+        out = ' '.join(cli_runner.invoke(database, ['update', '--help']).output.split())
+        for name in ('NOT_AVAILABLE', 'NOT_AVAILABLE_FOR_DATABASE', 'DEFAULT_NOT_ALLOWED'):
+            assert getattr(constants, f'ERROR_CODE_CAPABILITY_{name}') in out

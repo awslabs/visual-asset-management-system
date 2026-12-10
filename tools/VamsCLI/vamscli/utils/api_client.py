@@ -1330,11 +1330,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
+                # A capability refusal is told apart by its `code`, ahead of any wording match below
+                if _api_error_code(e.response) in CAPABILITY_ERROR_CODES:
+                    raise _with_capability_code(e, _json_as_api_error(e, InvalidAssetDataError(f"Invalid asset data: {error_message}")))
                 
                 if 'already exists' in error_message.lower():
                     raise _json_as_api_error(e, AssetAlreadyExistsError(f"Asset already exists: {error_message}"))
                 else:
-                    raise _with_capability_code(e, _json_as_api_error(e, InvalidAssetDataError(f"Invalid asset data: {error_message}")))
+                    raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid asset data: {error_message}"))
                     
             elif e.response.status_code == 404:
                 raise _json_as_api_error(e, DatabaseNotFoundError("Database not found"))
@@ -1373,7 +1376,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise _with_capability_code(e, _json_as_api_error(e, InvalidAssetDataError(f"Invalid update data: {error_message}")))
+                # A capability refusal is told apart by its `code`, ahead of any wording match below
+                if _api_error_code(e.response) in CAPABILITY_ERROR_CODES:
+                    raise _with_capability_code(e, _json_as_api_error(e, InvalidAssetDataError(f"Invalid update data: {error_message}")))
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid update data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
@@ -2091,13 +2097,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
+                # A capability refusal is told apart by its `code`, ahead of any wording match below
+                if _api_error_code(e.response) in CAPABILITY_ERROR_CODES:
+                    raise _with_capability_code(e, _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}")))
                 
                 if 'already exists' in error_message.lower():
                     raise _json_as_api_error(e, DatabaseAlreadyExistsError(f"Database already exists: {error_message}"))
                 elif 'bucket' in error_message.lower() and 'not found' in error_message.lower():
                     raise _json_as_api_error(e, BucketNotFoundError(f"Bucket not found: {error_message}"))
                 else:
-                    raise _with_capability_code(e, _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}")))
+                    raise _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create database: ")
@@ -2145,11 +2154,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
+                # A capability refusal is told apart by its `code`, ahead of any wording match below
+                if _api_error_code(e.response) in CAPABILITY_ERROR_CODES:
+                    raise _with_capability_code(e, _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}")))
                 
                 if 'bucket' in error_message.lower() and 'not found' in error_message.lower():
                     raise _json_as_api_error(e, BucketNotFoundError(f"Bucket not found: {error_message}"))
                 else:
-                    raise _with_capability_code(e, _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}")))
+                    raise _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}"))
                     
             elif e.response.status_code == 404:
                 raise _json_as_api_error(e, DatabaseNotFoundError("Database not found"))

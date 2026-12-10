@@ -12,7 +12,9 @@ import click
 
 from ..constants import (
     API_DATABASE_ASSETS, API_ASSETS, API_ASSET_EXPORT, DEFAULT_PARALLEL_DOWNLOADS, 
-    DEFAULT_DOWNLOAD_RETRY_ATTEMPTS, DEFAULT_DOWNLOAD_TIMEOUT, BUCKET_STATUS_ACTIVE
+    DEFAULT_DOWNLOAD_RETRY_ATTEMPTS, DEFAULT_DOWNLOAD_TIMEOUT, BUCKET_STATUS_ACTIVE,
+    ERROR_CODE_CAPABILITY_NOT_AVAILABLE, ERROR_CODE_CAPABILITY_NOT_ALLOWED_IN_DATABASE,
+    ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_ASSET
 )
 from ..utils.decorators import (
     requires_setup_and_auth, get_profile_manager_from_context, invoked_from_another_command
@@ -285,6 +287,12 @@ def assets():
     pass
 
 
+CAPABILITY_CODES_HELP = (f"Refusals carry a code: {ERROR_CODE_CAPABILITY_NOT_AVAILABLE}, "
+                         f"{ERROR_CODE_CAPABILITY_NOT_ALLOWED_IN_DATABASE} or "
+                         f"{ERROR_CODE_CAPABILITY_NOT_AVAILABLE_FOR_ASSET} (HTTP 400); HTTP 403 means you lack "
+                         "access to the route a capability needs")
+
+
 @assets.command()
 @click.option('-d', '--database-id', required=True, help='[REQUIRED] Database ID where the asset will be created')
 @click.option('--name', help='[REQUIRED unless using --json-input] Asset name')
@@ -294,9 +302,7 @@ def assets():
 @click.option('--capability', 'capabilities', multiple=True,
               help='[OPTIONAL] Capability ID to turn on for the asset (can be used multiple times). '
                    'Without this option or --no-default-capabilities the database\'s default capabilities apply. '
-                   'Refusals carry a code: CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or '
-                   'CAPABILITY_NOT_AVAILABLE_FOR_ASSET (HTTP 400); HTTP 403 means you lack access to the '
-                   'route a capability needs')
+                   + CAPABILITY_CODES_HELP)
 @click.option('--no-default-capabilities', is_flag=True,
               help='[OPTIONAL] Create the asset with no capabilities, skipping the database\'s defaults')
 @click.option('--bucket-key', help="[OPTIONAL] Existing S3 folder key (ending in '/') to create the asset on; "
@@ -767,9 +773,7 @@ def delete(ctx: click.Context, asset_id: str, database: str, reason: Optional[st
 @click.option('--tags', multiple=True, help='New asset tags (replaces existing tags)')
 @click.option('--capability', 'capabilities', multiple=True,
               help='Capability ID to turn on (can be used multiple times; replaces the asset\'s capabilities). '
-                   'Refusals carry a code: CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or '
-                   'CAPABILITY_NOT_AVAILABLE_FOR_ASSET (HTTP 400); HTTP 403 means you lack access to the '
-                   'route a capability needs')
+                   + CAPABILITY_CODES_HELP)
 @click.option('--clear-capabilities', is_flag=True, help='Turn off every capability of the asset (sends an empty list)')
 @click.option('--json-input', help='JSON input file path or JSON string with update data')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
