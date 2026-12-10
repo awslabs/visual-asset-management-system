@@ -278,6 +278,7 @@ def test_a_role_step_functions_cannot_assume_is_named_with_its_repair(tmp_path):
     assert "save the workflow again" in line["remedy"]
     [console] = [entry for entry in logged if "db1:bad" in entry]
     assert ROLE in console and "save the workflow again" in console
+    assert ".." not in console
     assert W.exit_status(result) == 1
 
 

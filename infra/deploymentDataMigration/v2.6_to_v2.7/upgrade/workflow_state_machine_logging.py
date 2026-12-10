@@ -254,7 +254,7 @@ def _failure_suffix(line: Dict) -> str:
     detail = line['error'] + (f": {line['errorMessage']}" if line.get('errorMessage') else '')
     if line.get('reason') == REASON_ROLE_NOT_ASSUMABLE:
         role = line.get('roleArn') or 'its role'
-        detail += (f". Step Functions cannot assume the state machine's role {role}, which may no longer exist; "
+        detail = detail.rstrip('.') + (f". Step Functions cannot assume the state machine's role {role}, which may no longer exist; "
                    f"{REMEDY_ROLE_NOT_ASSUMABLE}")
     return f" ({detail})"
 
