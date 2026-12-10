@@ -225,6 +225,13 @@ def invoke_lambda(function_name, payload, invocation_type="RequestResponse"):
         raise VAMSGeneralErrorResponse(f"Error invoking lambda function.")
 
 
+class CapabilityRouteDenied(Exception):
+    """createAsset refused (403) a named capability for want of its governing route. It is raised after
+    createAsset validated the list, so only an id that would otherwise be accepted reaches it; the handler
+    repeats the probe with the ingest event, which audits the denial (the forwarded call is internal and
+    is not audited), and answers 403."""
+
+
 #######################
 # API Implementations
 #######################
@@ -278,6 +285,9 @@ def initialize_ingest(request_model: IngestAssetInitializeRequestModel, claims_a
             response_body = json.loads(create_asset_response.get("body", "{}"))
             error_message = response_body.get('message', "Unknown error creating asset")
             logger.error(f"Error creating asset: {error_message}")
+            if create_asset_response['statusCode'] == 403:
+                # createAsset probed a capability's governing route after validating the list and refused
+                raise CapabilityRouteDenied()
             if response_body.get('code') in CAPABILITY_ERROR_CODES:
                 # createAsset's refusal of a capability keeps its code and its generic message
                 raise CapabilityNotAvailableError(None, response_body['code'], error_message)
@@ -385,6 +395,9 @@ def complete_ingest(request_model: IngestAssetCompleteRequestModel, claims_and_r
             response_body = json.loads(create_asset_response.get("body", "{}"))
             error_message = response_body.get('message', "Unknown error creating asset")
             logger.error(f"Error creating asset: {error_message}")
+            if create_asset_response['statusCode'] == 403:
+                # createAsset probed a capability's governing route after validating the list and refused
+                raise CapabilityRouteDenied()
             if response_body.get('code') in CAPABILITY_ERROR_CODES:
                 # createAsset's refusal of a capability keeps its code and its generic message
                 raise CapabilityNotAvailableError(None, response_body['code'], error_message)
@@ -499,17 +512,6 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         if not (casbin_enforcer.enforce(asset, "PUT") and casbin_enforcer.enforceAPI(event)):
             return authorization_error()
 
-        # An ingest that names capabilities creates the asset through createAsset, which probes each
-        # capability's governing route. A denial there would come back wrapped as a 400 and, since the
-        # forwarded call is internal, be left out of the authorization audit. So the probe also runs here,
-        # with the ingest event, before anything is created: the caller gets the same 403 as every other
-        # route and the denial is audited with this request. An asset that already exists ignores the field.
-        if request_model.assetCapabilities and not verify_asset_exists(
-                request_model.databaseId, request_model.assetId):
-            if denied_governing_route(casbin_enforcer, request_model.assetCapabilities,
-                                      request_model.databaseId, request_model.assetId, event) is not None:
-                return authorization_error()
-
         # Process request based on stage
         if is_complete_stage:
             # Stage 2 - Complete upload
@@ -537,6 +539,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                    details=details, uploadId=getattr(request_model, "uploadId", None))
         return success(body=response.dict())
             
+    except CapabilityRouteDenied:
+        # Re-probe with this request's event so the denial lands in the authorization audit
+        denied_governing_route(casbin_enforcer, request_model.assetCapabilities or [], request_model.databaseId,
+                               request_model.assetId, event)
+        return authorization_error()
     except UploadResponsePassThrough as p:
         logger.warning(f"Returning the upload response unchanged: {p}")
         return p.response
