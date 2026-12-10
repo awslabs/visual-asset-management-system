@@ -1056,7 +1056,7 @@ add-on tool: each add-on below lists the reads that are safe to add to it.
 
 The EDH Workstations add-on's tools manage its GPU virtual desktops, their images, the AMI recipes
 that build them and its container jobs. The add-on's guide is in
-`documentation/docusaurus-site/docs/developer/edh-workstations/`.
+`documentation/docusaurus-site/docs/developer/addon/edh-workstations/`.
 
 #### Read (always available)
 

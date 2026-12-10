@@ -46,6 +46,7 @@ from models.common import APIGatewayProxyResponseV2, internal_error, success, va
 from models.indexing import FileDocumentModel, FileIndexRequest, IndexOperationResponse, MAX_S3_KEY_LENGTH
 from common.indexing.geoLocation import build_geo_location
 from common.indexing.documentIds import MAX_OPENSEARCH_DOCUMENT_ID_BYTES, build_file_document_id
+from common.indexing.openSearchDocumentWrites import delete_document, index_document
 from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, list_key_versions_to_newest_version, region_routing_s3_client, bucket_region_fields
 from common.s3PathPatterns import (
     RESERVED_S3_PREFIX_FOLDERS,
@@ -1099,13 +1100,10 @@ def index_file_document(document: FileDocumentModel) -> bool:
             f"geo_MD_location={'present' if doc_dict.get('geo_MD_location') else 'absent'}"
         )
 
+        # index_document sends the id in the request body, not the path (#2602)
         try:
             response = opensearch_operation_with_retry(
-                lambda: client.index(
-                    index=opensearch_file_index,
-                    id=doc_id,
-                    body=doc_dict,
-                ),
+                lambda: index_document(client, opensearch_file_index, doc_id, doc_dict),
                 operation_name=f"index file {doc_id}",
             )
         except Exception as e:
@@ -1118,11 +1116,7 @@ def index_file_document(document: FileDocumentModel) -> bool:
                     "Retrying without the geo field"
                 )
                 response = opensearch_operation_with_retry(
-                    lambda: client.index(
-                        index=opensearch_file_index,
-                        id=doc_id,
-                        body=doc_dict,
-                    ),
+                    lambda: index_document(client, opensearch_file_index, doc_id, doc_dict),
                     operation_name=f"index file {doc_id} (geo dropped)",
                 )
             else:
@@ -1146,13 +1140,9 @@ def delete_file_document(database_id: str, asset_id: str, file_path: str) -> boo
         # Create document ID
         doc_id = build_file_document_id(database_id, asset_id, file_path)
         
-        # Delete the document with retry logic
+        # Delete the document with retry logic; a document already gone counts as deleted
         response = opensearch_operation_with_retry(
-            lambda: client.delete(
-                index=opensearch_file_index,
-                id=doc_id,
-                ignore=[404]  # Ignore if document doesn't exist
-            ),
+            lambda: delete_document(client, opensearch_file_index, doc_id),
             operation_name=f"delete file {doc_id}"
         )
         
@@ -1336,11 +1326,7 @@ def delete_file_documents_by_asset_and_path(asset_id: str, file_path: str,
             for doc_id in new_ids:
                 seen_ids.add(doc_id)
                 opensearch_operation_with_retry(
-                    lambda doc_id=doc_id: client.delete(
-                        index=opensearch_file_index,
-                        id=doc_id,
-                        ignore=[404]
-                    ),
+                    lambda doc_id=doc_id: delete_document(client, opensearch_file_index, doc_id),
                     operation_name=f"delete orphaned file doc {doc_id}"
                 )
                 deleted += 1
