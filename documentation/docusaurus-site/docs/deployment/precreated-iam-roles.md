@@ -40,7 +40,7 @@ Keep each report next to the configuration it came from. The construct paths sta
 1. In `infra/config/config.json`, set `app.iamRoleConfig.useCustomVamsStackRoles` to `true`. Set the rest of the configuration (account, Region, `baseStackName`, features) as it will be deployed.
 2. In `infra/config/policy/iamRoleConfig.json`, set `vamsStacks.generateReportOnly` to `true` and leave `vamsStacks.precreatedRoles` as `{}`.
 3. From the `infra/` directory, run `npx cdk synth`. The synthesis needs the web build in `web/dist`, so build the web app first.
-4. Read `infra/cdk.out/iam-policy-report.txt` (for people) and `infra/cdk.out/iam-policy-report.json` (for tooling).
+4. Read `infra/cdk.out/iam-policy-report.txt` (for people) and `infra/cdk.out/iam-policy-report.json` (for tooling). VAMS 2.8.0 and later also write `infra/cdk.out/vams-iam-role-bundle.json`, which resolves the tokens and names the passed roles; see the [IAM role bundle schema](../developer/iam-role-bundle-schema.md).
 
 :::danger[Never deploy the discovery synth]
 With `generateReportOnly` set to `true`, a role that other resources reference by name resolves to `arn:<partition>:iam::<account>:role` with no role name, so the templates point at roles that do not exist. Deploy only after the roles are mapped and `generateReportOnly` is `false`.

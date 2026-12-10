@@ -66,16 +66,16 @@ A tool that reads the bundle accepts it only when `schemaVersion` is a version t
 }
 ```
 
-| Field            | Meaning                                                                                                                                      |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemaVersion`  | `1`. A breaking change raises it.                                                                                                            |
-| `vamsVersion`    | `VAMS_VERSION` of the code that synthesized.                                                                                                 |
-| `cdkLibVersion`  | Version of `aws-cdk-lib` that synthesized.                                                                                                   |
-| `partition`      | `aws`, `aws-us-gov` or `aws-eusc`, read from the synthesized ARNs, or `unknown`.                                                             |
-| `mode`           | `discovery` (`generateReportOnly: true`, nothing mapped yet) or `mapped` (`generateReportOnly: false`).                                      |
-| `reportFile`     | The CDK report the bundle accompanies.                                                                                                       |
-| `status`         | `complete`, or `partial` when something could not be built. A partial bundle explains itself in `partialReasons` and is not a policy source. |
-| `partialReasons` | Sorted reasons, empty when complete. A reason never carries a secret.                                                                        |
+| Field            | Meaning                                                                                                                                                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion`  | `1`. A breaking change raises it.                                                                                                                                          |
+| `vamsVersion`    | `VAMS_VERSION` of the code that synthesized.                                                                                                                               |
+| `cdkLibVersion`  | Version of `aws-cdk-lib` that synthesized.                                                                                                                                 |
+| `partition`      | `aws`, `aws-us-gov` or `aws-eusc`, read from the synthesized ARNs, or `unknown`.                                                                                           |
+| `mode`           | `discovery` (`generateReportOnly: true`, nothing mapped yet) or `mapped` (`generateReportOnly: false`).                                                                    |
+| `reportFile`     | The CDK report the bundle accompanies.                                                                                                                                     |
+| `status`         | `complete`, or `partial` when something could not be built or reconciled with the report. A partial bundle explains itself in `partialReasons` and is not a policy source. |
+| `partialReasons` | Sorted reasons, empty when complete. A reason never carries a secret.                                                                                                      |
 
 `roles[]` has one entry per role of the report, sorted by `path`:
 
@@ -96,34 +96,49 @@ A tool that reads the bundle accepts it only when `schemaVersion` is a version t
 
 `statements[]` has one entry per identity-policy statement of each role, sorted by `rolePath` and `index` (the index in the report's `identityPolicyStatements`):
 
-| Field          | Meaning                                                                                                                                                                            |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `resolved[]`   | `effect`, sorted `actions`, sorted `resources` whose values were evaluated. `conditions` is present when the statement has a Condition. Empty when no resource could be evaluated. |
-| `unresolved[]` | Resource values that could not be evaluated: `kind`, `ref` and, for a value composed of several parts, `pattern`.                                                                  |
+| Field          | Meaning                                                                                                                                                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `resolved[]`   | Always one entry: `effect`, sorted `actions`, sorted `resources` whose values were evaluated, and `conditions` when the statement has a Condition. `resources: []` means no resource could be evaluated, not that the statement grants nothing: the `unresolved` entries say what is left. |
+| `unresolved[]` | Resource values that could not be evaluated: `kind`, `ref` and, for a value composed of several parts, `pattern`.                                                                                                                                                                          |
 
 A `pattern` is the value with every part that could be evaluated filled in and every other part written as `<kind:ref>`, for example `arn:aws:dynamodb:us-east-1:111111111111:table/<generated-physical-name:<stack>/Table/Resource>/index/*`. A tool that narrows the value after deployment replaces each marker with the deployed name.
 
 Nothing in `unresolved` is widened to `*`. A `*` in `resolved` is a `*` in the report.
 
+Condition values are evaluated the same way. A value that cannot be evaluated is replaced in `conditions` by a `<kind:ref>` marker that matches nothing, and is listed as `condition-value` with that marker as `pattern`; the condition is never dropped and no CloudFormation intrinsic is emitted.
+
+### Statements and roles CDK adds during synthesis
+
+AWS CDK adds roles and statements while it synthesizes (the provider role of the S3 auto-delete custom resource, and the `DenyEniChangesByFunctionCode` Deny that every Lambda role gets with the VPC). VAMS merges them into the bundle from the final report after synthesis. They are not evaluated: a reference in one is listed as `rendered-reference`. After merging, the bundle checks that each role has one statement for each statement of the report; a role or count that does not match makes the bundle `partial` with the reason. A tool that trusts the bundle for policy accepts only `status: "complete"`.
+
 ## Unresolved kinds
 
-| Kind                                           | Meaning                                                                                                                  | `ref`                                  |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
-| `dynamodb-index-no-value`                      | A DynamoDB index grant of a table that has no index: the token resolves to nothing, so the template has no such resource | Construct path of the table            |
-| `generated-physical-name`                      | The resource has no name set in the stack, so CloudFormation names it at deploy                                          | Construct path of the resource         |
-| `batch-job-queue-name`                         | An AWS Batch job queue ARN (generated name)                                                                              | Construct path of the queue            |
-| `batch-job-definition-name`                    | An AWS Batch job definition ARN                                                                                          | Construct path of the job definition   |
-| `unsupported-resource-type`                    | A resource type whose ARN the bundle does not derive                                                                     | Construct path and CloudFormation type |
-| `unsupported-attribute`                        | An attribute other than `Arn`                                                                                            | Construct path and attribute           |
-| `pseudo-parameter`                             | A value known only at deploy (`AWS::StackId`)                                                                            | Stack path and parameter               |
-| `cross-stack-reference`, `parameter-reference` | A reference to another stack or a template parameter                                                                     | The logical id or path                 |
-| `intrinsic-function`                           | An intrinsic function the bundle does not evaluate                                                                       | The function name                      |
-| `token-no-value`                               | A token that resolves to nothing, outside a DynamoDB statement                                                           | Construct path of a sibling resource   |
-| `passed-role-unidentified`                     | An `iam:PassRole` target that cannot be named                                                                            | The ARN                                |
-| `rendered-reference`                           | A resource of a role AWS CDK created during synthesis, as the report renders it                                          | The report text                        |
-| `unsupported-statement-element`                | `NotAction`, `NotResource`, `Principal` or `NotPrincipal` in an identity statement                                       | The element name                       |
+| Kind                                           | Meaning                                                                                                                                                                                                                           | `ref`                                  |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `dynamodb-index-no-value`                      | A DynamoDB index grant of a table that has no index: the token resolves to nothing, so the template has no such resource                                                                                                          | Construct path of the table            |
+| `generated-physical-name`                      | The resource has no name set in the stack, so CloudFormation names it at deploy                                                                                                                                                   | Construct path of the resource         |
+| `batch-job-queue-name`                         | An AWS Batch job queue ARN (generated name)                                                                                                                                                                                       | Construct path of the queue            |
+| `batch-job-definition-name`                    | An AWS Batch job definition ARN                                                                                                                                                                                                   | Construct path of the job definition   |
+| `unsupported-resource-type`                    | A resource type whose ARN the bundle does not derive                                                                                                                                                                              | Construct path and CloudFormation type |
+| `unsupported-attribute`                        | An attribute other than `Arn`                                                                                                                                                                                                     | Construct path and attribute           |
+| `pseudo-parameter`                             | A value known only at deploy (`AWS::StackId`)                                                                                                                                                                                     | Stack path and parameter               |
+| `cross-stack-reference`, `parameter-reference` | A reference to another stack or a template parameter                                                                                                                                                                              | The logical id or path                 |
+| `intrinsic-function`                           | An intrinsic function the bundle does not evaluate                                                                                                                                                                                | The function name                      |
+| `token-no-value`                               | A token that resolves to nothing, outside a DynamoDB statement                                                                                                                                                                    | Construct path of a sibling resource   |
+| `role-name-not-mapped`                         | The ARN of a role with no name (`arn:<partition>:iam::<account>:role`), which an unmapped role evaluates to. It is never in `resources`; take the role from the `passedRoles` entry with the same `passedBy` and `statementIndex` | The ARN                                |
+| `passed-role-unidentified`                     | An `iam:PassRole` target that cannot be named                                                                                                                                                                                     | The ARN                                |
+| `generated-arn-suffix`                         | A resource whose ARN has a random suffix CloudFormation adds (a Secrets Manager secret)                                                                                                                                           | Construct path of the resource         |
+| `condition-value`                              | A Condition value that could not be evaluated                                                                                                                                                                                     | `<operator>/<key>`                     |
+| `rendered-reference`                           | A resource of a role AWS CDK created during synthesis, as the report renders it                                                                                                                                                   | The report text                        |
+| `unsupported-statement-element`                | `NotAction`, `NotResource`, `Principal` or `NotPrincipal` in an identity statement                                                                                                                                                | The element name                       |
 
 Kinds can be added in a version 1 file. A tool treats a kind it does not know as unresolved.
+
+If one role passes two roles that are both unmapped, their ARNs are identical in discovery mode and the two `passedRoles` entries share one statement; the bundle cannot tell the statements apart until the roles are mapped.
+
+## The report and `[object Object]`
+
+The report of VAMS 2.7.0 and earlier printed `[object Object]` as the first resource of the `cloudformation:DescribeStacks` statement of the asset bucket registration function. VAMS 2.8.0 prints a token for the pseudo parameter `AWS::StackId` there (`${Token[AWS.StackId.n]}`). That is how the report prints a pseudo parameter that is not a construct reference. The synthesized template is the same as before, so it is only what the report shows; the bundle lists it as `pseudo-parameter`. A tool that reads the report alone resolves it to the stack ID of the nested stack that holds the function.
 
 ## For VAMS developers
 
