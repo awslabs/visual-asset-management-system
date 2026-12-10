@@ -142,3 +142,12 @@ def test_new_user_without_body_or_token_email_stores_empty_email(user_table):
 
     assert response['statusCode'] == 200
     assert _stored(user_table) == {'userId': _USER, 'email': ''}
+
+
+def test_body_empty_email_clears_recorded_email(user_table):
+    lambda_handler(_post(body={'email': 'someone@example.com'}), {})
+
+    response = lambda_handler(_post(body={'email': ''}), {})
+
+    assert response['statusCode'] == 200
+    assert _stored(user_table) == {'userId': _USER, 'email': ''}
