@@ -141,6 +141,17 @@ vamscli compliance schema create -n cad-quality --schema-file cad-quality.json -
 
 Registering an existing name under a database with `-d` is refused while that schema is bound (a database binding or an asset override) in any other database, as [`schema update`](#compliance-schema-update) refuses moving it there.
 
+:::note[Registering a shipped template]
+A file under `documentation/complianceSchemaTemplates/` is an envelope around the schema body, and `--schema-file` takes the body only, so the file as shipped is refused with `schemaBody must be a vams-rules-v1 document`. Extract the body first. Schema names are one name space across all databases, so give each copy a name unique to the deployment, for example prefixed with the database ID; a name another scope already uses writes the next version of that schema, or is refused when you may not change it. The shipped `schemaName` suits a single `GLOBAL` copy.
+
+```bash
+jq .schemaBody documentation/complianceSchemaTemplates/retention-policy.json > retention-policy-body.json
+vamscli compliance schema create -n my-database-retention-policy --schema-file retention-policy-body.json -d my-database
+```
+
+See [Schema templates](../../concepts/compliance.md#schema-templates).
+:::
+
 :::note[Pipeline rules that share a workflow]
 When two or more pipeline rules of the body name the same workflow, the schema still saves and the command prints a `Warning:` line naming those rules (`--json-output` keeps the answer's `warnings` list). When that workflow restricts concurrency (`perAsset`, `perInputFile` or `perInputFileVersion`), the rules run one after another on an asset, so its evaluation takes as long as their runs together. `schema update` prints the same warning. See [Rules that wait for a running execution](../../concepts/compliance.md#rules-that-wait-for-a-running-execution).
 
@@ -148,7 +159,7 @@ When the body's `extends` names a parent that was not found as a `vams-rules-v1`
 :::
 
 :::note[Saving a pipeline rule needs the right to run its workflow]
-Each evaluation launches a pipeline rule's workflow, so saving the rule needs the rights to run it: the workflow's execute route and a read of the workflow and its pipelines (the `compliance-admin.json` 2.1 and `compliance-global-admin.json` 1.1 templates include them). Without them the command fails with `Access forbidden. Not authorized to run the workflow of pipeline rule rules[<n>]` (`<n>` is the rule's position in the body's `rules`, counting from 0), the same whether the workflow is missing or refused. `schema update` checks only the pipeline rules whose `pipelineRef` it changes. See [Authorization model](../../concepts/compliance.md#authorization-model).
+Each evaluation launches a pipeline rule's workflow, so saving the rule needs the rights to run it: the workflow's execute route and a read of the workflow and its pipelines (the `compliance-admin.json` template from version 2.1 and the `compliance-global-admin.json` template from version 1.1 include them). Without them the command fails with `Access forbidden. Not authorized to run the workflow of pipeline rule rules[<n>]` (`<n>` is the rule's position in the body's `rules`, counting from 0), the same whether the workflow is missing or refused. `schema update` checks only the pipeline rules whose `pipelineRef` it changes. See [Authorization model](../../concepts/compliance.md#authorization-model).
 :::
 
 ---

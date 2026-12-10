@@ -12,6 +12,8 @@ import os
 
 import pytest
 
+from common.compliance import evaluationEngine as engine
+from common.workflows import executionValidation
 from handlers.compliance import complianceSchemaService as svc
 from models.compliance import (
     RULE_TYPE_MODELS, MetadataRule, MetadataScope, PipelineRule, VamsRulesV1Schema,
@@ -141,3 +143,37 @@ class TestThe3dModelQualityTemplate:
         on the two measurements derived from the execution itself."""
         fields = {check.outputField for check in self._pipeline_rule().checks}
         assert fields == {"execution_success", "processing_duration_seconds"}
+
+
+@pytest.mark.unit
+class TestThe3dModelQualityFileRule:
+    """The `model-files` rule reads file names in any letter case, as the conversion rule's
+    `filter` does: a model exported as `PART.STL` is selected for conversion, so it must also count
+    as the asset's source model file, and `part.TMP` or `thumbs.db` must not slip past."""
+
+    def _evaluate(self, *keys):
+        rule = _rules(os.path.join(TEMPLATES_DIR, "3d-model-quality.json"))["model-files"]
+        files = [engine.CurrentFile(key, f"v{n}") for n, key in enumerate(keys)]
+        return engine.evaluate_file_structure_rule("model-files", rule, files)
+
+    @pytest.mark.parametrize("key", ["/m/part.stl", "/m/PART.STL", "/m/part.Obj", "/Model.GLB"])
+    def test_a_model_file_passes_in_any_letter_case(self, key):
+        result = self._evaluate(key)
+        assert result.passed, result.message
+
+    @pytest.mark.parametrize("key", ["/m/PART.STL", "/m/part.Obj"])
+    def test_the_conversion_filter_selects_the_same_file(self, key):
+        """The pipeline rule's selection is case-insensitive (`executionValidation._matches_any`), so
+        both rules agree on which file is the model."""
+        rules = _rules(os.path.join(TEMPLATES_DIR, "3d-model-quality.json"))
+        assert executionValidation._matches_any(key, rules["converts-to-glb"].inputFiles.filter)
+
+    @pytest.mark.parametrize("key", ["/m/x.tmp", "/m/x.TMP", "/m/x.Bak", "/.DS_Store",
+                                     "/sub/.ds_store", "/sub/Thumbs.db", "/sub/thumbs.db"])
+    def test_a_temporary_or_system_file_fails_in_any_letter_case(self, key):
+        result = self._evaluate("/m/part.stl", key)
+        assert not result.passed
+        assert result.measured["forbiddenMatches"] == [key]
+
+    def test_an_asset_without_a_model_file_fails(self):
+        assert not self._evaluate("/m/readme.txt").passed

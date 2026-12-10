@@ -99,7 +99,7 @@ export const SCHEMA_TEMPLATES: Record<
     pipelineRules: {
         label: "Pipeline and metadata rules",
         description:
-            "Runs a workflow and checks its output against tolerances; also validates the asset's metadata and each model file's metadata",
+            "Runs a workflow and checks its output against tolerances; also validates the asset's metadata and each model file's metadata. Replace the example workflow and pipeline IDs before saving",
         body: {
             schemaFormat: "vams-rules-v1",
             rules: {
@@ -138,7 +138,7 @@ export const SCHEMA_TEMPLATES: Record<
                     enforcement: "warn",
                     scope: "files",
                     metadataSchemaRef: { schemaName: "modelFileMetadata" },
-                    includePaths: ["\\.(glb|gltf|obj|stl|fbx)$"],
+                    includePaths: ["(?i)\\.(glb|gltf|obj|stl|fbx)$"],
                     excludePaths: ["\\.previewFile\\."],
                     checks: [
                         {
@@ -155,7 +155,8 @@ export const SCHEMA_TEMPLATES: Record<
     },
     engineering: {
         label: `Engineering ${Synonyms.Asset} Standard`,
-        description: "Owner, classification and retention metadata plus a placed parent assembly",
+        description:
+            "Owner, classification and retention metadata (presence only) plus a parent assembly link",
         body: {
             schemaFormat: "vams-rules-v1",
             rules: {
@@ -197,7 +198,8 @@ export const SCHEMA_TEMPLATES: Record<
                     checks: [
                         {
                             name: "has-parent-assembly",
-                            description: "The asset belongs to at least one parent assembly.",
+                            description:
+                                "The asset belongs to at least one parent assembly. A root assembly has no parent and fails this rule: bind it at asset level to a copy of this schema without this rule.",
                             direction: "parents",
                             relationshipType: "parentChild",
                             minCount: 1,
@@ -240,7 +242,8 @@ export const SCHEMA_TEMPLATES: Record<
     },
     classification: {
         label: "Data Classification",
-        description: "Security classification with handling instructions and a data steward",
+        description:
+            "Classification, handling-instruction and data-steward metadata (presence only, not values)",
         body: {
             schemaFormat: "vams-rules-v1",
             rules: {
@@ -289,7 +292,7 @@ export const SCHEMA_TEMPLATES: Record<
     model3d: {
         label: "3D Model Quality",
         description:
-            "Geometry metadata and a conversion through the built-in 3D pipeline; the filter names source formats only, because the pipeline writes .glb",
+            "Geometry metadata (presence only), a source model file and a GLB conversion through the built-in 3D pipeline; the filter names source formats only, because the pipeline writes .glb",
         body: {
             schemaFormat: "vams-rules-v1",
             rules: {
@@ -321,9 +324,12 @@ export const SCHEMA_TEMPLATES: Record<
                         {
                             name: "model-file-present",
                             description:
-                                "At least one source model file is present, and no temporary or operating-system files are.",
-                            requiredPaths: ["\\.(stl|obj|ply|gltf|glb|xyz)$"],
-                            forbiddenPaths: ["\\.(tmp|bak)$", "(^|/)(\\.DS_Store|Thumbs\\.db)$"],
+                                "At least one source model file is present, and no temporary or operating-system files are. Extensions and file names match in any letter case.",
+                            requiredPaths: ["(?i)\\.(stl|obj|ply|gltf|glb|xyz)$"],
+                            forbiddenPaths: [
+                                "(?i)\\.(tmp|bak)$",
+                                "(?i)(^|/)(\\.DS_Store|Thumbs\\.db)$",
+                            ],
                         },
                     ],
                 },
@@ -354,7 +360,8 @@ export const SCHEMA_TEMPLATES: Record<
                         },
                         {
                             name: "conversion-duration",
-                            description: "The conversion completes within ten minutes.",
+                            description:
+                                "The conversion completes within ten minutes, measured from the start of the workflow execution to its completion, so container start-up counts. A slower conversion fails this quarantine rule.",
                             outputField: "processing_duration_seconds",
                             tolerance: {
                                 operator: "lte",
@@ -368,7 +375,8 @@ export const SCHEMA_TEMPLATES: Record<
     },
     retention: {
         label: "Retention Policy",
-        description: "Retention period, disposal method and data owner metadata",
+        description:
+            "Retention period, disposal method and data owner metadata (presence only) and files captured in an asset version",
         body: {
             schemaFormat: "vams-rules-v1",
             rules: {
@@ -382,7 +390,7 @@ export const SCHEMA_TEMPLATES: Record<
                         {
                             name: "retention-fields-present",
                             description:
-                                "The asset states its retention period, the disposal method that applies once it expires, and the owner accountable for retention compliance.",
+                                "The asset states its retention period, the disposal method that applies once it expires, and the owner accountable for its retention.",
                             validateRequired: true,
                             validateTypes: true,
                             additionalRequiredFields: [
