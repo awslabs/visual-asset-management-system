@@ -16,7 +16,7 @@ from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
-from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY
+from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY, decode_metadata_value
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
     preview_file_has_allowed_extension,
@@ -1015,7 +1015,7 @@ def enrich_files_with_primary_type(bucket: str, files: List[Dict]) -> None:
         try:
             version_info = s3_client.head_object(Bucket=bucket, Key=file_item['key'])
             metadata = version_info.get('Metadata', {})
-            primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
+            primary_type = decode_metadata_value(metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, ''))
             file_item['primaryType'] = primary_type if primary_type else None
         except Exception as e:
             logger.warning(f"Error getting object metadata for {file_item['key']}: {e}")
