@@ -570,7 +570,9 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
                         }}
                     />
                 </FormField>
-                {(needsDatabaseRead ? databaseReadSettled : true) && (
+                {/* The modal keeps its content mounted while closed, so the control is rendered only
+                    while it is open: no hidden checkboxes for assistive technology. */}
+                {props.isOpen && (needsDatabaseRead ? databaseReadSettled : true) && (
                     <AssetCapabilitiesControl
                         registry={capabilityRegistry}
                         selected={assetDetail.assetCapabilities || []}

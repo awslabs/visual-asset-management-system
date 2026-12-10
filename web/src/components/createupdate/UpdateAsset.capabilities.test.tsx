@@ -213,6 +213,15 @@ describe("UpdateAsset database read", () => {
             </RuntimeConfigContext.Provider>
         );
 
+    test("a closed modal renders no capability control in the DOM", async () => {
+        renderWith(false, [cap("probeA")]);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        expect(screen.queryByTestId("asset-capabilities-control")).toBeNull();
+        expect(screen.queryByTestId("capability-probeA")).toBeNull();
+    });
+
     test("a closed modal makes no database request, whatever the registry holds", async () => {
         renderWith(false, [cap("probeA")]);
         await act(async () => {

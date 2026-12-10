@@ -323,11 +323,20 @@ test.describe("Asset capabilities", () => {
 
         const role = limited!.page;
         await gotoFresh(role, `/#/databases/${scratch.databaseId}/assets/${assetId}`);
+        // Web-first: wait for the heading (isVisible() does not wait), then decide.
         const heading = role.getByRole("heading", { level: 2 }).first();
-        const readable = await heading.isVisible({ timeout: 30_000 }).catch(() => false);
+        const readable = await expect(heading)
+            .toBeVisible({ timeout: 30_000 })
+            .then(() => true)
+            .catch(() => false);
         test.skip(!readable, "The limited role cannot read the scratch database");
         await expect(role.getByTestId(`capability-readonly-${cap!.id}`)).toContainText(cap!.label);
-        // Scoped to the capability control: other checkboxes (file tables) are not the subject.
+        // Scoped to the capability control: other checkboxes (file tables) are not the subject. The
+        // closed Update Asset modal renders no control, so none exists on the page; `:visible` keeps
+        // the assertion about what the user sees.
+        await expect(
+            role.locator('[data-testid="asset-capabilities-control"]:visible')
+        ).toHaveCount(0);
         await expect(role.getByTestId("asset-capabilities-control")).toHaveCount(0);
         await expect(role.getByTestId(`capability-${cap!.id}`)).toHaveCount(0);
         // The Edit dialog is offered to every role (it shows the API's refusal), so open it and
@@ -336,7 +345,11 @@ test.describe("Asset capabilities", () => {
         if (await edit.isEnabled().catch(() => false)) {
             await edit.click();
             const box = role.getByTestId("asset-capabilities-control");
-            if (await box.isVisible({ timeout: 10_000 }).catch(() => false)) {
+            const offered = await expect(box)
+                .toBeVisible({ timeout: 10_000 })
+                .then(() => true)
+                .catch(() => false);
+            if (offered) {
                 await checkboxOf(role, cap!.id).click({ force: true });
                 await role.getByTestId("capability-remove-confirm").click();
                 await role.getByRole("button", { name: /^Update / }).click();
