@@ -259,31 +259,39 @@ def run_narrow(plan: dict, aws: Aws, *, write: bool, confirmed: list[str]) -> tu
     by_name = {r["name"]: r for r in plan["roles"]}
     changes: list[dict] = []
     blocked: list[dict] = []
+    by_role: dict[str, list[dict]] = {}
     for item in items:
-        role = by_name.get(item["roleName"])
+        by_role.setdefault(item["roleName"], []).append(item)
+    for role_name, role_items in sorted(by_role.items()):
+        role = by_name.get(role_name)
         if role is None:
-            raise InputError(f"narrowing names a role that is not in the plan: {item['roleName']}")
-        new_trust = _replace_placeholder(role["trust"], item["key"], item["from"], item["to"])
-        problems = trust_audit(new_trust, account, partition, lambda a, pool=item["to"]: a == pool)
+            raise InputError(f"narrowing names a role that is not in the plan: {role_name}")
+        # one document per role holds every narrowing of that role, so a second write cannot undo the first
+        new_trust = role["trust"]
+        for item in role_items:
+            new_trust = _replace_placeholder(new_trust, item["key"], item["from"], item["to"])
+        role_pools = {item["to"] for item in role_items}
+        problems = trust_audit(new_trust, account, partition, lambda a, pools=role_pools: a in pools)
         if problems:
             raise TrustGuardError("trust guard refused the narrowed document: " + "; ".join(problems))
         try:
-            live = iam.get_role(RoleName=item["roleName"])["Role"]["AssumeRolePolicyDocument"]
+            live = iam.get_role(RoleName=role_name)["Role"]["AssumeRolePolicyDocument"]
         except Exception as error:
             if is_missing(error):
-                blocked.append({"role": item["roleName"], "reason": "the role does not exist: run `apply` first"})
+                blocked.append({"role": role_name, "reason": "the role does not exist: run `apply` first"})
                 continue
             raise
+        pool_text = ", ".join(sorted(role_pools))
         if same_doc(live, new_trust):
-            changes.append({"role": item["roleName"], "action": "already-narrowed", "pool": item["to"]})
+            changes.append({"role": role_name, "action": "already-narrowed", "pool": pool_text, "pools": sorted(role_pools)})
         elif same_doc(live, role["trust"]):
-            changes.append({"role": item["roleName"], "action": "narrow", "pool": item["to"], "trust": new_trust})
+            changes.append({"role": role_name, "action": "narrow", "pool": pool_text, "pools": sorted(role_pools), "trust": new_trust})
         else:
-            blocked.append({"role": item["roleName"], "reason": "the live trust document is neither the planned one nor the narrowed one"})
+            blocked.append({"role": role_name, "reason": "the live trust document is neither the planned one nor the narrowed one"})
     if write and not blocked:
         for change in changes:
             if change["action"] == "narrow":
-                iam.update_assume_role_policy(RoleName=change["role"], PolicyDocument=guarded_trust(change["trust"], account, partition, lambda a, pool=change["pool"]: a == pool))
+                iam.update_assume_role_policy(RoleName=change["role"], PolicyDocument=guarded_trust(change["trust"], account, partition, lambda a, pools=set(change["pools"]): a in pools))
         for item in items:
             live = iam.get_role(RoleName=item["roleName"])["Role"]["AssumeRolePolicyDocument"]
             problems = trust_audit(live, account, partition, verify)

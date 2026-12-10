@@ -9,8 +9,9 @@ import unittest
 
 from fakeaws import World
 from helpers import load, run_cli
-from test_aws_commands import ACCOUNT, POOL, AwsCase
+from test_aws_commands import ACCOUNT, PLACEHOLDER_ROLE, POOL, AwsCase
 from vams_iam_roles.canon import canonical, doc_hash
+from vams_iam_roles.trust import PLACEHOLDER_POOL_ID
 
 
 class D1GainAndLoss(AwsCase):
@@ -271,6 +272,37 @@ class D7AccountPrincipals(AwsCase):
             self.assertEqual((code, json.loads(out)["changes"], world.iam.written()), (0, [], []), principal)
             code, out, _err = self.aws(world, "audit", str(plan_path), "--json")
             self.assertEqual((code, json.loads(out)["drift"]), (0, []), principal)
+
+
+class D8TwoNarrowingsOnOneRole(AwsCase):
+    def test_two_narrowings_on_one_role_are_both_in_the_one_document_that_is_written(self):
+        pool_two = "us-east-1:7a1b2c3d-1111-4222-8333-444455556666"
+        plan_path, plan = self.make_plan()
+        role = next(r for r in plan["roles"] if r["name"] == PLACEHOLDER_ROLE)
+        first = role["trust"]["Statement"][0]
+        placeholder = first["Condition"]["StringEquals"]["cognito-identity.amazonaws.com:aud"]
+        second = copy.deepcopy(first)
+        second["Principal"] = {"Federated": "cognito-identity-us-gov.amazonaws.com"}
+        second["Condition"] = {"StringEquals": {"cognito-identity-us-gov.amazonaws.com:aud": placeholder}, "ForAnyValue:StringLike": first["Condition"]["ForAnyValue:StringLike"]}
+        second["Condition"]["ForAnyValue:StringLike"] = {"cognito-identity-us-gov.amazonaws.com:amr": "unauthenticated"}
+        role["trust"]["Statement"].append(second)
+        plan["narrowing"] = [
+            {"role": role["path"], "roleName": PLACEHOLDER_ROLE, "key": "cognito-identity.amazonaws.com:aud", "operator": "StringEquals", "from": placeholder, "to": POOL},
+            {"role": role["path"], "roleName": PLACEHOLDER_ROLE, "key": "cognito-identity-us-gov.amazonaws.com:aud", "operator": "StringEquals", "from": placeholder, "to": pool_two},
+        ]
+        self.write_plan(plan_path, plan)
+        world = World(pools=(POOL, pool_two))
+        self.assertEqual(self.apply_all(world, plan_path)[0], 0)
+        world.iam.calls.clear()
+        narrowed_path = self.tmp / "narrowed.json"
+        code, out, err = self.aws(world, "narrow", str(plan_path), "--apply", "--confirm", POOL, "--confirm", pool_two, "--out", str(narrowed_path), "--json")
+        self.assertEqual(code, 0, err + out)
+        live = json.dumps(world.iam.roles[PLACEHOLDER_ROLE]["trust"])
+        self.assertIn(POOL, live)
+        self.assertIn(pool_two, live)
+        self.assertNotIn(PLACEHOLDER_POOL_ID, live)
+        self.assertEqual(len([c for c in world.iam.calls if c[0] == "update_assume_role_policy"]), 1)
+        self.assertEqual(self.aws(world, "audit", str(narrowed_path), "--json")[0], 0)
 
 
 if __name__ == "__main__":
