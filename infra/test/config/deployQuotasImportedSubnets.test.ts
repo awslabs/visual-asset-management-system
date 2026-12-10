@@ -207,3 +207,45 @@ describe("checkImportedSubnetAddresses: a group that cannot be described", () =>
         expect(r.message).toContain("subnet-a has 3");
     });
 });
+
+describe("checkImportedSubnetAddresses: advice follows the failing group", () => {
+    const privateFail = (useForAllLambdas: boolean) => {
+        const c = config({ useForAllLambdas, optionalExternalPrivateSubnetIds: "subnet-p" });
+        c.app.pipelines = { useSplatToolbox: { enabled: true } } as any;
+        return checkImportedSubnetAddresses(
+            c,
+            REGION,
+            fakeExec({ free: { "subnet-a": 4000, "subnet-b": 4000, "subnet-p": 1 } })
+        );
+    };
+
+    it("does not mention Lambda pairings for a private FAIL with useForAllLambdas off", () => {
+        const r = privateFail(false);
+        expect(r.status).toBe("FAIL");
+        expect(r.message).not.toContain("useForAllLambdas");
+        expect(r.message).not.toContain("security group pair");
+        expect(r.message).toContain("Use larger or emptier subnets");
+    });
+
+    it("explains the pairs when useForAllLambdas is on and the isolated subnets fail", () => {
+        const r = checkImportedSubnetAddresses(
+            config(),
+            REGION,
+            fakeExec({ free: { "subnet-a": 3, "subnet-b": 3 } })
+        );
+        expect(r.message).toContain("with useForAllLambdas Lambda keeps one network interface");
+    });
+
+    it("does not mention Lambda pairings for a public subnet FAIL with useForAllLambdas on", () => {
+        const c = config({ optionalExternalPublicSubnetIds: "subnet-q" });
+        c.app.useAlb = { enabled: true, usePublicSubnet: true } as any;
+        const r = checkImportedSubnetAddresses(
+            c,
+            REGION,
+            fakeExec({ free: { "subnet-a": 4000, "subnet-b": 4000, "subnet-q": 1 } })
+        );
+        expect(r.status).toBe("FAIL");
+        expect(r.message).toContain("public subnet(s)");
+        expect(r.message).not.toContain("security group pair");
+    });
+});

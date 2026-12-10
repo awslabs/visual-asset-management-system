@@ -361,6 +361,7 @@ export function checkImportedSubnetAddresses(
     }
 
     const failing: string[] = [];
+    const flagged = new Set<SubnetGroup>();
     const warning: string[] = [];
     const ok: string[] = [];
     const unknown: string[] = [];
@@ -392,6 +393,7 @@ export function checkImportedSubnetAddresses(
         const between = subnets.filter((s) => free(s) >= need.low && free(s) < need.high);
         const describe = (list: typeof subnets) =>
             list.map((s) => `${s.SubnetId} has ${free(s)}`).join(", ");
+        if (below.length > 0 || between.length > 0) flagged.add(group);
         if (below.length > 0) {
             failing.push(
                 `imported ${group} subnet(s) with too few free addresses (${describe(below)}; ` +
@@ -412,10 +414,18 @@ export function checkImportedSubnetAddresses(
         }
     }
 
+    // The advice names only what drives the flagged groups: the Lambda pairings count in the isolated
+    // subnets, and in the private subnets for the private pipelines' functions, only with useForAllLambdas.
+    const lambdaPairs =
+        vpc.useForAllLambdas === true && (flagged.has("isolated") || flagged.has("private"));
     const advice =
         "The need follows the enabled features (see 'IP Addresses by Option' in the networking " +
-        "documentation); with useForAllLambdas Lambda keeps one network interface per distinct subnet and " +
-        "security group pair in each subnet. Use larger or emptier subnets, or turn off a feature or lower its concurrency.";
+        "documentation)" +
+        (lambdaPairs
+            ? "; with useForAllLambdas Lambda keeps one network interface per distinct subnet and " +
+              "security group pair in each subnet"
+            : "") +
+        ". Use larger or emptier subnets, or turn off a feature or lower its concurrency.";
     const unknownText = unknown.length > 0 ? ` ${unknown.join("; ")}.` : "";
     if (failing.length > 0) {
         const message = `${failing.concat(warning).join("; ")}. ${advice}${unknownText}`;
