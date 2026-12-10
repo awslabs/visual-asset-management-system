@@ -1,0 +1,266 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Configuration of the Asset Data Catalog add-on, `app.addons.useAssetDataCatalog`: its interface, the
+ * defaults `getConfig()` fills in, the features that require a VPC, and its validation. `addonConfig.ts`
+ * calls these from `getConfig()`. ConfigBuilder mirrors the block in
+ * documentation/docusaurus-site/src/components/ConfigBuilder/addon/assetDataCatalog.ts.
+ */
+import type { Config } from "../config";
+
+// ============================================================================================
+// Constants that shape the deployment
+//
+// Every value here is a default the add-on stack reads once the stack exists; no code reads them yet.
+// ============================================================================================
+
+/**
+ * Defaults for `app.addons.useAssetDataCatalog`, each applied when its own field is absent. `enabled`
+ * is not listed: it is true unless the deployment is in a restricted partition
+ * (assetDataCatalogEnabledByDefault).
+ */
+const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled"> = {
+    launcher: { maxConcurrency: 5 },
+    catalog: {
+        distributedMapMaxConcurrency: 10,
+        maxLambdaExtractFileSizeMb: 2048,
+        useFargateExtractor: false,
+        reconcileSweepIntervalHours: 24,
+    },
+    query: {
+        bytesScannedCutoffPerQuery: 10737418240,
+        maxConcurrentQueries: 5,
+        maxConcurrentQueriesPerUser: 2,
+        maxQueryRuntimeSeconds: 600,
+        resultReuseMaxAgeMinutes: 0,
+        resultsRetentionDays: 7,
+        maxAssetsPerDatabaseQuery: 5000,
+        maxBytesScannedPerUserPerHour: 107374182400,
+    },
+};
+
+// ============================================================================================
+// Constants used only to check configuration
+//
+// Nothing here reaches synthesized infrastructure. Each one exists so getConfig() can reject a bad
+// value at synth, where the error names the offending field.
+// ============================================================================================
+
+/**
+ * The partitions the add-on may be enabled in. An explicit `enabled: true` elsewhere (aws-cn, the ISO
+ * partitions) is refused until support there is confirmed.
+ */
+export const ASSET_DATA_CATALOG_PARTITIONS = ["aws", "aws-us-gov", "aws-eusc"];
+
+/** The smallest `query.bytesScannedCutoffPerQuery`: Athena bills a minimum of 10 MB per query. */
+const MIN_BYTES_SCANNED_CUTOFF = 10_000_000;
+
+/** More concurrent queries than this exceed the default Athena DML active-query quota. */
+const ATHENA_DML_QUOTA_WARNING_THRESHOLD = 20;
+
+/** `app.addons.useAssetDataCatalog`. */
+export interface ConfigAssetDataCatalog {
+    enabled: boolean;
+    launcher: { maxConcurrency: number };
+    catalog: {
+        distributedMapMaxConcurrency: number;
+        maxLambdaExtractFileSizeMb: number;
+        useFargateExtractor: boolean;
+        reconcileSweepIntervalHours: number;
+    };
+    query: {
+        bytesScannedCutoffPerQuery: number;
+        maxConcurrentQueries: number;
+        maxConcurrentQueriesPerUser: number;
+        maxQueryRuntimeSeconds: number;
+        resultReuseMaxAgeMinutes: number;
+        resultsRetentionDays: number;
+        maxAssetsPerDatabaseQuery: number;
+        maxBytesScannedPerUserPerHour: number;
+    };
+}
+
+/**
+ * Whether the add-on is on when the operator did not say: in the commercial partition unless
+ * `app.govCloud.enabled` is set. A restricted partition ships off (export-controlled data must not reach
+ * Athena and Glue by default); an operator may still enable it there.
+ */
+function assetDataCatalogEnabledByDefault(config: Config): boolean {
+    return config.app.govCloud?.enabled !== true && config.env.partition === "aws";
+}
+
+/** Fills in the add-on block: absent objects and keys take their defaults, a given value is kept. */
+export function applyAssetDataCatalogDefaults(config: Config): void {
+    const addons = config.app.addons;
+    if (addons.useAssetDataCatalog == undefined) {
+        addons.useAssetDataCatalog = {} as ConfigAssetDataCatalog;
+    }
+    const block = addons.useAssetDataCatalog;
+    if (block.enabled == undefined) {
+        block.enabled = assetDataCatalogEnabledByDefault(config);
+    }
+    for (const group of ["launcher", "catalog", "query"] as const) {
+        const given = block[group] as Record<string, unknown> | undefined;
+        const filled: Record<string, unknown> = given == undefined ? {} : given;
+        const defaults = ASSET_DATA_CATALOG_DEFAULTS[group] as Record<string, unknown>;
+        for (const key of Object.keys(defaults)) {
+            if (filled[key] == undefined) {
+                filled[key] = defaults[key];
+            }
+        }
+        (block as unknown as Record<string, unknown>)[group] = filled;
+    }
+}
+
+/** The enabled add-on features that require a VPC, named as getConfig() reports them. */
+export function assetDataCatalogVpcRequiringFeatures(config: Config): string[] {
+    const block = config.app.addons.useAssetDataCatalog;
+    return block.enabled && block.catalog.useFargateExtractor
+        ? ["addons.useAssetDataCatalog.catalog.useFargateExtractor"]
+        : [];
+}
+
+/** Throws unless `value` is an integer in `[min, max]`. */
+function integerInRange(key: string, value: unknown, min: number, max: number): void {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+        throw new Error(
+            `Configuration Error: app.addons.useAssetDataCatalog.${key} must be a whole number ` +
+                `from ${min} to ${max}. Received: ${JSON.stringify(value)}`
+        );
+    }
+}
+
+/** Throws unless `value` is an integer. */
+function integerValue(key: string, value: unknown): void {
+    if (typeof value !== "number" || !Number.isInteger(value)) {
+        throw new Error(
+            `Configuration Error: app.addons.useAssetDataCatalog.${key} must be a whole number. ` +
+                `Received: ${JSON.stringify(value)}`
+        );
+    }
+}
+
+/** Validates the add-on block. Does nothing while the add-on is off. */
+export function validateAssetDataCatalogConfig(config: Config): void {
+    const block = config.app.addons.useAssetDataCatalog;
+    if (typeof block.enabled !== "boolean") {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.enabled must be true or false " +
+                `(a JSON boolean). Received: ${JSON.stringify(block.enabled)}`
+        );
+    }
+    if (!block.enabled) return;
+    if (!ASSET_DATA_CATALOG_PARTITIONS.includes(config.env.partition)) {
+        throw new Error(
+            `Configuration Error: app.addons.useAssetDataCatalog is not available in the '${config.env.partition}' ` +
+                `partition. It is offered in ${ASSET_DATA_CATALOG_PARTITIONS.join(", ")}. ` +
+                "Set app.addons.useAssetDataCatalog.enabled to false."
+        );
+    }
+    const { launcher, catalog, query } = block;
+    if (typeof catalog.useFargateExtractor !== "boolean") {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.catalog.useFargateExtractor must be " +
+                `true or false (a JSON boolean). Received: ${JSON.stringify(
+                    catalog.useFargateExtractor
+                )}`
+        );
+    }
+
+    // Each range first, so an out-of-range value's message names its own key.
+    integerInRange("launcher.maxConcurrency", launcher.maxConcurrency, 2, 1000);
+    integerInRange(
+        "catalog.distributedMapMaxConcurrency",
+        catalog.distributedMapMaxConcurrency,
+        1,
+        100
+    );
+    integerInRange(
+        "catalog.maxLambdaExtractFileSizeMb",
+        catalog.maxLambdaExtractFileSizeMb,
+        1,
+        8192
+    );
+    integerInRange(
+        "catalog.reconcileSweepIntervalHours",
+        catalog.reconcileSweepIntervalHours,
+        1,
+        168
+    );
+    integerInRange("query.maxConcurrentQueries", query.maxConcurrentQueries, 1, 200);
+    integerInRange("query.maxQueryRuntimeSeconds", query.maxQueryRuntimeSeconds, 30, 1800);
+    integerInRange("query.resultReuseMaxAgeMinutes", query.resultReuseMaxAgeMinutes, 0, 60);
+    integerInRange("query.maxAssetsPerDatabaseQuery", query.maxAssetsPerDatabaseQuery, 1, 5000);
+
+    // The four integer keys with no fixed upper bound, then their cross-field rules.
+    integerValue("query.bytesScannedCutoffPerQuery", query.bytesScannedCutoffPerQuery);
+    integerValue("query.maxConcurrentQueriesPerUser", query.maxConcurrentQueriesPerUser);
+    integerValue("query.resultsRetentionDays", query.resultsRetentionDays);
+    integerValue("query.maxBytesScannedPerUserPerHour", query.maxBytesScannedPerUserPerHour);
+
+    if (query.bytesScannedCutoffPerQuery < MIN_BYTES_SCANNED_CUTOFF) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.query.bytesScannedCutoffPerQuery must " +
+                `be at least ${MIN_BYTES_SCANNED_CUTOFF} bytes (10 MB). ` +
+                `Received: ${query.bytesScannedCutoffPerQuery}`
+        );
+    }
+    if (
+        query.maxConcurrentQueriesPerUser < 1 ||
+        query.maxConcurrentQueriesPerUser > query.maxConcurrentQueries
+    ) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.query.maxConcurrentQueriesPerUser must " +
+                `be at least 1 and at most query.maxConcurrentQueries (${query.maxConcurrentQueries}). ` +
+                `Received: ${query.maxConcurrentQueriesPerUser}`
+        );
+    }
+    if (query.resultsRetentionDays < 1) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.query.resultsRetentionDays must be at " +
+                `least 1. Received: ${query.resultsRetentionDays}`
+        );
+    }
+    if (query.resultsRetentionDays * 1440 < query.resultReuseMaxAgeMinutes) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.query.resultReuseMaxAgeMinutes " +
+                `(${query.resultReuseMaxAgeMinutes}) must not exceed query.resultsRetentionDays ` +
+                `(${query.resultsRetentionDays}) in minutes.`
+        );
+    }
+    if (
+        query.maxBytesScannedPerUserPerHour !== 0 &&
+        query.maxBytesScannedPerUserPerHour < query.bytesScannedCutoffPerQuery
+    ) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.query.maxBytesScannedPerUserPerHour " +
+                "must be 0 (off) or at least query.bytesScannedCutoffPerQuery " +
+                `(${query.bytesScannedCutoffPerQuery}). Received: ${query.maxBytesScannedPerUserPerHour}`
+        );
+    }
+
+    if (query.maxConcurrentQueries > ATHENA_DML_QUOTA_WARNING_THRESHOLD) {
+        console.warn(
+            `Configuration Warning: app.addons.useAssetDataCatalog.query.maxConcurrentQueries ` +
+                `(${query.maxConcurrentQueries}) is above ${ATHENA_DML_QUOTA_WARNING_THRESHOLD}, the default ` +
+                "Amazon Athena active DML query quota per account and Region. Queries over the quota fail " +
+                "until the quota is raised."
+        );
+    }
+    if (config.env.partition === "aws-eusc") {
+        console.warn(
+            "Configuration Warning: app.addons.useAssetDataCatalog is enabled in aws-eusc. The add-on is " +
+                "synth-verified only in this partition; its services have not been validated there."
+        );
+    }
+    if (config.env.partition === "aws-us-gov") {
+        console.warn(
+            "Configuration Warning: app.addons.useAssetDataCatalog is enabled in aws-us-gov. Athena " +
+                "database names, partition values and query strings must not contain export-controlled " +
+                "data, and asset ids and folder names appear in AWS Glue table Locations."
+        );
+    }
+}

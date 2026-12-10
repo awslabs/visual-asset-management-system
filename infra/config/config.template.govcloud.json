@@ -522,6 +522,28 @@
                     "taskTimeoutSeconds": 1800,
                     "maxAssetSizeBytes": 5000000000
                 }
+            },
+            "useAssetDataCatalog": {
+                "enabled": false,
+                "launcher": {
+                    "maxConcurrency": 5
+                },
+                "catalog": {
+                    "distributedMapMaxConcurrency": 10,
+                    "maxLambdaExtractFileSizeMb": 2048,
+                    "useFargateExtractor": false,
+                    "reconcileSweepIntervalHours": 24
+                },
+                "query": {
+                    "bytesScannedCutoffPerQuery": 10737418240,
+                    "maxConcurrentQueries": 5,
+                    "maxConcurrentQueriesPerUser": 2,
+                    "maxQueryRuntimeSeconds": 600,
+                    "resultReuseMaxAgeMinutes": 0,
+                    "resultsRetentionDays": 7,
+                    "maxAssetsPerDatabaseQuery": 5000,
+                    "maxBytesScannedPerUserPerHour": 107374182400
+                }
             }
         },
         "authProvider": {

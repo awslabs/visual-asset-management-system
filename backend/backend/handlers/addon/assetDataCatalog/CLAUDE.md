@@ -36,7 +36,7 @@ This section records the queue-fed function that starts the catalog system workf
 
 This section records the add-on's pages under `docs/developer/asset-data-catalog/` and the tests that hold them.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+The add-on's source folders `infra/lib/nestedStacks/addon/assetDataCatalog/`, `backend/backend/handlers/addon/assetDataCatalog/` and `backend/backend/models/addon/assetDataCatalog.py` map to `docs/developer/asset-data-catalog/`; the configuration reference section is `docs/deployment/configuration-reference.md`.
 
 ## Tests
 
