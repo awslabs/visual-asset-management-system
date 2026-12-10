@@ -93,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--tag", action="append", default=[], metavar="KEY=VALUE", help="tag for every role (repeatable)")
     plan.add_argument("--permissions-boundary", default="", metavar="ARN", help="permissions boundary policy ARN for every role")
     plan.add_argument("--role-path", default="/", help="IAM role path; only '/' is supported")
-    plan.add_argument("--scope-match", default="prefix", choices=("prefix", "contains"), help="how generated names are matched: `<stack>-*` (default) or `*<stack>*`")
+    plan.add_argument("--scope-match", default="prefix", choices=("prefix", "contains"), help="how generated names are matched: the prefix CloudFormation gives each type (default) or `*<stack>*`")
     plan.add_argument("--fail-on-wildcard", action="store_true", help="exit 4 when a Resource * needs review")
 
     diff = sub.add_parser("diff", parents=[common], help="compare two plans (exit 0 none, 10 additions only, 11 removals)")
