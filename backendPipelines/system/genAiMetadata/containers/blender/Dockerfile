@@ -21,8 +21,8 @@ ENV PYTHONUNBUFFERED=1
 # Blender links X11, GL, and audio libraries and dlopens them even in --background mode; mesa-dri-drivers
 # supplies the software GL that Cycles' display code probes at start-up. shadow-utils supplies useradd for the
 # runtime user below (harmless when the base already carries it). The digest's Amazon Linux release lock
-# predates the rpm security update, so rpm and rpm-libs are then upgraded from one named Amazon Linux 2023
-# release, which keeps two builds of one commit on the same packages. dnf upgrade never downgrades: once the
+# predates the security updates of rpm, glibc, gpgme, krb5 and sqlite, so those packages are then upgraded
+# from one named Amazon Linux 2023 release, which keeps two builds of one commit on the same packages. dnf upgrade never downgrades: once the
 # pinned base carries these versions the upgrade installs nothing, and it can go with the next digest move.
 RUN dnf install -y \
     tar \
@@ -46,7 +46,8 @@ RUN dnf install -y \
     alsa-lib \
     pulseaudio-libs \
     shadow-utils \
-    && dnf upgrade -y --releasever=2023.12.20261127 rpm rpm-libs \
+    && dnf upgrade -y --releasever=2023.12.20261209 \
+        rpm rpm-libs glibc glibc-common glibc-langpack-en glibc-minimal-langpack gpgme krb5-libs sqlite-libs \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
