@@ -25,7 +25,7 @@ from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
-from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
+from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, authorization_error, VAMSGeneralErrorResponse, VAMSAuthorizationDeniedResponse, validation_error_message
 from models.databases import CreateDatabaseRequestModel, CreateDatabaseResponseModel
 
 # Configure AWS clients
@@ -46,8 +46,12 @@ except Exception as e:
 # Utility Functions
 #######################
 
-def create_database(request_model: CreateDatabaseRequestModel):
+def create_database(request_model: CreateDatabaseRequestModel, authorize_lists=None):
     """Create a new database entry in DynamoDB
+
+    `authorize_lists(allowed, default)`, when given, runs after the capability lists are validated and
+    before anything is written; the API handler uses it for the governing-route probe of a named default
+    list. Bucket sync and SYSTEM_USER calls pass none.
     
     This function uses put_item with a conditional expression to ensure
     the database is only created if it doesn't already exist. This prevents
@@ -77,6 +81,8 @@ def create_database(request_model: CreateDatabaseRequestModel):
         # direct call gets the same lists. It raises CapabilityNotAvailableError before anything is written.
         allowed_capabilities, default_capabilities = resolve_new_database_capabilities(
             request_model.allowedAssetCapabilities, request_model.defaultAssetCapabilities, registration)
+        if authorize_lists is not None:
+            authorize_lists(allowed_capabilities, default_capabilities)
 
         # Create database with put_item and conditional expression
         # This will fail atomically if database already exists
@@ -200,16 +206,18 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 return validation_error(body={'message': BUCKET_NOT_AVAILABLE_MESSAGE}, event=event)
 
             # A capability named in the default list also needs the Tier 1 governing route of its registry
-            # entry, judged on the creator's own roles (the check an asset's capability toggle makes). An
-            # omitted default list is `[]`, so nothing is probed for it, and bucket sync and SYSTEM_USER
-            # create_database() calls name none. A denial is a plain 403, audited, and writes nothing.
-            if request_model.defaultAssetCapabilities and denied_governing_route_for_database(
-                    casbin_enforcer, request_model.defaultAssetCapabilities, request_model.databaseId,
-                    event) is not None:
-                return authorization_error()
+            # entry, judged on the creator's own roles (the check an asset's capability toggle makes). It
+            # runs after create_database() has validated the lists (so a caller without the route cannot
+            # tell a retired or switched-off id from an unknown one by a 403 versus a 400) and before the
+            # write. An omitted default list is `[]`, so nothing is probed for it, and bucket sync and
+            # SYSTEM_USER create_database() calls pass no callback. A denial is a plain 403, audited.
+            def authorize_lists(allowed_ids, default_ids):
+                if default_ids and denied_governing_route_for_database(
+                        casbin_enforcer, default_ids, request_model.databaseId, event) is not None:
+                    raise VAMSAuthorizationDeniedResponse()
 
             # Process request
-            response = create_database(request_model)
+            response = create_database(request_model, authorize_lists)
             # The record carries the lists as stored, including the ones applied when the request named none.
             changes = request_model.dict(exclude_none=True)
             changes['allowedAssetCapabilities'] = response.allowedAssetCapabilities
@@ -236,6 +244,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             return validation_error(body={'message': "Database already exists."}, event=event)
         logger.exception(f"AWS error: {e}")
         return internal_error(event=event)
+    except VAMSAuthorizationDeniedResponse:
+        return authorization_error()
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return validation_error(body={'message': str(v)}, event=event)
