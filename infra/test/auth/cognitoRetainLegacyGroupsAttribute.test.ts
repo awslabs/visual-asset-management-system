@@ -108,12 +108,20 @@ afterEach(() => {
 });
 
 describe("retainLegacyGroupsAttribute in getConfig()", () => {
-    test("an absent key resolves to true and warns once, naming what a new deployment must set", () => {
+    test("an absent key resolves to true and warns once, naming which user pools keep true and which set false", () => {
         const result = run(KEY_ABSENT);
         expect(result.resolved).toBe(true);
         expect(result.warnings).toHaveLength(1);
         expect(result.warnings[0]).toMatch(UNSET_WARNING);
-        expect(result.warnings[0]).toMatch(/A NEW deployment must set it to false/);
+        // true is right only for a pool created before v2.6.6; a pool created on v2.6.6 or later was
+        // created with false and has no custom:groups, so the warning must not tell it to keep true.
+        expect(result.warnings[0]).toMatch(
+            /right only for a user pool first created before v2\.6\.6/
+        );
+        expect(result.warnings[0]).toMatch(
+            /A deployment created on v2\.6\.6 or later, and a NEW deployment, must set it to false/
+        );
+        expect(result.warnings[0]).not.toMatch(/Leave it unset or true for an existing deployment/);
         expect(result.warnings[0]).toMatch(/Attribute names MUST conform to the following rules/);
     });
 
@@ -192,6 +200,15 @@ describe("ConfigBuilder mirror of the unset-field warning", () => {
 
     test("the rule is a warning, as getConfig() only warns", () => {
         expect(builderRule(KEY_ABSENT)?.severity).toBe("warning");
+    });
+
+    test("the message names the same two kinds of user pool as getConfig()'s warning", () => {
+        const message = builderRule(KEY_ABSENT)?.message ?? "";
+        expect(message).toMatch(/right only for a user pool first created before v2\.6\.6/);
+        expect(message).toMatch(
+            /A deployment created on v2\.6\.6 or later, and a new deployment, must set it to false/
+        );
+        expect(message).not.toMatch(/Leave it unset or true for an existing deployment/);
     });
 
     test("[control] the builder reports a Cognito warning at all", () => {

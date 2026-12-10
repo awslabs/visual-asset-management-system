@@ -2,7 +2,7 @@
     "metadata": {
         "name": "Compliance Readonly",
         "description": "Read-only compliance access for one database. Can view the database's and GLOBAL compliance schemas, the database's evaluation state, history, audit log and cascades. Cannot trigger evaluations, modify or bind schemas, or release quarantined assets. Grants no asset pages: evaluation history is on the database compliance overview.",
-        "version": "2.0"
+        "version": "2.1"
     },
     "variables": [
         {
@@ -15,13 +15,24 @@
     "constraints": [
         {
             "name": "{{ROLE_NAME}}-compliance-web-routes",
-            "description": "Allow navigation to compliance pages",
+            "description": "Allow navigation to compliance pages and the Databases list page (the exact /databases path, not the asset, upload, pipeline or workflow pages below it)",
             "objectType": "web",
             "criteriaAnd": [],
             "criteriaOr": [
                 { "field": "route__path", "operator": "starts_with", "value": "/compliance" },
-                { "field": "route__path", "operator": "starts_with", "value": "/databases" }
+                { "field": "route__path", "operator": "equals", "value": "/databases" }
             ],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        },
+        {
+            "name": "{{ROLE_NAME}}-compliance-overview-web-route",
+            "description": "Allow navigation to the database compliance overview (/databases/{databaseId}/compliance) only",
+            "objectType": "web",
+            "criteriaAnd": [
+                { "field": "route__path", "operator": "starts_with", "value": "/databases/" },
+                { "field": "route__path", "operator": "ends_with", "value": "/compliance" }
+            ],
+            "criteriaOr": [],
             "groupPermissions": [{ "action": "GET", "type": "allow" }]
         },
         {

@@ -248,12 +248,14 @@ The user pool fails to create or update on its `custom:groups` attribute. `app.a
 **Symptoms:**
 
 -   A new deployment fails creating the user pool with `Attribute names MUST conform to the following rules` (`InvalidRequest`), and the core stack rolls back.
--   An update fails on the user pool with `Existing schema attributes cannot be modified or deleted` (`InvalidRequest`), and the core stack rolls back to `UPDATE_ROLLBACK_COMPLETE`.
+-   An update fails on the user pool with `Existing schema attributes cannot be modified or deleted` (`InvalidRequest`), and the core stack rolls back to `UPDATE_ROLLBACK_COMPLETE`. `npx cdk diff` shows the `custom:groups` attribute removed from the user pool schema.
+-   An update of a deployment created on v2.6.6 or later fails on the user pool, and the core stack rolls back to `UPDATE_ROLLBACK_COMPLETE`. `npx cdk diff` shows the `custom:groups` attribute added to the user pool schema.
 
 **Resolution:**
 
 -   For the create error, set `retainLegacyGroupsAttribute` to `false` in `infra/config/config.json`. A core stack whose first creation failed is left in `ROLLBACK_COMPLETE` and cannot be updated, so delete it in the AWS CloudFormation console, then deploy again. Amazon Cognito rejects the attribute name when it creates a user pool.
--   For the update error, set `retainLegacyGroupsAttribute` to `true` (or remove the key, which resolves to `true`) and deploy again. The existing user pool declares the attribute, and Amazon Cognito keeps a custom attribute for the life of the pool.
+-   For the update error that removes the attribute, set `retainLegacyGroupsAttribute` to `true` (or remove the key, which resolves to `true`) and deploy again. The existing user pool, first created before v2.6.6, declares the attribute, and Amazon Cognito keeps a custom attribute for the life of the pool.
+-   For the update error that adds the attribute, set `retainLegacyGroupsAttribute` to `false`, the value the deployment was created with, and deploy again. A user pool created on v2.6.6 or later does not declare the attribute, and a removed key resolves to `true`, so keep the key set to `false`.
 
 See [Update the solution](../deployment/update-the-solution.md#v266-and-later-amazon-cognito-user-pool-attribute).
 
