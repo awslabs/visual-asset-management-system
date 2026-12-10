@@ -25,7 +25,7 @@ overrides = [
     { name = "opencv-python", specifier = "==4.8.1.78" },
     { name = "protobuf", specifier = "==5.29.6" },
     { name = "pyarrow", specifier = "==23.0.1" },
-    { name = "ray", specifier = "==2.56.0" },
+    { name = "ray", specifier = "==2.57.0" },
     { name = "requests", specifier = "==2.33.0" },
     { name = "tensorflow", marker = "sys_platform == 'never'" },
     { name = "torch", specifier = "==2.8.0" },
@@ -1551,7 +1551,7 @@ wheels = [
 
 [[package]]
 name = "ray"
-version = "2.56.0"
+version = "2.57.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -1564,7 +1564,7 @@ dependencies = [
     { name = "requests" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b0/a3/2d0fbe2d8808ae8837885051f149cefdca3e869eaef4c65618173fa63db5/ray-2.56.0-cp310-cp310-manylinux2014_x86_64.whl", hash = "sha256:58be75df2d4a6a85b5e514e4d3261760fe21cc09ba974ce22cc08a8e4e07c449", size = 74067715, upload-time = "2026-06-29T20:50:26.661Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/38/224ee9122ace4ca29572bb1cac3d21429722d8118711d29be4b921e881b9/ray-2.57.0-cp310-cp310-manylinux2014_x86_64.whl", hash = "sha256:caff5184f13a90ca5e15e00c9faaa61e95b0cfdf0bd43284d4ce75c61a07ccd3", size = 77761178, upload-time = "2026-08-11T00:20:47.811Z" },
 ]
 
 [[package]]

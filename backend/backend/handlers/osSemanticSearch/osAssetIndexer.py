@@ -34,6 +34,7 @@ from models.common import APIGatewayProxyResponseV2, internal_error, success, va
 from models.indexing import AssetDocumentModel, AssetIndexRequest, IndexOperationResponse
 from common.indexing.geoLocation import build_geo_location
 from common.indexing.documentIds import build_asset_document_id
+from common.indexing.openSearchDocumentWrites import delete_document, index_document
 from common.dynamoDbMetadataKeys import is_excluded_metadata_record, is_internal_metadata_field
 from common.s3 import bucket_region_fields
 
@@ -651,13 +652,10 @@ def index_asset_document(document: AssetDocumentModel) -> bool:
         # Convert document to dict for indexing
         doc_dict = document.dict(exclude_unset=True)
 
+        # index_document sends the id in the request body, not the path (#2602)
         try:
             response = opensearch_operation_with_retry(
-                lambda: client.index(
-                    index=opensearch_asset_index,
-                    id=doc_id,
-                    body=doc_dict,
-                ),
+                lambda: index_document(client, opensearch_asset_index, doc_id, doc_dict),
                 operation_name=f"index asset {doc_id}",
             )
         except Exception as e:
@@ -668,11 +666,7 @@ def index_asset_document(document: AssetDocumentModel) -> bool:
                     "Retrying without the geo field"
                 )
                 response = opensearch_operation_with_retry(
-                    lambda: client.index(
-                        index=opensearch_asset_index,
-                        id=doc_id,
-                        body=doc_dict,
-                    ),
+                    lambda: index_document(client, opensearch_asset_index, doc_id, doc_dict),
                     operation_name=f"index asset {doc_id} (geo dropped)",
                 )
             else:
@@ -699,13 +693,9 @@ def delete_asset_document_id(doc_id: str) -> bool:
         
         client = opensearch_manager.get_client()
         
-        # Delete the document with retry logic
+        # Delete the document with retry logic; a document already gone counts as deleted
         response = opensearch_operation_with_retry(
-            lambda: client.delete(
-                index=opensearch_asset_index,
-                id=doc_id,
-                ignore=[404]  # Ignore if document doesn't exist
-            ),
+            lambda: delete_document(client, opensearch_asset_index, doc_id),
             operation_name=f"delete asset {doc_id}"
         )
         
