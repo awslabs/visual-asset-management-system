@@ -2732,9 +2732,11 @@ export function getConfig(app: cdk.App): Config {
         if (config.app.authProvider.useCognito.enabled) {
             console.warn(
                 "Configuration Warning: app.authProvider.useCognito.retainLegacyGroupsAttribute is not set, so it defaults to true " +
-                    "and the Amazon Cognito user pool keeps declaring the custom:groups attribute that existing deployments' user pools carry. " +
-                    "Leave it unset or true for an existing deployment. A NEW deployment must set it to false, or creating the user pool fails " +
-                    "with Amazon Cognito's attribute name error: Attribute names MUST conform to the following rules."
+                    "and the Amazon Cognito user pool declares the custom:groups attribute. That is right only for a user pool first " +
+                    "created before v2.6.6, which already declares it: keep the key unset or true there. A deployment created on v2.6.6 " +
+                    "or later, and a NEW deployment, must set it to false, because Amazon Cognito rejects the attribute name: an update " +
+                    "that adds it to a user pool created without it fails, and creating a user pool with it fails with: Attribute names " +
+                    "MUST conform to the following rules."
             );
         }
     }
