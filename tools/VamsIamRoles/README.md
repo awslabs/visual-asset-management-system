@@ -92,7 +92,7 @@ review when synthesis succeeds but the permissions changed.
 
 The tool reads cloud assembly schema major 55 (`manifest.json`) written by `aws-cdk-lib` 2.x, and the report keys
 `roleConstructPath`, `roleName`, `assumeRolePolicy`, `managedPolicyArns`, `identityPolicyStatements` and
-`managedPolicyStatements`. A release of the tool is bound to a VAMS release and carries its version number.
+`managedPolicyStatements`. The cloud assembly major follows the `aws-cdk-lib` version VAMS installs, not the VAMS version: `infra/test/config/vamsIamRolesToolFormat.test.ts` fails when an `aws-cdk-lib` bump moves it past what the tool supports. A release of the tool is bound to a VAMS release and carries its version number.
 Golden bundles for the commercial, GovCloud and EU Sovereign templates are in `tests/fixtures/golden`.
 
 ## Development
