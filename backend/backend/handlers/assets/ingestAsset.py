@@ -227,9 +227,10 @@ def invoke_lambda(function_name, payload, invocation_type="RequestResponse"):
 
 class CapabilityRouteDenied(Exception):
     """createAsset refused (403) a named capability for want of its governing route. It is raised after
-    createAsset validated the list, so only an id that would otherwise be accepted reaches it; the handler
-    repeats the probe with the ingest event, which audits the denial (the forwarded call is internal and
-    is not audited), and answers 403."""
+    createAsset validated the list, so only an id that would otherwise be accepted reaches it. The forwarded
+    call carries the end user's authorizer and an internal-call marker, so createAsset's own probe audits
+    the denial once (the record names the user and the route, is flagged crossCall and shares this
+    request's id). The handler only answers the standard 403 and does not probe again."""
 
 
 #######################
@@ -540,9 +541,6 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return success(body=response.dict())
             
     except CapabilityRouteDenied:
-        # Re-probe with this request's event so the denial lands in the authorization audit
-        denied_governing_route(casbin_enforcer, request_model.assetCapabilities or [], request_model.databaseId,
-                               request_model.assetId, event)
         return authorization_error()
     except UploadResponsePassThrough as p:
         logger.warning(f"Returning the upload response unchanged: {p}")
