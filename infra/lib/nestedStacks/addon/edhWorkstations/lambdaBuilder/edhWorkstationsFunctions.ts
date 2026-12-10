@@ -31,6 +31,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
 import { NagSuppressions } from "cdk-nag";
 import { IAMArn, Service } from "../../../../helper/service-helper";
+import { recordPassedRole } from "../../../../helper/iamRoleBundle";
 
 // Timeout of every Lambda attached to an `/addon/edh/*` route. API Gateway answers 504 at its
 // integration timeout, whose floor is this constant, so a longer function timeout would only keep a
@@ -1068,6 +1069,7 @@ export function applyEdhAmiBuildEnvironmentAndPermissions(
             conditions: { StringEquals: { "iam:PassedToService": Service("EC2").PrincipalString } },
         })
     );
+    recordPassedRole(fn.role, resources.instanceRole);
     // Image Builder creates its service-linked role on first use.
     fn.addToRolePolicy(
         new iam.PolicyStatement({

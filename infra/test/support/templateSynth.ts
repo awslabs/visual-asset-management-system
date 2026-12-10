@@ -51,6 +51,12 @@ import { buildCrossRegionBucketNotificationStacks } from "../../lib/crossRegionB
 import { buildApiOriginVerifyStack } from "../../lib/apiOriginVerify-stack";
 import { s3AssetBucketRecords } from "../../lib/helper/s3AssetBuckets";
 import { applyVamsStackRoleCustomization } from "../../lib/helper/iamRoleCustomization";
+import {
+    IAM_ROLE_BUNDLE_FILE,
+    IamRoleBundle,
+    captureIamRoleBundle,
+    writeIamRoleBundle,
+} from "../../lib/helper/iamRoleBundle";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import govcloudTemplate from "../../config/config.template.govcloud.json";
 import eusovereignTemplate from "../../config/config.template.eusovereign.json";
@@ -122,8 +128,20 @@ export class SynthResult {
          * `iam-policy-report.json` of the assembly, written only with VAMS stack role customization
          * (`app.iamRoleConfig.useCustomVamsStackRoles`); undefined otherwise.
          */
-        readonly policyReport?: IamPolicyReport
+        readonly policyReport?: IamPolicyReport,
+        /**
+         * `vams-iam-role-bundle.json` as written (the exact bytes), present only with VAMS stack role
+         * customization; undefined otherwise.
+         */
+        readonly iamRoleBundleText?: string
     ) {}
+
+    /** The parsed IAM role bundle, or undefined when none was written. */
+    get iamRoleBundle(): IamRoleBundle | undefined {
+        return this.iamRoleBundleText === undefined
+            ? undefined
+            : JSON.parse(this.iamRoleBundleText);
+    }
 
     ofType(type: string): Resource[] {
         return this.resources.filter((r) => r.type === type);
@@ -435,6 +453,7 @@ export function synthTemplate(
                     errors: r.errors,
                     infos: r.infos,
                     policyReport: r.policyReport ?? null,
+                    iamRoleBundleText: r.iamRoleBundleText ?? null,
                 }),
             (text) => {
                 const payload = JSON.parse(text);
@@ -448,7 +467,8 @@ export function synthTemplate(
                     payload.warnings,
                     payload.errors,
                     payload.infos,
-                    payload.policyReport ?? undefined
+                    payload.policyReport ?? undefined,
+                    payload.iamRoleBundleText ?? undefined
                 );
             },
             comparableSynth
@@ -587,7 +607,9 @@ function synthFresh(
         );
     }
 
+    const bundle = captureIamRoleBundle(app, config);
     const asm = app.synth();
+    writeIamRoleBundle(asm, bundle, app);
     const templates: Record<string, any> = {};
     for (const file of fs.readdirSync(asm.directory)) {
         if (!file.endsWith(".template.json")) continue;
@@ -598,6 +620,10 @@ function synthFresh(
     const policyReportFile = path.join(asm.directory, "iam-policy-report.json");
     const policyReport = fs.existsSync(policyReportFile)
         ? JSON.parse(fs.readFileSync(policyReportFile, "utf8"))
+        : undefined;
+    const bundleFile = path.join(asm.directory, IAM_ROLE_BUNDLE_FILE);
+    const iamRoleBundleText = fs.existsSync(bundleFile)
+        ? fs.readFileSync(bundleFile, "utf8")
         : undefined;
 
     if (resources.length === 0) {
@@ -647,7 +673,8 @@ function synthFresh(
         warnings,
         errors,
         infos,
-        policyReport
+        policyReport,
+        iamRoleBundleText
     );
 }
 

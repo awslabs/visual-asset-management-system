@@ -1,0 +1,130 @@
+# IAM Role Bundle Schema
+
+With pre-created VAMS stack roles (`app.iamRoleConfig.useCustomVamsStackRoles`), the CDK synth writes two files into `cdk.out`:
+
+-   `iam-policy-report.json` and `iam-policy-report.txt`, written by AWS CDK. VAMS does not change them.
+-   `vams-iam-role-bundle.json`, written by VAMS (VAMS 2.8.0 and later). This page is its contract.
+
+The bundle answers three gaps of the report:
+
+-   A statement resource that is an unresolved token (`${Token[TOKEN.n]}`) or a construct reference (`(path/To/Resource.Arn)`) is evaluated against the synthesized stacks. What cannot be evaluated is listed with a kind and a reference.
+-   A role passed to another service (`iam:PassRole`) is named by its construct path and mapped name. The report shows only `arn:<partition>:iam::<account>:role`.
+-   Every role has an explicit status, so a tool does not infer it from `missing role`.
+
+The file is the same for the same input: keys are sorted, nothing has a timestamp, and it holds no secret. Nothing is written with the switch off, and a problem building it never fails the synth.
+
+## When to use it
+
+A tool that reads the bundle accepts it only when `schemaVersion` is a version the tool knows and `vamsVersion` equals the version of the deployment. Otherwise it falls back to the report. Discovery templates (`generateReportOnly: true`) are never deployed; the bundle of a discovery synth only describes them.
+
+## Schema, version 1
+
+```json
+{
+    "cdkLibVersion": "2.278.0",
+    "mode": "discovery",
+    "partialReasons": [],
+    "partition": "aws",
+    "passedRoles": [
+        {
+            "mappedName": null,
+            "passedBy": "<stack>/ApiBuilder2/pipelineService/ServiceRole",
+            "passedRolePath": "<stack>/ApiBuilder2/lambdaPipelineRole",
+            "statementIndex": 19
+        }
+    ],
+    "reportFile": "iam-policy-report.json",
+    "roles": [
+        {
+            "mappedName": null,
+            "path": "<stack>/ApiBuilder2/lambdaPipelineRole",
+            "status": "to-create"
+        }
+    ],
+    "schemaVersion": 1,
+    "statements": [
+        {
+            "index": 0,
+            "resolved": [
+                {
+                    "actions": ["dynamodb:GetItem"],
+                    "effect": "Allow",
+                    "resources": ["arn:aws:dynamodb:us-east-1:111111111111:table/example"]
+                }
+            ],
+            "rolePath": "<stack>/ApiBuilder/addComment/ServiceRole",
+            "unresolved": [
+                {
+                    "kind": "dynamodb-index-no-value",
+                    "ref": "<stack>/StorageResourcesBuilder/ExampleTable/Resource"
+                }
+            ]
+        }
+    ],
+    "status": "complete",
+    "vamsVersion": "2.8.0"
+}
+```
+
+| Field            | Meaning                                                                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion`  | `1`. A breaking change raises it.                                                                                                            |
+| `vamsVersion`    | `VAMS_VERSION` of the code that synthesized.                                                                                                 |
+| `cdkLibVersion`  | Version of `aws-cdk-lib` that synthesized.                                                                                                   |
+| `partition`      | `aws`, `aws-us-gov` or `aws-eusc`, read from the synthesized ARNs, or `unknown`.                                                             |
+| `mode`           | `discovery` (`generateReportOnly: true`, nothing mapped yet) or `mapped` (`generateReportOnly: false`).                                      |
+| `reportFile`     | The CDK report the bundle accompanies.                                                                                                       |
+| `status`         | `complete`, or `partial` when something could not be built. A partial bundle explains itself in `partialReasons` and is not a policy source. |
+| `partialReasons` | Sorted reasons, empty when complete. A reason never carries a secret.                                                                        |
+
+`roles[]` has one entry per role of the report, sorted by `path`:
+
+| Field        | Meaning                                                                                                         |
+| ------------ | --------------------------------------------------------------------------------------------------------------- |
+| `path`       | Construct path: the key `precreatedRoles` maps to a role name.                                                  |
+| `status`     | `to-create` (no name mapped), `mapped` (a name is mapped) or `service-linked` (AWS creates it; nothing to map). |
+| `mappedName` | The mapped role name for `mapped`, otherwise `null`.                                                            |
+
+`passedRoles[]` has one entry per `iam:PassRole` target, sorted by `passedBy` and `statementIndex`:
+
+| Field            | Meaning                                                                                                                                                                           |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `passedBy`       | Construct path of the role whose statement passes the role.                                                                                                                       |
+| `statementIndex` | Index of the statement in that role's `statements`.                                                                                                                               |
+| `passedRolePath` | Construct path of the passed role, or `null` when it cannot be named (discovery mode, and the role is not one VAMS records). The statement then lists `passed-role-unidentified`. |
+| `mappedName`     | The name the passed role is mapped to, or `null`.                                                                                                                                 |
+
+`statements[]` has one entry per identity-policy statement of each role, sorted by `rolePath` and `index` (the index in the report's `identityPolicyStatements`):
+
+| Field          | Meaning                                                                                                                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resolved[]`   | `effect`, sorted `actions`, sorted `resources` whose values were evaluated. `conditions` is present when the statement has a Condition. Empty when no resource could be evaluated. |
+| `unresolved[]` | Resource values that could not be evaluated: `kind`, `ref` and, for a value composed of several parts, `pattern`.                                                                  |
+
+A `pattern` is the value with every part that could be evaluated filled in and every other part written as `<kind:ref>`, for example `arn:aws:dynamodb:us-east-1:111111111111:table/<generated-physical-name:<stack>/Table/Resource>/index/*`. A tool that narrows the value after deployment replaces each marker with the deployed name.
+
+Nothing in `unresolved` is widened to `*`. A `*` in `resolved` is a `*` in the report.
+
+## Unresolved kinds
+
+| Kind                                           | Meaning                                                                                                                  | `ref`                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| `dynamodb-index-no-value`                      | A DynamoDB index grant of a table that has no index: the token resolves to nothing, so the template has no such resource | Construct path of the table            |
+| `generated-physical-name`                      | The resource has no name set in the stack, so CloudFormation names it at deploy                                          | Construct path of the resource         |
+| `batch-job-queue-name`                         | An AWS Batch job queue ARN (generated name)                                                                              | Construct path of the queue            |
+| `batch-job-definition-name`                    | An AWS Batch job definition ARN                                                                                          | Construct path of the job definition   |
+| `unsupported-resource-type`                    | A resource type whose ARN the bundle does not derive                                                                     | Construct path and CloudFormation type |
+| `unsupported-attribute`                        | An attribute other than `Arn`                                                                                            | Construct path and attribute           |
+| `pseudo-parameter`                             | A value known only at deploy (`AWS::StackId`)                                                                            | Stack path and parameter               |
+| `cross-stack-reference`, `parameter-reference` | A reference to another stack or a template parameter                                                                     | The logical id or path                 |
+| `intrinsic-function`                           | An intrinsic function the bundle does not evaluate                                                                       | The function name                      |
+| `token-no-value`                               | A token that resolves to nothing, outside a DynamoDB statement                                                           | Construct path of a sibling resource   |
+| `passed-role-unidentified`                     | An `iam:PassRole` target that cannot be named                                                                            | The ARN                                |
+| `rendered-reference`                           | A resource of a role AWS CDK created during synthesis, as the report renders it                                          | The report text                        |
+| `unsupported-statement-element`                | `NotAction`, `NotResource`, `Principal` or `NotPrincipal` in an identity statement                                       | The element name                       |
+
+Kinds can be added in a version 1 file. A tool treats a kind it does not know as unresolved.
+
+## For VAMS developers
+
+`lib/helper/iamRoleBundle.ts` builds the bundle. A construct that passes a VAMS role to another service with an `iam:PassRole` statement calls `recordPassedRole(grantee.role, passedRole)` beside the statement so discovery mode can name the role. See [CDK Infrastructure Development](cdk.md) and `infra/CLAUDE.md`.

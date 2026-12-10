@@ -834,7 +834,7 @@ def lambda_handler(event, context):
     // Whether an Update is a rollback is read from the status of the stack that holds the resource and,
     // when it is nested, of its parent (is_rollback): DescribeStacks on exactly those two stacks.
     const holdingStack = cdk.Stack.of(scope);
-    const statusStackIds = [holdingStack.stackId];
+    const statusStackIds = [cdk.Aws.STACK_ID];
     if (holdingStack.nestedStackParent) {
         statusStackIds.push(holdingStack.nestedStackParent.stackId);
     }

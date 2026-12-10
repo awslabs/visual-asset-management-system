@@ -97,6 +97,7 @@ const sidebars: SidebarsConfig = {
                 "developer/backend",
                 "developer/frontend",
                 "developer/cdk",
+                "developer/iam-role-bundle-schema",
                 "developer/opensearch",
                 "developer/viewer-plugins",
                 "developer/audit-logging",

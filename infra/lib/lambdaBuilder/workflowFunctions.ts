@@ -33,6 +33,7 @@ import * as eventsTargets from "aws-cdk-lib/aws-events-targets";
 import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
+import { recordPassedRole } from "../helper/iamRoleBundle";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -2090,6 +2091,7 @@ export function buildWorkflowServiceV2Function(
             },
         })
     );
+    recordPassedRole(fun.role, workflowRole);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);

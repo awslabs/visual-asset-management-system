@@ -20,6 +20,7 @@ import {
     buildBootstrapSynthesizer,
     applyVamsStackRoleCustomization,
 } from "../lib/helper/iamRoleCustomization";
+import { captureIamRoleBundle, writeIamRoleBundle } from "../lib/helper/iamRoleBundle";
 
 const app = new cdk.App();
 
@@ -175,4 +176,9 @@ else {
     }
 }
 
-app.synth();
+// The IAM role bundle (vams-iam-role-bundle.json) is written only with VAMS stack role customization.
+// It is built before synthesis, because AWS CDK rewrites the role statements while it renders the
+// iam-policy-report, and written into the assembly after.
+const iamRoleBundle = captureIamRoleBundle(app, config);
+const assembly = app.synth();
+writeIamRoleBundle(assembly, iamRoleBundle, app);
