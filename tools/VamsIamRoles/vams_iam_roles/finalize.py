@@ -13,7 +13,6 @@ confirms each pool id on the command line.
 from __future__ import annotations
 
 import copy
-import fnmatch
 import re
 from typing import Any
 
@@ -93,6 +92,11 @@ def exact_arns(resources: list[dict], account: str, partition: str) -> list[tupl
     return sorted(arns)
 
 
+def iam_glob(pattern: str, text: str) -> bool:
+    """IAM pattern match: `*` and `?` only (fnmatch would also read `[...]` as a character class)."""
+    return re.fullmatch("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern), text, re.DOTALL) is not None
+
+
 def narrow_resource(pattern: str, candidates: list[tuple[str, str]]) -> list[str] | None:
     """The exact ARNs a pattern matches, or None when it stays as it is.
 
@@ -106,11 +110,11 @@ def narrow_resource(pattern: str, candidates: list[tuple[str, str]]) -> list[str
     matches = sorted(
         arn
         for arn, base in candidates
-        if len(base) >= 6 and arn != pattern and fnmatch.fnmatchcase(arn, pattern) and 0 <= pattern.find(base) and pattern.find(base) + len(base) <= first
+        if len(base) >= 6 and arn != pattern and iam_glob(pattern, arn) and 0 <= pattern.find(base) and pattern.find(base) + len(base) <= first
     )
     if not matches or len(matches) > MAX_EXACT_PER_PATTERN:
         return None
-    assert all(fnmatch.fnmatchcase(m, pattern) for m in matches)  # a rewrite never widens
+    assert all(iam_glob(pattern, m) for m in matches)  # a rewrite never widens
     return matches
 
 

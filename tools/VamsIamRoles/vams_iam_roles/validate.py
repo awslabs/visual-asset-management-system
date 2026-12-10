@@ -12,13 +12,15 @@ from __future__ import annotations
 from typing import Any
 
 from .apply import check_plan
-from .aws import Aws, paged, translate
+from .aws import Aws, AwsError, paged, translate
 from .canon import compact_json
 from .errors import EXIT_AWS, EXIT_OK, EXIT_POLICY
 from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, compact_size
 from .permissions import role_permission_problems
 from .trust import trust_problems
 
+# The service or its endpoint does not exist in this partition or Region; any other error is a real failure.
+UNAVAILABLE_CODES = frozenset({"UnrecognizedClientException", "UnknownOperationException", "UnknownServiceError", "InvalidClientTokenId", "OptInRequired"})
 FAIL_LEVELS = {
     "error": ("ERROR",),
     "security-warning": ("ERROR", "SECURITY_WARNING"),
@@ -82,9 +84,12 @@ def access_analyzer(aws: Aws, plan: dict) -> dict:
                 findings.append({"role": role, "document": label, "type": item.get("findingType"), "issueCode": item.get("issueCode"), "path": path})
             checked += 1
     except Exception as error:
-        if translate(error) is None and not hasattr(error, "response") and "EndpointConnection" not in error.__class__.__name__ and "UnknownService" not in error.__class__.__name__:
-            raise
         code = str(getattr(error, "response", {}).get("Error", {}).get("Code", "")) or error.__class__.__name__
+        missing = code in UNAVAILABLE_CODES or "EndpointConnection" in error.__class__.__name__ or "UnknownService" in error.__class__.__name__
+        if not missing:
+            if translate(error) is None and not hasattr(error, "response"):
+                raise
+            raise AwsError(f"IAM Access Analyzer refused the call ({code}); grant access-analyzer:ValidatePolicy or use --offline")
         return {"status": "unavailable", "reason": code, "checked": checked, "findings": findings}
     return {"status": "ok", "checked": checked, "findings": findings}
 

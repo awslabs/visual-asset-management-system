@@ -15,7 +15,7 @@ from .trust import PLACEHOLDER_POOL_ID
 
 # IAM is a global service with one endpoint per partition; the Region only selects that endpoint.
 IAM_REGION = {"aws": "us-east-1", "aws-us-gov": "us-gov-west-1", "aws-eusc": "eusc-de-east-1", "aws-cn": "cn-north-1"}
-POOL_ID_RE = re.compile(r"^[a-z]{2,3}(?:-[a-z]+)+-\d:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+POOL_ID_RE = re.compile(r"\A[a-z]{2,3}(?:-[a-z]+)+-\d:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 
 def is_placeholder_pool(pool_id: str) -> bool:

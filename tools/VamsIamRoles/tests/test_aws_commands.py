@@ -347,7 +347,7 @@ class ValidateTests(AwsCase):
 
     def test_an_unavailable_analyzer_is_a_notice_unless_it_is_required(self):
         plan_path, _plan = self.make_plan()
-        down = FakeAnalyzer(error="AccessDeniedException")
+        down = FakeAnalyzer(error="UnrecognizedClientException")
         code, out, _err = self.aws(World(analyzer=down), "validate", str(plan_path), "--json")
         result = json.loads(out)
         self.assertEqual((code, result["accessAnalyzer"]["status"]), (0, "unavailable"))

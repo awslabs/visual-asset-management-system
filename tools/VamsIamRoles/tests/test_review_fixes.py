@@ -305,5 +305,84 @@ class D8TwoNarrowingsOnOneRole(AwsCase):
         self.assertEqual(self.aws(world, "audit", str(narrowed_path), "--json")[0], 0)
 
 
+class D9SmallPoints(AwsCase):
+    def test_a_failed_post_audit_still_reports_the_writes_that_were_made(self):
+        plan_path, plan = self.make_plan()
+        world = World()
+        create = world.iam.create_role
+
+        def create_then_widen(RoleName, **kwargs):
+            create(RoleName=RoleName, **kwargs)
+            if RoleName == plan["roles"][-1]["name"]:  # the live trust is changed behind the tool's back
+                world.iam.roles[RoleName]["trust"] = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": "*"}}]}
+
+        world.iam.create_role = create_then_widen
+        code, out, _err = self.apply_all(world, plan_path)
+        self.assertEqual(code, 5)
+        message = json.loads(out)["error"]["message"]
+        self.assertIn("change(s) written before it were", message)
+        self.assertIn(f'"create-role": {len(plan["roles"])}', message)
+
+    def test_deleting_a_role_removes_only_the_policies_made_for_it(self):
+        from vams_iam_roles.apply import _delete_role
+
+        world = World()
+        name = "vams-pcr-abc"
+        own, foreign = f"arn:aws:iam::{ACCOUNT}:policy/{name}-p1", f"arn:aws:iam::{ACCOUNT}:policy/{name}-pipeline"
+        for arn in (own, foreign):
+            world.iam.policies[arn] = {"versions": [("v1", {"Version": "2012-10-17", "Statement": []})], "default": "v1"}
+        world.iam.roles[name] = {"trust": {}, "tags": {}, "boundary": "", "attached": {own, foreign}, "inline": {}}
+        _delete_role(world.iam, name, ACCOUNT, "aws")
+        self.assertNotIn(own, world.iam.policies)
+        self.assertIn(foreign, world.iam.policies)
+        self.assertNotIn(name, world.iam.roles)
+
+    def test_the_prefix_means_the_same_in_removal_and_audit(self):
+        old_path, old = self.make_plan()
+        world = World()
+        self.assertEqual(self.apply_all(world, old_path)[0], 0)
+        other = {"trust": old["roles"][0]["trust"], "tags": {}, "boundary": "", "attached": set(), "inline": {}}
+        world.iam.roles["vams-pcrfoo-1"] = other  # starts with the prefix text but not with `<prefix>-`
+        code, out, _err = self.aws(world, "audit", str(old_path), "--json")
+        self.assertEqual((code, json.loads(out)["unplannedRoles"]), (0, []))
+        new = copy.deepcopy(old)
+        new_path = self.tmp / "new.json"
+        self.write_plan(new_path, new)
+        removal_path = self.tmp / "removal.json"
+        run_cli("diff", str(old_path), str(new_path), "--removal-plan", str(removal_path))
+        plan = load(removal_path)
+        plan["removal"]["removals"].append({"role": "vams-pcrfoo-1", "kind": "delete-role", "detail": ""})
+        from vams_iam_roles.removal import body_hash
+
+        plan["removal"]["planBodySha256"] = body_hash(plan)
+        self.write_plan(removal_path, plan)
+        code, _out, _err = self.apply_all(world, removal_path, "--allow-removal")
+        self.assertEqual(code, 2)
+        self.assertIn("vams-pcrfoo-1", world.iam.roles)
+
+    def test_a_denied_access_analyzer_call_is_an_error_not_a_notice(self):
+        from fakeaws import FakeAnalyzer
+
+        plan_path, _plan = self.make_plan()
+        code, out, _err = self.aws(World(analyzer=FakeAnalyzer(error="AccessDeniedException")), "validate", str(plan_path), "--json")
+        self.assertEqual(code, 6)
+        self.assertIn("access-analyzer:ValidatePolicy", json.loads(out)["error"]["message"])
+
+    def test_patterns_use_only_star_and_question_mark_and_anchors_refuse_a_trailing_newline(self):
+        from vams_iam_roles.aws import POOL_ID_RE
+        from vams_iam_roles.finalize import iam_glob, narrow_resource
+        from vams_iam_roles.trust import PLACEHOLDER_RE
+
+        self.assertTrue(iam_glob("a*c?", "abbbcd"))
+        self.assertFalse(iam_glob("secret:[ab]*", "secret:a1"))
+        self.assertTrue(iam_glob("secret:[ab]*", "secret:[ab]1"))
+        arn = f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:ThingSecretX-abc"
+        self.assertIsNone(narrow_resource(f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:ThingSecret[X]*", [(arn, "ThingSecret")]))
+        self.assertIsNone(PLACEHOLDER_RE.match(f"us-east-1:{PLACEHOLDER_POOL_ID}\n"))
+        self.assertIsNotNone(PLACEHOLDER_RE.match(f"us-east-1:{PLACEHOLDER_POOL_ID}"))
+        self.assertIsNone(POOL_ID_RE.match(POOL + "\n"))
+        self.assertIsNotNone(POOL_ID_RE.match(POOL))
+
+
 if __name__ == "__main__":
     unittest.main()

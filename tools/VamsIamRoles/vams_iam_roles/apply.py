@@ -8,6 +8,7 @@ on the exact document of each trust write, and on the live trust of every role a
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -120,7 +121,7 @@ def quota_check(summary: dict, desired: list[Desired], lives: dict) -> tuple[lis
 def _delete_role(iam: Any, name: str, account: str, partition: str) -> None:
     for arn in [p["PolicyArn"] for p in paged(iam, "list_attached_role_policies", "AttachedPolicies", RoleName=name)]:
         iam.detach_role_policy(RoleName=name, PolicyArn=arn)
-        if arn.startswith(f"arn:{partition}:iam::{account}:policy/{name}-p"):
+        if re.fullmatch(rf"arn:{re.escape(partition)}:iam::{account}:policy/{re.escape(name)}-p\d+", arn):
             for version in iam.list_policy_versions(PolicyArn=arn).get("Versions", []):
                 if not version.get("IsDefaultVersion"):
                     iam.delete_policy_version(PolicyArn=arn, VersionId=version["VersionId"])
@@ -216,7 +217,10 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
             problems += [f"{d.name}: {p}" for p in trust_audit(live["AssumeRolePolicyDocument"], account, partition, verify)]
         post["trustProblems"] = len(problems)
         if problems:
-            raise TrustGuardError("live audit after apply found trust problem(s): " + "; ".join(problems[:20]))
+            raise TrustGuardError(
+                f"live audit after apply found trust problem(s): {'; '.join(problems[:20])}. "
+                f"The {len(done)} change(s) written before it were: {json.dumps(_count(done), sort_keys=True)}"
+            )
     exit_code = EXIT_DRIFT if blocked else EXIT_OK
     result = {
         "ok": exit_code == EXIT_OK,

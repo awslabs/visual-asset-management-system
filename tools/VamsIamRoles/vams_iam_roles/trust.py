@@ -29,7 +29,7 @@ SOURCE_ARN_KEYS = ("aws:sourcearn",)
 ACCOUNT_KEYS = ("aws:sourceaccount", "aws:principalaccount")
 ORG_KEYS = ("aws:principalorgid", "aws:principalorgpaths", "aws:sourceorgid", "aws:sourceorgpaths")
 PRINCIPAL_KINDS = ("Service", "AWS", "Federated")
-PLACEHOLDER_RE = re.compile(r"^[a-z0-9-]+:" + PLACEHOLDER_POOL_ID + "$")
+PLACEHOLDER_RE = re.compile(r"\A[a-z0-9-]+:" + PLACEHOLDER_POOL_ID + r"\Z")
 
 _ARN_HEAD = re.compile(r"^arn:([\w-]+):([\w-]+):([\w-]*):(\d*):")
 
