@@ -21,7 +21,7 @@ from .canon import same_doc
 from .errors import EXIT_DRIFT, EXIT_OK, InputError, TrustGuardError, UsageError
 from .layout import build_layout
 from .live import audiences, guarded_trust, trust_audit
-from .resolver import Finding, statement_findings
+from .resolver import Finding, codebuild_name_pattern, statement_findings
 from .trust import COGNITO_AUDIENCE_KEYS, PLACEHOLDER_RE
 
 MAX_EXACT_PER_PATTERN = 50
@@ -89,6 +89,16 @@ def exact_arns(resources: list[dict], account: str, partition: str) -> list[tupl
             arn = builder(partition, r["region"], account, r["physical"])
             if arn:
                 arns.add((arn, logical_base(r["logical"])))
+        if r["type"] == "AWS::CodeBuild::Project" and r["physical"]:
+            # `Ref` of a project is its name: the log group and report group statements carry the name pattern.
+            base = codebuild_name_pattern(r["logical"])[:-1]
+            name = r["physical"]
+            for arn in (
+                f"arn:{partition}:logs:{r['region']}:{account}:log-group:/aws/codebuild/{name}",
+                f"arn:{partition}:logs:{r['region']}:{account}:log-group:/aws/codebuild/{name}:*",
+                f"arn:{partition}:codebuild:{r['region']}:{account}:report-group/{name}-*",
+            ):
+                arns.add((arn, base))
     return sorted(arns)
 
 

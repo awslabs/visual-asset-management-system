@@ -301,7 +301,7 @@
       }
     },
     {
-      "compactSize": 1338,
+      "compactSize": 1251,
       "customerPolicies": {},
       "findings": [
         {
@@ -311,7 +311,7 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws:codebuild:us-east-1:111111111111:report-group/arn:aws:codebuild:us-east-1:111111111111:project/*-*",
+          "detail": "arn:aws:codebuild:us-east-1:111111111111:report-group/CogConvertPipelineCo*-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -323,13 +323,13 @@
           "statement": 2
         },
         {
-          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*",
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*",
           "kind": "pattern",
           "severity": "info",
           "statement": 3
         },
         {
-          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*:*",
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 3
@@ -358,7 +358,7 @@
                 "codebuild:UpdateReport"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/arn:aws:codebuild:us-east-1:111111111111:project/*-*"
+              "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/CogConvertPipelineCo*-*"
             },
             {
               "Action": [
@@ -381,8 +381,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*",
-                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*:*"
+                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*",
+                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*:*"
               ]
             },
             {
@@ -421,7 +421,7 @@
             "codebuild:UpdateReport"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/arn:aws:codebuild:us-east-1:111111111111:project/*-*"
+          "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/CogConvertPipelineCo*-*"
         },
         {
           "Action": [
@@ -444,8 +444,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*",
-            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*:*"
+            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*",
+            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*:*"
           ]
         },
         {
@@ -1300,7 +1300,7 @@
       }
     },
     {
-      "compactSize": 1823,
+      "compactSize": 1736,
       "customerPolicies": {},
       "findings": [
         {
@@ -1310,7 +1310,7 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws:codebuild:us-east-1:111111111111:report-group/arn:aws:codebuild:us-east-1:111111111111:project/*-*",
+          "detail": "arn:aws:codebuild:us-east-1:111111111111:report-group/SplatToolboxCodeBuil*-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -1328,13 +1328,13 @@
           "statement": 3
         },
         {
-          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*",
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*",
           "kind": "pattern",
           "severity": "info",
           "statement": 4
         },
         {
-          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*:*",
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 4
@@ -1371,7 +1371,7 @@
                 "codebuild:UpdateReport"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/arn:aws:codebuild:us-east-1:111111111111:project/*-*"
+              "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/SplatToolboxCodeBuil*-*"
             },
             {
               "Action": [
@@ -1408,8 +1408,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*",
-                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*:*"
+                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*",
+                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*:*"
               ]
             },
             {
@@ -1456,7 +1456,7 @@
             "codebuild:UpdateReport"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/arn:aws:codebuild:us-east-1:111111111111:project/*-*"
+          "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/SplatToolboxCodeBuil*-*"
         },
         {
           "Action": [
@@ -1493,8 +1493,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*",
-            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*:*"
+            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*",
+            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*:*"
           ]
         },
         {

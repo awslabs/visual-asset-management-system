@@ -76,6 +76,7 @@ NAME_PROPERTY = {
     "AWS::SQS::Queue": "QueueName",
     "AWS::SNS::Topic": "TopicName",
     "AWS::Events::EventBus": "Name",
+    "AWS::CodeBuild::Project": "Name",
 }
 
 
@@ -152,6 +153,21 @@ def _bucket(c: _Ctx) -> str:
     return c.literal if c.literal is not None else (c.anchor_bucket or c.anchor_lower)
 
 
+# CloudFormation names a CodeBuild project `<logical id, cut>-<12 random characters>` (no stack name part; seen on a
+# live stack: `SplatToolboxCodeBuildCodeBu-ysaPFxVWywfy` for a 27 character cut). `Ref` returns that NAME, never an
+# ARN, so the name pattern keeps only the first characters of the logical id, short enough to survive the cut.
+CODEBUILD_LOGICAL_KEEP = 20
+
+
+def codebuild_name_pattern(logical_id: str | None) -> str:
+    """The pattern every generated name of the CodeBuild project with this logical id matches."""
+    return (logical_id or "")[:CODEBUILD_LOGICAL_KEEP] + "*"
+
+
+def _codebuild_name(c: _Ctx) -> str:
+    return c.literal if c.literal is not None else codebuild_name_pattern(c.logical_id)
+
+
 def _state_machine_pattern(logical_id: str) -> str:
     if len(logical_id) > STATE_MACHINE_LOGICAL_LIMIT:
         return logical_id[:STATE_MACHINE_LOGICAL_KEEP] + "*"
@@ -185,7 +201,7 @@ REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str]] = {
     ),
     ("AWS::WAFv2::WebACL", "Arn"): lambda c: _arn(c, "wafv2", "*/webacl/*"),
     ("AWS::CloudFormation::Stack", "Ref"): lambda c: _arn(c, "cloudformation", f"stack/{c.anchor}/*"),
-    ("AWS::CodeBuild::Project", "Ref"): lambda c: _arn(c, "codebuild", "project/*"),
+    ("AWS::CodeBuild::Project", "Ref"): _codebuild_name,  # the project NAME, not an ARN
     ("AWS::CodeBuild::Project", "Arn"): lambda c: _arn(c, "codebuild", "project/*"),
     ("AWS::Batch::JobQueue", "Ref"): lambda c: _arn(c, "batch", "job-queue/*"),
     ("AWS::Batch::JobQueue", "JobQueueArn"): lambda c: _arn(c, "batch", "job-queue/*"),

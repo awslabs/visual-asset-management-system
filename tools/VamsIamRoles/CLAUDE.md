@@ -60,6 +60,7 @@ tools/VamsIamRoles/
   tests/
     helpers.py              # in-process CLI runner, synthetic bundle writer
     test_generated_names.py # generated physical names vs the corpus of a deployed stack tree (fixtures/corpus/)
+    test_ref_returns.py     # what `Ref` returns per type (CodeBuild: the name, not an ARN); finalize narrows CodeBuild names
     test_trust.py           # trust guard cases, incl. the wildcard Cognito audience
     test_plan.py            # golden files, determinism, the six first-setup defects, options, formats
     test_diff_cli.py        # diff exit codes, --json, log redaction, usage errors
