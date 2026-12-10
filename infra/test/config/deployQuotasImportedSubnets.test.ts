@@ -238,7 +238,7 @@ describe("checkImportedSubnetAddresses: advice follows the failing group", () =>
 
     it("does not mention Lambda pairings for a public subnet FAIL with useForAllLambdas on", () => {
         const c = config({ optionalExternalPublicSubnetIds: "subnet-q" });
-        c.app.useAlb = { enabled: true, usePublicSubnet: true } as any;
+        (c.app as any).useAlb = { enabled: true, usePublicSubnet: true };
         const r = checkImportedSubnetAddresses(
             c,
             REGION,
