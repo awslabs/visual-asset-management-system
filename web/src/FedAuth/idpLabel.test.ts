@@ -24,7 +24,7 @@ describe("idpButtonLabel", () => {
     });
 
     it("trims a padded name rather than rendering the padding", () => {
-        expect(idpButtonLabel("  Midway  ")).toBe("Midway");
+        expect(idpButtonLabel("  Corporate SSO  ")).toBe("Corporate SSO");
     });
 
     it("never returns an empty label", () => {

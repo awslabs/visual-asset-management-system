@@ -24,6 +24,14 @@ starting template, fill in the fields you need, and download the result.
    it under another name in `infra/config/` and deploy with `-c configFile=<name>`
    ([Selecting the configuration file](configuration-reference.md#selecting-the-configuration-file)).
 
+A configuration built here for an existing deployment with Amazon Cognito sign-in sets
+`app.authProvider.useCognito.retainLegacyGroupsAttribute` to the value its user pool needs: `true` for
+a user pool first created before v2.6.6 (an absent key in the deployment's existing file means `true`;
+a download from the builder always contains the key, so set `true`), and `false` for one created on
+v2.6.6 or later. The starting templates set `false`, for a new deployment. With the value matching,
+`npx cdk diff` shows no change to the user pool schema
+([Amazon Cognito user pool attribute](update-the-solution.md#v266-and-later-amazon-cognito-user-pool-attribute)).
+
 This builder is a helper, not a gate — you can download a partially-complete
 config to keep editing. Always run `cd infra && npx cdk synth` before deploying to
 confirm the final configuration.

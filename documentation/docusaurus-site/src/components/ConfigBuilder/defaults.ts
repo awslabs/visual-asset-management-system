@@ -227,6 +227,9 @@ const COMMERCIAL: ConfigShape = {
             optionalExternalPrivateSubnetIds: null,
             optionalExternalPublicSubnetIds: null,
             vpcCidrRange: "10.1.0.0/16",
+            isolatedSubnetCidrMask: 23,
+            privateSubnetCidrMask: 26,
+            publicSubnetCidrMask: 26,
         },
         openSearch: {
             useServerless: {

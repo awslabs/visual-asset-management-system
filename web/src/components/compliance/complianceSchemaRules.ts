@@ -419,8 +419,9 @@ export const EXAMPLE_RULES: Record<ComplianceRuleType, ComplianceRule> = {
         checks: [
             {
                 name: "model-file-present",
-                description: "At least one 3D model file is present",
-                requiredPaths: ["\\.(glb|gltf|obj|stl|fbx)$"],
+                description:
+                    "At least one 3D model file is present, its extension in any letter case",
+                requiredPaths: ["(?i)\\.(glb|gltf|obj|stl|fbx)$"],
             },
         ],
     },

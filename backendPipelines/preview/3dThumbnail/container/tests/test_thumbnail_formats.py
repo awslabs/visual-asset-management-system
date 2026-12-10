@@ -6,7 +6,7 @@
 * ``.pts`` (Leica text, streamed), ``.off`` (trimesh), ``.3mf`` and ``.dae`` (COLLADA); ``.drc`` keeps
   its vertex colours.
 * 3MF and COLLADA are XML: they are parsed with DTDs, entity declarations and external entities
-  refused (ARCC BSC12), so a crafted file can neither expand entities nor read local files or URLs.
+  refused (secure XML parsing), so a crafted file can neither expand entities nor read local files or URLs.
 * A zip-based input (3MF, SOG, members read out of USDZ) is checked against the free disk and for zip
   bombs from its central directory before anything is decompressed.
 * The up axis comes from metadata (glTF Y-up, FBX ``UpAxis``, COLLADA ``<up_axis>``, 3MF Z-up, Leica
@@ -33,7 +33,7 @@ from preview_pipeline.utils import archive
 
 
 # --------------------------------------------------------------------------------------------------
-# Secure XML (BSC12)
+# Secure XML parsing
 # --------------------------------------------------------------------------------------------------
 
 _XXE = b"""<?xml version="1.0"?>
@@ -204,7 +204,7 @@ class TestXmlMeshes:
 
 
 # --------------------------------------------------------------------------------------------------
-# Scene expansion bounds (BSC1): each level references the same child twice
+# Scene expansion bounds: each level references the same child twice
 # --------------------------------------------------------------------------------------------------
 
 _TRIANGLE_3MF_OBJECT = ('<object id="1" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/>'

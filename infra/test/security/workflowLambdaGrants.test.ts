@@ -811,7 +811,7 @@ const stubLogicalId = (template: Template): string => {
  * redeploys a stale workflow before starting it. Both are done BY the workflow service, which holds
  * the Step Functions deploy permissions and the state-machine role it passes. The callers therefore get
  * exactly one new permission — lambda:InvokeFunction on the workflow service's own function ARN — and
- * no Step Functions or iam:PassRole grant (ARCC BSC6, IAM least privilege).
+ * no Step Functions or iam:PassRole grant (IAM least privilege).
  */
 describe("workflow-service internal invoke grants", () => {
     // The pipeline-Lambda role pipelineService attaches to auto-provisioned functions is built from

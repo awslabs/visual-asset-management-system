@@ -358,7 +358,8 @@ class TestTheCheckerItself:
         the rule, and the unmutated file passes, so the rule reads the file as the build runs it."""
         path = REPO_ROOT / "backendPipelines/system/genAiMetadata/containers/media/Dockerfile"
         text = path.read_text(encoding="utf-8")
-        original = "dnf upgrade -y --releasever=2023.12.20261127 rpm rpm-libs"
+        original = ("dnf upgrade -y --releasever=2023.12.20261209 rpm rpm-libs glibc glibc-common glibc-langpack-en "
+                    "glibc-minimal-langpack gpgme krb5-libs sqlite-libs")
         assert text.count(original) == 1
         assert all(problems(words) == [] for words in _package_manager_commands_in(text))
         mutated = _package_manager_commands_in(text.replace(original, replacement))
