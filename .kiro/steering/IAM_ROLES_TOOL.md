@@ -36,6 +36,7 @@ fileMatchPattern: ["tools/VamsIamRoles/**"]
 13. Quotas come from IAM `GetAccountSummary` (documented limits are only the fallback) and every document is checked before the first write.
 14. The `aws` extra is `boto3>=1.37.30` (a release that resolves the EU Sovereign endpoints; 1.37.27 is the first) with a `uv.lock`; CI runs the suite with and without boto3.
 15. The tool changes no VAMS authorization decision.
+16. Generated names follow the CloudFormation rule per type: Lambda, SQS and S3 names keep the first 25, 33 and 25 characters of the stack name (`GENERATED_NAME_FLOOR`), tables, topics and log groups the whole `<stack name>-*`, state machines `<logical id>-*`. Changes are checked against `tests/fixtures/corpus/physical-names.json` (`tests/test_generated_names.py`).
 
 ## Testing
 

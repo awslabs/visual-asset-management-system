@@ -88,8 +88,8 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-us-gov:dynamodb:us-gov-west-1:111111111111:table/vams-core-example-us-gov-west-1-*/index/WorkflowExecutionLocksByHolderGSI`
 - `arn:aws-us-gov:dynamodb:us-gov-west-1:111111111111:table/vams-core-example-us-gov-west-1-*/stream/*`
 - `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-*`
-- `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*`
-- `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*`
+- `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*`
+- `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-bb1afd15db:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-bb1afd15db:*:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-fc74ac1579:*`
@@ -112,10 +112,10 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudWatchVPCLogsb4e4f1d37e:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows118768b7b6:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows118768b7b6:*:*`
-- `arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*`
-- `arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*`
-- `arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.assetExports/*`
-- `arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.preparedDownloads/*`
+- `arn:aws-us-gov:s3:::vams-core-example-us-gov-*`
+- `arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*`
+- `arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.assetExports/*`
+- `arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.preparedDownloads/*`
 - `arn:aws-us-gov:secretsmanager:us-gov-west-1:111111111111:secret:PagingTokenSecret*`
 - `arn:aws-us-gov:sns:us-gov-west-1:111111111111:AssetTopic*`
 - `arn:aws-us-gov:sns:us-gov-west-1:111111111111:vams-core-example-us-gov-west-1-*`
@@ -142,12 +142,12 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | Role | Characters | Layout |
 | --- | ---: | --- |
 | `vams-pcr-4b7a3ec9f40c` | 4900 | inline |
-| `vams-pcr-5fbfcb04bc4c` | 4041 | inline |
+| `vams-pcr-5fbfcb04bc4c` | 4027 | inline |
 | `vams-pcr-0ec9faede072` | 3991 | inline |
-| `vams-pcr-f662edb5457c` | 3906 | inline |
-| `vams-pcr-15f708b0971f` | 3814 | inline |
-| `vams-pcr-0e9f127f88aa` | 3450 | inline |
-| `vams-pcr-186fe7dd2567` | 3269 | inline |
+| `vams-pcr-f662edb5457c` | 3871 | inline |
+| `vams-pcr-15f708b0971f` | 3786 | inline |
+| `vams-pcr-0e9f127f88aa` | 3429 | inline |
+| `vams-pcr-186fe7dd2567` | 3234 | inline |
 | `vams-pcr-476fa9f8c31e` | 3217 | inline |
 | `vams-pcr-ed710f34863a` | 3132 | inline |
 | `vams-pcr-70d61d0babf7` | 2934 | inline |
@@ -155,15 +155,15 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | `vams-pcr-9049f6776333` | 2901 | inline |
 | `vams-pcr-a4e47def4a8a` | 2856 | inline |
 | `vams-pcr-1e6cd35daf1c` | 2600 | inline |
-| `vams-pcr-ab90848dd774` | 1573 | inline |
-| `vams-pcr-6e9a854d5b0c` | 1543 | inline |
-| `vams-pcr-9cb84689c304` | 1237 | inline |
+| `vams-pcr-ab90848dd774` | 1566 | inline |
+| `vams-pcr-6e9a854d5b0c` | 1522 | inline |
+| `vams-pcr-9cb84689c304` | 1223 | inline |
 | `vams-pcr-44b8fdab0271` | 840 | inline |
-| `vams-pcr-984f85264727` | 708 | inline |
+| `vams-pcr-984f85264727` | 687 | inline |
 | `vams-pcr-b32b8da8f851` | 682 | inline |
 | `vams-pcr-55ea62654c36` | 662 | inline |
-| `vams-pcr-e0f34029d1d0` | 643 | inline |
+| `vams-pcr-e0f34029d1d0` | 629 | inline |
 | `vams-pcr-3f2cbc51c226` | 374 | inline |
 | `vams-pcr-7d3d185e1b0b` | 299 | inline |
-| `vams-pcr-7f3a3450434a` | 293 | inline |
+| `vams-pcr-7f3a3450434a` | 279 | inline |
 

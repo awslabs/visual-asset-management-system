@@ -79,6 +79,28 @@ NAME_PROPERTY = {
 }
 
 
+# How CloudFormation builds a generated physical name (no explicit name in the template):
+# `<stack name part>-<logical id part>-<12 random characters>`, cut to the type's length limit. The logical id
+# part gets at most half of what is left after the fixed characters; the stack name part keeps the rest, so it is
+# never shorter than ceil((limit - 14) / 2). The stack part is a prefix of the name of the stack that holds the
+# resource (a nested stack's name starts with the root stack name plus `-`). The floors below are checked against
+# 125 Lambda functions, 27 SQS queues and 6 S3 buckets of a deployed stack tree (the test corpus): every name
+# starts with the first FLOOR characters of the root stack name when that name is longer than FLOOR, and with
+# `<root stack name>-` otherwise. DynamoDB tables, SNS topics and log groups (limits 255, 256 and 512) keep the
+# whole stack name part, so `<root stack name>-*` holds for them. State machines carry no stack part at all.
+GENERATED_NAME_FLOOR = {"lambda": 25, "sqs": 33, "s3": 25}
+# CloudFormation names a state machine `<logical id>-<random>` (limit 80); an id longer than this is cut.
+STATE_MACHINE_LOGICAL_LIMIT = 67
+STATE_MACHINE_LOGICAL_KEEP = 33
+
+
+def generated_prefix(stack: str, floor: int) -> str:
+    """The name pattern every generated name of a resource of this stack matches (shortened stack part)."""
+    if len(stack) <= floor:
+        return f"{stack}-*"
+    return f"{stack[:floor]}*"
+
+
 @dataclass
 class Finding:
     kind: str
@@ -105,6 +127,9 @@ class _Ctx:
     literal: str | None
     logical_id: str | None
     stack: str
+    anchor_lambda: str = ""  # Lambda names: CloudFormation shortens the stack name part (see GENERATED_NAME_FLOOR)
+    anchor_sqs: str = ""  # SQS names: the same, with the 80 character limit
+    anchor_bucket: str = ""  # S3 names: shortened and lower case (63 character limit)
 
 
 def _arn(c: _Ctx, service: str, rest: str, *, region: bool = True, account: bool = True) -> str:
@@ -115,8 +140,22 @@ def _name(c: _Ctx) -> str:
     return c.literal if c.literal is not None else c.anchor
 
 
+def _lambda_name(c: _Ctx) -> str:
+    return c.literal if c.literal is not None else (c.anchor_lambda or c.anchor)
+
+
+def _sqs_name(c: _Ctx) -> str:
+    return c.literal if c.literal is not None else (c.anchor_sqs or c.anchor)
+
+
 def _bucket(c: _Ctx) -> str:
-    return c.literal if c.literal is not None else c.anchor_lower
+    return c.literal if c.literal is not None else (c.anchor_bucket or c.anchor_lower)
+
+
+def _state_machine_pattern(logical_id: str) -> str:
+    if len(logical_id) > STATE_MACHINE_LOGICAL_LIMIT:
+        return logical_id[:STATE_MACHINE_LOGICAL_KEEP] + "*"
+    return logical_id + "-*"
 
 
 # (CloudFormation type, attribute) -> builder. A builder returns the ARN (or bare name or id).
@@ -126,13 +165,13 @@ REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str]] = {
     ("AWS::S3::Bucket", "Arn"): lambda c: f"arn:{c.partition}:s3:::{_bucket(c)}",
     ("AWS::S3::Bucket", "Ref"): lambda c: _bucket(c),
     ("AWS::Logs::LogGroup", "Arn"): lambda c: _arn(c, "logs", f"log-group:{_name(c)}:*"),
-    ("AWS::Lambda::Function", "Arn"): lambda c: _arn(c, "lambda", f"function:{_name(c)}"),
-    ("AWS::Lambda::Function", "Ref"): lambda c: _name(c),
-    ("AWS::SQS::Queue", "Arn"): lambda c: _arn(c, "sqs", _name(c)),
+    ("AWS::Lambda::Function", "Arn"): lambda c: _arn(c, "lambda", f"function:{_lambda_name(c)}"),
+    ("AWS::Lambda::Function", "Ref"): lambda c: _lambda_name(c),
+    ("AWS::SQS::Queue", "Arn"): lambda c: _arn(c, "sqs", _sqs_name(c)),
     ("AWS::SNS::Topic", "Ref"): lambda c: _arn(c, "sns", _name(c)),
     ("AWS::Events::EventBus", "Arn"): lambda c: _arn(c, "events", f"event-bus/{_name(c)}"),
     ("AWS::StepFunctions::StateMachine", "Ref"): lambda c: _arn(
-        c, "states", f"stateMachine:{c.literal if c.literal is not None else (c.logical_id or '') + '-*'}"
+        c, "states", f"stateMachine:{c.literal if c.literal is not None else _state_machine_pattern(c.logical_id or '')}"
     ),
     ("AWS::OpenSearchServerless::Collection", "Arn"): lambda c: _arn(c, "aoss", "collection/*"),
     ("AWS::Bedrock::Guardrail", "GuardrailArn"): lambda c: _arn(c, "bedrock", "guardrail/*"),
@@ -190,7 +229,18 @@ class Resolver:
             if isinstance(value, str) and value and not TOKEN_RE.search(value):
                 literal = value
         anchor, anchor_lower = self._anchor(stack.name)
-        return _Ctx(self.partition, stack.region, stack.account, anchor, anchor_lower, literal, found.logical_id if found else None, stack.name)
+        if self.scope_match == "contains":
+            def short(floor: int, lower: bool = False) -> str:
+                return f"*{(stack.name.lower() if lower else stack.name)[:floor]}*"
+        else:
+            def short(floor: int, lower: bool = False) -> str:
+                return generated_prefix(stack.name.lower() if lower else stack.name, floor)
+        return _Ctx(
+            self.partition, stack.region, stack.account, anchor, anchor_lower, literal, found.logical_id if found else None, stack.name,
+            anchor_lambda=short(GENERATED_NAME_FLOOR["lambda"]),
+            anchor_sqs=short(GENERATED_NAME_FLOOR["sqs"]),
+            anchor_bucket=short(GENERATED_NAME_FLOOR["s3"], True),
+        )
 
     def resolve_ref(self, path: str, attribute: str, where: str) -> str | None:
         if attribute == "AWS::StackId":
@@ -291,7 +341,7 @@ class Resolver:
                     found = self._resource(m.group(1)) if m else None
                     if found and found.type == "AWS::StepFunctions::StateMachine":
                         literal = found.properties.get("StateMachineName")
-                        names.append(literal if isinstance(literal, str) else found.logical_id + "-")
+                        names.append(literal if isinstance(literal, str) else (_state_machine_pattern(found.logical_id)[:-1] if len(found.logical_id) <= STATE_MACHINE_LOGICAL_LIMIT else found.logical_id[:STATE_MACHINE_LOGICAL_KEEP]))
             if len(set(names)) == 1:
                 return TOKEN_RE.sub(lambda _m: names[0], value)
         # 4. A token that is only the name of a resource whose type the ARN states: scoped to every resource

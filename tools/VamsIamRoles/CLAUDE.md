@@ -59,6 +59,7 @@ tools/VamsIamRoles/
     cli.py                  # argparse commands: inspect, plan, diff, validate, apply, audit, finalize, narrow
   tests/
     helpers.py              # in-process CLI runner, synthetic bundle writer
+    test_generated_names.py # generated physical names vs the corpus of a deployed stack tree (fixtures/corpus/)
     test_trust.py           # trust guard cases, incl. the wildcard Cognito audience
     test_plan.py            # golden files, determinism, the six first-setup defects, options, formats
     test_diff_cli.py        # diff exit codes, --json, log redaction, usage errors
@@ -127,6 +128,11 @@ tools/VamsIamRoles/
     (`VAMS_IAM_ROLES_EXPECT_BOTO3` says which).
 15. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer
     and Casbin are unaffected.
+16. **Generated names follow the CloudFormation rule per type, never `<stack name>-*` for all.** CloudFormation cuts the
+    stack name part of Lambda, SQS and S3 generated names (`GENERATED_NAME_FLOOR` in `resolver.py`: 25, 33, 25
+    characters); tables, topics and log groups keep it whole; state machines are `<logical id>-*`. A change to these
+    rules needs a check against `tests/fixtures/corpus/physical-names.json` (real physical names, base name `corpus`;
+    `tests/test_generated_names.py`). The live proof (D3) failed a first deploy on the old rule.
 
 ---
 

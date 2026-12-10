@@ -86,8 +86,8 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/index/WorkflowExecutionLocksByHolderGSI`
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/stream/*`
 - `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-*`
-- `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*`
-- `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*`
+- `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*`
+- `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-5ad6d99cbe:*:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-e5849987e3:*:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthOther-de819cacde:*:*`
@@ -101,10 +101,10 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudWatchVPCLogsd9b1300e6b:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflowsb6fad71e24:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflowsb6fad71e24:*:*`
-- `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*`
-- `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*`
-- `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.assetExports/*`
-- `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.preparedDownloads/*`
+- `arn:aws-eusc:s3:::vams-core-example-eusc-de*`
+- `arn:aws-eusc:s3:::vams-core-example-eusc-de*/*`
+- `arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.assetExports/*`
+- `arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.preparedDownloads/*`
 - `arn:aws-eusc:secretsmanager:eusc-de-east-1:111111111111:secret:PagingTokenSecret*`
 - `arn:aws-eusc:sns:eusc-de-east-1:111111111111:AssetTopic*`
 - `arn:aws-eusc:sns:eusc-de-east-1:111111111111:vams-core-example-eusc-de-east-1-*`
@@ -131,11 +131,11 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | Role | Characters | Layout |
 | --- | ---: | --- |
 | `vams-pcr-d5847093d27c` | 4878 | inline |
-| `vams-pcr-2873a814e315` | 4029 | inline |
-| `vams-pcr-50f4949b61c1` | 3891 | inline |
-| `vams-pcr-ddd69faa58f7` | 3800 | inline |
-| `vams-pcr-79838fb40c30` | 3435 | inline |
-| `vams-pcr-976d2fedb409` | 3255 | inline |
+| `vams-pcr-2873a814e315` | 4013 | inline |
+| `vams-pcr-50f4949b61c1` | 3851 | inline |
+| `vams-pcr-ddd69faa58f7` | 3768 | inline |
+| `vams-pcr-79838fb40c30` | 3411 | inline |
+| `vams-pcr-976d2fedb409` | 3215 | inline |
 | `vams-pcr-f742c092f2d6` | 3206 | inline |
 | `vams-pcr-522bcc704ba7` | 3119 | inline |
 | `vams-pcr-af7f13806b6a` | 2923 | inline |
@@ -143,16 +143,16 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | `vams-pcr-f820269c4fbb` | 2890 | inline |
 | `vams-pcr-2c5e1ac60991` | 2846 | inline |
 | `vams-pcr-34f0e491ffe2` | 2590 | inline |
-| `vams-pcr-04214bd4601e` | 1571 | inline |
-| `vams-pcr-0d7ec552a119` | 1535 | inline |
-| `vams-pcr-b1a0483cb306` | 1236 | inline |
+| `vams-pcr-04214bd4601e` | 1563 | inline |
+| `vams-pcr-0d7ec552a119` | 1511 | inline |
+| `vams-pcr-b1a0483cb306` | 1220 | inline |
 | `vams-pcr-159e03525c6c` | 837 | inline |
-| `vams-pcr-4cb9c6befcc5` | 708 | inline |
+| `vams-pcr-4cb9c6befcc5` | 684 | inline |
 | `vams-pcr-5ba4f71b3cb2` | 681 | inline |
 | `vams-pcr-6cefa7068597` | 660 | inline |
-| `vams-pcr-052529c53479` | 643 | inline |
+| `vams-pcr-052529c53479` | 627 | inline |
 | `vams-pcr-8014f69803d3` | 374 | inline |
 | `vams-pcr-8fea8ad9def7` | 299 | inline |
-| `vams-pcr-91f6b78a7e06` | 293 | inline |
+| `vams-pcr-91f6b78a7e06` | 277 | inline |
 | `vams-pcr-ad9442e97cc2` | 256 | inline |
 

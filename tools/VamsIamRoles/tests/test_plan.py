@@ -166,7 +166,7 @@ class FirstSetupDefectTests(TempDirCase):
         stmt = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": [f"({path}/Resource.Arn)", f"({path}/Resource.Arn)/*"]}
         code, plan, err = self.plan([role("vams-core-example-us-east-1/S/F/ServiceRole", [stmt])], {path + "/Resource": {"Type": "AWS::S3::Bucket"}})
         self.assertEqual(code, 0, err)
-        self.assertEqual(plan["roles"][0]["statements"][0]["Resource"], ["arn:aws:s3:::vams-core-example-us-east-1-*", "arn:aws:s3:::vams-core-example-us-east-1-*/*"])
+        self.assertEqual(plan["roles"][0]["statements"][0]["Resource"], ["arn:aws:s3:::vams-core-example-us-east*", "arn:aws:s3:::vams-core-example-us-east*/*"])
 
     def test_3_names_without_the_stack_name_use_the_template_name_or_the_logical_id(self):
         sm, log = "vams-core-example-us-east-1/A/Machine", "vams-core-example-us-east-1/A/Logs"

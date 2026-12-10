@@ -104,9 +104,16 @@ review when synthesis succeeds but the permissions changed.
 -   The Cognito unauthenticated role trusts the identity pool, which does not exist before the first deploy. The plan
     holds a never-matching placeholder pool id under the report's own `StringEquals`. It is listed under
     `placeholders` and replaced with the real id after the first deploy.
--   A resource name that is generated at deploy time is matched on `<stack name>-*` (partition, Region and account are
-    always fixed). A pattern is listed in the review file. An unknown CloudFormation type or attribute is an error,
-    never a pattern.
+-   A resource name that CloudFormation generates is scoped by the rule CloudFormation uses for that type (partition,
+    Region and account are always fixed). The name is not simply `<stack name>-*`: CloudFormation cuts the stack name
+    part of Lambda function, SQS queue and S3 bucket names to the type's length limit
+    (`vams-core-<base>-us-east--PopulateS3AssetBucketsTa-sq5S6my4FoCa`). Lambda functions and S3 buckets keep the first
+    25 characters of the stack name and SQS queues the first 33 (the whole `<stack name>-*` when the name is shorter);
+    DynamoDB tables, SNS topics and log groups keep it whole (`<stack name>-*`); state machines are `<logical id>-*`.
+    The rule table is in `resolver.py` (`GENERATED_NAME_FLOOR`) and a test checks every name of a deployed stack tree.
+    Two deployments whose base names share their first characters up to the cut (about 15 characters of the base name)
+    can match each other's functions and buckets: give them base names that differ early. A pattern is listed in the
+    review file. An unknown CloudFormation type or attribute is an error, never a pattern.
 -   The plan is refused when it holds something that looks like a credential.
 
 ### AWS commands
