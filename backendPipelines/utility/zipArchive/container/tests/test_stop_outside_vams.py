@@ -3,7 +3,7 @@
 
 """#1125 in-dev D26: a container stopped outside VAMS ends its run instead of holding the job.
 
-Seen on demo22: a Batch TerminateJob outside VAMS (the path an out-of-memory kill or a host loss also
+Seen on a test deployment: a Batch TerminateJob outside VAMS (the path an out-of-memory kill or a host loss also
 takes) made the container record its stop and exit 143 without answering the zipArchive state
 machine's own task token. The ZipArchiveBatchJob state then waited for its 11-hour timeout, and the
 job stayed Preparing (holding one of the user's active slots) the whole time.

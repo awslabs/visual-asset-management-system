@@ -614,7 +614,7 @@ class TestOneAutoCreateRefusedDatapointPerRecord:
     def test_each_refusal_names_its_deployment(self, refusal, capsys, monkeypatch, _restore_module_attrs):
         """Two deployments in one account and Region keep apart: each refusal is one datapoint whose
         Deployment dimension is this deployment's name (D4)."""
-        monkeypatch.setenv("VAMS_RESOURCE_PARAM_PREFIX", "/vams-demo21/resourceNames")
+        monkeypatch.setenv("VAMS_RESOURCE_PARAM_PREFIX", "/vams-test1/resourceNames")
         m = _load()
         if refusal == "createAsset":
             _wire(m, resolve=[NOT_FOUND, NOT_FOUND], ready=True)
@@ -633,4 +633,4 @@ class TestOneAutoCreateRefusedDatapointPerRecord:
         for metric in metrics:
             assert metric["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["Deployment", "Reason"]]
             assert (metric["Deployment"], metric["Reason"], metric["AutoCreateRefused"]) == \
-                ("vams-demo21", "locationInUse", 1)
+                ("vams-test1", "locationInUse", 1)
