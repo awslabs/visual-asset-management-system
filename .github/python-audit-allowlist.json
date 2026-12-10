@@ -1653,6 +1653,34 @@
             "reviewBy": "2027-02-28"
         },
         {
+            "id": "PYSEC-2026-4403",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/triposr"],
+            "reason": "orjson 3.13.0 is the version the TripoSR image's lock holds; gradio requires it (TripoSR's requirements.txt leaves gradio unpinned; the baseline build resolved it to 4.8.0). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1864 tracks the version bumps for the TripoSR image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4404",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/triposr"],
+            "reason": "orjson 3.13.0 is the version the TripoSR image's lock holds; gradio requires it (TripoSR's requirements.txt leaves gradio unpinned; the baseline build resolved it to 4.8.0). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1864 tracks the version bumps for the TripoSR image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4405",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/triposr"],
+            "reason": "orjson 3.13.0 is the version the TripoSR image's lock holds; gradio requires it (TripoSR's requirements.txt leaves gradio unpinned; the baseline build resolved it to 4.8.0). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1864 tracks the version bumps for the TripoSR image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4406",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/triposr"],
+            "reason": "orjson 3.13.0 is the version the TripoSR image's lock holds; gradio requires it (TripoSR's requirements.txt leaves gradio unpinned; the baseline build resolved it to 4.8.0). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1864 tracks the version bumps for the TripoSR image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
             "id": "CVE-2026-112390",
             "package": "pillow",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/triposr"],
@@ -2386,6 +2414,34 @@
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/step1x3d"],
             "reason": "gradio 5.5.0 is the version the Step1X-3D image installs today. #1726 locks the installed set exactly as built, so a rebuild ships the same code and the fix (newest listed: 6.6.0) is not taken here. Step1X-3D's requirements.txt pins gradio==5.5.0 exactly. #1873 tracks the version bumps for the Step1X-3D image; this entry is removed with it.",
             "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-4403",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/step1x3d"],
+            "reason": "orjson 3.13.0 is the version the Step1X-3D image's lock holds; gradio requires it (Step1X-3D's requirements.txt pins gradio==5.5.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1873 tracks the version bumps for the Step1X-3D image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4404",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/step1x3d"],
+            "reason": "orjson 3.13.0 is the version the Step1X-3D image's lock holds; gradio requires it (Step1X-3D's requirements.txt pins gradio==5.5.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1873 tracks the version bumps for the Step1X-3D image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4405",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/step1x3d"],
+            "reason": "orjson 3.13.0 is the version the Step1X-3D image's lock holds; gradio requires it (Step1X-3D's requirements.txt pins gradio==5.5.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1873 tracks the version bumps for the Step1X-3D image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4406",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/step1x3d"],
+            "reason": "orjson 3.13.0 is the version the Step1X-3D image's lock holds; gradio requires it (Step1X-3D's requirements.txt pins gradio==5.5.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1873 tracks the version bumps for the Step1X-3D image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
         },
         {
             "id": "PYSEC-2026-2858",
@@ -4012,6 +4068,34 @@
             "reviewBy": "2027-02-28"
         },
         {
+            "id": "PYSEC-2026-4403",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
+            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy that listens on 127.0.0.1 inside the job's own container and carries only that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4404",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
+            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy that listens on 127.0.0.1 inside the job's own container and carries only that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4405",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
+            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy that listens on 127.0.0.1 inside the job's own container and carries only that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4406",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
+            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy that listens on 127.0.0.1 inside the job's own container and carries only that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
             "id": "PYSEC-2025-193",
             "package": "torch",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
@@ -4339,6 +4423,20 @@
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
             "reason": "orjson 3.10.0 is the version the SAM 3D image's lock holds: the resolution of the image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a rebuild ships the same code, and the fix (newest listed: 3.11.6) is not taken here. SAM 3D's requirements.txt pins orjson==3.10.0 exactly. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
             "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-4403",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
+            "reason": "orjson 3.10.0 is the version the SAM 3D image's lock holds; SAM 3D's requirements.txt pins orjson==3.10.0 exactly. The advisory names no fixed release, and the newest orjson on PyPI (3.13.0) is affected as well, so moving the pin would not clear it. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1909 tracks the version bumps for the SAM 3D image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
+        },
+        {
+            "id": "PYSEC-2026-4405",
+            "package": "orjson",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
+            "reason": "orjson 3.10.0 is the version the SAM 3D image's lock holds; SAM 3D's requirements.txt pins orjson==3.10.0 exactly. The advisory names no fixed release, and the newest orjson on PyPI (3.13.0) is affected as well, so moving the pin would not clear it. No VAMS code imports orjson or gradio, and the image starts no gradio server. Review by the date for a fixed orjson release; #1909 tracks the version bumps for the SAM 3D image, and this entry is removed when the image moves to a fixed release.",
+            "reviewBy": "2027-01-15"
         },
         {
             "id": "PYSEC-2026-2858",
