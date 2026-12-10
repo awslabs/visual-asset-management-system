@@ -159,6 +159,8 @@ const CORE_FILES_WITHOUT_ADDON_LANE: string[] = [
     "backend/backend/common/workflows/workflowProvenance.py",
     "backend/backend/common/indexing/envelopeWalker.py",
     "backend/backend/common/assetScopeClassification.py",
+    // Where an asset's catalog folder sits and the asset-relative path of a key: pure key arithmetic.
+    "backend/backend/common/catalogPaths.py",
     // The generic asset capability mechanism: the registry's core file and its availability helper
     // name no capability and no add-on. An entry lives in a lane file, never here.
     "infra/common/assetCapabilities.ts",

@@ -1,0 +1,113 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""common.catalogPaths: the catalog folder key and the asset-relative path, from the asset's own row.
+
+Two registrations, one per layout, and rows that store their own location: nothing here composes a key
+from a base prefix and an asset id.
+"""
+
+import inspect
+
+import pytest
+
+from common import assetLocations, fileAttribution
+from common import catalogPaths as cp
+
+pytestmark = pytest.mark.unit
+
+FLAT = {"bucketId": "b1", "bucketName": "bkt", "baseAssetsPrefix": "assets/", "assetLayout": "{assetId}"}
+BY_DATABASE = {"bucketId": "b2", "bucketName": "bkt2", "baseAssetsPrefix": "team1/",
+               "assetLayout": "{databaseId}/{assetId}"}
+
+
+def _row(key, database_id="dbA", asset_id="a1"):
+    row = {"databaseId": database_id, "assetId": asset_id}
+    if key is not None:
+        row["assetLocation"] = {"Key": key}
+    return row
+
+
+class TestAssetRootKey:
+    @pytest.mark.parametrize("row,registration,expected", [
+        (_row("assets/a1/"), FLAT, "assets/a1/"),
+        (_row("/scans/a1/"), FLAT, "scans/a1/"),
+        (_row("assets/projects/p7/"), FLAT, "assets/projects/p7/"),
+        (_row("team1/dbA/a9/", asset_id="a9"), BY_DATABASE, "team1/dbA/a9/"),
+        (_row("assets/a1"), FLAT, "assets/a1"),
+    ])
+    def test_the_stored_root_without_leading_slashes(self, row, registration, expected):
+        assert cp.asset_root_key(row, registration) == expected
+        assert cp.asset_root_key(row, registration) == fileAttribution.stored_location(row, registration)
+
+    def test_a_single_file_location_is_not_a_folder(self):
+        assert not assetLocations.is_folder_location(cp.asset_root_key(_row("assets/a1"), FLAT))
+
+
+class TestCatalogKey:
+    def test_flat_layout(self):
+        assert cp.catalog_key(_row("assets/a1/"), "parquet/t1/part-0.parquet", FLAT) == \
+            "assets/a1/catalog/parquet/t1/part-0.parquet"
+
+    def test_by_database_layout(self):
+        row = _row("team1/dbA/a9/", asset_id="a9")
+        assert cp.catalog_key(row, "parquet/t1/part-0.parquet", BY_DATABASE) == \
+            "team1/dbA/a9/catalog/parquet/t1/part-0.parquet"
+
+    def test_an_existing_folder_root_is_used_as_stored(self):
+        assert cp.catalog_key(_row("assets/projects/p7/"), "schema.json", FLAT) == \
+            "assets/projects/p7/catalog/schema.json"
+
+    @pytest.mark.parametrize("relative", ["../x", "/abs", "a//b", "", "a/../b", "a/"])
+    def test_a_relative_path_that_is_not_plain_raises(self, relative):
+        with pytest.raises(cp.CatalogPathError):
+            cp.catalog_key(_row("assets/a1/"), relative, FLAT)
+
+    @pytest.mark.parametrize("row", [_row("assets/a1"), _row(None)])
+    def test_a_non_folder_location_has_no_catalog_key(self, row):
+        with pytest.raises(cp.CatalogPathError):
+            cp.catalog_key(row, "x", FLAT)
+
+
+class TestCanonicalRelativeKey:
+    def test_a_key_in_the_asset(self):
+        assert cp.canonical_relative_key(_row("assets/a1/"), "assets/a1/catalog/x", FLAT) == "/catalog/x"
+
+    @pytest.mark.parametrize("row", [_row("assets/a1"), _row(None)])
+    def test_a_non_folder_location_gives_none_for_any_key(self, row):
+        assert cp.canonical_relative_key(row, "assets/a1", FLAT) is None
+        assert cp.canonical_relative_key(row, "assets/a1/x", FLAT) is None
+
+    @pytest.mark.parametrize("stored,registration,key,expected", [
+        ("a1/", FLAT, "a1/x", "/x"),
+        ("a1/", FLAT, "a1//x", "//x"),
+        ("a1/", FLAT, "a1///x", "///x"),
+        ("a1/", FLAT, "a1/a//b", "/a//b"),
+        ("a1/", FLAT, "a1/sub/y", "/sub/y"),
+        ("a1/", FLAT, "a10/x", None),
+        ("/scans/a1/", FLAT, "scans/a1/x", "/x"),
+        ("/scans/a1/", FLAT, "scans/a1//x", "//x"),
+        ("team1/dbA/a9/", BY_DATABASE, "team1/dbA/a9/x", "/x"),
+        ("team1/dbA/a9/", BY_DATABASE, "team1/dbA/a9//x", "//x"),
+        ("team1/dbA/a9/", BY_DATABASE, "team1/dbB/a9/x", None),
+    ])
+    def test_relative_keys_agree_with_asset_locations(self, stored, registration, key, expected):
+        row = _row(stored)
+        root = assetLocations.normalize_location(stored)
+        assert cp.canonical_relative_key(row, key, registration) == expected
+        assert expected == assetLocations.relative_path_in(root, key)
+        if expected is not None:
+            assert assetLocations.object_key_for_path(root, expected) == key
+
+    @pytest.mark.parametrize("key", ["a1//x", "a1///x"])
+    def test_an_empty_segment_is_never_folded(self, key):
+        assert cp.canonical_relative_key(_row("a1/"), key, FLAT) not in ("/x", None)
+        assert "//" in cp.canonical_relative_key(_row("a1/"), key, FLAT)
+
+
+class TestSource:
+    def test_the_module_composes_no_key_from_a_prefix(self):
+        source = inspect.getsource(cp)
+        for forbidden in ("baseAssetsPrefix", "object_key_for(", "join_asset_location_key", "lstrip"):
+            assert forbidden not in source, forbidden
+        assert "object_key_for_path" in source and "relative_path_in" in source

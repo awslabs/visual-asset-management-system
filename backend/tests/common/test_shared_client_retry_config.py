@@ -111,6 +111,8 @@ DELIBERATE_DEPARTURES = {
     ("handlers/workflows/sfn/workflowTriggerDispatch.py", "invoke_config"),
     # The same executeWorkflowV2 Invoke, issued per reindex launch message.
     ("handlers/osVectorSearch/systemWorkflowLauncher.py", "invoke_config"),
+    # The same executeWorkflowV2 Invoke, issued per catalog launch message (not idempotent).
+    ("handlers/addon/assetDataCatalog/catalogLauncher.py", "invoke_config"),
     # The reindexer's asynchronous self-invoke re-queues from a cursor; a retried duplicate would enqueue
     # the same files twice.
     ("handlers/osVectorSearch/vectorReindexer.py", "invoke_config"),

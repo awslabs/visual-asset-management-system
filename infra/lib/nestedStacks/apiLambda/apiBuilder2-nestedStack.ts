@@ -118,6 +118,10 @@ export class ApiBuilder2NestedStack extends NestedStack {
     // Name of the asset-less execute-workflow lambda. Consumed by the search nested stack's system-workflow
     // launcher, which invokes it by a name-composed ARN so no function object crosses the stack boundary.
     public executeWorkflowV2FunctionName = "";
+    // Names of the execution service function (abort, list, re-run) and the execution details function
+    // (details reads). Consumed by add-on stacks that abort or read an execution by a name-composed ARN.
+    public executionServiceFunctionName = "";
+    public executionDetailsFunctionName = "";
     // The Lambdas here that list permission object types and validate constraints and permission
     // templates; the core stack tells them which add-ons are deployed (common/addonAppFeatures.ts).
     public addonFeatureListingFunctions: lambda.Function[] = [];
@@ -315,6 +319,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
             vpc,
             subnets
         );
+        this.executionServiceFunctionName = executionServiceFunction.functionName;
         attachFunctionToApi(this, executionServiceFunction, {
             routePath: "/database/{databaseId}/assets/{assetId}/workflows/executions/{workflowId}",
             method: apigateway.HttpMethod.GET,
@@ -352,6 +357,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
             vpc,
             subnets
         );
+        this.executionDetailsFunctionName = executionDetailsFunction.functionName;
         for (const routePath of [
             "/workflows/executions/{executionId}/details",
             "/workflows/executions/{executionId}/details/metadata",

@@ -183,6 +183,8 @@ ADDON_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     SystemAction("handlers.addon.garnetFramework.garnetDataIndexFile", spec("garnetFileSync", "file")),
     SystemAction("handlers.addon.edh.edhLaunchWorker", spec("edhWorkstationLaunch", "workstation")),
     SystemAction("handlers.addon.edh.edhSessionReconciler", spec("edhSessionReconcile", "workstation")),
+    # Asset Data Catalog
+    SystemAction("handlers.addon.assetDataCatalog.catalogLauncher", spec("assetDataCatalogLaunch", "execution")),
 )
 
 # Audit log groups an add-on adds to the registry in ``common/auditLogGroups.py``. Empty today: no

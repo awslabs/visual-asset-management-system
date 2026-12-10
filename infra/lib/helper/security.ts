@@ -1291,6 +1291,149 @@ export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambd
 }
 
 /**
+ * The three ways a role reaches the asset buckets' files for catalog work (`grantCatalogAccessToAllAssetBuckets`).
+ *
+ * - `queryRead`: reads the current objects (an Athena query reads S3 as the calling role).
+ * - `catalogWrite`: reads, lists versions, checks a bucket's versioning and default encryption, and writes and
+ *   deletes versions only under each asset's `catalog/` folder.
+ * - `subscriberRead`: reads, and lists versions anywhere in the bucket (current truth lists any file key).
+ */
+export type CatalogBucketAccessMode = "queryRead" | "catalogWrite" | "subscriberRead";
+
+/**
+ * Reason for the object-ARN wildcard of `queryRead` and `subscriberRead`.
+ *
+ * The bucket ARNs are enumerated from the deployment's asset bucket records, so a bucket is named in full: the
+ * wildcard is the key part Amazon S3 requires to cover the objects of one named bucket, and a bucket in another
+ * Region (which Athena and Glue cannot read in place) is never named.
+ */
+export const CATALOG_ACCESS_READ_NAG_REASON =
+    "Object ARNs of the named same-Region asset buckets: the read covers their asset files, which Amazon S3 expresses only as a bucket ARN plus a key wildcard.";
+
+/**
+ * Reason for the object-ARN wildcards of `catalogWrite`.
+ *
+ * Reads cover the asset files as above. Writes and version deletes use the pattern bucket ARN, `/*`, `/catalog/*`:
+ * IAM `*` spans `/`, so that one pattern per bucket covers the `catalog/` folder of every asset in it (and
+ * nothing else), whatever layout the bucket registration uses.
+ */
+export const CATALOG_ACCESS_WRITE_NAG_REASON =
+    "Object ARNs of the named same-Region asset buckets: reads cover their asset files, and writes and version deletes reach only each asset's catalog/ folder.";
+
+/**
+ * The asset bucket records a catalog role may be granted on: those in the deployment Region (the record's
+ * `region` is unset, or equal to `deploymentRegion`). Athena and Glue read a Location in the deployment Region,
+ * so a bucket in another Region is not catalogued and no statement names it.
+ */
+export function catalogEligibleAssetBucketRecords(
+    deploymentRegion: string
+): s3AssetBuckets.S3AssetBucketRecord[] {
+    return s3AssetBuckets
+        .getS3AssetBucketRecords()
+        .filter((record) => !record.region || record.region === deploymentRegion);
+}
+
+/**
+ * Grants a role the explicit S3 and KMS actions one catalog mode needs on every eligible asset bucket
+ * (`catalogEligibleAssetBucketRecords`). Names no feature: the callers decide which role gets which mode.
+ *
+ * | mode | objects | bucket | writes (under catalog/) | external keys |
+ * | --- | --- | --- | --- | --- |
+ * | queryRead | GetObject, GetObjectVersion | ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
+ * | catalogWrite | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, GetBucketVersioning, GetEncryptionConfiguration, ListBucketVersions | PutObject, PutObjectAcl, DeleteObjectVersion | Decrypt, GenerateDataKey*, DescribeKey |
+ * | subscriberRead | GetObject, GetObjectVersion | ListBucketVersions, ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
+ *
+ * `s3:ListBucketVersions` is granted on the bucket ARN with no prefix condition, as `ListObjectVersions` is
+ * authorized on the bucket. The key statements name the key of the eligible records only
+ * (`kmsKeyArn || registrationKmsKeyArn`); the shared key of a VAMS-created bucket stays with each consumer's
+ * own KMS grant. The IAM5 entry for the object wildcards is written with `addIamNagSuppressions` when the
+ * grantee is a construct, with `nagReason` or the mode's default reason.
+ */
+export function grantCatalogAccessToAllAssetBuckets(
+    grantee: iam.IGrantable,
+    mode: CatalogBucketAccessMode,
+    deploymentRegion: string,
+    nagReason?: string
+): void {
+    const records = catalogEligibleAssetBucketRecords(deploymentRegion);
+    if (records.length === 0) {
+        return;
+    }
+    const write = mode === "catalogWrite";
+    const listVersions = mode !== "queryRead";
+    const bucketActions = ["s3:ListBucket", "s3:GetBucketLocation"];
+    if (listVersions) bucketActions.push("s3:ListBucketVersions");
+    if (write) bucketActions.push("s3:GetBucketVersioning", "s3:GetEncryptionConfiguration");
+
+    const principal = grantee.grantPrincipal;
+    principal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: bucketActions,
+            resources: records.map((record) => record.bucket.bucketArn),
+        })
+    );
+    principal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["s3:GetObject", "s3:GetObjectVersion"],
+            resources: records.map((record) => record.bucket.arnForObjects("*")),
+        })
+    );
+    if (write) {
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                // PutObjectAcl: VAMS sets the bucket-owner-full-control ACL on every asset bucket write.
+                actions: ["s3:PutObject", "s3:PutObjectAcl", "s3:DeleteObjectVersion"],
+                resources: records.map((record) => record.bucket.arnForObjects("*/catalog/*")),
+            })
+        );
+    }
+
+    const keyArns = Array.from(
+        new Set(
+            records
+                .map((record) => record.kmsKeyArn || record.registrationKmsKeyArn)
+                .filter((keyArn): keyArn is string => !!keyArn)
+        )
+    );
+    if (keyArns.length > 0) {
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: write
+                    ? ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"]
+                    : ["kms:Decrypt", "kms:DescribeKey"],
+                resources: keyArns,
+            })
+        );
+    }
+
+    if (Construct.isConstruct(grantee)) {
+        const appliesTo = [
+            { regex: "/^Resource::<.*Bucket.*\\.Arn>/\\*$/g" },
+            { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/\\*$/g" },
+        ];
+        if (write) {
+            appliesTo.push(
+                { regex: "/^Resource::<.*Bucket.*\\.Arn>/\\*/catalog/\\*$/g" },
+                { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/\\*/catalog/\\*$/g" }
+            );
+        }
+        addIamNagSuppressions(grantee as Construct, [
+            {
+                id: "AwsSolutions-IAM5",
+                reason:
+                    nagReason ??
+                    (write ? CATALOG_ACCESS_WRITE_NAG_REASON : CATALOG_ACCESS_READ_NAG_REASON),
+                appliesTo,
+            },
+        ]);
+    }
+}
+
+/**
  * Remove a temporary directory that carried a secret into a CDK code asset.
  *
  * `lambda.Code.fromAsset()` stages its source into the cloud assembly while the construct is being

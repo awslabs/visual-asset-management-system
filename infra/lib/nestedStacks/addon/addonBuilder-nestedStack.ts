@@ -39,6 +39,12 @@ export interface AddonBuilderNestedStackProps extends cdk.StackProps {
     apiKeyServiceFunction: lambda.IFunction;
     // vamsSchema import CR lambda name (ApiBuilder2), for add-on pipelines that register with VAMS.
     importGlobalPipelineWorkflowV2FunctionName: string;
+    // Names of the ApiBuilder2 functions an add-on invokes (never function objects, so nothing crosses the
+    // stack boundary but a string): the asset-less execute-workflow function, the execution service function
+    // (abort) and the execution details function (status read).
+    executeWorkflowV2FunctionName: string;
+    executionAbortFunctionName: string;
+    executionDetailsFunctionName: string;
 }
 
 /**
@@ -56,8 +62,10 @@ export class AddonBuilderNestedStack extends NestedStack {
      */
     public readonly usesApiKeyService: boolean = false;
     /**
-     * True when an enabled add-on builds a pipeline that registers with VAMS through the vamsSchema
-     * import Lambda (ApiBuilder2); the core stack then deploys this stack after ApiBuilder2.
+     * True when an enabled add-on invokes a function ApiBuilder2 builds, by name: the vamsSchema import
+     * Lambda a pipeline registers through, or the execute, execution service or execution details
+     * functions. The core stack then deploys this stack after ApiBuilder2. With no such add-on the stack
+     * keeps the dependencies it has without one.
      */
     public invokesVamsSchemaImportFunction = false;
 

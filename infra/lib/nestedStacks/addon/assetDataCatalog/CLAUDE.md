@@ -8,7 +8,8 @@
 
 This section records the add-on's files in this directory, one line each.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `lambdaBuilder/catalogLauncherFunctions.ts`: `CatalogLauncherEnvironment` (the eleven variables `catalogLauncher.py` reads), `dataCatalogRecursiveLoop(config)` (`RecursiveLoop.ALLOW` in `aws` and `aws-eusc`, no property in `aws-us-gov`; only a function that re-sends to its own queue takes it) and `buildCatalogLauncherFunction`.
+-   `constructs/catalogLauncher-construct.ts`: `CatalogLauncherConstruct` with props `config`, `storageResources`, `lambdaCommonBaseLayer`, `vpc?`, `subnets?`, `executeWorkflowV2FunctionName`, `workflowDatabaseId`, `workflowId`, `pipelineId`, `templateId`, `maxConcurrency`, `conflictPolicy` and `requiredAssetCapabilities`; children `CatalogLaunchDLQ`, `CatalogLaunchQueue` (auto-named, KMS or SQS-managed, TLS only, 960 s visibility, 3 receives, 14-day DLQ retention), the function and the event source mapping (batch size 1, partial batch reporting, `maxConcurrency`; the restricted-partition branch is the L1 `CatalogLaunchSqsEventSource` with the `Tags` deletion override). `maxConcurrency` is an integer from 2 to 1000 or synth throws; it sets both the mapping cap and `LAUNCHER_SLOT_COUNT`. Grants: consume, send and DLQ send; one `lambda:InvokeFunction` on `IAMArn(executeWorkflowV2FunctionName).lambda`; asset table read only with a required capability. The DLQ's `AwsSolutions-SQS3` suppression names it a dead-letter queue; the IAM suppressions come from the builder's two helpers. Pinned by `infra/test/addon/assetDataCatalog/catalogLauncherConstruct.test.ts`.
 
 ## Add-on lane entries
 
@@ -26,7 +27,9 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 
 This section records the rules the add-on stack keeps, each with the test that pins it.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   The add-on takes ApiBuilder2 function names, never function objects: `executeWorkflowV2FunctionName`, `executionAbortFunctionName` (the execution service function) and `executionDetailsFunctionName`, composed into ARNs with `IAMArn(name).lambda`, and the vamsSchema import name `importGlobalPipelineWorkflowV2FunctionName`. Cross-calls use `lambdaCrossCall` with `SYSTEM_USER`.
+-   Which add-on function holds which invoke grant: the catalog launcher on `executeWorkflowV2`; asset sync alone on the execution service function (abort); the reconcile sweep alone on the execution details function (status read).
+-   The add-on stack sets `AddonBuilderNestedStack.invokesVamsSchemaImportFunction` (the one flag for any ApiBuilder2 function invoked by name), so AddonBuilder deploys after ApiBuilder2. Pinned by `infra/test/addon/addonBuilderWiring.test.ts`.
 
 ## Catalog pipeline
 

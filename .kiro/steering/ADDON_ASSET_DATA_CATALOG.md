@@ -41,7 +41,10 @@ Steering for the Asset Data Catalog add-on across backend, CDK, web, CLI, MCP an
 
 This section records the add-on's files in this directory, one line each.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `catalogLaunch.py`: pure launch module (message v1 `CatalogLaunchMessageModel`, `build_execute_event`, `classify_execute_response`, the defer and slot-wait schedules, `build_abort_event`, `build_execution_details_event`). It imports only `common.*` modules and creates no logger.
+-   `catalogLauncher.py`: the launcher Lambda (`lambda_handler`).
+
+Core files the add-on relies on name no add-on: `common/catalogPaths.py` (the catalog folder's key and the asset-relative path of a key, from the asset row and its registration) is scanned by `infra/test/addon/addonCoreSeparation.test.ts`.
 
 ### Add-on lane entries
 
@@ -53,7 +56,14 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 
 This section records the queue-fed function that starts the catalog system workflow as a marked `SYSTEM_USER` call under `System-AssetDataCatalog` (`catalogLaunch.py`, `catalogLauncher.py`).
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+`catalogLauncher.py` is this add-on's system-pipeline launcher (the holder the core "Trust boundary" line of `backend/CLAUDE.md` points to). One SQS message launches one catalog run as a marked `SYSTEM_USER` cross-call of `executeWorkflowV2` under the trigger value `System-AssetDataCatalog` (`ASSET_DATA_CATALOG_SYSTEM_TRIGGER`, defined in `catalogLaunch.py`, never passed through the environment). The execution group is `ana-` plus 16 hex characters of the run id's SHA-1.
+
+-   **Message v1.** `schemaVersion 1`, `databaseId`, `assetId`, `relativeFileKey` (leading `/`; `/` is the whole asset), `versionId`, `runId`, `chunk`, `deferCount`, `slotWaits`, `reason` (one of `LAUNCH_REASONS`). Any other body goes to the DLQ with the message attribute `reason=invalidMessage` and is never invoked. The message has no workflow, pipeline, template, conflict or trigger field: those ids, the conflict policy per span (`/` is `wholeAsset`, anything else `fileVersion`), the required asset capabilities and the slot count come only from the `LAUNCHER_*` environment.
+-   **Answers.** `classify_execute_response` reads the execute answer: 200 `launched`; a 400 with the lock conflict code or one of the lock texts `conflict` (drop, or defer by 30 s doubling for at most 5 defers, then the DLQ with `deferLimit`); a 400 that executeWorkflow gives only before a run starts (`PRE_START_REFUSAL_MESSAGES`, pinned to `executeWorkflow.py` by `test_catalog_launch_answers.py`) or a 409 `BUCKET_NOT_CONNECTED_MESSAGE` `rejected` (dropped; the reconcile sweep catalogs the asset after a reconnect); a 429 `SYSTEM_SLOTS_BUSY_MESSAGE` `wait` (sent again with 30 s doubling to 900 s and the original deleted, at most 2,000 times, then a batch item failure); everything else (a throttle, a 5xx, a 403 or 404, any other 4xx text, a `FunctionError`) `retry`, a batch item failure that SQS redelivers and then dead-letters.
+-   **Capability predicate.** With `LAUNCHER_REQUIRED_ASSET_CAPABILITIES` set, one asset `GetItem` per message; a missing row (an archived asset lives under `{databaseId}#deleted`) or a missing capability is dropped.
+-   **Client.** `invoke_config` delivers one attempt with a 900 s read timeout (the Invoke is not idempotent; listed in `DELIBERATE_DEPARTURES`). The launcher reads no queue depth, so its role needs no `sqs:GetQueueAttributes`.
+-   **Audit.** Each record is the system action `assetDataCatalogLaunch` (entity type `execution`, `ADDON_AUDIT_SYSTEM_ACTIONS`) with `details.result` one of `launched`, `deferred`, `waited`, `dropped`, `rejected`, `deadLettered`, `retried`; the last two are `outcome failed`. Logs carry ids and counts only.
+-   **Abort and details events.** `build_abort_event` and `build_execution_details_event` build the `SYSTEM_USER` events the add-on sends to the execution service function (route set `service`) and the execution details function (route set `details`); the abort event never carries `groupId`. `test_execution_service_contracts.py` passes them to the real `executionService.lambda_handler` under each `EXECUTION_SERVICE_ROUTES` set.
 
 ### Backend tests
 
@@ -67,7 +77,8 @@ The add-on (`handlers/addon/assetDataCatalog`, `models/addon/assetDataCatalog.py
 
 This section records the add-on's files in this directory, one line each.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `lambdaBuilder/catalogLauncherFunctions.ts`: `CatalogLauncherEnvironment` (the eleven variables `catalogLauncher.py` reads), `dataCatalogRecursiveLoop(config)` (`RecursiveLoop.ALLOW` in `aws` and `aws-eusc`, no property in `aws-us-gov`; only a function that re-sends to its own queue takes it) and `buildCatalogLauncherFunction`.
+-   `constructs/catalogLauncher-construct.ts`: `CatalogLauncherConstruct` with props `config`, `storageResources`, `lambdaCommonBaseLayer`, `vpc?`, `subnets?`, `executeWorkflowV2FunctionName`, `workflowDatabaseId`, `workflowId`, `pipelineId`, `templateId`, `maxConcurrency`, `conflictPolicy` and `requiredAssetCapabilities`; children `CatalogLaunchDLQ`, `CatalogLaunchQueue` (auto-named, KMS or SQS-managed, TLS only, 960 s visibility, 3 receives, 14-day DLQ retention), the function and the event source mapping (batch size 1, partial batch reporting, `maxConcurrency`; the restricted-partition branch is the L1 `CatalogLaunchSqsEventSource` with the `Tags` deletion override). `maxConcurrency` is an integer from 2 to 1000 or synth throws; it sets both the mapping cap and `LAUNCHER_SLOT_COUNT`. Grants: consume, send and DLQ send; one `lambda:InvokeFunction` on `IAMArn(executeWorkflowV2FunctionName).lambda`; asset table read only with a required capability. The DLQ's `AwsSolutions-SQS3` suppression names it a dead-letter queue; the IAM suppressions come from the builder's two helpers. Pinned by `infra/test/addon/assetDataCatalog/catalogLauncherConstruct.test.ts`.
 
 ### CDK add-on lane entries
 
@@ -85,7 +96,9 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 
 This section records the rules the add-on stack keeps, each with the test that pins it.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   The add-on takes ApiBuilder2 function names, never function objects: `executeWorkflowV2FunctionName`, `executionAbortFunctionName` (the execution service function) and `executionDetailsFunctionName`, composed into ARNs with `IAMArn(name).lambda`, and the vamsSchema import name `importGlobalPipelineWorkflowV2FunctionName`. Cross-calls use `lambdaCrossCall` with `SYSTEM_USER`.
+-   Which add-on function holds which invoke grant: the catalog launcher on `executeWorkflowV2`; asset sync alone on the execution service function (abort); the reconcile sweep alone on the execution details function (status read).
+-   The add-on stack sets `AddonBuilderNestedStack.invokesVamsSchemaImportFunction` (the one flag for any ApiBuilder2 function invoked by name), so AddonBuilder deploys after ApiBuilder2. Pinned by `infra/test/addon/addonBuilderWiring.test.ts`.
 
 ### Catalog pipeline
 

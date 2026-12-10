@@ -350,6 +350,14 @@ def setup_mock_imports():
     s3_mock_module = import_module_from_path('common.s3', os.path.join(mocks_base_path, 'common', 's3.py'))
     sys.modules['common.s3'] = s3_mock_module
 
+    # catalogPaths is pure (it imports common.assetLocations and common.fileAttribution, which stay in
+    # sys.modules from the module-level registration in tests/conftest.py); load the real module by path.
+    catalog_paths_module = import_module_from_path(
+        'common.catalogPaths',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'catalogPaths.py')
+    )
+    sys.modules['common.catalogPaths'] = catalog_paths_module
+
     indexing_pkg_module = import_module_from_path('common.indexing', os.path.join(mocks_base_path, 'common', 'indexing', '__init__.py'))
     sys.modules['common.indexing'] = indexing_pkg_module
 
