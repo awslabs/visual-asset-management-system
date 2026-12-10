@@ -26,6 +26,8 @@ REF_RE = re.compile(r"\(([^()\s\"]+)\.([A-Za-z:]+)\)")
 # (service, ARN resource type) pairs whose name token may be replaced by `*` (see Resolver._token_resource).
 POSITIONAL_TOKEN_TYPES = frozenset({("batch", "job-queue"), ("batch", "job-definition")})
 OBJECT_PLACEHOLDER = "[object Object]"
+# What a finished plan must not hold: a CDK token, a construct reference, a pseudo placeholder or a JS object.
+UNRESOLVED_RE = re.compile(r"\$\{Token\[|\((?:PARTITION|ACCOUNT|REGION)\)|\([^()\s\"]+\.[A-Za-z:]+\)|\[object Object\]")
 PSEUDO = ("AWS::Partition", "AWS::Region", "AWS::AccountId")
 MAX_REPORTED_ERRORS = 20
 
@@ -388,6 +390,11 @@ class Resolver:
                             self._errors.append(f"{role.path} trust statement {index}: unresolved value for {key}")
             statements.append(self._walk(stmt, role.path, f"{role.path} trust statement {index}"))
         return statements
+
+    def check_resolved(self, role_path: str, label: str, value: Any) -> None:
+        """R8: nothing unresolved may reach the plan, whichever field it sits in."""
+        if UNRESOLVED_RE.search(json.dumps(value)):
+            self._errors.append(f"{role_path} {label}: an unresolved reference or CDK token is left")
 
     def take_errors(self) -> list[str]:
         errors, self._errors = self._errors, []

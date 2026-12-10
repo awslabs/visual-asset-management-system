@@ -131,6 +131,9 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         statements = resolver.resolve_statements(report_role)
         managed = sorted({resolver.string(a, report_role.path, report_role.path) for a in report_role.managed_policy_arns})
         stack = bundle.stack_for(report_role.path)
+        resolver.check_resolved(report_role.path, "trust", trust)
+        resolver.check_resolved(report_role.path, "managed policy ARNs", managed)
+        resolver.check_resolved(report_role.path, "statements", statements)
         for problem in trust_problems({"Statement": trust}, bundle.account, partition):
             trust_issues.append(f"{report_role.path}: {problem}")
         findings = statement_findings(statements)

@@ -115,6 +115,31 @@ class TrustGuardTests(unittest.TestCase):
         stmt["Condition"] = {"StringEquals": {"sts:ExternalId": "abc?"}}
         self.assertTrue(self.problems(stmt))
 
+    def test_token_text_in_a_principal_or_condition_is_refused(self):
+        self.assertTrue(self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "${Token[TOKEN.1]}"}}))
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"StringEquals": {"sts:ExternalId": "${Token[TOKEN.1]}"}}
+        self.assertTrue(self.problems(stmt))
+
+    def test_an_empty_trust_is_refused(self):
+        self.assertTrue(trust_problems({"Statement": []}, ACCOUNT, PART))
+        self.assertTrue(trust_problems({}, ACCOUNT, PART))
+        self.assertTrue(trust_problems([], ACCOUNT, PART))
+
+    def test_a_literal_foreign_cognito_audience_is_refused_unless_it_is_known(self):
+        foreign = "us-east-1:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        self.assertTrue(any("known identity pool" in p for p in self.problems(cognito_stmt(foreign))))
+        self.assertEqual(trust_problems(doc(cognito_stmt(foreign)), ACCOUNT, PART, known_audiences=(foreign,)), [])
+
+    def test_canonical_user_and_other_principal_kinds_are_refused(self):
+        self.assertTrue(self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"CanonicalUser": "abc123"}}))
+
+    def test_organisation_conditions_are_refused(self):
+        for key in ("aws:PrincipalOrgID", "aws:PrincipalOrgPaths", "aws:SourceOrgID"):
+            stmt = lambda_stmt()
+            stmt["Condition"] = {"StringEquals": {key: "o-abcdefghij"}}
+            self.assertTrue(any("organisation" in p for p in self.problems(stmt)), key)
+
     def test_check_trust_raises_with_exit_5(self):
         with self.assertRaises(TrustGuardError) as raised:
             check_trust(doc({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": "*"}), ACCOUNT, PART)

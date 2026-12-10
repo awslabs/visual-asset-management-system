@@ -360,3 +360,47 @@ class ObjectPlaceholderTests(TempDirCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnresolvedEverywhereTests(TempDirCase):
+    """R8: a token or reference left in any field of the plan is exit 3, never text in plan.json."""
+
+    def plan(self, roles):
+        bundle = write_bundle(self.tmp / "bundle", roles, {})
+        out = self.tmp / "plan.json"
+        code, _stdout, err = run_cli(*plan_args(bundle, out))
+        return code, err, out
+
+    def test_token_in_a_trust_principal_is_exit_3(self):
+        trust = [{"Action": "sts:AssumeRole", "Effect": "Allow", "Principal": {"Service": "${Token[TOKEN.77]}"}}]
+        code, err, out = self.plan([role("vams-core-example-us-east-1/A/R", [], trust=trust)])
+        self.assertEqual(code, 3, err)
+        self.assertNotIn("TOKEN.77", err)
+        self.assertIn("vams-core-example-us-east-1/A/R trust", err)
+        self.assertFalse(out.exists())
+
+    def test_token_in_a_managed_policy_arn_is_exit_3(self):
+        code, err, out = self.plan([role("vams-core-example-us-east-1/A/R", [], managed=["arn:(PARTITION):iam::aws:policy/${Token[TOKEN.12]}"])])
+        self.assertEqual(code, 3, err)
+        self.assertNotIn("TOKEN.12", err)
+        self.assertFalse(out.exists())
+
+    def test_construct_reference_in_a_managed_policy_arn_is_exit_3(self):
+        code, _err, out = self.plan([role("vams-core-example-us-east-1/A/R", [], managed=["arn:aws:iam::aws:policy/(vams-core-example-us-east-1/A/B.Arn)"])])
+        self.assertEqual(code, 3)
+        self.assertFalse(out.exists())
+
+    def test_token_in_a_trust_condition_value_is_exit_3(self):
+        trust = [{"Action": "sts:AssumeRole", "Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Condition": {"StringEquals": {"sts:ExternalId": "${Token[TOKEN.5]}"}}}]
+        code, err, _out = self.plan([role("vams-core-example-us-east-1/A/R", [], trust=trust)])
+        self.assertEqual(code, 3)
+        self.assertNotIn("TOKEN.5", err)
+
+    def test_the_golden_plans_hold_none(self):
+        for cell in CELLS:
+            self.assertNotRegex((GOLDEN / cell / "expected" / "plan.json").read_text(), r"\$\{|\[object Object\]")
+
+    def test_an_empty_trust_is_refused_with_exit_5(self):
+        code, err, out = self.plan([role("vams-core-example-us-east-1/A/R", [], trust=[{"Action": "sts:AssumeRole", "Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}}][:0])])
+        self.assertEqual(code, 5, err)
+        self.assertFalse(out.exists())
