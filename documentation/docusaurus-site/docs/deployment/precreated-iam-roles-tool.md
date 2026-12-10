@@ -30,7 +30,7 @@ The tool does not replace the end-to-end checks of step 7, the roles the report 
 
 ## Install
 
-The tool needs Python 3.12 or later. The offline commands (`inspect`, `plan`, `diff`) use only the Python standard library. The commands that call AWS (`validate`, `apply`, `audit`, `finalize`, `narrow`) need `boto3` 1.37.30 or later, which is the optional extra `aws`.
+The tool needs Python 3.12 or later. The offline commands (`inspect`, `plan`, `diff`, `export`) use only the Python standard library. The commands that call AWS (`validate`, `apply`, `audit`, `finalize`, `narrow`) need `boto3` 1.37.30 or later, which is the optional extra `aws`.
 
 ```bash
 pipx install "./tools/VamsIamRoles[aws]"      # or: pip install "./tools/VamsIamRoles[aws]"
@@ -38,6 +38,8 @@ vams-iam-roles --version
 ```
 
 To run it without installing, use `cd tools/VamsIamRoles && python -m vams_iam_roles --help`.
+
+A host whose default `python3` is older than 3.12 (many Linux images ship 3.9 to 3.11) needs the versioned interpreter: `python3.12 -m pip install "./tools/VamsIamRoles[aws]"` or `pipx install --python python3.12 "./tools/VamsIamRoles[aws]"`. The tool's own test suite also needs 3.12 or later.
 
 The AWS commands use the standard boto3 credential chain. Pass `--profile <name>` to choose a profile and `--region <region>` to override the Region of the plan. The credentials must belong to the account and partition of the plan.
 
@@ -91,7 +93,7 @@ The example uses the documentation account `111111111111` and the base stack nam
     vams-iam-roles audit plan.json
     ```
 
-    A second `apply --apply` writes nothing. `audit` exits 0 when the live roles match the plan.
+    A second `apply --apply` writes nothing. `audit` exits 0 when the live roles match the plan. `apply --apply` also writes `roles-applied.json` beside the plan (each role path, the created name and ARN); check it against `plan.mapping.json` before the deploy. `apply` exits 7 while it blocks a removal, which is expected during an additive pass on a plan that replaces an earlier one (steps 7 and 8, and updates). The removals wait for the removal step.
 
 7.  **Map, synthesize again, and apply the rest.** Merge `plan.mapping.json` into `infra/config/policy/iamRoleConfig.json`, set `generateReportOnly` to `false` and synthesize again. Its report names every role, so it names the roles that other roles may pass (`iam:PassRole`). Write the plan from it with the same options as the first plan, validate it and apply it. This adds the statements of step 5 that were waiting and changes nothing else. Then deploy as in [Deploy the solution](deploy-the-solution.md#step-8-deploy).
 
@@ -117,6 +119,62 @@ The example uses the documentation account `111111111111` and the base stack nam
 
     `finalize` reads the stack resources from CloudFormation and replaces generated-name patterns with the exact ARNs. It changes no live role. `narrow` writes the real Cognito identity pool id into the live trust documents in place of the placeholder.
 
+## Two teams
+
+The team that runs `npx cdk synth` is often not the team that creates IAM roles. The tool supports that split: the IT team needs no `cdk.out`, no VAMS checkout and no CDK. It works from the plan files alone. `export` also writes each role as plain IAM JSON for the IT team's own tooling.
+
+### Who runs what, and which files cross over
+
+| Step                                    | Who                                  | Command                                                          | Crosses to the other team                                                                                                                 |
+| --------------------------------------- | ------------------------------------ | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Synthesize, plan, check offline, export | CDK (deploying) team                 | `inspect`, `plan`, `validate --offline`, `export`                | To IT: `plan.json`, `plan.manifest.json`, `plan.review.md` (or the whole export directory).                                               |
+| Validate, dry run, apply, audit         | IT team                              | `validate`, `apply`, `apply --apply`, `audit`                    | To the CDK team: `roles-applied.json` (written by `apply --apply`). The CDK team keeps `plan.mapping.json` (it came from its own `plan`). |
+| Map, synthesize again, mapped plan      | CDK team                             | `plan --mapped-report`, `diff`, `export`                         | To IT: the new export. IT applies it again; the pass is additive.                                                                         |
+| After the first deploy: exact ARNs      | Whoever can read the deployed stacks | `finalize` (needs `cloudformation:ListStackResources`), `export` | To IT: the finalized export.                                                                                                              |
+| Identity pool trust                     | IT team                              | `narrow --apply --confirm <pool id>`                             |                                                                                                                                           |
+
+`plan.mapping.json` goes back to the CDK team in the sense that it is the one file that must end up in `infra/config/policy/iamRoleConfig.json`. If the IT team ran `plan` itself, it sends that file back. The CDK team checks `roles-applied.json` against `plan.mapping.json` before every deploy.
+
+### The three IT touchpoints
+
+Each touchpoint is one hand-over, export in, apply, files back.
+
+1.  **First plan, from the unmapped synthesis.** The CDK team synthesizes with `generateReportOnly` set to `true`, runs `plan cdk.out --out plan.json` and `export plan.json --out export-1`, and sends `export-1`. IT creates the roles (`validate`, `apply`, `apply --apply`, `audit`; see the order below). Statements that pass a role that has no name yet wait (`pending`), so this first set of roles is complete except for those.
+2.  **The mapped plan.** The CDK team merges `plan.mapping.json` into `iamRoleConfig.json`, synthesizes again and runs `plan cdk.out --out plan.mapped.json --mapped-report --mapping plan.mapping.json` with the same options, then `diff plan.json plan.mapped.json --check` (exit 10: additions only) and `export plan.mapped.json --out export-2`. IT applies it. The pass is additive; the new statements are the passed-role names. The CDK team deploys.
+3.  **After the first deploy.** Someone with CloudFormation read access on the deployed stacks runs `finalize plan.mapped.json --out plan.final.json` and `export plan.final.json --out export-3`. IT applies it (exact ARNs replace the generated-name patterns, which can narrow permissions and show up as removals the additive pass blocks), then runs `narrow` for the Cognito identity pool trust, using the pool id from the deployed stack.
+
+### The IT order
+
+For any hand-over, with the export directory (or the plan file) as the argument:
+
+```bash
+vams-iam-roles validate export-1                 # checks the plan against its manifest, then the offline and Access Analyzer checks
+vams-iam-roles apply export-1                    # dry run
+vams-iam-roles apply export-1 --apply            # writes roles-applied.json beside the plan
+vams-iam-roles audit export-1
+```
+
+`apply` exits 7 while it blocks a removal. That is expected during an additive pass, for example touchpoint 3 or an update; the removal step comes after a good deployment (see [Updating VAMS with the tool](#updating-vams-with-the-tool)).
+
+### The export directory
+
+```bash
+vams-iam-roles export plan.json --out export-1
+```
+
+```text
+export-1/
+  plan.json  plan.manifest.json  plan.mapping.json  plan.review.md   # the plan files, byte for byte
+  index.json                                                          # role name, file, SHA-256; the plan's SHA-256
+  roles/<role name>.json                                              # one plain IAM file per role
+```
+
+Each `roles/<role name>.json` holds the `RoleName`, `Path`, `AssumeRolePolicyDocument`, `ManagedPolicyArns`, `InlinePolicies`, `CustomerManagedPolicies` (policy name, path, document), `Tags` and, when set, `PermissionsBoundary`. It has no field of the tool, so the IT team's own tooling can read it. These files are a read-only view. They leave out the findings, the pending statements and the mapping keys, so they are never read back.
+
+-   **Every plan command takes the directory** (or the `plan.json` inside it): `validate`, `apply`, `audit`, `finalize`, `narrow`, `diff` and `export`. The tool checks `plan.json` against `plan.manifest.json`, `index.json` against the plan, and each role file against what the plan derives. A hand-edited `plan.json`, index or role file exits 4 and writes nothing. `validate --approve` needs the plan file: edit and approve before you export.
+-   **Offline and deterministic.** `export` makes no AWS call, writes no timestamp or path and never writes a secret. Running it again over the same plan gives the same bytes. It refuses a plan that differs from its manifest, and checks every document that can be validated offline before it writes the first file.
+-   **`roles-applied.json`.** `apply --apply` writes it beside the plan: each logical role path, the role name that was created and its ARN. Compare it with `plan.mapping.json` before the CDK deploy. `audit` reports a difference as drift (exit 7, kind `roles-applied-mismatch`).
+
 ## Commands
 
 Every command accepts `--json` (one JSON document on stdout, also on failure) and `-v`. Logs go to stderr and never carry a CDK token, a credential or a policy body.
@@ -126,6 +184,7 @@ Every command accepts `--json` (one JSON document on stdout, also on failure) an
 | `inspect <cdk.out>`                | Validate the bundle and print the CDK and report format versions, the account, partition and Regions, and the role counts.                                                                                                                     |
 | `plan <cdk.out> --out <plan.json>` | Resolve references and tokens, apply the trust guard, lay out the policies and write the four files.                                                                                                                                           |
 | `diff <old plan> <new plan>`       | List new, changed and removed roles, and changes of the plan options (names, boundary, tags, scope). Permissions are compared, not their grouping. A renamed role is a new role and a removed one.                                             |
+| `export <plan> --out <dir>`        | Write the plan as plain IAM JSON for a team that applies without `cdk.out`: one file per role, an index with SHA-256 values, and the plan files unchanged. Offline and deterministic. See [Two teams](#two-teams).                             |
 | `validate <plan>`                  | Offline checks (trust guard, permission rules, sizes, quotas) and IAM Access Analyzer `ValidatePolicy` for the identity documents and the trust documents.                                                                                     |
 | `apply <plan>`                     | Create roles and add what is missing. Dry run unless `--apply`. Never deletes, detaches or removes unless given a removal plan.                                                                                                                |
 | `audit <plan>`                     | Compare the live roles with the plan: trust (with the guard on the live document), tags, boundary, attached policies, inline and customer-managed policies by content hash, and roles with the plan's name prefix that the plan does not hold. |
@@ -149,6 +208,7 @@ Every command accepts `--json` (one JSON document on stdout, also on failure) an
 | `diff`       | `--check`                                    | Print the summary line only and use the same exit codes, so a pipeline can require a review.                                                                                                               |
 | `diff`       | `--out FILE`                                 | Also write the full result as JSON.                                                                                                                                                                        |
 | `diff`       | `--removal-plan FILE`                        | Write the new plan marked as a removal plan, needed by `apply --allow-removal`.                                                                                                                            |
+| `export`     | `--out DIR`                                  | Required. The export directory. Every plan command accepts it in place of the plan file.                                                                                                                   |
 | AWS commands | `--profile`, `--region`                      | The AWS profile and the Region for Region-bound services.                                                                                                                                                  |
 | `validate`   | `--approve`                                  | When every check passes, record the plan file's hash in its manifest so `apply` accepts it.                                                                                                                |
 | `validate`   | `--offline`                                  | Skip the Access Analyzer call (no AWS call). All other checks still run.                                                                                                                                   |
@@ -164,19 +224,19 @@ Every command accepts `--json` (one JSON document on stdout, also on failure) an
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                                                |
-| ---: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|    0 | OK.                                                                                                                                                                                    |
-|    1 | Usage error.                                                                                                                                                                           |
-|    2 | Unsupported or unreadable input: an unknown cloud assembly or `aws-cdk-lib` version, or a missing report key.                                                                          |
-|    3 | Unresolved reference or CDK token. The message names the role, the statement and the action.                                                                                           |
-|    4 | A policy finding of severity error, a `Resource: *` that needs review with `--fail-on-wildcard`, or a plan file that differs from its recorded hash. For `plan` the files are written. |
-|    5 | The trust guard refused a trust document, in a plan or on a live role. `plan` writes nothing. `apply` stops before the first write when the problem is in the plan.                    |
-|    6 | AWS error, no credentials, no `boto3`, credentials of another account or partition, an account quota shortfall, or (with `--require-access-analyzer`) Access Analyzer unavailable.     |
-|    7 | `audit`: drift between the live roles and the plan. `apply` and `narrow`: a change was blocked, such as a removal or a live trust document that is neither planned nor narrowed.       |
-|   10 | `diff`: additions or option changes only.                                                                                                                                              |
-|   11 | `diff`: removals present (a role, a renamed role, a permission, a boundary or a tag), or a trust document changed.                                                                     |
-|   70 | A defect in the tool. Report it.                                                                                                                                                       |
+| Code | Meaning                                                                                                                                                                                                                                               |
+| ---: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|    0 | OK.                                                                                                                                                                                                                                                   |
+|    1 | Usage error.                                                                                                                                                                                                                                          |
+|    2 | Unsupported or unreadable input: an unknown cloud assembly or `aws-cdk-lib` version, or a missing report key.                                                                                                                                         |
+|    3 | Unresolved reference or CDK token. The message names the role, the statement and the action.                                                                                                                                                          |
+|    4 | A policy finding of severity error, a `Resource: *` that needs review with `--fail-on-wildcard`, a plan file that differs from its recorded hash, or an export directory whose plan, index or role file was edited. For `plan` the files are written. |
+|    5 | The trust guard refused a trust document, in a plan or on a live role. `plan` writes nothing. `apply` stops before the first write when the problem is in the plan.                                                                                   |
+|    6 | AWS error, no credentials, no `boto3`, credentials of another account or partition, an account quota shortfall, or (with `--require-access-analyzer`) Access Analyzer unavailable.                                                                    |
+|    7 | `audit`: drift between the live roles and the plan. `apply` and `narrow`: a change was blocked, such as a removal or a live trust document that is neither planned nor narrowed.                                                                      |
+|   10 | `diff`: additions or option changes only.                                                                                                                                                                                                             |
+|   11 | `diff`: removals present (a role, a renamed role, a permission, a boundary or a tag), or a trust document changed.                                                                                                                                    |
+|   70 | A defect in the tool. Report it.                                                                                                                                                                                                                      |
 
 ## Safety rules
 
@@ -189,7 +249,7 @@ The tool is built so that a mistake in a plan cannot widen access silently. Each
 -   **Additive only.** `apply` creates roles, attaches policies, writes inline and customer-managed policies, adds tags and sets a missing boundary. Anything that would remove something is reported as blocked (exit 7): a detach, a deleted inline policy, a policy that loses a permission, a trust statement that disappears, a different boundary, or a policy version that would have to be pruned. Tags that are not in the plan are left alone.
 -   **Removal needs a plan from `diff` and a flag.** Run `diff OLD NEW --removal-plan FILE` and `apply FILE --apply --allow-removal`. The file lists each removal (role, kind, name) and carries a hash of the plan body. `apply` runs only the listed removals, refuses a body edited after `diff`, and keeps every other removal blocked, for example a policy that a person attached to a planned role. A removed role must carry the plan's name prefix followed by `-`.
 -   **Documents are syntax-checked before any write.** `validate` and `apply` check every inline policy, customer-managed policy and trust document offline (version, effect, action names, resource ARNs of the plan's partition, IAM role ARNs that need a role name) and refuse with exit 4 naming the role and the statement, so IAM does not reject a document after earlier roles were created.
--   **The plan file is checked before any write.** `plan`, `finalize`, `narrow` and `diff --removal-plan` record the SHA-256 of the plan in `<plan>.manifest.json`. `apply` refuses a plan whose bytes differ from it (exit 4), or from `--plan-sha256`. After a deliberate edit, run `validate <plan> --approve`.
+-   **The plan file is checked before any write.** `plan`, `finalize`, `narrow` and `diff --removal-plan` record the SHA-256 of the plan in `<plan>.manifest.json`. `apply` refuses a plan whose bytes differ from it (exit 4), or from `--plan-sha256`. After a deliberate edit, run `validate <plan> --approve`. An export directory is checked the same way, and its index and role files too; see [Two teams](#two-teams).
 -   **Permission rules are a floor.** `apply` and `validate` accept an AWS managed policy under `service-role/` or on the tool's list of the eight that VAMS attaches outside it, and refuse any other (exit 4, naming the role and the ARN; a person can accept one with `validate --approve --allow-managed-policy`). They always refuse `AdministratorAccess`, any policy named `...FullAccess` and `PowerUserAccess`, even with that flag. They also refuse an Allow with Action `*`, `*:*`, `iam:*`, `sts:*` or `NotAction`, and an Allow of the IAM actions that change who can do what (attach or put a policy, set a policy version, update a trust, create credentials). An action wildcard such as `s3:Get*` on `Resource: "*"` is refused until the plan lists the statement's SHA-256 under `reviewedAllow` (the message prints it), and `iam:PassRole` on `Resource: "*"` is always refused. The reviewed plan file hash is the control that the plan you reviewed is the plan that is applied.
 -   **The trust guard runs three times.** On every trust document of the plan before the first call, on the exact document of each trust write, and on the live trust document of every role after the last write.
 -   **Idempotent.** The trust document, tags, boundary, attached policies and each policy document (compared by content hash, ignoring order) are compared with the live role. A second `apply` writes nothing.
@@ -229,7 +289,7 @@ Synthesis fails when a new role has no mapping, but it does not notice new or ch
     ```
 
 4.  **Map and deploy.** Add the mappings of any new role from `new.mapping.json`, synthesize and deploy.
-5.  **Remove after a good deployment.** Run the end-to-end checks of the manual procedure, then write the removal plan and run the removals it lists.
+5.  **Remove after a good deployment.** Run the end-to-end checks of the manual procedure, then write the removal plan and run the removals it lists. Diff from the **oldest plan whose statements are still live** in IAM, not from the latest previous plan. After several additive passes, a diff from the latest plan lists only the last step and leaves the removals of the earlier passes blocked (a live proof left 54 of them).
 
     ```bash
     vams-iam-roles diff plan.json new.json --removal-plan removal.json
@@ -238,6 +298,8 @@ Synthesis fails when a new role has no mapping, but it does not notice new or ch
     ```
 
     Keeping the old statements until then lets a rollback to the previous version keep working. This rollback was not tested.
+
+A tool upgrade that changes the scopes it writes (for example the generated-name rules) takes the same path as a VAMS upgrade: write the plan with the new tool, `diff` it against the plan that is live, apply the additions first and the removals after a good deployment.
 
 Roles that read a CDK asset object (the source of an image build, bucket deployments) name the object key in a statement, and the key changes whenever the source changes. Expect those roles to appear in every `diff`.
 
@@ -252,7 +314,7 @@ The commercial partition (`aws`), AWS GovCloud (US) (`aws-us-gov`) and the AWS E
 |    1 | Usage error                                         | Read the help of the command (`vams-iam-roles <command> --help`). A usage error also covers a `--role-path` other than `/`, an invalid name prefix, suffix or tag, and a permissions boundary outside the plan's account and partition.                                                                                                                                                        |
 |    2 | Unsupported cloud assembly or `aws-cdk-lib` version | The tool reads one list of cloud assembly versions. Use the tool release that belongs to the VAMS release that wrote the `cdk.out` folder. A report key that is missing means the synthesis was not run with `useCustomVamsStackRoles` on.                                                                                                                                                     |
 |    3 | Unresolved reference or CDK token                   | The message names the role, the statement and the action. The tool never guesses: an unknown resource type, attribute or token kind needs a change in the tool. Report the message (it carries no secret) to the VAMS maintainers.                                                                                                                                                             |
-|    4 | Policy finding, or plan file changed                | Read the finding. For a wildcard action on `Resource: "*"`, review the statement and list its hash under `reviewedAllow`, or narrow the resource. For a changed plan file, run `validate <plan> --approve` after your edit.                                                                                                                                                                    |
+|    4 | Policy finding, or plan file changed                | Read the finding. For a wildcard action on `Resource: "*"`, review the statement and list its hash under `reviewedAllow`, or narrow the resource. For a changed plan file, run `validate <plan> --approve` after your edit. For a changed export directory, export again from the reviewed plan.                                                                                               |
 |    5 | Trust guard refused                                 | The trust document of a role is wide or points outside the account. Fix the plan or the live role. There is no flag to override the guard. A live role found with a wide trust is reported by `audit` and by `apply` after its last write.                                                                                                                                                     |
 |    6 | AWS error, credentials or quota                     | Read the message. It names a missing credential, a missing `boto3` (install the `aws` extra), credentials from another account or partition, or the quota that is short: the number of roles, a policy size, or a trust document over 2,048 characters (4,096 when the account's quota was raised). Fix the account or split the policy, then run again; nothing was written before the check. |
 |    6 | Token or session error                              | `ExpiredToken` or an invalid security token means the credentials ended. Refresh them and run the command again. Every command is safe to run again, because `apply` is idempotent.                                                                                                                                                                                                            |
