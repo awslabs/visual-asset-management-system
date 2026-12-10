@@ -384,5 +384,89 @@ class D9SmallPoints(AwsCase):
         self.assertIsNotNone(POOL_ID_RE.match(POOL))
 
 
+class D10UnionSize(AwsCase):
+    @staticmethod
+    def big_statement(tag: str, size: int = 4400) -> dict:
+        resources = [f"arn:aws:s3:::example-{tag}-{n:04d}-bucket-name-padding/*" for n in range(size // 56)]
+        return {"Effect": "Allow", "Action": "s3:GetObject", "Resource": resources, "Sid": f"S{tag}"}
+
+    def policy(self, tag: str) -> dict:
+        return {"Version": "2012-10-17", "Statement": [self.big_statement(tag)]}
+
+    def customer_plan(self, tag: str):
+        plan_path, plan = self.make_plan()
+        role = next(r for r in plan["roles"] if r["inline"])
+        name = role["name"]
+        role["inline"] = {}
+        role["customerPolicies"] = {f"{name}-p1": self.policy(tag)}
+        role["statements"] = copy.deepcopy(role["customerPolicies"][f"{name}-p1"]["Statement"])
+        self.write_plan(plan_path, plan)
+        return plan_path, plan, role
+
+    def test_a_customer_managed_union_over_the_limit_is_refused_before_any_write(self):
+        old_path, old, role = self.customer_plan("aaaa")
+        world = World()
+        self.assertEqual(self.apply_all(world, old_path)[0], 0)
+        new = copy.deepcopy(old)
+        new_role = next(r for r in new["roles"] if r["name"] == role["name"])
+        policy_name = f"{role['name']}-p1"
+        new_role["customerPolicies"] = {policy_name: self.policy("bbbb")}  # a different statement: gains one, loses one
+        new_role["statements"] = copy.deepcopy(new_role["customerPolicies"][policy_name]["Statement"])
+        new_path = self.tmp / "new.json"
+        self.write_plan(new_path, new)
+        world.iam.calls.clear()
+        code, out, _err = self.apply_all(world, new_path)
+        message = json.loads(out)["error"]["message"]
+        self.assertEqual(code, 6)
+        self.assertEqual(world.iam.written(), [])
+        self.assertIn(role["name"], message)
+        self.assertIn("limit 6144", message)
+        self.assertIn("removal step", message)
+        # the removal plan writes the planned document, which fits, and skips the oversized union
+        removal_path = self.tmp / "removal.json"
+        self.assertEqual(run_cli("diff", str(old_path), str(new_path), "--removal-plan", str(removal_path))[0], 11)
+        code, out, _err = self.apply_all(world, removal_path, "--allow-removal")
+        self.assertEqual(code, 0, out)
+        arn = f"arn:aws:iam::{ACCOUNT}:policy/{policy_name}"
+        self.assertEqual(doc_hash(world.iam.policies[arn]["versions"][-1][1]), doc_hash(new_role["customerPolicies"][policy_name]))
+
+    def test_an_inline_union_that_pushes_the_role_over_the_aggregate_limit_is_refused(self):
+        plan_path, plan = self.make_plan()
+        role = next(r for r in plan["roles"] if r["inline"])
+        name = next(iter(role["inline"]))
+        role["inline"] = {name: self.policy("aaaa"), "extra": self.policy("cccc")}  # about 9,000 characters together
+        role["statements"] = [s for doc in role["inline"].values() for s in doc["Statement"]]
+        self.write_plan(plan_path, plan)
+        world = World()
+        self.assertEqual(self.apply_all(world, plan_path)[0], 0)
+        new = copy.deepcopy(plan)
+        new_role = next(r for r in new["roles"] if r["name"] == role["name"])
+        new_role["inline"][name] = self.policy("bbbb")
+        new_path = self.tmp / "new.json"
+        self.write_plan(new_path, new)
+        world.iam.calls.clear()
+        code, out, _err = self.apply_all(world, new_path)
+        message = json.loads(out)["error"]["message"]
+        self.assertEqual(code, 6)
+        self.assertEqual(world.iam.written(), [])
+        self.assertIn("limit 10240", message)
+        self.assertIn(role["name"], message)
+
+    def test_a_union_that_fits_is_still_written(self):
+        old_path, old = self.make_plan()
+        world = World()
+        self.assertEqual(self.apply_all(world, old_path)[0], 0)
+        new = copy.deepcopy(old)
+        role = next(r for r in new["roles"] if r["inline"] and len(next(iter(r["inline"].values()))["Statement"]) > 1)
+        policy = next(iter(role["inline"]))
+        role["inline"][policy]["Statement"][0] = dict(role["inline"][policy]["Statement"][0], Action=["s3:GetBucketLocation"], Resource="*")
+        role["statements"] = copy.deepcopy(role["inline"][policy]["Statement"])
+        new_path = self.tmp / "new.json"
+        self.write_plan(new_path, new)
+        code, out, _err = self.apply_all(world, new_path)
+        self.assertEqual(code, 7, out)
+        self.assertTrue(any(c["kind"] == "put-inline" for c in json.loads(out)["changes"]))
+
+
 if __name__ == "__main__":
     unittest.main()

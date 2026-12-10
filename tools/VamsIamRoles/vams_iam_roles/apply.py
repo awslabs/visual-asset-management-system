@@ -85,9 +85,51 @@ def guard_plan(plan: dict, account: str, partition: str, known: tuple) -> None:
         raise TrustGuardError(f"trust guard refused {len(problems)} problem(s) in the plan; no IAM call was made: " + "; ".join(problems[:20]))
 
 
+def account_limits(summary: dict) -> dict:
+    return {key: summary.get(key, default) for key, default in DEFAULT_QUOTAS.items()}
+
+
+def check_unions(planned: list, lives: dict, summary: dict, info: dict | None, allow_removal: bool) -> tuple[list, list[str]]:
+    """Size the documents of the additive pass that are not the planned ones (live plus planned statements).
+
+    A union over the policy or role limit would fail at IAM after earlier roles were changed. It is refused before
+    the first write; when a listed removal in a removal plan writes the planned document anyway, the union is skipped.
+    """
+    limit = account_limits(summary)
+    problems: list[str] = []
+    kept: list = []
+    inline_docs: dict[str, dict] = {}
+    for _d, change in planned:
+        live = lives.get(change.role)
+        if change.doc is not None and change.kind == "put-inline":
+            inline_docs.setdefault(change.role, dict(live.inline if live else {}))[change.data] = change.doc
+    for d, change in planned:
+        if change.doc is None:
+            kept.append((d, change))
+            continue
+        listed = allow_removal and info is not None and is_listed(info, change.role, change.kind, "")
+        if change.kind == "update-policy":
+            size, label, quota = compact_size(change.doc["Statement"]), f"customer-managed policy {change.detail}", limit["PolicySizeQuota"]
+        else:
+            docs = inline_docs[change.role]
+            size = compact_size([s for doc in docs.values() for s in doc["Statement"]])
+            label, quota = f"inline policies of the role (with {change.detail})", limit["RolePolicySizeQuota"]
+        if size <= quota:
+            kept.append((d, change))
+        elif listed:
+            continue  # the removal step writes the planned document, which fits
+        else:
+            problems.append(
+                f"{change.role}: the additive step would write {label} with {size} characters (limit {quota}) because the live policy "
+                "and the planned one differ in more than one statement. Split the plan's policies (the plan splitter), or run the "
+                "removal step first: `diff OLD NEW --removal-plan FILE`, then `apply --allow-removal`"
+            )
+    return kept, problems
+
+
 def quota_check(summary: dict, desired: list[Desired], lives: dict) -> tuple[list[str], list[str]]:
     """(shortfalls, notes): what the account limits would refuse, checked for every role before the first write."""
-    limit = {key: summary.get(key, default) for key, default in DEFAULT_QUOTAS.items()}
+    limit = account_limits(summary)
     short: list[str] = []
     notes: list[str] = []
     for key in DEFAULT_QUOTAS:
@@ -171,6 +213,9 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
     for d in desired:
         for change in compare(d, lives[d.name], verify, int(summary.get("VersionsPerPolicyQuota", DEFAULT_QUOTAS["VersionsPerPolicyQuota"]))):
             planned.append((d, change))
+    planned, union_problems = check_unions(planned, lives, summary, info, allow_removal)
+    if union_problems:
+        raise AwsError("quota shortfall, nothing was changed: " + "; ".join(union_problems))
     names = {d.name for d in desired}
     prefix = plan["options"].get("namePrefix", "")
     listed_roles = sorted({e["role"] for e in info["removals"] if e["kind"] == "delete-role"} - names) if info else []
