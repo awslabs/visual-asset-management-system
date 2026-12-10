@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Isaac Sim connector** The connector's transfer error names the reason vamscli reports for each failed file, for example `Transfer failed: 1 of 1 file(s) failed (/scene.usd: Failed to initialize upload for sequence 1: Access forbidden. Not Authorized)`. It reads each upload sequence's `failed_file_errors` (falling back to the sequence's `error`) and each download's `error`, as one line of at most 200 characters per file. ([#2609](https://github.com/awslabs/visual-asset-management-system/issues/2609))
+
 ### Chores
 
 ### Known Outstanding Issues
@@ -1155,7 +1157,6 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** The asset-link metadata editor in an asset's links panel offers Add Row only to a role allowed POST on the asset-link metadata route, Edit, Clear and Bulk Edit only to one allowed PUT, and row delete only to one allowed DELETE, and is read-only for a role allowed none of them, where it offered every control and the API refused the save. ([#2510](https://github.com/awslabs/visual-asset-management-system/issues/2510))
 -   **Add-on** The Physna Sync add-on's `apiBaseEndpoint` and `authTokenEndpoint` share the Miris API base URL's host check: configuration validation and the ConfigBuilder remove trailing dots from the host name and also refuse names with no dot, `.localdomain` names and unspecified (`0.0.0.0/8`, `::`), shared (`100.64.0.0/10`), IPv6 link-local, IPv4-mapped, IPv4-compatible (`::/96`) and NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`) addresses. ([#2498](https://github.com/awslabs/visual-asset-management-system/pull/2498))
 -   **Web** The Potree viewer no longer makes the browser log a Content Security Policy refusal for an inline `oncontextmenu` handler: the VAMS Potree patch blocks the context menu on annotation labels with an event listener instead. ([#2556](https://github.com/awslabs/visual-asset-management-system/issues/2556))
--   **Isaac Sim connector** The connector's transfer error names the reason vamscli reports for each failed file, for example `Transfer failed: 1 of 1 file(s) failed (/scene.usd: Failed to initialize upload for sequence 1: Access forbidden. Not Authorized)`. It reads each upload sequence's `failed_file_errors` (falling back to the sequence's `error`) and each download's `error`, as one line of at most 200 characters per file. ([#2609](https://github.com/awslabs/visual-asset-management-system/issues/2609))
 
 ### Chores
 
