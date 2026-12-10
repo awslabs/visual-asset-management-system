@@ -15,6 +15,7 @@
 
 import * as cdk from "aws-cdk-lib";
 import { ALL_TEMPLATES, SynthResult, synthTemplate } from "../support/templateSynth";
+import { disableAssetDataCatalog } from "./assetDataCatalog/support/assetDataCatalogSynth";
 
 const mockAddonBuilderProps: any[] = [];
 const mockForceApiBuilder2Functions = { value: false };
@@ -92,7 +93,9 @@ describe("with every add-on off nothing changes (control)", () => {
     test.each(ALL_TEMPLATES)("%s", (name) => {
         const s = synthTemplate(name, {
             sharedCache: false,
-            mutate: () => undefined,
+            // The commercial template ships the Asset Data Catalog add-on on, and it does invoke
+            // ApiBuilder2 functions, so the control turns it off.
+            mutate: disableAssetDataCatalog,
             mutateKey: `wiringOff-${name}`,
         });
         expect(mockAddonBuilderProps).toHaveLength(1);

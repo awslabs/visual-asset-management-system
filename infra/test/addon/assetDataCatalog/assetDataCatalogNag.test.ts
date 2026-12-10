@@ -1,0 +1,54 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The Asset Data Catalog add-on stack has no unsuppressed AwsSolutions finding in any partition, with the
+ * deployment key on and off. The whole app is synthesized with the Nag pack on; only the findings whose
+ * construct path lies inside the add-on stack are asserted, and a control proves the scan reads findings
+ * (the same synth reports Nag annotations of other stacks as suppressed infos).
+ */
+
+import { TemplateName } from "../../support/templateSynth";
+import { assetDataCatalogSynth } from "./support/assetDataCatalogSynth";
+import { synthTemplate } from "../../support/templateSynth";
+import { enableAssetDataCatalog } from "./support/assetDataCatalogSynth";
+
+jest.setTimeout(900_000);
+
+const IN_ADDON_STACK = /AssetDataCatalogBuilderNestedStack/;
+
+const CELLS: [string, TemplateName, boolean][] = [
+    ["commercial", "commercial", false],
+    ["commercial with the shared key", "commercial", true],
+    ["govcloud with the add-on on", "govcloud", false],
+    ["govcloud with the add-on and the shared key on", "govcloud", true],
+    ["eusovereign with the add-on on", "eusovereign", false],
+];
+
+describe("no unsuppressed AwsSolutions finding in the add-on stack", () => {
+    test.each(CELLS)("%s", (_label, name, kms) => {
+        const s = synthTemplate(name, {
+            nag: true,
+            mutate: (c: any) => {
+                enableAssetDataCatalog(c);
+                if (kms) c.app.useKmsCmkEncryption.enabled = true;
+            },
+            mutateKey: `assetDataCatalogNag-${kms ? "kms" : "plain"}`,
+        });
+        // The add-on stack is in the synth.
+        expect(s.countOfType("AWS::Glue::Database")).toBe(1);
+        // Anti-vacuous: Nag visited the stack (it logs each suppression it applied there).
+        expect(s.infos.some((i) => IN_ADDON_STACK.test(i.path))).toBe(true);
+        const findings = s.errors.filter((e) => IN_ADDON_STACK.test(e.path));
+        expect(findings.map((e) => `${e.path}: ${e.message}`)).toEqual([]);
+    });
+
+    test("control: the scan reads the annotations of a Nag synth", () => {
+        const s = assetDataCatalogSynth("commercial");
+        expect(s.errors).toEqual([]);
+        const nag = synthTemplate("commercial", { nag: true });
+        expect(nag.infos.length).toBeGreaterThan(0);
+    });
+});

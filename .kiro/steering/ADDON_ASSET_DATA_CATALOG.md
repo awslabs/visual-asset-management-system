@@ -77,6 +77,10 @@ The add-on (`handlers/addon/assetDataCatalog`, `models/addon/assetDataCatalog.py
 
 This section records the add-on's files in this directory, one line each.
 
+-   `assetDataCatalogBuilder-nestedStack.ts`: `AssetDataCatalogBuilderNestedStack` and its props. It builds the data plane: the Glue database `AssetDataCatalogGlueDatabase`, the `file_index` table `AssetDataCatalogFileIndexTable`, the partition index construct, the results bucket `AssetDataCatalogQueryResultsBucket`, the Athena workgroup `AssetDataCatalogWorkGroup` and the vended log groups. Public members: `glueDatabaseName`, `workGroupName`, `fileIndexTable`, `resultsBucket`, `kmsKey?` (the shared key imported by ARN with `kms.Key.fromKeyArn`, only with `app.useKmsCmkEncryption.enabled`), `stateMachineLogGroup` and `fargateExtractLogGroup?`.
+-   `assetDataCatalogNames.ts`: `assetDataCatalogNameHash(config)` (12 characters, from `coreStackName`, `account` and `"assetDataCatalog"`; frozen once deployed), the Glue database and workgroup name functions, `ASSET_DATA_CATALOG_FILE_INDEX_TABLE`, `ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX` and the two vended log group names.
+-   `fileIndexColumns.ts`: `FILE_INDEX_COLUMNS` and `FILE_INDEX_PARTITION_KEYS` (`db_key`, `asset_key`).
+-   `customResources/fileIndexPartitionIndex.ts`: `FileIndexPartitionIndexConstruct`, the `glue:CreatePartitionIndex` call, built with `vamsAwsCustomResource()` (no `policy`, no `role`), idempotent (`AlreadyExistsException` ignored) and with no delete step.
 -   `lambdaBuilder/catalogLauncherFunctions.ts`: `CatalogLauncherEnvironment` (the eleven variables `catalogLauncher.py` reads), `dataCatalogRecursiveLoop(config)` (`RecursiveLoop.ALLOW` in `aws` and `aws-eusc`, no property in `aws-us-gov`; only a function that re-sends to its own queue takes it) and `buildCatalogLauncherFunction`.
 -   `constructs/catalogLauncher-construct.ts`: `CatalogLauncherConstruct` with props `config`, `storageResources`, `lambdaCommonBaseLayer`, `vpc?`, `subnets?`, `executeWorkflowV2FunctionName`, `workflowDatabaseId`, `workflowId`, `pipelineId`, `templateId`, `maxConcurrency`, `conflictPolicy` and `requiredAssetCapabilities`; children `CatalogLaunchDLQ`, `CatalogLaunchQueue` (auto-named, KMS or SQS-managed, TLS only, 960 s visibility, 3 receives, 14-day DLQ retention), the function and the event source mapping (batch size 1, partial batch reporting, `maxConcurrency`; the restricted-partition branch is the L1 `CatalogLaunchSqsEventSource` with the `Tags` deletion override). `maxConcurrency` is an integer from 2 to 1000 or synth throws; it sets both the mapping cap and `LAUNCHER_SLOT_COUNT`. Grants: consume, send and DLQ send; one `lambda:InvokeFunction` on `IAMArn(executeWorkflowV2FunctionName).lambda`; asset table read only with a required capability. The DLQ's `AwsSolutions-SQS3` suppression names it a dead-letter queue; the IAM suppressions come from the builder's two helpers. Pinned by `infra/test/addon/assetDataCatalog/catalogLauncherConstruct.test.ts`.
 
@@ -85,7 +89,8 @@ This section records the add-on's files in this directory, one line each.
 This section records each core lane file the add-on fills and the entry it adds there.
 
 -   **Configuration** (`infra/config/addon/assetDataCatalogConfig.ts`, joined into `getConfig()` through `addonConfig.ts`; the ConfigBuilder counterpart is `ConfigBuilder/addon/assetDataCatalog.ts`).
--   **Feature switch** (`ASSET_DATA_CATALOG_ADDON` in `common/addonAppFeatures.ts`, mirrored by `ADDON_FEATURE_ASSET_DATA_CATALOG`, `addonFeaturesEnabled.ASSET_DATA_CATALOG_ADDON` and `FEATURE_ASSET_DATA_CATALOG_ADDON`). `AddonBuilderNestedStack` pushes it together with the stack it advertises; until that stack exists the switch is defined and never published.
+-   **Feature switch** (`ASSET_DATA_CATALOG_ADDON` in `common/addonAppFeatures.ts`, mirrored by `ADDON_FEATURE_ASSET_DATA_CATALOG`, `addonFeaturesEnabled.ASSET_DATA_CATALOG_ADDON` and `FEATURE_ASSET_DATA_CATALOG_ADDON`). `AddonBuilderNestedStack` pushes it together with the stack it advertises, inside the `enabled` branch only.
+-   **Resource-name keys** (`addon/s3Buckets/assetDataCatalogQueryResults` in `common/addonResourceParamKeys.ts`, mirrored by `AddonResourceKeys.ASSET_DATA_CATALOG_QUERY_RESULTS_BUCKET`). The stack publishes the results bucket name with `publishAddonResourceName`; the root stack packs it into a resource-name chunk of its own after the core and EDH chunks. The two tables the add-on uses stay in the core storage stack (OD-3 (a)).
 
 ### Configuration
 
@@ -103,7 +108,10 @@ This section records the rules the add-on stack keeps, each with the test that p
 
 -   The add-on takes ApiBuilder2 function names, never function objects: `executeWorkflowV2FunctionName`, `executionAbortFunctionName` (the execution service function) and `executionDetailsFunctionName`, composed into ARNs with `IAMArn(name).lambda`, and the vamsSchema import name `importGlobalPipelineWorkflowV2FunctionName`. Cross-calls use `lambdaCrossCall` with `SYSTEM_USER`.
 -   Planned grants (the add-on stack that creates the other functions is a later slice): the catalog launcher on `executeWorkflowV2` (built here); asset sync alone on the execution service function (abort); the reconcile sweep alone on the execution details function (status read).
--   The add-on stack will set `AddonBuilderNestedStack.invokesVamsSchemaImportFunction` (the one flag for any ApiBuilder2 function invoked by name) when it is built in a later slice, so AddonBuilder deploys after ApiBuilder2. Today `infra/test/addon/addonBuilderWiring.test.ts` forces the flag from a subclass to prove the dependency; no test yet pins the add-on setting it.
+-   The add-on block in `AddonBuilderNestedStack` sets `invokesVamsSchemaImportFunction` (the one flag for any ApiBuilder2 function invoked by name), so AddonBuilder deploys after ApiBuilder2 only while the add-on is on.
+-   `AddonBuilderNestedStack` builds the stack and pushes the switch only when `enabled`, sets `invokesVamsSchemaImportFunction` and publishes nothing otherwise. Pinned by `assetDataCatalogStackResources.test.ts` ("the feature switch is published when the add-on is on", "the add-on off emits no data catalog resource") and `assetDataCatalogStackProps.test.ts` (the four function names, and the ApiBuilder2 dependency present with the add-on on and absent with it off).
+-   The stack creates no VPC, NAT gateway or interface endpoint, no provisioned capacity and nothing that bills while idle. The storage stack gains no reference to this stack: the key is imported by ARN, and the results bucket's access logs go to the storage access-logs bucket through the `LOG_DELIVERY_WRITE` ACL.
+-   IAM rules for every construct of the add-on: a deploy-time SDK call goes through `vamsAwsCustomResource()`; a standalone `iam.Policy` is created without `roles` and attached with `role.attachInlinePolicy`; no cdk-nag call names a `DefaultPolicy/Resource` path except `addRoleDefaultPolicySuppressionsByPath`, and IAM4 and IAM5 entries go through `addIamNagSuppressions`.
 
 ### Catalog pipeline
 
@@ -123,7 +131,12 @@ This section records the stack's resources, their removal policy and naming.
 
 Two tables are core-placed under that exception: `DatasetCatalogStateStorageTable` and `DatasetQueryStorageTable` are created by the core storage stack in every deployment so their records survive a disable, and only this add-on's Lambda builders grant them.
 
-Nothing else is recorded here yet. The task that builds the first entry adds it.
+-   **Glue database** `vams_data_catalog_{h}` (`databaseInput.name` only, never `databaseName`; DESTROY; custom name) and table `file_index` (external Parquet, partition keys `db_key` and `asset_key`, `partition_filtering.enabled`, no table location; DESTROY) with the `db_asset_idx` partition index created by `FileIndexPartitionIndex`.
+-   **Athena workgroup** `vams-data-catalog-{h}` (engine version 3, enforced configuration, `SSE_KMS` with the shared key or `SSE_S3`, `bytesScannedCutoffPerQuery`, CloudWatch metrics, recursive delete; DESTROY; custom name).
+-   **Results bucket** (auto-named, RETAIN, TLS only, block public access, access logs under `asset-data-catalog-results/`, expiry after `query.resultsRetentionDays` days, incomplete multipart uploads aborted after 1 day) and its SSM parameter.
+-   **Log groups** `/aws/vendedlogs/VAMSStateMachine-AssetDataCatalog{hash}` and, with `catalog.useFargateExtractor`, `/aws/vendedlogs/Pipelines/AssetDataCatalogExtract{hash}` (one year, shared key, DESTROY; custom names).
+-   `VamsAwsCustomResourceRole` of the add-on stack, holding the one `glue:CreatePartitionIndex` statement.
+-   Documented on `docs/developer/asset-data-catalog/resources.md` and `uninstall.md`. Functions, queues, schedules, routes and alarms are added by later slices.
 
 ### Deploy checks
 

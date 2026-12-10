@@ -1,0 +1,78 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import * as cdk from "aws-cdk-lib";
+import * as iam from "aws-cdk-lib/aws-iam";
+import * as cr from "aws-cdk-lib/custom-resources";
+import * as glue from "aws-cdk-lib/aws-glue";
+import { Construct } from "constructs";
+import { vamsAwsCustomResource } from "../../../../helper/customResourceRole";
+import {
+    ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX,
+    ASSET_DATA_CATALOG_FILE_INDEX_TABLE,
+} from "../assetDataCatalogNames";
+import { FILE_INDEX_PARTITION_KEYS } from "../fileIndexColumns";
+
+export interface FileIndexPartitionIndexProps {
+    readonly databaseName: string;
+    /** The table the index is created on; the index is created after it exists. */
+    readonly table: glue.CfnTable;
+}
+
+/**
+ * Creates the partition index of `file_index`. `AWS::Glue::Table` has no partition-index property, so the
+ * index is created with `glue:CreatePartitionIndex` at deploy time. The call is idempotent (an existing
+ * index is ignored) and has no delete step: the index goes with the table. The call runs as the stack's
+ * shared custom resource role, which receives the one statement below.
+ */
+export class FileIndexPartitionIndexConstruct extends Construct {
+    constructor(scope: Construct, id: string, props: FileIndexPartitionIndexProps) {
+        super(scope, id);
+        const stack = cdk.Stack.of(this);
+
+        const call: cr.AwsSdkCall = {
+            service: "Glue",
+            action: "createPartitionIndex",
+            parameters: {
+                CatalogId: stack.account,
+                DatabaseName: props.databaseName,
+                TableName: ASSET_DATA_CATALOG_FILE_INDEX_TABLE,
+                PartitionIndex: {
+                    IndexName: ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX,
+                    Keys: FILE_INDEX_PARTITION_KEYS.map((key) => key.name),
+                },
+            },
+            physicalResourceId: cr.PhysicalResourceId.of(
+                ASSET_DATA_CATALOG_FILE_INDEX_PARTITION_INDEX
+            ),
+            ignoreErrorCodesMatching: "AlreadyExistsException",
+        };
+
+        const resource = vamsAwsCustomResource(this, "FileIndexPartitionIndex", {
+            onCreate: call,
+            onUpdate: call,
+            installLatestAwsSdk: false,
+            statements: [
+                new iam.PolicyStatement({
+                    actions: ["glue:CreatePartitionIndex"],
+                    resources: [
+                        stack.formatArn({ service: "glue", resource: "catalog" }),
+                        stack.formatArn({
+                            service: "glue",
+                            resource: "database",
+                            resourceName: props.databaseName,
+                        }),
+                        stack.formatArn({
+                            service: "glue",
+                            resource: "table",
+                            resourceName: `${props.databaseName}/${ASSET_DATA_CATALOG_FILE_INDEX_TABLE}`,
+                        }),
+                    ],
+                }),
+            ],
+        });
+        resource.node.addDependency(props.table);
+    }
+}

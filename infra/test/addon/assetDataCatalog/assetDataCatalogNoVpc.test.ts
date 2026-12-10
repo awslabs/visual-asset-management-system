@@ -5,9 +5,12 @@
 
 /**
  * The default commercial configuration, with the Asset Data Catalog add-on on, creates no VPC (owner
- * rule 2026-12-08: a default VPC requirement would flip the commercial default to off). The add-on
- * builds no resources yet, so this pins the principle against the whole app: the default synth holds no
- * `AWS::EC2::VPC`, and the same synth with the global VPC switched on does (the control).
+ * rule 2026-12-08: a default VPC requirement would flip the commercial default to off). This pins the
+ * principle against the whole app: the default synth holds no `AWS::EC2::VPC`, NAT gateway or interface
+ * endpoint, and the same synth with the global VPC switched on does (the control). It also holds every
+ * template of the default synth, the add-on stack included, under the CloudFormation per-template
+ * ceilings (DD-2): 500 resources and 1,000,000 bytes, the size held to the 900,000-byte budget of
+ * `apiStackCeilings.test.ts`.
  */
 
 import { buildTemplateConfig, synthTemplate } from "../../support/templateSynth";
@@ -33,5 +36,45 @@ describe("the default commercial configuration needs no VPC", () => {
 
     test("the default synth creates no VPC", () => {
         expect(synthTemplate("commercial").countOfType("AWS::EC2::VPC")).toBe(0);
+    });
+});
+
+describe("the default commercial configuration stays under the CloudFormation ceilings", () => {
+    const CFN_RESOURCES_PER_TEMPLATE = 500;
+    const TEMPLATE_BODY_BUDGET = 900_000;
+
+    const sizes = () =>
+        Object.entries(synthTemplate("commercial").templates).map(([name, template]) => ({
+            name,
+            resources: Object.keys((template as any).Resources ?? {}).length,
+            bytes: JSON.stringify(template).length,
+        }));
+
+    test("the add-on stack is in the synth and is small", () => {
+        const addon = sizes().filter((t) => /AssetDataCatalogBuilderNestedStack/.test(t.name));
+        expect(addon).toHaveLength(1);
+        // Glue database and table, partition index, results bucket and policy, workgroup, one
+        // parameter, one log group, one custom resource role and its provider: well under 50.
+        expect(addon[0].resources).toBeGreaterThan(5);
+        expect(addon[0].resources).toBeLessThan(50);
+    });
+
+    test("no template reaches a CloudFormation ceiling", () => {
+        for (const t of sizes()) {
+            expect({ name: t.name, ok: t.resources < CFN_RESOURCES_PER_TEMPLATE }).toEqual({
+                name: t.name,
+                ok: true,
+            });
+            expect({ name: t.name, ok: t.bytes < TEMPLATE_BODY_BUDGET }).toEqual({
+                name: t.name,
+                ok: true,
+            });
+        }
+    });
+
+    test("the default synth has no NAT gateway and no interface endpoint", () => {
+        const s = synthTemplate("commercial");
+        expect(s.countOfType("AWS::EC2::NatGateway")).toBe(0);
+        expect(s.ofType("AWS::EC2::VPCEndpoint")).toEqual([]);
     });
 });

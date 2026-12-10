@@ -12,6 +12,7 @@ import { Stack, NestedStack } from "aws-cdk-lib";
 import { GarnetFrameworkBuilderNestedStack } from "./garnetFramework/garnetFrameworkBuilder-nestedStack";
 import { PhysnaSyncBuilderNestedStack } from "./physna/physnaSyncBuilder-nestedStack";
 import { EdhWorkstationsBuilderNestedStack } from "./edhWorkstations/edhWorkstationsBuilder-nestedStack";
+import { AssetDataCatalogBuilderNestedStack } from "./assetDataCatalog/assetDataCatalogBuilder-nestedStack";
 import { MirisBuilderNestedStack } from "./miris/mirisBuilder-nestedStack";
 import { MirisUploadBuilderNestedStack } from "./miris/upload/mirisUploadBuilder-nestedStack";
 import { SecurityGroupGatewayPipelineConstruct } from "../pipelines/constructs/securitygroup-gateway-pipeline-construct";
@@ -200,6 +201,34 @@ export class AddonBuilderNestedStack extends NestedStack {
                 // Gates the viewer's "Stream with Miris" action, which runs this pipeline.
                 this.enabledFeatures.push(ADDON_APP_FEATURES.MIRIS_UPLOAD);
             }
+        }
+
+        //Asset Data Catalog
+        if (props.config.app.addons.useAssetDataCatalog.enabled) {
+            const assetDataCatalogBuilderNestedStack = new AssetDataCatalogBuilderNestedStack(
+                this,
+                "AssetDataCatalogBuilderNestedStack",
+                {
+                    config: props.config,
+                    storageResources: props.storageResources,
+                    vpc: props.vpc,
+                    vpceSecurityGroup: props.vpceSecurityGroup,
+                    isolatedSubnets: props.isolatedSubnets,
+                    lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+                    registry: props.registry,
+                    executeWorkflowV2FunctionName: props.executeWorkflowV2FunctionName,
+                    importGlobalPipelineWorkflowV2FunctionName:
+                        props.importGlobalPipelineWorkflowV2FunctionName,
+                    executionAbortFunctionName: props.executionAbortFunctionName,
+                    executionDetailsFunctionName: props.executionDetailsFunctionName,
+                }
+            );
+
+            // The add-on invokes the ApiBuilder2 execute, import, execution service and execution
+            // details functions by name, so AddonBuilder deploys after ApiBuilder2.
+            this.invokesVamsSchemaImportFunction = true;
+
+            this.enabledFeatures.push(ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON);
         }
 
         // Add-on switches are declared in ADDON_APP_FEATURES (common/addonAppFeatures.ts). A core
