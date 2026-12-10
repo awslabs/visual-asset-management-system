@@ -46,6 +46,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **Recorded profile email kept at sign-in** — Signing in to the web application no longer clears a profile email recorded with `POST /auth/loginProfile/{userId}` when the sign-in token has no email, so subscriptions keep reaching that user. A token email or a request email still replaces it. (issue #2237)
+
 **Other changes:**
 
 **Known issues:**
@@ -1096,7 +1098,6 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Auto-created asset names** — A new folder written directly to S3 whose name has a comma or an apostrophe, or is longer than 233 characters, becomes an asset like any other folder. Its ID is the folder name and its name replaces each character an asset name does not allow with `_`. A folder whose name has a non-ASCII character, such as an accented letter or a no-break space, is skipped and logged in 2.6.8, and its files belong to no asset; for a name that was ASCII except for a Unicode space, 2.6.7 created an incomplete asset; an asset that 2.6.7 created for such a folder is unchanged: bucket sync still cannot add the asset ID to a file written to it later, so that file is not searchable, and its files can be copied to a new top-level folder whose name is ASCII. 2.7.0 creates assets for such folders. (issues #1813, #2019, PR #2004)
 -   **Version entries with a leading slash** — A file in the current asset version is no longer marked as differing from it when the version was created from a file list whose paths start with `/`: the file list, file info and asset export match the entry, and the version's file list includes the file. A version that names one file both with and without the slash lists it once. (issue #1795, PR #2004)
 -   **Splat Toolbox image build** — The Splat Toolbox pipeline's container image builds again: COLMAP's configure step no longer downloads an ONNX Runtime release that no longer exists. The pipeline does not use COLMAP's ONNX-based features. (issue #2108, PR #2143)
--   **Recorded profile email kept at sign-in** — Signing in to the web application no longer clears a profile email recorded with `POST /auth/loginProfile/{userId}` when the sign-in token has no email, so subscriptions keep reaching that user. A token email or a request email still replaces it. (issue #2237)
 
 **Other changes:**
 
