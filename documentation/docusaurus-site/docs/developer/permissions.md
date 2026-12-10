@@ -614,20 +614,20 @@ VAMS includes pre-built permission templates that you can import to quickly set 
 
 Templates are located in the `documentation/permissionsTemplates/` directory.
 
-#### Writing your own templates and route constraints
-
-The shipped templates are starting points, and you can write your own or edit an imported role. VAMS checks each constraint as written and does not review it against the shipped templates, so the rules below are yours to apply.
-
--   **`route__path` is the full request path, including every ID in it.** An asset or database ID is chosen by whoever creates the asset or database, so a criterion that matches a part of the path can be satisfied by an ID. `contains` `archiveAsset` matches the path of any asset whose ID contains that word, and `contains` `/archiveAsset` matches an ID that starts with it.
--   **Name the whole route.** Match the route's own last segment with `ends_with` and a leading `/` (as the Database User archive constraint does with `/archiveAsset` and `/archiveFile`), anchor the start with `starts_with`, or use `equals` with a pattern such as `/database/[^/]+/assets/[^/]+/download`. Do not use `contains` on a bare word or on a word without its closing `/` in an `allow` for `DELETE`, `PUT` or `POST`.
--   **Check what a rule reaches.** For each `allow`, list the routes in `GET /auth/routes/api` whose path the criteria match, and test with an asset whose ID holds the word.
--   **Import adds constraints and never replaces or removes them.** Each import creates new constraints beside the role's existing ones, so importing an older copy of a template onto a role that already has the current one adds the older rules back. Keep your template files up to date with the release you run, and review a role's constraints (`vamscli role constraint list`) after an import.
-
 Every role template, the add-on ones included, carries one `bucket` constraint that allows `GET` on every asset bucket registration (`bucketId` `contains` `.*`), so a role built from it keeps its bucket listing and can put a database on any bucket where it holds the routes. Narrow it, for example to `bucketName` `starts_with` `team-a-`, to limit a team to its own buckets. The Deny Tagged Asset Editing overlay carries none: it is applied on top of an existing role, which keeps that role's own `bucket` constraint. A role built from an older template has no `bucket` constraint: the migration's `bucketReadConstraints` step adds this one to every role allowed `GET /buckets`, `POST /database` or `PUT /database/{databaseId}` that has none; without it, re-import the template.
 
 The Database Admin, Database User, Database Read-Only, and Global Read-Only templates grant `GET` on `/addon/physna/viewer`, the route the Physna viewer plugin calls, with a `starts_with` criterion in their GET API route constraint (the all-methods API route constraint in Database Admin). On a deployment without the Physna add-on the criterion matches no route. The viewer token that route returns is tenant-scoped (see [Physna Viewer](./addon/physna-integration.md#physna-viewer)); to withhold the viewer from a template-built role, remove the `/addon/physna/viewer` criterion from its imported constraint.
 
 The same four templates grant the two routes the Miris Spatial Streaming viewer calls, with `equals` criteria: `GET` on `/addon/miris/asset-status` in their GET API route constraint and `POST` on `/addon/miris/viewer-key` in their POST API route constraint (both in the all-methods API route constraint in Database Admin). The viewer key route authorizes the asset as a `GET`, so a read-only role can stream the assets it can view. On a deployment without the Miris add-on the criteria match no route. The seeded `basicReadOnly` role gains both routes when the add-on is enabled. See [Miris Spatial Streaming](./addon/miris-spatial-streaming/security-and-networking.md#permissions).
+
+#### Writing your own templates and route constraints
+
+The shipped templates are starting points, and you can write your own or edit an imported role. VAMS checks each constraint as written and does not review it against the shipped templates, so the rules below are yours to apply. They add to the route matching rule in [Common role patterns](../concepts/permissions-model.md#common-role-patterns).
+
+-   **`route__path` is the full request path, including every ID in it.** An asset or database ID is chosen by whoever creates the asset or database, and a file stream route's path ends in the file's own path, so a criterion that matches a part of the path can be satisfied by an ID or a file path. `contains` `report` matches the path of any asset whose ID contains that word, and `contains` `/report` matches an ID that starts with it.
+-   **Name the whole route.** For an `allow` on `DELETE`, `PUT` or `POST`, prefer `equals` with a pattern of the whole route, such as `/database/[^/]+/assets/[^/]+/download`. `starts_with` and `ends_with` each fix one end of the path only, and `contains` fixes neither.
+-   **Check what a rule reaches.** For each `allow`, list the routes in `GET /auth/routes/api` whose path the criteria match, and test with an asset whose ID holds the criterion's word.
+-   **Import adds constraints and never replaces or removes them.** Each import creates new constraints beside the role's existing ones, so importing an older copy of a template onto a role that already has the current one adds the older rules back. Keep your template files up to date with the release you run. After an import, list the constraints (`vamscli role constraint list --auto-paginate`) and check those granted to the role.
 
 #### Zip download routes on roles built from earlier templates
 
