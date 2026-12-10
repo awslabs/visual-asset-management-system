@@ -7,7 +7,7 @@ from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, va
 from common.validators import validate, normalize_userid, object_name_pattern, trim_name
 from customLogging.logger import safeLogger
 
-logger = safeLogger(service_name="RoleModels")
+logger = safeLogger()
 
 # Bounds on constraint collections. Each criterion becomes a clause in the Casbin
 # obj_rule expression evaluated on every authorization check, and each unique
@@ -39,6 +39,14 @@ MAX_LIST_MAX_ITEMS = 30000
 MAX_CONSTRAINT_LIST_PAGE_SIZE = 3000
 # Opaque base64 pagination tokens; matches the execution/history listing bound.
 MAX_LIST_TOKEN_LENGTH = 4096
+# The user-role listing's token seals the (createdOn, userId) of the last user returned
+# (common.pagingToken). Its longest form: a userId of 256 letters outside the Basic Multilingual
+# Plane (the USERID validator's maximum), each written as a 12-character surrogate-pair escape
+# (3072), a createdOn of 26 characters (utc_now().isoformat()), and 35 characters of JSON with the
+# expiry, 3133 bytes, padded to 3136; plus a 12-byte nonce and a 16-byte tag, 3164 bytes, is 4219
+# base64url characters after the 3-character "v1." prefix: 4222 in all. This bound is the next
+# multiple of 512 above that, which still leaves a request URL well under 8192 characters.
+MAX_USER_ROLES_TOKEN_LENGTH = 4608
 
 # The operators whose obj_rule is a regexMatch(...) call. Casbin evaluates that through Python's `re`,
 # which raises TypeError on a list — and CasbinEnforcer catches the exception and returns False, so ONE
@@ -90,6 +98,29 @@ def _reject_regex_operator_on_list_field(field, operator):
             f"compare. Use 'is_one_of' or 'is_not_one_of' instead.")
 
 
+def deployed_object_type_error(object_type):
+    """The message refusing a constraint ``objectType`` this deployment does not offer, or None.
+
+    The allowed values named are the ones ``GET /auth/constraints/permissionObjects`` lists: an add-on
+    type only when the deployment publishes the switch the type is offered under
+    (``common/addonFeatures.py``), the add-on's own or that of one of its optional features. A type
+    whose switch is not published is refused with a sentence saying so, covering both cases; its name
+    is echoed only after it matched a declared add-on type, so the message carries no caller text.
+    Constraints already stored with such a type are not touched: they still read, list and delete, and
+    apply again once the add-on or feature is enabled.
+    """
+    from common.addonFeatures import constraint_object_type_addon_feature, constraint_object_type_deployed
+    from common.constants import ALLOWED_CONSTRAINT_OBJECT_TYPES
+
+    if object_type in ALLOWED_CONSTRAINT_OBJECT_TYPES and constraint_object_type_deployed(object_type):
+        return None
+    if object_type in ALLOWED_CONSTRAINT_OBJECT_TYPES and constraint_object_type_addon_feature(object_type):
+        return (f"Invalid objectType. '{object_type}' belongs to an add-on, or an optional add-on feature, "
+                "that is not enabled on this deployment.")
+    offered = [name for name in ALLOWED_CONSTRAINT_OBJECT_TYPES if constraint_object_type_deployed(name)]
+    return f"Invalid objectType. Allowed values: {', '.join(offered)}"
+
+
 ######################## Constraint API Models ##########################
 
 class ConstraintCriteriaModel(BaseModel, extra='ignore'):
@@ -125,7 +156,7 @@ class ConstraintCriteriaModel(BaseModel, extra='ignore'):
                     "character")
         return value
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_criteria_value(cls, values):
         """Bound each criteria value and require it to be a usable regex.
 
@@ -197,7 +228,6 @@ class GetConstraintsRequestModel(BaseModel, extra='ignore'):
     startingToken: Optional[str] = Field(None, max_length=MAX_LIST_TOKEN_LENGTH)
 
 
-
 def _validate_constraint_criteria_value(field_name: str, value) -> None:
     """Run REGEX validation on a constraint value.
 
@@ -235,14 +265,13 @@ class CreateConstraintRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate constraint fields"""
         # Import here to avoid circular dependency
         from common.constants import (
             ALLOWED_CONSTRAINT_PERMISSIONS,
             ALLOWED_CONSTRAINT_PERMISSION_TYPES,
-            ALLOWED_CONSTRAINT_OBJECT_TYPES,
             ALLOWED_CONSTRAINT_OPERATORS,
             get_constraint_fields_for_object_type
         )
@@ -280,10 +309,11 @@ class CreateConstraintRequestModel(BaseModel, extra='ignore'):
             logger.error(message)
             raise ValueError(message)
         
-        # Validate objectType
+        # Validate objectType: a type this deployment offers (an add-on type only with its add-on or
+        # optional feature)
         object_type = values.get('objectType')
-        if object_type not in ALLOWED_CONSTRAINT_OBJECT_TYPES:
-            message = f"Invalid objectType. Allowed values: {', '.join(ALLOWED_CONSTRAINT_OBJECT_TYPES)}"
+        message = deployed_object_type_error(object_type)
+        if message:
             logger.error(message)
             raise ValueError(message)
 
@@ -520,13 +550,12 @@ class ImportConstraintsTemplateRequestModel(BaseModel, extra='ignore'):
         """The template header, from ``metadata`` or ``template``."""
         return self.metadata or self.template
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_template_import(cls, values):
         """Validate template import request"""
         from common.constants import (
             ALLOWED_CONSTRAINT_PERMISSIONS,
             ALLOWED_CONSTRAINT_PERMISSION_TYPES,
-            ALLOWED_CONSTRAINT_OBJECT_TYPES,
             ALLOWED_CONSTRAINT_OPERATORS,
             get_constraint_fields_for_object_type
         )
@@ -589,11 +618,11 @@ class ImportConstraintsTemplateRequestModel(BaseModel, extra='ignore'):
             raise ValueError("At least one constraint is required")
 
         for constraint in constraints:
-            # Validate objectType
-            if constraint.objectType not in ALLOWED_CONSTRAINT_OBJECT_TYPES:
-                raise ValueError(
-                    f"Invalid objectType. Allowed values: {', '.join(ALLOWED_CONSTRAINT_OBJECT_TYPES)}"
-                )
+            # Validate objectType: a type this deployment offers (an add-on type only with its add-on or
+            # optional feature)
+            message = deployed_object_type_error(constraint.objectType)
+            if message:
+                raise ValueError(message)
 
             # Validate each criterion's field is valid for the constraint's objectType
             valid_fields = get_constraint_fields_for_object_type(constraint.objectType)
@@ -662,7 +691,7 @@ class CreateRoleRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate role fields"""
         # Import here to avoid circular dependency
@@ -754,7 +783,7 @@ class UpdateRoleRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate role fields"""
         # Import here to avoid circular dependency
@@ -866,7 +895,7 @@ class GetUserRolesRequestModel(BaseModel, extra='ignore'):
     """Request model for listing user roles"""
     maxItems: Optional[int] = Field(default=30000, ge=1, le=MAX_LIST_MAX_ITEMS)
     pageSize: Optional[int] = Field(default=3000, ge=1, le=MAX_LIST_PAGE_SIZE)
-    startingToken: Optional[str] = Field(None, max_length=MAX_LIST_TOKEN_LENGTH)
+    startingToken: Optional[str] = Field(None, max_length=MAX_USER_ROLES_TOKEN_LENGTH)
 
 
 class CreateUserRolesRequestModel(BaseModel, extra='ignore'):
@@ -877,7 +906,7 @@ class CreateUserRolesRequestModel(BaseModel, extra='ignore'):
     _trim_ids = validator('userId', pre=True, allow_reuse=True)(trim_name)
     _trim_role_names = validator('roleName', pre=True, each_item=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate user role fields"""
         # The user-role row keys on this id, so the normalized form is what is validated and stored
@@ -887,7 +916,7 @@ class CreateUserRolesRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:
@@ -923,7 +952,7 @@ class UpdateUserRolesRequestModel(BaseModel, extra='ignore'):
     _trim_ids = validator('userId', pre=True, allow_reuse=True)(trim_name)
     _trim_role_names = validator('roleName', pre=True, each_item=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate user role fields"""
         # The user-role row keys on this id, so the normalized form is what is validated and stored
@@ -933,7 +962,7 @@ class UpdateUserRolesRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:
@@ -967,7 +996,7 @@ class DeleteUserRolesRequestModel(BaseModel, extra='ignore'):
 
     _trim_ids = validator('userId', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate user role fields"""
         # The user-role row keys on this id, so the normalized form is what is validated and stored
@@ -977,7 +1006,7 @@ class DeleteUserRolesRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:

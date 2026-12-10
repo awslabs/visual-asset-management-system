@@ -1,12 +1,12 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""`PUT` and `DELETE /database/{databaseId}` decide Tier 2 before they report whether the database exists.
+"""`PUT` and `DELETE /database/{databaseId}` decide Tier 2 before they report a missing database.
 
-A caller who may call the route (Tier 1) but is refused the database (Tier 2) gets the same 403 and body
-whether or not the database exists. The decision for a missing database is made on the requested id.
-An authorized caller is still told a missing database is not found, with the answer each route gave
-before (update `400` "Database not found", delete `404` "Record not found"), and nothing is written.
+A caller who may call the route (Tier 1) but is refused the database (Tier 2) gets the same 403 and
+body whether or not the database exists: the decision is made on the record, or on the requested id
+when there is none. Only an authorized caller is told the database is missing, with the answer it
+got before (`PUT`: 400 "Database not found"; `DELETE`: 404 "Record not found").
 """
 
 import json
@@ -16,69 +16,68 @@ import pytest
 
 from backend.backend.handlers.databases import databaseService as svc
 
-_OPEN = "dbopen"      # a database the caller is granted
-_CLOSED = "dbclosed"  # a database the caller is refused
+OPEN = "open-db"      # a database the caller is granted
+CLOSED = "closed-db"  # a database the caller is refused
 AUTHENTICATED = {"tokens": ["some-user"], "roles": ["database-user"], "mfaEnabled": False}
 
 
 class _Enforcer:
-    """Allows the api route (Tier 1); grants an object (Tier 2) when its databaseId is in ``granted``."""
+    """Grants an object when its databaseId is in ``granted``, recording each decision."""
 
-    granted = {_OPEN}
-    decided = []
+    granted = {OPEN}
+    calls = []
 
     def __init__(self, claims_and_roles):
         pass
 
-    def enforceAPI(self, event):
-        return True
-
     def enforce(self, obj, act):
-        _Enforcer.decided.append((dict(obj), act))
+        _Enforcer.calls.append((dict(obj), act))
         return obj.get("databaseId") in _Enforcer.granted
 
 
-def _event(method, database_id, body=None):
-    """A REST API (v1) proxy event for `/database/{databaseId}`."""
-    return {
-        "httpMethod": method,
-        "path": f"/database/{database_id}",
-        "resource": "/database/{databaseId}",
-        "requestContext": {"requestId": "test-request-id", "authorizer": {}},
-        "pathParameters": {"databaseId": database_id},
-        "queryStringParameters": None,
-        "headers": {"Authorization": "Bearer test-token"},
-        "body": json.dumps(body) if body is not None else None,
-    }
+class _Table:
+    """The database table: get_item finds the stored rows; writes are recorded."""
+
+    def __init__(self, *database_ids):
+        self.rows = {database_id: {"databaseId": database_id, "description": "before"}
+                     for database_id in database_ids}
+        self.update_item = MagicMock()
+        self.put_item = MagicMock()
+        self.delete_item = MagicMock()
+
+    def get_item(self, Key, **_kwargs):
+        # The delete also reads the compliance tables through the same resource; they hold nothing
+        if set(Key) != {"databaseId"}:
+            return {}
+        row = self.rows.get(Key["databaseId"])
+        return {"Item": dict(row)} if row else {}
 
 
-@pytest.fixture(autouse=True)
-def _update_expression(monkeypatch, real_to_update_expr):
+@pytest.fixture
+def run(monkeypatch, real_to_update_expr):
+    """Returns a callable that runs a handler against a database table holding ``database_ids``."""
+    _Enforcer.granted = {OPEN}
+    _Enforcer.calls = []
+    monkeypatch.setattr(svc, "CasbinEnforcer", _Enforcer)
     monkeypatch.setattr(svc, "to_update_expr", real_to_update_expr, raising=False)
+    monkeypatch.setattr(svc, "log_action", MagicMock())
+    for check in ("check_workflows", "check_pipelines", "check_assets"):
+        monkeypatch.setattr(svc, check, lambda database_id: False)
 
-
-class _Run:
-    def __init__(self, monkeypatch, *database_ids):
-        self.rows = {database_id: {"databaseId": database_id, "description": "d"} for database_id in database_ids}
-        self.table = MagicMock()
-        self.table.get_item.side_effect = lambda Key: (
-            {"Item": dict(self.rows[Key["databaseId"]])} if Key["databaseId"] in self.rows else {})
+    def _run(method, database_id, *database_ids):
+        table = _Table(*database_ids)
         resource = MagicMock()
-        resource.Table.return_value = self.table
+        resource.Table.return_value = table
         monkeypatch.setattr(svc, "dynamodb", resource)
-        monkeypatch.setattr(svc, "CasbinEnforcer", _Enforcer)
-        monkeypatch.setattr(svc, "request_to_claims", lambda event: AUTHENTICATED)
-        self.content_checks = []
-        for name in ("check_workflows", "check_pipelines", "check_assets"):
-            monkeypatch.setattr(svc, name, lambda database_id, name=name: self.content_checks.append(name) or False)
-        _Enforcer.decided = []
+        event = {"pathParameters": {"databaseId": database_id}}
+        if method == "PUT":
+            response = svc.update_database_handler(event, {"databaseId": database_id},
+                                                   {"description": "after"}, AUTHENTICATED)
+        else:
+            response = svc.delete_database_handler(event, {"databaseId": database_id}, AUTHENTICATED)
+        return response, table
 
-    def call(self, method, database_id):
-        body = {"description": "after"} if method == "PUT" else None
-        return svc.lambda_handler(_event(method, database_id, body), MagicMock())
-
-    def wrote(self):
-        return bool(self.table.update_item.called or self.table.put_item.called or self.table.delete_item.called)
+    return _run
 
 
 def _answer(response):
@@ -86,34 +85,43 @@ def _answer(response):
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("method", ["PUT", "DELETE"])
-class TestDatabaseUpdateAndDelete:
-    def test_a_refused_caller_gets_the_same_answer_for_a_missing_database(self, monkeypatch, method):
-        existing_run = _Run(monkeypatch, _CLOSED)
-        existing = existing_run.call(method, _CLOSED)
+class TestDatabaseRoutesAuthorizeBeforeExistence:
+    @pytest.mark.parametrize("method", ["PUT", "DELETE"])
+    def test_a_refused_caller_gets_the_same_answer_for_a_missing_database(self, run, method):
+        existing, existing_table = run(method, CLOSED, CLOSED)
+        missing, missing_table = run(method, CLOSED)
         assert existing["statusCode"] == 403, existing
-        assert not existing_run.wrote()
-
-        missing_run = _Run(monkeypatch)
-        missing = missing_run.call(method, _CLOSED)
         assert _answer(missing) == _answer(existing)
-        assert _Enforcer.decided == [({"databaseId": _CLOSED, "object__type": "database"}, method)]
-        assert not missing_run.wrote()
-        assert missing_run.content_checks == []
+        assert _Enforcer.calls[-1] == ({"databaseId": CLOSED, "object__type": "database"}, method)
+        for table in (existing_table, missing_table):
+            table.update_item.assert_not_called()
+            table.put_item.assert_not_called()
+            table.delete_item.assert_not_called()
 
-    def test_an_authorized_caller_is_told_the_database_is_missing(self, monkeypatch, method):
-        run = _Run(monkeypatch)
-        response = run.call(method, _OPEN)
-        expected = (400, "VAMS General Error: Database not found") if method == "PUT" else (404, "Record not found")
-        assert _answer(response) == expected
-        assert _Enforcer.decided == [({"databaseId": _OPEN, "object__type": "database"}, method)]
-        assert not run.wrote()
-        assert run.content_checks == []
+    def test_an_authorized_update_is_told_the_database_is_missing(self, run):
+        response, table = run("PUT", OPEN)
+        assert _answer(response) == (400, "VAMS General Error: Database not found")
+        assert _Enforcer.calls == [({"databaseId": OPEN, "object__type": "database"}, "PUT")]
+        table.update_item.assert_not_called()
 
-    def test_an_authorized_caller_on_an_existing_database_succeeds(self, monkeypatch, method):
-        run = _Run(monkeypatch, _OPEN)
-        response = run.call(method, _OPEN)
+    def test_an_authorized_delete_is_told_the_database_is_missing(self, run):
+        response, table = run("DELETE", OPEN)
+        assert _answer(response) == (404, "Record not found")
+        assert _Enforcer.calls == [({"databaseId": OPEN, "object__type": "database"}, "DELETE")]
+        table.put_item.assert_not_called()
+        table.delete_item.assert_not_called()
+
+    def test_an_authorized_update_of_an_existing_database_writes(self, run):
+        response, table = run("PUT", OPEN, OPEN)
         assert response["statusCode"] == 200, response
-        decided, action = _Enforcer.decided[0]
-        assert (decided["object__type"], decided["description"], action) == ("database", "d", method)
-        assert run.wrote()
+        table.update_item.assert_called_once()
+        decided, action = _Enforcer.calls[0]
+        assert (decided["description"], decided["object__type"], action) == ("before", "database", "PUT")
+        assert "object__type" not in str(table.update_item.call_args)
+
+    def test_an_authorized_delete_of_an_existing_database_deletes(self, run):
+        response, table = run("DELETE", OPEN, OPEN)
+        assert _answer(response) == (200, "Database deleted")
+        tombstone = table.put_item.call_args.kwargs["Item"]
+        assert tombstone == {"databaseId": f"{OPEN}#deleted", "description": "before"}
+        table.delete_item.assert_called_once_with(Key={"databaseId": OPEN})

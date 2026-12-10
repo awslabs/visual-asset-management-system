@@ -63,6 +63,8 @@ def bucket(monkeypatch):
                                                "baseAssetsPrefix": ""})
         monkeypatch.setattr(af, "_copy_file_metadata_to_destination", lambda *args: 0)
         monkeypatch.setattr(af, "MAX_PARALLEL_S3_WORKERS", 1)
+        # No other asset's location is stored in or at this one (development's nested-location read)
+        monkeypatch.setattr(af, "nested_locations_for", lambda *args, **kwargs: af.NestedLocations(FILE_LOCATION))
         for name in NO_OP_HELPERS:
             monkeypatch.setattr(af, name, lambda *args, **kwargs: None)
         monkeypatch.setattr(uf, "s3", client)
@@ -106,8 +108,8 @@ class TestOperationsOnTheFileLeaveTheFolderAlone:
         """The upload completion builds the base key from the uploaded preview's path and removes the
         file's earlier previews before the copy (``uploadFile._move_one_file``)."""
         _af, uf, client, asset = bucket
-        paths = uf.upload_paths_for(BUCKET, asset, "", "a1")
-        base_key = uf.upload_key_for(paths, uf.get_base_file_path("/model.glb.previewFile.png"))
+        base_key = uf.normalize_s3_path(asset["assetLocation"]["Key"],
+                                        uf.get_base_file_path("/model.glb.previewFile.png"))
         assert base_key == FILE_LOCATION
         assert uf.delete_existing_preview_files(BUCKET, base_key) == [OWN_PREVIEW]
         assert not _is_current(client, OWN_PREVIEW)

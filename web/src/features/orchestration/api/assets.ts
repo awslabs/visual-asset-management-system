@@ -12,6 +12,7 @@ import {
     searchAssets,
 } from "../../../services/APIService";
 import { appCache } from "../../../services/appCache";
+import { readAssetLocationKey } from "../../../common/assetPaths";
 
 /**
  * Asset / file / version lookups for the execute wizard's selectors. These are core-entity reads, so
@@ -195,7 +196,7 @@ export async function listAssets(databaseId?: string): Promise<[boolean, AssetSu
             ? await fetchDatabaseAssets({ databaseId: scoped })
             : await fetchAllAssets({});
         if (Array.isArray(result)) return [true, result as AssetSummary[]];
-        return [false, "Failed to load assets."];
+        return [false, typeof result === "string" && result ? result : "Failed to load assets."];
     } catch (e: any) {
         return [false, e?.message || "Failed to load assets."];
     }
@@ -231,6 +232,35 @@ export interface AssetFileListPage {
 export const BULK_FILE_PAGE_SIZE = 500;
 
 /**
+ * The path in the asset ("/models/a.obj") of a file that a listing scoped to the folder `prefix`
+ * returned with `relativePath` and full `key`.
+ *
+ * A scoped listing names each file relative to the folder, and its key is the asset's location, then
+ * the folder (the prefix without one leading "/"), then that rest. The location is not known here and
+ * cannot be read from the asset id: it is `{assetId}/` only for an asset at the root of an `{assetId}`
+ * registration, `team1/{assetId}/` under a base prefix, `{databaseId}/{assetId}/` on the database
+ * layout. So the path is the folder plus the rest. The listing writes the rest after one "/", except
+ * for a folder that does not end in "/" whose rest starts with one; the reading the key ends with,
+ * leaving a folder location before it, is taken. Otherwise the listed path is kept: a single-file
+ * asset's listing names paths in the asset already.
+ */
+export function pathInAssetOfScopedFile(prefix: string, relativePath: string, key: string): string {
+    const folder = prefix.startsWith("/") ? prefix.slice(1) : prefix;
+    if (!folder) return relativePath;
+    const readings = relativePath.startsWith("/")
+        ? [relativePath.slice(1), relativePath]
+        : [relativePath];
+    for (const rest of readings) {
+        const tail = folder + rest;
+        if (key.length > tail.length && key.endsWith(tail)) {
+            const location = key.slice(0, key.length - tail.length);
+            if (location.endsWith("/")) return `/${tail}`;
+        }
+    }
+    return relativePath;
+}
+
+/**
  * One page of an asset's files in listing order, continued by `startingToken`, optionally scoped to
  * an asset-relative folder `prefix` on the server.
  *
@@ -260,13 +290,15 @@ export async function listAssetFilesPage(
         const items = (result.items || [])
             .filter((f: any) => f && !f.isFolder && !f.isArchived && !f.isPermanentlyDeleted)
             .map((f: any) => {
-                // A prefix-scoped listing reports relativePath relative to the PREFIX; the full key
-                // always carries the asset id, so the asset-relative path is taken from it first.
+                // An unscoped listing names the path in the asset; a scoped one names it relative
+                // to the folder (pathInAssetOfScopedFile).
                 const fullKey: string = f.key || "";
-                const fromKey = fullKey.startsWith(`${assetId}/`)
-                    ? fullKey.slice(assetId.length)
-                    : "";
-                const raw: string = fromKey || f.relativePath || fullKey;
+                const listed: string = f.relativePath || "";
+                const inAsset =
+                    options.prefix && listed
+                        ? pathInAssetOfScopedFile(options.prefix, listed, fullKey)
+                        : listed;
+                const raw: string = inAsset || fullKey;
                 const relativePath = raw.startsWith("/") ? raw : `/${raw}`;
                 return {
                     fileName: f.fileName || relativePath.split("/").pop() || relativePath,
@@ -283,6 +315,14 @@ export async function listAssetFilesPage(
     }
 }
 
+/** The asset's stored location key, or null when the asset cannot be read (src/common/assetPaths). */
+export async function getAssetLocationKey(
+    databaseId: string,
+    assetId: string
+): Promise<string | null> {
+    return readAssetLocationKey(databaseId, assetId);
+}
+
 /** One page of file results, shaped like AssetSearchPage so the pickers read the same. */
 export interface AssetFilePage {
     items: AssetFileSummary[];
@@ -296,7 +336,7 @@ export interface AssetFilePage {
  *
  * Mirrors `searchAssetsPaged`: the search index resolves the term server-side when available, so an
  * asset holding thousands of files does not have to be pulled into the browser to be filtered. The
- * `file` entity type is indexed separately from `asset` (handlers/indexing/fileIndexer.py), keyed by
+ * `file` entity type is indexed separately from `asset` (handlers/osSemanticSearch/osFileIndexer.py), keyed by
  * `str_key` (the asset-relative path) with `str_assetid` / `str_databaseid` scoping it.
  *
  * Falls back to the direct listing when OpenSearch is off, when the call fails, or when the response

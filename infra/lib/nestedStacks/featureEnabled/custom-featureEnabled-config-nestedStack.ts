@@ -5,18 +5,14 @@
 
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as kms from "aws-cdk-lib/aws-kms";
-import {
-    AwsCustomResource,
-    AwsCustomResourcePolicy,
-    AwsSdkCall,
-    PhysicalResourceId,
-} from "aws-cdk-lib/custom-resources";
+import { AwsSdkCall, PhysicalResourceId } from "aws-cdk-lib/custom-resources";
 import { Effect, PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { Duration, NestedStack } from "aws-cdk-lib";
 import { Construct } from "constructs";
 import { kmsKeyPolicyStatementGenerator } from "../../helper/security";
+import { SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT } from "../../helper/seedCustomResource";
+import { vamsAwsCustomResource } from "../../helper/customResourceRole";
 
-/* eslint-disable @typescript-eslint/no-empty-interface */
 export interface CustomFeatureEnabledConfigNestedStackProps {
     appFeatureEnabledTable: dynamodb.Table;
     featuresEnabled: string[];
@@ -95,18 +91,18 @@ export class CustomFeatureEnabledConfigNestedStack extends NestedStack {
         kmsKey?: kms.IKey
     ) {
         // Create policy statements for DynamoDB operations
-        const customResourcePolicy = AwsCustomResourcePolicy.fromStatements([
+        const customResourceStatements = [
             new PolicyStatement({
                 sid: "DynamoWriteAccess",
                 effect: Effect.ALLOW,
                 actions: ["dynamodb:PutItem", "dynamodb:DeleteItem"],
                 resources: [appFeatureEnabledTable.tableArn],
             }),
-        ]);
+        ];
 
         // Add KMS permissions if encryption key is provided
         if (kmsKey) {
-            customResourcePolicy.statements.push(kmsKeyPolicyStatementGenerator(kmsKey));
+            customResourceStatements.push(kmsKeyPolicyStatementGenerator(kmsKey));
         }
 
         // Create a custom resource for each unique feature
@@ -141,7 +137,7 @@ export class CustomFeatureEnabledConfigNestedStack extends NestedStack {
                 },
             };
 
-            const customResource = new AwsCustomResource(
+            const customResource = vamsAwsCustomResource(
                 this,
                 `appFeatureEnabled_${featureName}_custom_resource`,
                 {
@@ -149,8 +145,9 @@ export class CustomFeatureEnabledConfigNestedStack extends NestedStack {
                     onUpdate: putItemCall,
                     onDelete: deleteItemCall,
                     installLatestAwsSdk: false,
-                    policy: customResourcePolicy,
+                    statements: customResourceStatements,
                     timeout: Duration.minutes(5),
+                    serviceTimeout: SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT,
                 }
             );
 

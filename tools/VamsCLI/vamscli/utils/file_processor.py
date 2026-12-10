@@ -109,19 +109,38 @@ def validate_file_for_upload(file_path: Path, upload_type: str, relative_key: st
                 f"(actual size: {file_size / (1024*1024):.1f}MB)"
             )
         
-        # Check file extension. For a `.previewFile.` companion the extension is
-        # everything AFTER the marker rather than the text after the last dot, which is
-        # how the API computes it -- a last-dot reading accepts `x.previewFile.p.png`,
-        # which the API rejects for its `.p.png` extension.
+        # Check file extension. For a `.previewFile.` companion each extension is
+        # everything AFTER a marker up to the next one rather than the text after the
+        # last dot, which is how the API computes it -- a last-dot reading accepts
+        # `x.previewFile.p.png`, which the API rejects for its `.p.png` extension. A name
+        # with several markers (`m.glb.previewFile.png.previewFile.webp`) needs each one
+        # allowed, the last included.
         if is_preview_file:
-            file_extension = '.' + relative_key.split('.previewFile.')[1].lower()
+            file_extensions = ['.' + part.lower() for part in relative_key.split('.previewFile.')[1:]]
         else:
-            file_extension = file_path.suffix.lower()
-        if file_extension not in ALLOWED_PREVIEW_EXTENSIONS:
-            raise PreviewFileError(
-                f"Preview file {file_path.name} has unsupported extension '{file_extension}'. "
-                f"Allowed extensions: {', '.join(ALLOWED_PREVIEW_EXTENSIONS)}"
-            )
+            file_extensions = [file_path.suffix.lower()]
+        for file_extension in file_extensions:
+            if file_extension not in ALLOWED_PREVIEW_EXTENSIONS:
+                raise PreviewFileError(
+                    f"Preview file {file_path.name} has unsupported extension '{file_extension}'. "
+                    f"Allowed extensions: {', '.join(ALLOWED_PREVIEW_EXTENSIONS)}"
+                )
+
+
+def file_name_has_extension(file_path: str, extension: str) -> bool:
+    """
+    Whether a file's name ends with an allowed extension (lower-case, with its leading dot).
+
+    An extension may have several parts (``.tar.gz``), so the name is matched by its ending, not
+    by its last suffix. The part of the name before the extension must hold a character other than
+    a dot: ``.pdf`` and ``..pdf`` have no extension. An entry that does not start with a dot or ends
+    with one matches nothing. Mirrors file_name_has_extension in the VAMS backend
+    (backend/backend/common/assetUploads.py), which refuses the upload.
+    """
+    name = file_path.rsplit('/', 1)[-1].lower()
+    if not extension.startswith('.') or extension.endswith('.') or not name.endswith(extension):
+        return False
+    return name[:-len(extension)].strip('.') != ''
 
 
 def validate_file_extensions(files: List[FileInfo], allowed_extensions: str, upload_type: str = "assetFile") -> None:
@@ -162,14 +181,11 @@ def validate_file_extensions(files: List[FileInfo], allowed_extensions: str, upl
         if '.previewFile.' in file_info.relative_key:
             continue
         
-        # Get file extension
-        file_ext = Path(file_info.local_path).suffix.lower()
-        
-        # Check if extension is allowed
-        if file_ext not in extensions_list:
+        # The API checks the name the file is stored under, so the relative key is matched
+        if not any(file_name_has_extension(file_info.relative_key, ext) for ext in extensions_list):
             invalid_files.append({
                 'file': file_info.relative_key,
-                'extension': file_ext
+                'extension': Path(file_info.relative_key).suffix.lower()
             })
     
     # Raise error if any files are invalid

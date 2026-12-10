@@ -22,12 +22,20 @@ The SSM client is a fake that serves pages with string-offset NextTokens. It als
 paginator. Time is a fake clock driven through the module's ``_monotonic`` and ``_sleep``.
 """
 
+import json
 import os
 import threading
 import time
 
 import pytest
-from botocore.exceptions import ClientError, ReadTimeoutError
+from botocore.exceptions import (
+    ClientError,
+    HTTPClientError,
+    NoCredentialsError,
+    ProxyConnectionError,
+    ReadTimeoutError,
+    SSLError,
+)
 from unittest.mock import MagicMock
 
 # The audit module resolves its nine log groups at import. Seeded first, so that import resolves
@@ -91,6 +99,11 @@ class FakeSsm:
             page["NextToken"] = str(start + MaxResults)
         return page
 
+    def get_parameters(self, Names, **_):
+        """A deployment without resource-name chunk parameters: every name is reported invalid, so
+        each refresh falls back to the sweep these tests drive. Not counted in ``tokens``."""
+        return {"Parameters": [], "InvalidParameters": list(Names)}
+
     def get_paginator(self, operation):
         assert operation == "get_parameters_by_path"
         fake = self
@@ -129,6 +142,13 @@ class RecordingLogger:
 
     def at(self, *levels):
         return [message for level, message in self.lines if level in levels]
+
+    def fallbacks(self):
+        """The one WARNING each refresh logs when no chunk parameters are published."""
+        return [m for m in self.at("warning") if m.startswith("Resource name chunk parameters not used")]
+
+    def window_warnings(self):
+        return [m for m in self.at("warning") if m not in self.fallbacks()]
 
 
 class CountingLock:
@@ -185,7 +205,7 @@ def rn(monkeypatch):
     # Through monkeypatch, so the module state these tests set (here or in a test body) is restored.
     for name, value in (("_cache", {}), ("_cache_fetched_at", 0.0), ("_ssm_client", None),
                         ("_missing_keys", {}), ("_failed_sweeps", 0), ("_sweep_retry_after", 0.0),
-                        ("_window_logged_for", None)):
+                        ("_window_logged_for", None), ("_cache_complete", True)):
         monkeypatch.setattr(resourceNames, name, value, raising=False)
     return resourceNames
 
@@ -324,12 +344,73 @@ class TestSweepBudget:
     def test_a_non_retryable_error_ends_the_sweep_at_once(self, rn, clock, monkeypatch):
         fake = install(rn, monkeypatch, FakeSsm(fault=always(access_denied)))
 
-        with pytest.raises(rn.ResourceNameUnavailableError) as refused:
+        with pytest.raises(rn.ResourceNameAccessError) as refused:
             rn.get_resource_name(rn.ResourceKeys.ASSET_STORAGE_TABLE)
 
+        # Not the throttling error the workflow states wait out, and the message names the permission.
+        assert not isinstance(refused.value, rn.ResourceNameUnavailableError)
+        assert "ssm:GetParametersByPath" in str(refused.value)
+        assert "AccessDeniedException" in str(refused.value)
         assert isinstance(refused.value.__cause__, ClientError)
         assert fake.tokens == [None]
         assert clock.sleeps == []
+
+    def test_a_non_retryable_error_opens_no_backoff_window(self, rn, clock, monkeypatch):
+        # The next lookup reads SSM again and meets the same refusal, instead of being answered
+        # inside a window with the error the workflow states retry.
+        fake = install(rn, monkeypatch, FakeSsm(fault=always(access_denied)))
+
+        for _ in range(2):
+            with pytest.raises(rn.ResourceNameAccessError):
+                rn.get_resource_name(rn.ResourceKeys.ASSET_STORAGE_TABLE)
+
+        assert rn._failed_sweeps == 0 and not rn._in_backoff_window()
+        assert fake.tokens == [None, None]
+
+    # botocore's standard retry mode treats every ConnectionError and HTTPClientError as transient.
+    @pytest.mark.parametrize("make_error", [
+        lambda: SSLError(endpoint_url="https://ssm.example.invalid/", error="EOF occurred in violation of protocol"),
+        lambda: ProxyConnectionError(proxy_url="https://proxy.example.invalid/", error="refused"),
+        lambda: HTTPClientError(error="connection reset by peer"),
+    ], ids=["SSLError", "ProxyConnectionError", "HTTPClientError"])
+    def test_a_transport_failure_is_retried_and_backs_off_like_throttling(self, rn, clock, monkeypatch, make_error):
+        fake = install(rn, monkeypatch, FakeSsm(fault=always(make_error)))
+
+        with pytest.raises(rn.ResourceNameUnavailableError) as refused:
+            rn.get_resource_name(rn.ResourceKeys.ASSET_STORAGE_TABLE)
+
+        assert not isinstance(refused.value, rn.ResourceNameAccessError)
+        assert len(fake.tokens) > 1, "the page was not retried inside the budget"
+        assert rn._in_backoff_window()
+
+    # A refusal that is not about the role's permissions names its code and claims no IAM cause.
+    @pytest.mark.parametrize("make_error, code", [
+        (lambda: ClientError({"Error": {"Code": "ValidationException", "Message": "bad path"},
+                              "ResponseMetadata": {"HTTPStatusCode": 400}}, "GetParametersByPath"),
+         "ValidationException"),
+        (lambda: ClientError({"Error": {"Code": "UnrecognizedClientException", "Message": "bad token"},
+                              "ResponseMetadata": {"HTTPStatusCode": 400}}, "GetParametersByPath"),
+         "UnrecognizedClientException"),
+        (lambda: NoCredentialsError(), "NoCredentialsError"),
+    ], ids=["ValidationException", "UnrecognizedClientException", "NoCredentialsError"])
+    def test_another_refusal_fails_at_once_without_an_iam_diagnosis(self, rn, clock, monkeypatch, make_error, code):
+        fake = install(rn, monkeypatch, FakeSsm(fault=always(make_error)))
+
+        with pytest.raises(rn.ResourceNameAccessError) as refused:
+            rn.get_resource_name(rn.ResourceKeys.ASSET_STORAGE_TABLE)
+
+        assert code in str(refused.value)
+        assert "ssm:GetParametersByPath" not in str(refused.value)
+        assert fake.tokens == [None]
+        assert rn._failed_sweeps == 0
+
+    def test_a_non_retryable_error_still_serves_a_stale_cached_name(self, rn, clock, monkeypatch):
+        monkeypatch.setattr(rn, "_cache", {"dynamoTables/assetStorage": "asset-table"})
+        monkeypatch.setattr(rn, "_cache_fetched_at", time.time() - rn.CACHE_TTL_SECONDS - 1)
+        install(rn, monkeypatch, FakeSsm(fault=always(access_denied)))
+
+        assert rn.get_resource_name(rn.ResourceKeys.ASSET_STORAGE_TABLE) == "asset-table"
+        assert rn._failed_sweeps == 0
 
 
 @pytest.mark.unit
@@ -539,7 +620,11 @@ class TestSweepLogging:
         assert len(infos) == 1, f"a completed sweep logged {infos}"
         for count in ("12", "2 pages", "2 calls"):
             assert count in infos[0]
-        assert not recorder.at("warning", "error", "exception")
+        assert not recorder.at("error", "exception")
+        assert recorder.fallbacks() == [
+            "Resource name chunk parameters not used (chunk 0 is not published), "
+            "reading every parameter under the prefix"]
+        assert not recorder.window_warnings()
         logged = " ".join(message for _, message in recorder.lines)
         assert "value-marker" not in logged
         assert "table0" not in logged
@@ -558,14 +643,16 @@ class TestSweepLogging:
         assert len(errors) == 1
         for detail in ("ThrottlingException", "0 pages", "7 calls"):
             assert detail in errors[0]
-        assert len(recorder.at("warning")) == 1
+        assert len(recorder.window_warnings()) == 1
+        assert len(recorder.fallbacks()) == 1
 
         clock.advance(window_left(rn, clock) + 0.01)
         fail_one_sweep(rn)
         with pytest.raises(rn.ResourceNameUnavailableError):
             rn.get_resource_name(rn.ResourceKeys.DATABASE_STORAGE_TABLE)
         assert len(recorder.at("error", "exception")) == 2
-        assert len(recorder.at("warning")) == 2
+        assert len(recorder.window_warnings()) == 2
+        assert len(recorder.fallbacks()) == 2
         assert "Rate exceeded" not in " ".join(message for _, message in recorder.lines)
 
 
@@ -581,6 +668,7 @@ def audit(rn, monkeypatch):
     """The real audit module, resolving through this test's resourceNames module with fresh state."""
     monkeypatch.setattr(auditLogging, "get_log_group_name", rn.get_log_group_name)
     monkeypatch.setattr(auditLogging, "_audit_log_group_names", {})
+    monkeypatch.setattr(auditLogging, "_audit_log_types_by_name", {})
     monkeypatch.setattr(auditLogging, "_created_log_streams", {})
     monkeypatch.setattr(auditLogging, "request_to_claims", lambda event: dict(event["_claims"]))
     client = MagicMock()
@@ -624,20 +712,21 @@ class TestAuditImportPass:
 
 @pytest.mark.unit
 class TestAuditWriteInsideTheBackoffWindow:
-    """R4: inside the window an audit write reads no SSM and never raises. This release has no audit
-    fallback line, so the entry is dropped with an error log, as it was before the bounded sweep."""
+    """R4: inside the window an audit write reads no SSM, never raises, and keeps the entry as an
+    auditFallback line counted in AuditWriteFailures."""
 
-    def test_the_entry_is_dropped_without_a_sweep_or_an_exception(self, rn, clock, audit, monkeypatch):
+    def test_the_entry_goes_to_the_function_log_without_a_sweep(self, rn, clock, audit, monkeypatch, capsys):
         fake = install(rn, monkeypatch, FakeSsm(fault=always(throttled)))
         _import_pass(audit)
         fake.tokens.clear()
-        recorder = RecordingLogger()
-        monkeypatch.setattr(audit, "logger", recorder)
+        capsys.readouterr()
 
         audit.log_actions(_audit_event(), "assetCreate", {"note": "inside the window"})
 
         assert fake.tokens == []
         assert not audit.cloudwatch_logs.put_log_events.called
-        assert audit._audit_log_group_names["cloudwatchLogGroups/auditActions"] is None
-        assert recorder.at("error"), "the dropped entry left no error line in the function log"
-        assert not recorder.at("exception")
+        lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
+        fallbacks = [line for line in lines if line.get("auditFallback") is True]
+        assert [(f["logGroupKey"], f["reason"]) for f in fallbacks] == [("auditActions", "logGroupUnresolved")]
+        metrics = [line for line in lines if "_aws" in line]
+        assert [m["AuditWriteFailures"] for m in metrics] == [1]

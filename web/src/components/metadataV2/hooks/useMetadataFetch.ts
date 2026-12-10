@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { fetchMetadata } from "../../../services/MetadataService";
+import { useAssetArchived } from "../../../context/ArchivedAssetContext";
 import {
     EntityType,
     FileMetadataType,
@@ -40,8 +41,12 @@ export const useMetadataFetch = (
     const [restrictMetadataOutsideSchemas, setRestrictMetadataOutsideSchemas] = useState<
         boolean | undefined
     >(undefined);
+    // Counts the reads started. A read that finishes after a newer one began (a tab switch while the
+    // first answer is still on its way) is dropped, so the rows on screen are the latest read's.
+    const latestRead = useRef(0);
     const [attributeCount, setAttributeCount] = useState<number | undefined>(undefined);
     const [metadataCount, setMetadataCount] = useState<number | undefined>(undefined);
+    const assetArchived = useAssetArchived();
 
     // Fetch counts for the OTHER file type (not the current one being displayed)
     const fetchOtherFileTypeCount = useCallback(
@@ -68,7 +73,8 @@ export const useMetadataFetch = (
                     databaseId,
                     filePath,
                     otherType,
-                    assetVersionId
+                    assetVersionId,
+                    assetArchived
                 );
 
                 if (otherType === "attribute") {
@@ -87,7 +93,7 @@ export const useMetadataFetch = (
                 // Don't set error state for count fetching failures
             }
         },
-        [entityType, entityId, databaseId, filePath, mode, assetVersionId]
+        [entityType, entityId, databaseId, filePath, mode, assetVersionId, assetArchived]
     );
 
     const refetch = useCallback(async () => {
@@ -112,6 +118,9 @@ export const useMetadataFetch = (
             return;
         }
 
+        const readId = ++latestRead.current;
+        const isStale = () => readId !== latestRead.current;
+
         setLoading(true);
         setError(null);
 
@@ -130,10 +139,13 @@ export const useMetadataFetch = (
                 databaseId,
                 filePath,
                 fileType,
-                assetVersionId
+                assetVersionId,
+                assetArchived
             );
 
             //console.log("[useMetadataFetch] Response:", response);
+
+            if (isStale()) return;
 
             if (response.metadata) {
                 setData(response.metadata);
@@ -164,11 +176,12 @@ export const useMetadataFetch = (
                 await fetchOtherFileTypeCount(fileType);
             }
         } catch (err) {
+            if (isStale()) return;
             console.error("[useMetadataFetch] Error fetching metadata:", err);
             setError(err instanceof Error ? err.message : "Failed to fetch metadata");
             setData([]);
         } finally {
-            setLoading(false);
+            if (!isStale()) setLoading(false);
         }
     }, [
         entityType,
@@ -178,14 +191,17 @@ export const useMetadataFetch = (
         fileType,
         mode,
         assetVersionId,
+        assetArchived,
         fetchOtherFileTypeCount,
     ]);
 
     // Auto-fetch on mount and when dependencies change
     useEffect(() => {
+        // The rows of the previous target (the other tab, another file) are not this target's.
+        setData([]);
         refetch();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [entityType, entityId, databaseId, filePath, fileType, mode, assetVersionId]);
+    }, [entityType, entityId, databaseId, filePath, fileType, mode, assetVersionId, assetArchived]);
 
     return {
         data,

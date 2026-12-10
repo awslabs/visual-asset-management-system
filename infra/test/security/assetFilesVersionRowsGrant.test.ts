@@ -7,56 +7,25 @@
  * The assetFiles Lambda can delete the version snapshot rows of the files it deletes.
  *
  * A file delete (`DELETE /database/{databaseId}/assets/{assetId}/deleteFile`) removes the deleted
- * files' rows from the asset file versions table with a `batch_writer` delete
+ * files' rows from the asset file versions table one row at a time
  * (`backend/backend/handlers/assets/assetFiles.py`, `delete_file_version_records`), which sends
- * `dynamodb:BatchWriteItem`. With read access only, the write is denied and the rows stay, so an
- * asset version keeps listing a file whose Amazon S3 versions are gone. The role holds that one write
- * action on the table and no other (`PutItem`, `UpdateItem`, `DeleteItem`). Checked in every shipped
- * template and in a customer managed key cell, where the deployment key's encrypt permission must
- * also be on the role.
+ * `dynamodb:DeleteItem`. With read access only, the write is denied and the rows stay, so an asset
+ * version keeps listing a file whose Amazon S3 versions are gone. The role holds that one write action
+ * on the table and no other (`PutItem`, `UpdateItem`, `BatchWriteItem`). Checked in every shipped
+ * template and in a customer managed key cell, where the deployment key's encrypt permission must also
+ * be on the role.
  */
 
-import { synthAllTemplates, synthTemplate, Resource, SynthResult } from "../support/templateSynth";
+import {
+    synthAllTemplates,
+    synthTemplate,
+    lambdaByHandler,
+    statementsOf,
+    actionsOf,
+    SynthResult,
+} from "../support/templateSynth";
 
 const HANDLER = "handlers.assets.assetFiles.lambda_handler";
-
-/** The one Lambda whose handler is `handler`; fails when there are none or several. */
-function lambdaByHandler(s: SynthResult, handler: string): Resource {
-    const found = s.where(
-        "AWS::Lambda::Function",
-        (r) => SynthResult.flatten(r.properties.Handler) === handler
-    );
-    expect(found).toHaveLength(1);
-    return found[0];
-}
-
-/** Actions of one IAM statement, normalised to an array of strings. */
-const actionsOf = (statement: any): string[] =>
-    ([] as unknown[]).concat(statement.Action ?? []).map(String);
-
-/**
- * Every IAM statement attached to the function's execution role: inline `AWS::IAM::Policy`, the
- * `AWS::IAM::ManagedPolicy` overflow, and role-level policies.
- */
-function statementsOf(s: SynthResult, fn: Resource): any[] {
-    const role = fn.properties.Role;
-    expect(role?.["Fn::GetAtt"]?.[1]).toBe("Arn");
-    const roleId = role["Fn::GetAtt"][0];
-    const attached = (r: Resource) =>
-        r.stack === fn.stack &&
-        ((r.properties.Roles ?? []) as any[]).some((ref) => ref?.Ref === roleId);
-    const out: any[] = [
-        ...s.where("AWS::IAM::Policy", attached),
-        ...s.where("AWS::IAM::ManagedPolicy", attached),
-    ].flatMap((p) => (p.properties.PolicyDocument?.Statement ?? []) as any[]);
-    const roleResource = s
-        .ofType("AWS::IAM::Role")
-        .find((r) => r.stack === fn.stack && r.logicalId === roleId);
-    for (const p of roleResource?.properties.Policies ?? []) {
-        out.push(...(p.PolicyDocument?.Statement ?? []));
-    }
-    return out;
-}
 
 const onFileVersionsTable = (st: any): boolean =>
     st.Effect === "Allow" &&
@@ -69,11 +38,11 @@ function tableActions(s: SynthResult): string[] {
 
 function expectVersionRowGrant(s: SynthResult): void {
     const actions = tableActions(s);
-    // The delete's batch write, and the reads the routes already make.
-    expect(actions).toContain("dynamodb:BatchWriteItem");
+    // The delete's DeleteItem, and the reads the routes already make.
+    expect(actions).toContain("dynamodb:DeleteItem");
     expect(actions).toContain("dynamodb:Query");
     // No other write on this table.
-    for (const write of ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]) {
+    for (const write of ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:BatchWriteItem"]) {
         expect(actions).not.toContain(write);
     }
 }
@@ -82,7 +51,7 @@ describe("assetFiles can delete rows of the asset file versions table, and write
     const synths = synthAllTemplates();
 
     for (const [name, s] of Object.entries(synths)) {
-        test(`${name}: dynamodb:BatchWriteItem and the reads, no other write`, () => {
+        test(`${name}: dynamodb:DeleteItem and the reads, no other write`, () => {
             expectVersionRowGrant(s);
         });
     }
@@ -90,15 +59,15 @@ describe("assetFiles can delete rows of the asset file versions table, and write
     test("the write is granted on the asset file versions table ARN alone: no index, no wildcard, not V1", () => {
         const s = synths.commercial;
         const statements = statementsOf(s, lambdaByHandler(s, HANDLER));
-        const batchWrites = statements.filter(
-            (st) => st.Effect === "Allow" && actionsOf(st).includes("dynamodb:BatchWriteItem")
+        const deletes = statements.filter(
+            (st) => st.Effect === "Allow" && actionsOf(st).includes("dynamodb:DeleteItem")
         );
-        const onTable = batchWrites.filter(onFileVersionsTable);
-        expect(onTable.map(actionsOf)).toEqual([["dynamodb:BatchWriteItem"]]);
+        const onTable = deletes.filter(onFileVersionsTable);
+        expect(onTable.map(actionsOf)).toEqual([["dynamodb:DeleteItem"]]);
         const resource = JSON.stringify(onTable[0].Resource);
         expect(resource).not.toMatch(/\/index\//);
         expect(resource).not.toContain("*");
-        const onV1 = batchWrites.filter((st) =>
+        const onV1 = deletes.filter((st) =>
             /AssetFileVersionsStorageTable(?!V2)/.test(JSON.stringify(st.Resource ?? ""))
         );
         expect(onV1).toEqual([]);

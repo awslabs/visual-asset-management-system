@@ -403,3 +403,67 @@ class TestCompressLazMustAgreeWithOutputFormats:
         assert params["compressLaz"] is False, (
             f"a metadata string reached the container unnormalized: "
             f"{params.get('compressLaz')!r}")
+
+
+@pytest.mark.unit
+class TestColorDepth:
+    """#1406 review D2: `colorDepth` (`auto`, `8`, `16`) reaches the container as one of those three
+    strings, from the template body or from asset metadata, and any other value is refused at launch
+    with the cause on the task token."""
+
+    BASE = {"sourceCrs": "EPSG:4326", "targetCrs": "EPSG:27700", "outputFormats": ["laz"]}
+
+    @pytest.mark.parametrize("value, expected", [
+        ("auto", "auto"), ("AUTO", "auto"), (8, "8"), ("8", "8"), (16, "16"), (" 16 ", "16"), ("", "auto"),
+    ])
+    def test_a_template_value_reaches_the_container_normalized(self, value, expected):
+        mod = _load()
+        params = _emitted_transform_params(_run(mod, s3=_s3_with(dict(self.BASE, colorDepth=value))))
+        assert params["colorDepth"] == expected
+
+    def test_an_absent_value_stays_absent_so_the_container_reads_auto(self):
+        mod = _load()
+        params = _emitted_transform_params(_run(mod, s3=_s3_with(dict(self.BASE))))
+        assert "colorDepth" not in params
+
+    def test_asset_metadata_sets_it_and_wins_over_the_template_case_insensitively(self):
+        mod = _load()
+        params = _emitted_transform_params(_run(mod, s3=_s3_with(
+            dict(self.BASE, colorDepth="8"), asset_metadata={"COLORDEPTH": "16"})))
+        assert params["colorDepth"] == "16"
+
+    def test_it_is_kept_next_to_compress_laz(self):
+        mod = _load()
+        params = _emitted_transform_params(_run(mod, s3=_s3_with(
+            dict(self.BASE, colorDepth=16, compressLaz="true"))))
+        assert params["colorDepth"] == "16" and params["compressLaz"] is True
+
+    @pytest.mark.parametrize("value", ["12", "dark", 32, True, 0])
+    def test_an_unusable_value_is_refused_naming_the_setting(self, value):
+        mod = _load()
+        with patch.object(mod, "s3", _s3_with(dict(self.BASE, colorDepth=value))), \
+                patch.object(mod.sfn, "send_task_failure", MagicMock()) as send_failure, \
+                pytest.raises(ValueError) as excinfo:
+            mod.lambda_handler(_event(), MagicMock())
+        assert "colorDepth must be auto, 8 or 16" in str(excinfo.value)
+        assert "colorDepth" in send_failure.call_args.kwargs["cause"]
+
+
+@pytest.mark.unit
+class TestTheMetadataFileKey:
+    """#1977: the input's metadata is looked up by its manifest relativePath as given. '//cloud.las' is the
+    file whose key has an empty segment after the asset's folder (A1//cloud.las), and its record is not the
+    record of '/cloud.las' (A1/cloud.las)."""
+
+    @pytest.mark.parametrize("relative_path, expected", [
+        ("//cloud.las", "//cloud.las"),
+        ("/cloud.las", "/cloud.las"),
+        ("cloud.las", "/cloud.las"),
+    ])
+    def test_the_relative_path_keeps_its_slashes(self, relative_path, expected):
+        mod = _load()
+        assert mod._asset_relative_file_key("A1//cloud.las", "A1", relative_path) == expected
+
+    def test_without_a_relative_path_the_key_is_sliced_at_the_asset_id(self):
+        mod = _load()
+        assert mod._asset_relative_file_key("db/A1/sub/cloud.las", "A1") == "/sub/cloud.las"

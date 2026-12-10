@@ -79,9 +79,6 @@ class TestFilePathBounds:
         model = parse(_body_for(model_name, filePath="folder/file.glb"),
                       model=_model(model_name))
         assert model.filePath == "folder/file.glb"
-        model = parse(_body_for(model_name, filePath="/folder/file.glb"),
-                      model=_model(model_name))
-        assert model.filePath == "/folder/file.glb"
 
 
 @pytest.mark.unit

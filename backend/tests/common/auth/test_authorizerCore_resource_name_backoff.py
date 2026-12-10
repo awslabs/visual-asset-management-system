@@ -6,8 +6,7 @@ The authorizer resolves the user roles and API key table names on first use, thr
 ``common.resourceNames``. After a failed Parameter Store sweep, those lookups are refused at once
 for the resolver's back-off window instead of sweeping again on every request, and the authorizer
 keeps its failure behaviour: the JWT path carries cached or empty informational roles (handlers
-still run their own Casbin checks), and an API-key request is not authorized: this release's API-key
-path returns no identity when the table is unavailable, and the key then fails JWT verification.
+still run their own Casbin checks), and the API-key path denies with FAILURE_FORBIDDEN.
 """
 import pytest
 from botocore.exceptions import ClientError
@@ -103,17 +102,9 @@ class TestAuthorizerInsideTheBackoffWindow:
         assert core._lookup_user_roles("user-with-cache") == ["admin"]
         assert ssm.calls == 0
 
-    def test_the_api_key_request_is_not_authorized(self, throttled, monkeypatch):
+    def test_the_api_key_path_denies_with_forbidden(self, throttled):
         _, ssm = throttled
-        assert core.verify_api_key("vams_unknown-key-for-test") is None
-        monkeypatch.setattr(core, "IGNORED_PATHS", ["/api/version"])
-        monkeypatch.setattr(core, "AUTH_MODE", "cognito")
-        monkeypatch.setattr(core, "verify_cognito_jwt", lambda token: None)
-        event = {"requestContext": {"identity": {"sourceIp": "203.0.113.7"}, "http": {"path": "/database"}},
-                 "path": "/database", "httpMethod": "GET",
-                 "headers": {"Authorization": "vams_unknown-key-for-test"}}
-
-        result = core.authenticate_request(event, fronted="none")
-
-        assert result["authorized"] is False
+        result = core.verify_api_key("unknown-key-for-test")
+        assert result is not None and result["denied"] is True
+        assert result["failure"] == core.FAILURE_FORBIDDEN
         assert ssm.calls == 0

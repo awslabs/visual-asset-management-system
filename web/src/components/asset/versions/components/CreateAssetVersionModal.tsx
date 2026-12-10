@@ -34,6 +34,7 @@ import { FileVersionsContainer } from "./FileVersionsContainer";
 import { BaseVersionSelectionContainer } from "./BaseVersionSelectionContainer";
 import { AssetVersion, S3File, SelectedFile, S3FileVersion, CreationMode } from "./types";
 import { normalizePath, formatFileSize, formatDate } from "./utils";
+import { versionFilePath } from "../versionFilePath";
 import Synonyms from "../../../../synonyms";
 
 interface CreateAssetVersionModalProps {
@@ -52,6 +53,8 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
     // State
     const [loading, setLoading] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
+    // A create that was refused or failed; shown without the file-list Retry, which does not create.
+    const [createError, setCreateError] = useState<string | null>(null);
     const [comment, setComment] = useState<string>("");
     const [versionAlias, setVersionAlias] = useState<string>("");
     const [creationMode, setCreationMode] = useState<CreationMode>("current");
@@ -95,6 +98,7 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
         if (visible) {
             setLoading(false);
             setError(null);
+            setCreateError(null);
             setComment("");
             setVersionAlias("");
             setCreationMode("current");
@@ -289,18 +293,18 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
     // Handle create version
     const handleCreateVersion = async () => {
         if (!databaseId || !assetId) {
-            setError(`${Synonyms.Database} ID and ${Synonyms.Asset} ID are required`);
+            setCreateError(`${Synonyms.Database} ID and ${Synonyms.Asset} ID are required`);
             return;
         }
 
         // Validate comment is provided
         if (!comment.trim()) {
-            setError("Comment is required");
+            setCreateError("Comment is required");
             return;
         }
 
         setLoading(true);
-        setError(null);
+        setCreateError(null);
 
         try {
             let success, response;
@@ -318,7 +322,7 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
             } else if (creationMode === "select" || creationMode === "modify") {
                 // Use selected files
                 if (selectedFiles.length === 0) {
-                    setError("No files selected");
+                    setCreateError("No files selected");
                     setLoading(false);
                     return;
                 }
@@ -336,10 +340,14 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
             if (success) {
                 onSuccess();
             } else {
-                setError(typeof response === "string" ? response : "Failed to create version");
+                setCreateError(
+                    typeof response === "string"
+                        ? `Failed to create version: ${response}`
+                        : "Failed to create version"
+                );
             }
         } catch (err) {
-            setError("An error occurred while creating the version");
+            setCreateError("An error occurred while creating the version");
             console.error("Error creating version:", err);
         } finally {
             setLoading(false);
@@ -413,15 +421,17 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
         const dbId = databaseId;
         const aId = assetId;
 
-        // Normalize the path
-        const normalizedPath = normalizePath(relativeKey);
+        // The file's path in the asset, with its leading "/": the API reads a value without one as a full
+        // S3 key when the asset holds that key, which names another file for a path that starts with the
+        // asset's location ("A1/cloud.las" in an asset stored at "A1/", #2297)
+        const filePath = versionFilePath(relativeKey);
 
         setLoadingFileVersions(true);
         try {
             const [success, response] = await fetchFileVersions({
                 databaseId: dbId,
                 assetId: aId,
-                filePath: normalizedPath,
+                filePath,
             });
 
             if (success && response && response.versions) {
@@ -708,6 +718,18 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
                     </Alert>
                 )}
 
+                {createError && (
+                    <Alert
+                        type="error"
+                        dismissible
+                        dismissAriaLabel="Dismiss create version error"
+                        onDismiss={() => setCreateError(null)}
+                        statusIconAriaLabel="Error"
+                    >
+                        {createError}
+                    </Alert>
+                )}
+
                 {initialLoading && loadingFiles && (
                     <Alert type="info">
                         <Box textAlign="center">
@@ -737,7 +759,7 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
                 </FormField>
 
                 <Alert type="info">
-                    <strong>Metadata Versioning:</strong> Creating this version will automatically
+                    <strong>Metadata Versioning:</strong> Creating this version will automatically{" "}
                     {`snapshot the current metadata and attributes of the ${Synonyms.asset} and all selected files.`}
                 </Alert>
 
@@ -763,13 +785,13 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
                 <FormField
                     label="Version Comment *"
                     description="Add a comment to describe this version (required)"
-                    errorText={!comment.trim() && error ? "Comment is required" : undefined}
+                    errorText={!comment.trim() && createError ? "Comment is required" : undefined}
                 >
                     <Textarea
                         value={comment}
                         onChange={({ detail }) => setComment(detail.value)}
                         placeholder="Enter a comment for the version (required)"
-                        invalid={!comment.trim() && error ? true : false}
+                        invalid={!comment.trim() && createError ? true : false}
                     />
                 </FormField>
             </SpaceBetween>

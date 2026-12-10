@@ -470,3 +470,90 @@ class TestUnprocessedKeysAreNotUnauthorized:
 
         assert response.related == []
         assert response.unauthorizedCounts.related == 1
+
+
+@pytest.mark.unit
+class TestTreeViewCountsEachHiddenChildOnce:
+    """The tree view and the flat view report the same counts for the root's own children.
+
+    The flat relationship pass and the tree walk both read the root's child links. Only one of them
+    may count a root child the caller cannot see, or the tree view doubles it.
+    """
+
+    @staticmethod
+    def _root_with_two_children(tree_reader):
+        tree_reader.table.query.side_effect = GraphReader({
+            f"{DB}:root": [_child_link((DB, "root"), (DB, "c1")),
+                           _child_link((DB, "root"), (DB, "c2"))],
+        })
+
+    def test_a_denied_root_child_is_counted_once_in_both_views(self, tree_reader):
+        self._root_with_two_children(tree_reader)
+        hidden = {"c1"}
+
+        with patch(f"{MOD}.check_asset_permission",
+                   side_effect=lambda asset, claims, action="GET": asset["assetId"] not in hidden):
+            flat = als.get_asset_links_for_asset("root", DB, False, CLAIMS)
+            tree = als.get_asset_links_for_asset("root", DB, True, CLAIMS)
+
+        assert flat.unauthorizedCounts.children == 1
+        assert tree.unauthorizedCounts.children == 1
+        assert [node.assetId for node in tree.children] == ["c2"]
+
+    def test_an_unresolved_root_child_is_counted_once_in_both_views(self, tree_reader):
+        self._root_with_two_children(tree_reader)
+
+        with patch(f"{MOD}.BATCH_GET_RETRY_BASE_SECONDS", 0):
+            tree_reader.dynamo.batch_get_item.side_effect = DeferringBatchReader(
+                defer_keys={f"{DB}:c1"}, defer_rounds=99)
+            flat = als.get_asset_links_for_asset("root", DB, False, CLAIMS)
+            tree_reader.dynamo.batch_get_item.side_effect = DeferringBatchReader(
+                defer_keys={f"{DB}:c1"}, defer_rounds=99)
+            tree = als.get_asset_links_for_asset("root", DB, True, CLAIMS)
+
+        assert flat.unresolvedCounts.children == 1
+        assert tree.unresolvedCounts.children == 1
+        assert flat.unauthorizedCounts.children == tree.unauthorizedCounts.children == 0
+
+
+@pytest.mark.unit
+class TestCycleDoesNotCountAHiddenLinkTwice:
+    """An expansion the cycle guard cut is not reused, so a second path walks the same links again.
+
+    root -> a, root -> b, a -> s, b -> s, s -> a, a -> h with h hidden: a is expanded under root and again
+    under b -> s, and its link to h must still count once (#2468).
+    """
+
+    @staticmethod
+    def _graph():
+        return {
+            f"{DB}:root": [_child_link((DB, "root"), (DB, "a")), _child_link((DB, "root"), (DB, "b"))],
+            f"{DB}:a": [_child_link((DB, "a"), (DB, "s")), _child_link((DB, "a"), (DB, "h"))],
+            f"{DB}:b": [_child_link((DB, "b"), (DB, "s"))],
+            f"{DB}:s": [_child_link((DB, "s"), (DB, "a"))],
+        }
+
+    def test_a_hidden_link_reached_by_two_paths_is_counted_once(self, tree_reader):
+        tree_reader.table.query.side_effect = GraphReader(self._graph())
+        unauthorized = als.UnauthorizedCountsModel()
+        unresolved = als.UnresolvedCountsModel()
+
+        with patch(f"{MOD}.check_asset_permission",
+                   side_effect=lambda asset, claims, action="GET": asset["assetId"] != "h"):
+            als.build_child_tree("root", DB, CLAIMS, unauthorized, unresolved)
+
+        assert unauthorized.children == 1
+        assert unresolved.children == 0
+
+    def test_an_unresolved_link_reached_by_two_paths_is_counted_once(self, tree_reader):
+        tree_reader.table.query.side_effect = GraphReader(self._graph())
+        tree_reader.dynamo.batch_get_item.side_effect = DeferringBatchReader(
+            defer_keys={f"{DB}:h"}, defer_rounds=99)
+        unauthorized = als.UnauthorizedCountsModel()
+        unresolved = als.UnresolvedCountsModel()
+
+        with patch(f"{MOD}.BATCH_GET_RETRY_BASE_SECONDS", 0):
+            als.build_child_tree("root", DB, CLAIMS, unauthorized, unresolved)
+
+        assert unresolved.children == 1
+        assert unauthorized.children == 0

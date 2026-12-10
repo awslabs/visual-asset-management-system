@@ -44,6 +44,9 @@ interface AssetDeleteModalProps {
 
     // Force delete mode for archived files
     forceDeleteMode?: boolean;
+
+    // Whether the role may permanently delete; without it only archiving is offered
+    canPermanentlyDelete?: boolean;
 }
 
 interface AssetDeleteState {
@@ -54,6 +57,8 @@ interface AssetDeleteState {
     error: string | null;
     currentItemIndex: number;
     processedCount: number;
+    // Items finished before another was refused; the list behind the modal needs a refresh on close.
+    completedBeforeFailure: number;
 }
 
 const AssetDeleteModal: React.FC<AssetDeleteModalProps> = ({
@@ -66,6 +71,7 @@ const AssetDeleteModal: React.FC<AssetDeleteModalProps> = ({
     databaseId,
     assetId,
     forceDeleteMode = false,
+    canPermanentlyDelete = true,
 }) => {
     const [state, setState] = useState<AssetDeleteState>({
         operation: forceDeleteMode ? "delete" : "archive",
@@ -75,6 +81,7 @@ const AssetDeleteModal: React.FC<AssetDeleteModalProps> = ({
         error: null,
         currentItemIndex: 0,
         processedCount: 0,
+        completedBeforeFailure: 0,
     });
     const [reasonError, setReasonError] = useState("");
 
@@ -89,6 +96,7 @@ const AssetDeleteModal: React.FC<AssetDeleteModalProps> = ({
                 error: null,
                 currentItemIndex: 0,
                 processedCount: 0,
+                completedBeforeFailure: 0,
             });
             setReasonError("");
         }
@@ -237,23 +245,44 @@ const AssetDeleteModal: React.FC<AssetDeleteModalProps> = ({
 
         setState((prev) => ({ ...prev, loading: true, error: null }));
 
-        try {
-            // Process each item sequentially
-            for (let i = 0; i < items.length; i++) {
-                setState((prev) => ({
-                    ...prev,
-                    currentItemIndex: i,
-                    processedCount: i,
-                }));
-
+        // Every item is attempted: one refusal does not stop the rest, and the refusals are named.
+        const refused: string[] = [];
+        const refusedReasons: string[] = [];
+        let done = 0;
+        for (let i = 0; i < items.length; i++) {
+            setState((prev) => ({
+                ...prev,
+                currentItemIndex: i,
+                processedCount: i,
+            }));
+            try {
                 // Process asset or file based on mode
                 if (isAssetMode) {
                     await processAsset(items[i]);
                 } else {
                     await processFile(items[i]);
                 }
+                done += 1;
+            } catch (error: any) {
+                // Console logging only: a % specifier in the interpolated value can at most garble this
+                // one log line; nothing is executed, stored or returned from it.
+                // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
+                console.error(`Error processing ${isAssetMode ? "assets" : "files"}:`, error);
+                const item = items[i];
+                const label = isAssetMode
+                    ? item?.assetName || item?.str_assetname || item?.assetId || item?.str_assetid
+                    : item?.name || item?.displayName || item?.relativePath;
+                const reason =
+                    error?.message ||
+                    `An error occurred while processing the ${
+                        isAssetMode ? Synonyms.asset : "file"
+                    }.`;
+                refused.push(`${label || `Item ${i + 1}`}: ${reason}`);
+                refusedReasons.push(reason);
             }
+        }
 
+        if (refused.length === 0) {
             // All items processed successfully
             setState((prev) => ({
                 ...prev,
@@ -263,20 +292,32 @@ const AssetDeleteModal: React.FC<AssetDeleteModalProps> = ({
 
             // Call the success callback
             onSuccess(state.operation);
-        } catch (error: any) {
-            // Console logging only: a % specifier in the interpolated value can at most garble this
-            // one log line; nothing is executed, stored or returned from it.
-            // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
-            console.error(`Error processing ${isAssetMode ? "assets" : "files"}:`, error);
-            setState((prev) => ({
-                ...prev,
-                loading: false,
-                error:
-                    error.message ||
-                    `An error occurred while processing the ${
-                        isAssetMode ? Synonyms.assets : "files"
-                    }.`,
-            }));
+            return;
+        }
+
+        setState((prev) => ({
+            ...prev,
+            loading: false,
+            processedCount: items.length,
+            completedBeforeFailure: done,
+            error:
+                // One selected item keeps the API's own message as it was.
+                items.length === 1
+                    ? refusedReasons[0]
+                    : (done > 0
+                          ? `${done} of ${items.length} ${
+                                isAssetMode ? Synonyms.assets : "files"
+                            } done. Not done: `
+                          : `Nothing was done. `) + refused.join("; "),
+        }));
+    };
+
+    // Closing after some items finished refreshes the list behind the modal.
+    const handleDismiss = () => {
+        if (state.completedBeforeFailure > 0) {
+            onSuccess(state.operation);
+        } else {
+            onDismiss();
         }
     };
 
@@ -299,13 +340,13 @@ const AssetDeleteModal: React.FC<AssetDeleteModalProps> = ({
     return (
         <Modal
             visible={visible}
-            onDismiss={onDismiss}
+            onDismiss={handleDismiss}
             header={getModalTitle()}
             size="medium"
             footer={
                 <Box float="right">
                     <SpaceBetween direction="horizontal" size="xs">
-                        <Button variant="link" onClick={onDismiss} disabled={state.loading}>
+                        <Button variant="link" onClick={handleDismiss} disabled={state.loading}>
                             Cancel
                         </Button>
                         <Button
@@ -358,7 +399,7 @@ const AssetDeleteModal: React.FC<AssetDeleteModalProps> = ({
                     )}
                 </Box>
 
-                {!forceDeleteMode && (
+                {!forceDeleteMode && canPermanentlyDelete && (
                     <Toggle
                         onChange={({ detail }) =>
                             handleOperationChange(detail.checked ? "delete" : "archive")

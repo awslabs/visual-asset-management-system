@@ -18,6 +18,7 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 import * as Config from "../../config/config";
 
@@ -52,6 +53,7 @@ export function buildTagService(
     storageResources.dynamo.tagTypeStorageTable.grantReadWriteData(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     return fun;

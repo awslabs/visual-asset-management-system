@@ -68,7 +68,6 @@ ASSET_ID = "xidM"
 ASSET_ROOT = f"org/area/{ASSET_ID}/"
 FILES_PREFIX = "pipelines/p1/MJOB/output/E1/files/"
 EXECUTION_INPUTS = "pipelines/workflowExecutionInputs/E1/pipeline1/"
-MANIFEST_LOCATION = f"s3://{BUCKET}/{EXECUTION_INPUTS}manifest.json"
 CONFIG_LOCATION = f"s3://{BUCKET}/{EXECUTION_INPUTS}config.json"
 JOB_STAMP = "PipelineJob_"
 
@@ -103,7 +102,7 @@ def _open_pipeline_event(relative_path, files_prefix=FILES_PREFIX, **overrides):
         "inputOutputS3AssetAuxiliaryFilesPath": "s3://aux/pipelines/rapidPipeline/E1/",
         "inputMetadataS3Location": f"s3://{BUCKET}/pipelines/workflowExecutionInputs/E1/metadata.json",
         "inputConfigurationS3Location": CONFIG_LOCATION,
-        "inputManifestS3Location": MANIFEST_LOCATION,
+        "inputRelativePath": relative_path,
         "assetId": ASSET_ID,
         "sfnExternalTaskToken": "tok-123",
         "outputFileType": ".glb",
@@ -210,9 +209,9 @@ class TestStateMachineInputCarriesTheIdentifier:
     """The hop itself: the value openPipeline puts in the state machine input is the value
     constructPipeline reads, asserted through the reader's own accessor."""
 
-    def test_manifest_location_read_back_by_the_construct_pipeline_accessor(self):
+    def test_relative_path_is_carried_under_the_key_construct_pipeline_reads(self):
         state_machine_input = _state_machine_input(_open_pipeline_event("/sub/dir/model.obj"))
-        assert mh.manifest_location(state_machine_input) == MANIFEST_LOCATION
+        assert state_machine_input["inputRelativePath"] == "/sub/dir/model.obj"
 
     def test_asset_id_is_carried_under_the_key_construct_pipeline_reads(self):
         state_machine_input = _state_machine_input(_open_pipeline_event("/sub/dir/model.obj"))
@@ -222,18 +221,18 @@ class TestStateMachineInputCarriesTheIdentifier:
         """openPipeline forwards the keys unconditionally, so a payload without them yields the
         documented empty value instead of a KeyError in the state machine input."""
         event = _open_pipeline_event("/sub/dir/model.obj")
-        del event["inputManifestS3Location"]
+        del event["inputRelativePath"]
         del event["assetId"]
         state_machine_input = _state_machine_input(event)
-        assert state_machine_input["inputManifestS3Location"] == ""
+        assert state_machine_input["inputRelativePath"] == ""
         assert state_machine_input["assetId"] == ""
 
-    def test_construct_pipeline_actually_reads_the_manifest_it_was_handed(self):
-        """The manifest object named in the state machine input is the one fetched, so the
-        subdirectory below comes from the threaded pointer rather than from a coincidence."""
+    def test_construct_pipeline_makes_no_manifest_read(self):
+        """#2359: the relative path is on the state machine input, so the only S3 read is the input
+        configuration."""
         _, _, s3 = _through_both_hops("/sub/dir/model.obj")
-        fetched = [call.kwargs for call in s3.get_object.call_args_list]
-        assert {"Bucket": BUCKET, "Key": f"{EXECUTION_INPUTS}manifest.json"} in fetched
+        fetched = [call.kwargs["Key"] for call in s3.get_object.call_args_list]
+        assert fetched == [f"{EXECUTION_INPUTS}config.json"]
 
 
 @pytest.mark.unit
@@ -270,7 +269,7 @@ class TestSubdirectorySurvivesBothHops:
         """With no manifest pointer the assetId carried through the same hop locates the
         subdirectory, and locates the asset root by NAME so a multi-segment base prefix is not
         mistaken for it."""
-        _, command, _ = _through_both_hops("/sub/dir/model.obj", inputManifestS3Location="")
+        _, command, _ = _through_both_hops("/sub/dir/model.obj", inputRelativePath="")
         assert _uploaded_key(command) == f"{FILES_PREFIX}sub/dir/model.glb"
 
     def test_files_prefix_without_a_trailing_slash_gains_exactly_one(self):
@@ -379,34 +378,20 @@ class TestNoRenamingOrUniquifying:
 @pytest.mark.unit
 class TestDegradesToTheOutputRootRatherThanGuessing:
 
-    def test_unreadable_manifest_falls_back_to_the_threaded_asset_id(self):
-        """The manifest read is best-effort: this state has no catch (``ConstructPipelineTask``
-        declares none, so a raise here fails the state machine and leaves the workflow's task token
-        unreported for its full 4-hour timeout), and the threaded assetId is the second source in the
-        ladder. Both identifiers travel in the same state machine input, so a manifest that cannot be
-        read still resolves the subdirectory rather than flattening to the output root.
-
-        Locating the asset root by NAME is not a guess: assetId is an explicit workflow state
-        variable. The root fallback below is reserved for the case where NOTHING locates the file.
-        """
+    def test_unreadable_manifest_does_not_change_the_folder(self):
+        """#2359: the manifest is read once, in vamsExecute (a failure there reaches the task
+        token). This state never reads it, so one that cannot be read changes nothing."""
         _, command, _ = _through_both_hops("/sub/dir/model.obj", manifest_error="AccessDenied")
         assert _uploaded_key(command) == f"{FILES_PREFIX}sub/dir/model.glb"
 
-    def test_unreadable_manifest_and_no_asset_id_writes_at_the_output_root(self):
-        """Both sources exhausted: the manifest cannot be read AND no assetId was threaded, so there
-        is nothing left to locate the file with and the output degrades to the root."""
-        _, command, _ = _through_both_hops(
-            "/sub/dir/model.obj", manifest_error="AccessDenied", assetId="")
-        assert _uploaded_key(command) == f"{FILES_PREFIX}model.glb"
-
     def test_neither_identifier_writes_at_the_output_root(self):
         _, command, _ = _through_both_hops(
-            "/sub/dir/model.obj", inputManifestS3Location="", assetId="")
+            "/sub/dir/model.obj", inputRelativePath="", assetId="")
         assert _uploaded_key(command) == f"{FILES_PREFIX}model.glb"
 
     def test_asset_id_absent_from_the_key_writes_at_the_output_root(self):
         _, command, _ = _through_both_hops(
-            "/sub/dir/model.obj", inputManifestS3Location="", assetId="notinkey")
+            "/sub/dir/model.obj", inputRelativePath="", assetId="notinkey")
         assert _uploaded_key(command) == f"{FILES_PREFIX}model.glb"
 
     def test_a_payload_carrying_neither_identifier_writes_at_the_root(self):
@@ -420,7 +405,7 @@ class TestDegradesToTheOutputRootRatherThanGuessing:
         """
         event = _open_pipeline_event("/sub/dir/model.obj")
         upstream_payload = {key: value for key, value in event.items()
-                            if key not in ("inputManifestS3Location", "assetId")}
+                            if key not in ("inputRelativePath", "assetId")}
         state_machine_input = _state_machine_input(upstream_payload)
         command, _ = _container_command(state_machine_input, "/sub/dir/model.obj")
         assert _uploaded_key(command) == f"{FILES_PREFIX}model.glb"

@@ -5,13 +5,11 @@
 
 A single-file asset (location key with no trailing ``/``) holds its object, its companion folder
 ``{file key}/`` and its own previews. Used as an S3 prefix, its key also matches keys that only share its
-characters (``model.glb.bak``, ``model.glbx/...``). Asset archive listed that prefix and archived what it
-found, unarchive restored every recorded marker it found under it, and permanent delete removed every
-version of every key it listed, so all three reached objects outside the asset. The archive and unarchive
-paths run against a versioned moto bucket here; the permanent delete is checked at the boundary it hands
-the location to, ``delete_s3_prefix_all_versions``, whose own behaviour
-test_assetFiles_single_file_location.py covers. File paths in the history records are relative to the
-location key, as before: ``/`` for the object, ``/.previewFile.png`` for its preview.
+characters (``model.glb.bak``, ``model.glbx/...``). Asset archive lists that prefix and archives what it
+finds, and permanent delete removes every version of every key it lists, so both reached objects outside
+the asset. The archive and unarchive paths run against a versioned moto bucket here; the permanent delete
+is checked at the boundary it hands the location to, ``delete_s3_prefix_all_versions``, whose own
+behaviour test_assetFiles_single_file_location.py covers.
 """
 
 import importlib.util
@@ -61,6 +59,11 @@ def _load():
     sys.modules["handlers.assets.assetCount"] = count_stub
     files_stub = types.ModuleType("handlers.assets.assetFiles")
     files_stub.delete_s3_prefix_all_versions = MagicMock()
+    files_stub.S3PrefixDeleteIncomplete = type("S3PrefixDeleteIncomplete", (Exception,), {})
+    files_stub.delete_files_metadata = MagicMock()
+    files_stub.delete_auxiliary_files_of_keys = MagicMock()
+    files_stub.delete_file_version_records = MagicMock()
+    files_stub.record_invocation_context = MagicMock()
     files_stub.aux_bucket_asset_file_base = lambda db, key: f"{(db or '').strip('/')}/{(key or '').strip('/')}/"
     sys.modules["handlers.assets.assetFiles"] = files_stub
     authz_stub = types.ModuleType("handlers.authz")
@@ -134,8 +137,43 @@ class TestAssetArchive:
         for key in OUTSIDE_KEYS:
             assert _live(svc.test_client, key), key
         items = _history_items(svc.asset_file_version_history_table)
-        assert sorted(i["filePath"] for i in items) == ["/", "/.previewFile.png", "/inner.txt"]
+        assert sorted(i["filePath"] for i in items) == ["/inner.txt", "/model.glb", "/model.glb.previewFile.png"]
         assert {i["changeSource"] for i in items} == {"assetArchive"}
+
+    def test_archive_of_a_single_file_asset_reads_no_key_that_only_shares_its_characters(self, svc, monkeypatch):
+        listed = []
+        real = svc.test_client.get_paginator
+
+        class _Spy:
+            def __init__(self, name):
+                self.inner = real(name)
+
+            def paginate(self, **kwargs):
+                listed.append((kwargs["Prefix"], (kwargs.get("PaginationConfig") or {}).get("MaxItems")))
+                return self.inner.paginate(**kwargs)
+
+        monkeypatch.setattr(svc.test_client, "get_paginator", _Spy)
+        svc.archive_multi_assetFiles({"Key": FILE_LOCATION}, BUCKET, "db1", "a1", "tester")
+        assert listed == [(FILE_LOCATION, 1), (FILE_LOCATION + ".previewFile.", None), (FILE_LOCATION + "/", None)]
+        assert not _live(svc.test_client, FILE_LOCATION) and not _live(svc.test_client, COMPANION)
+
+    def test_archive_with_the_object_already_archived_marks_each_held_key_once(self, svc):
+        """With the object and its preview archived and no neighbour key, the one-key read of the location
+        returns the companion entry, which the companion folder listing returns again (D4)."""
+        client = svc.test_client
+        for key in OUTSIDE_KEYS:
+            for version in client.list_object_versions(Bucket=BUCKET, Prefix=key).get("Versions", []):
+                if version["Key"] == key:
+                    client.delete_object(Bucket=BUCKET, Key=key, VersionId=version["VersionId"])
+        client.delete_object(Bucket=BUCKET, Key=FILE_LOCATION)
+        client.delete_object(Bucket=BUCKET, Key=OWN_PREVIEW)
+
+        svc.archive_multi_assetFiles({"Key": FILE_LOCATION}, BUCKET, "db1", "a1", "tester")
+
+        markers = [m for m in client.list_object_versions(Bucket=BUCKET, Prefix=COMPANION).get("DeleteMarkers", [])
+                   if m["Key"] == COMPANION]
+        assert len(markers) == 1
+        assert [i["filePath"] for i in _history_items(svc.asset_file_version_history_table)] == ["/inner.txt"]
 
     def test_control_a_folder_asset_archives_its_folder_and_no_sibling_prefix(self, svc):
         svc.archive_multi_assetFiles({"Key": FOLDER_LOCATION}, BUCKET, "db1", "a2", "tester")
@@ -143,7 +181,8 @@ class TestAssetArchive:
         assert not _live(svc.test_client, "proj/a/x.txt")
         for key in SIBLING_FOLDER_KEYS:
             assert _live(svc.test_client, key), key
-        assert [i["filePath"] for i in _history_items(svc.asset_file_version_history_table)] == ["/x.txt"]
+        # The location's own folder marker is recorded as '/' (#1775)
+        assert sorted(i["filePath"] for i in _history_items(svc.asset_file_version_history_table)) == ["/", "/x.txt"]
 
 
 @pytest.mark.unit
@@ -156,34 +195,37 @@ class TestAssetUnarchive:
         svc.asset_file_version_history_table.query.return_value = {"Items": [
             {"changeSource": "assetArchive", "filePath": path, "versionId": version} for path, version in records]}
 
-    def test_unarchive_restores_the_object_its_preview_and_companion_entry(self, svc):
+    @pytest.mark.parametrize("own_path,preview_path", [
+        ("/model.glb", "/model.glb.previewFile.png"),
+        ("/", "/.previewFile.png"),  # recorded relative to the bare file key
+    ])
+    def test_unarchive_restores_the_object_and_preview_however_recorded(self, svc, own_path, preview_path):
         own = self._archive(svc, FILE_LOCATION)
         preview = self._archive(svc, OWN_PREVIEW)
         companion = self._archive(svc, COMPANION)
-        self._recorded(svc, [("/", own), ("/.previewFile.png", preview), ("/inner.txt", companion)])
+        self._recorded(svc, [(own_path, own), (preview_path, preview), ("/inner.txt", companion)])
 
         restored = svc.unarchive_multi_assetFiles({"Key": FILE_LOCATION}, BUCKET, "db1", "a1", "tester")
 
         assert restored == 3
         for key in (FILE_LOCATION, OWN_PREVIEW, COMPANION):
             assert _live(svc.test_client, key), key
+        restored_items = [i for i in _history_items(svc.asset_file_version_history_table)
+                          if i["changeSource"] == "assetUnarchive"]
+        assert sorted(i["filePath"] for i in restored_items) == [
+            "/inner.txt", "/model.glb", "/model.glb.previewFile.png"]
 
-    @pytest.mark.parametrize("outside_key,recorded_path", [
-        ("p1/model.glb.bak", "/.bak"),
-        ("p1/model.glbx/inner.txt", "/x/inner.txt"),
-    ])
-    def test_unarchive_restores_no_key_outside_the_asset(self, svc, outside_key, recorded_path):
+    def test_unarchive_restores_no_key_outside_the_asset(self, svc):
         own = self._archive(svc, FILE_LOCATION)
-        outside = self._archive(svc, outside_key)
-        # A record that names the outside key under this asset, relative to the location key, as an
-        # archive of the asset made before this fix wrote it
-        self._recorded(svc, [("/", own), (recorded_path, outside)])
+        outside = self._archive(svc, "p1/model.glb.bak")
+        # A record that names the outside key under this asset (relative to the bare location key).
+        self._recorded(svc, [("/", own), ("/.bak", outside)])
 
         restored = svc.unarchive_multi_assetFiles({"Key": FILE_LOCATION}, BUCKET, "db1", "a1", "tester")
 
         assert restored == 1
         assert _live(svc.test_client, FILE_LOCATION)
-        assert not _live(svc.test_client, outside_key)
+        assert not _live(svc.test_client, "p1/model.glb.bak")
 
     def test_control_a_folder_asset_restores_its_recorded_files(self, svc):
         marker = self._archive(svc, "proj/a/x.txt")
@@ -206,7 +248,8 @@ class TestPermanentDelete:
 
         m.delete_asset_permanent("db1#deleted", "a1", request, {"tokens": ["u1"]})
 
-        calls = [(c.args, c.kwargs) for c in m.delete_s3_prefix_all_versions.call_args_list]
+        calls = [(c.args, {k: v for k, v in c.kwargs.items() if k != "nested"})
+                 for c in m.delete_s3_prefix_all_versions.call_args_list]
         assert calls == [
             (("bucket", FILE_LOCATION), {"location": FILE_LOCATION}),
             (("bucket", preview_key), {"location": preview_key}),

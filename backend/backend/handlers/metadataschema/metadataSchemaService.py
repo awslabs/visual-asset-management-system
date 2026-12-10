@@ -5,10 +5,9 @@
 
 import boto3
 import json
-import base64
 import uuid
-from datetime import datetime
-from boto3.dynamodb.conditions import Key
+from common.timestamps import utc_now
+from boto3.dynamodb.conditions import Attr, Key
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import ClientError
 from botocore.config import Config
@@ -19,6 +18,8 @@ from common.validators import validate
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
+from common.pagingToken import bind_request, issue_token, read_token, InvalidPagingTokenError, PagingTokenUnavailableError
+from customLogging.auditLogging import audited_handler, log_action
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.metadataSchema import (
     GetMetadataSchemaRequestModel, GetMetadataSchemasRequestModel,
@@ -27,6 +28,7 @@ from models.metadataSchema import (
     MetadataSchemaOperationResponseModel, GetMetadataSchemasResponseModel,
     MetadataSchemaEntityType, MetadataSchemaFieldsModel
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -144,12 +146,7 @@ def get_metadata_schemas_by_database_and_type(databaseId, metadataEntityType, qu
         
         # Add ExclusiveStartKey if startingToken provided
         if query_params.get('startingToken'):
-            try:
-                decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-                query_params_dict['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            query_params_dict['ExclusiveStartKey'] = read_token(query_params['startingToken'])
         
         # Single query call with pagination
         response = dynamodb_client.query(**query_params_dict)
@@ -183,13 +180,14 @@ def get_metadata_schemas_by_database_and_type(databaseId, metadataEntityType, qu
         # Build response with nextToken
         result = {"Items": authorized_items}
         
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result["NextToken"] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result["NextToken"] = issue_token(response['LastEvaluatedKey'])
         
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error querying metadata schemas: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving metadata schemas")
@@ -219,12 +217,7 @@ def get_metadata_schemas_by_database(databaseId, query_params):
         
         # Add ExclusiveStartKey if startingToken provided
         if query_params.get('startingToken'):
-            try:
-                decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-                query_params_dict['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            query_params_dict['ExclusiveStartKey'] = read_token(query_params['startingToken'])
         
         # Single query call with pagination
         response = dynamodb_client.query(**query_params_dict)
@@ -258,13 +251,14 @@ def get_metadata_schemas_by_database(databaseId, query_params):
         # Build response with nextToken
         result = {"Items": authorized_items}
         
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result["NextToken"] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result["NextToken"] = issue_token(response['LastEvaluatedKey'])
         
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error querying metadata schemas by database: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving metadata schemas")
@@ -289,12 +283,7 @@ def get_all_metadata_schemas(query_params):
         
         # Add ExclusiveStartKey if startingToken provided
         if query_params.get('startingToken'):
-            try:
-                decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-                scan_params['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            scan_params['ExclusiveStartKey'] = read_token(query_params['startingToken'])
         
         # Single scan call with pagination
         response = dynamodb_client.scan(**scan_params)
@@ -329,16 +318,49 @@ def get_all_metadata_schemas(query_params):
         # Build response with nextToken
         result = {'Items': items}
         
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result['NextToken'] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result['NextToken'] = issue_token(response['LastEvaluatedKey'])
             
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error scanning all metadata schemas: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving all metadata schemas")
+
+DUPLICATE_SCHEMA_NAME_MESSAGE = (
+    "A metadata schema with this name already exists for this database and entity type")
+
+
+def _schema_name_in_use(database_id, entity_type, schema_name, exclude_schema_id=None):
+    """Whether another schema of this database and entity type already carries `schema_name`
+    (exact, case-sensitive match, like the other name checks). The request models trim the name
+    they pass in; a stored name is compared as stored, so a schema saved with surrounding spaces
+    before names were trimmed does not match its trimmed form. Reads the
+    database + entity type index, so the cost follows the schemas of that one pairing.
+    `exclude_schema_id` leaves a schema's own row out when it is being renamed.
+
+    shortcut: query-then-write on an eventually consistent index, so two concurrent creates (or
+    renames) of one name can both pass; a conditional write on a name-keyed item would close that
+    if it ever matters."""
+    query = {
+        'IndexName': 'DatabaseIdMetadataEntityTypeIndex',
+        'KeyConditionExpression': Key('databaseId:metadataEntityType').eq(f"{database_id}:{entity_type}"),
+        'FilterExpression': Attr('schemaName').eq(schema_name),
+        'ProjectionExpression': 'metadataSchemaId, schemaName',
+    }
+    while True:
+        response = metadata_schema_table.query(**query)
+        for item in response.get('Items', []):
+            if (item.get('schemaName') == schema_name
+                    and item.get('metadataSchemaId') != exclude_schema_id):
+                return True
+        if 'LastEvaluatedKey' not in response:
+            return False
+        query['ExclusiveStartKey'] = response['LastEvaluatedKey']
+
 
 def create_metadata_schema(schema_data, claims_and_roles):
     """Create a new metadata schema
@@ -375,6 +397,13 @@ def create_metadata_schema(schema_data, claims_and_roles):
         # Verify database exists
         verify_database_exists(schema_data['databaseId'])
 
+        # A schema name is unique within its database and entity type; the check follows the
+        # authorization gate, so it answers only a caller allowed to create schemas here.
+        if _schema_name_in_use(schema_data['databaseId'],
+                               schema_data['metadataSchemaEntityType'].value,
+                               schema_data['schemaName']):
+            raise VAMSGeneralErrorResponse(DUPLICATE_SCHEMA_NAME_MESSAGE)
+
         # Generate unique ID
         metadata_schema_id = str(uuid.uuid4())
         
@@ -382,8 +411,8 @@ def create_metadata_schema(schema_data, claims_and_roles):
         composite_key = f"{schema_data['databaseId']}:{schema_data['metadataSchemaEntityType'].value}"
         
         # Add metadata
-        now = datetime.utcnow().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        now = utc_now().isoformat()
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
         
         # Convert fields to JSON string for storage
         fields_json = json.dumps(schema_data['fields'])
@@ -478,7 +507,19 @@ def update_metadata_schema(metadataSchemaId, update_data, claims_and_roles):
         updates = {}
         removed = []
         if update_data.get('schemaName') is not None:
-            updates['schemaName'] = update_data['schemaName']
+            new_name = update_data['schemaName']
+            stored_name = schema.get('schemaName') or ''
+            # The request name arrives trimmed, so a schema stored with surrounding spaces (before
+            # names were trimmed) and saved under its own name keeps that name and is not a rename.
+            if new_name not in (stored_name, stored_name.strip()):
+                # A rename is authorized on the new name too, before the uniqueness check, so a caller
+                # can neither move a schema out of its name scope nor learn which names exist outside it.
+                if not casbin_enforcer.enforce(dict(auth_object, metadataSchemaName=new_name), "POST"):
+                    return authorization_error()
+                if _schema_name_in_use(schema['databaseId'], schema['metadataSchemaEntityType'],
+                                       new_name, exclude_schema_id=metadataSchemaId):
+                    raise VAMSGeneralErrorResponse(DUPLICATE_SCHEMA_NAME_MESSAGE)
+                updates['schemaName'] = new_name
         
         if 'fileKeyTypeRestriction' in update_data:
             file_key_type_restriction = update_data['fileKeyTypeRestriction']
@@ -499,8 +540,8 @@ def update_metadata_schema(metadataSchemaId, update_data, claims_and_roles):
             updates['enabled'] = update_data['enabled']
         
         # Update metadata
-        now = datetime.utcnow().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        now = utc_now().isoformat()
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
         updates['dateModified'] = now
         updates['modifiedBy'] = username
         
@@ -599,7 +640,7 @@ def delete_metadata_schema(metadataSchemaId, claims_and_roles, databaseId=""):
         )
         
         # Return success response
-        now = datetime.utcnow().isoformat()
+        now = utc_now().isoformat()
         return MetadataSchemaOperationResponseModel(
             success=True,
             message=f"Metadata schema deleted successfully",
@@ -677,6 +718,8 @@ def handle_get_request(event):
                     return authorization_error()
                 
                 # Convert to response model
+                log_action(event, "metadataSchemaGet", metadataSchemaId=path_parameters['metadataSchemaId'],
+                           database_id=schema.get('databaseId'))
                 try:
                     response_model = MetadataSchemaResponseModel(**schema)
                     return success(body=response_model.dict())
@@ -714,6 +757,16 @@ def handle_get_request(event):
                 logger.exception(f"Validation error in query parameters: {v}")
                 return validation_error(body={'message': validation_error_message(v)}, event=event)
             
+            # A listing scoped to one database answers only a caller who may read that database. It is
+            # decided on the id alone, before any read, so an unknown id gets the same refusal. GLOBAL
+            # names the global schemas, not a database.
+            if request_model.databaseId and request_model.databaseId != "GLOBAL":
+                if len(claims_and_roles["tokens"]) == 0:
+                    return authorization_error()
+                if not CasbinEnforcer(claims_and_roles).enforce(
+                        {"object__type": "database", "databaseId": request_model.databaseId}, "GET"):
+                    return authorization_error()
+
             # Determine which query to use based on filters
             if request_model.databaseId and request_model.metadataEntityType:
                 # Query by database and entity type
@@ -748,7 +801,10 @@ def handle_get_request(event):
             }
             if 'NextToken' in schemas_result:
                 response['NextToken'] = schemas_result['NextToken']
-            
+
+            log_action(event, "metadataSchemaList", database_id=request_model.databaseId,
+                       item_count=len(formatted_items),
+                       request_parameters=request_model.dict(exclude_none=True))
             return success(body=response)
             
     except VAMSGeneralErrorResponse as e:
@@ -789,14 +845,15 @@ def handle_post_request(event):
         request_model = parse(body, model=CreateMetadataSchemaRequestModel)
         
         # Create the schema
-        result = create_metadata_schema(
-            request_model.dict(exclude_unset=True),
-            claims_and_roles
-        )
+        schema_data = request_model.dict(exclude_unset=True)
+        result = create_metadata_schema(schema_data, claims_and_roles)
 
         # An authorization denial is already a complete response
         if not isinstance(result, MetadataSchemaOperationResponseModel):
             return result
+
+        log_action(event, "metadataSchemaCreate", metadataSchemaId=result.metadataSchemaId,
+                   database_id=schema_data.get('databaseId'), changes=schema_data)
 
         # Return success response
         return success(body=result.dict())
@@ -843,15 +900,15 @@ def handle_put_request(event):
         update_model = parse(body, model=UpdateMetadataSchemaRequestModel)
         
         # Update the schema
-        result = update_metadata_schema(
-            update_model.metadataSchemaId,
-            update_model.dict(exclude_unset=True),
-            claims_and_roles
-        )
+        update_data = update_model.dict(exclude_unset=True)
+        result = update_metadata_schema(update_model.metadataSchemaId, update_data, claims_and_roles)
 
         # An authorization denial is already a complete response
         if not isinstance(result, MetadataSchemaOperationResponseModel):
             return result
+
+        log_action(event, "metadataSchemaUpdate", metadataSchemaId=update_model.metadataSchemaId,
+                   database_id=update_data.get('databaseId'), changes=update_data)
 
         # Return success response
         return success(body=result.dict())
@@ -933,6 +990,9 @@ def handle_delete_request(event):
         if not isinstance(result, MetadataSchemaOperationResponseModel):
             return result
 
+        log_action(event, "metadataSchemaDelete", metadataSchemaId=path_parameters['metadataSchemaId'],
+                   database_id=path_parameters['databaseId'])
+
         # Return success response
         return success(body=result.dict())
         
@@ -946,10 +1006,13 @@ def handle_delete_request(event):
         logger.exception(f"Error handling DELETE request: {e}")
         return internal_error(event=event)
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for metadata schema service APIs"""
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

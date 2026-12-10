@@ -16,8 +16,9 @@ from unittest.mock import MagicMock, patch
 
 import json
 import pytest
+from tests.handlers.osSemanticSearch.bulkWriteShim import route_bulk_to_single_document_calls
 
-from tests.handlers.indexing.test_indexer_batch_failure_reporting import _load_indexer, _response
+from tests.handlers.osSemanticSearch.test_osIndexer_batch_failure_reporting import _load_indexer, _response
 from tests.handlers.indexing.test_sqsBucketSync_recreation_guard import _load as _load_bucket_sync
 
 ASSET_TABLE = "test-asset-table"
@@ -25,7 +26,7 @@ METADATA_TABLE = "test-file-metadata-table"
 LINKS_TABLE = "test-links-table"
 STREAM_ARN_PREFIX = "arn:aws:dynamodb:us-east-1:111122223333:table/"
 
-SECRET_VALUE = "s3cr3t-metadata-value-7f2a"
+SECRET_VALUE = "s3cr3t-metadata-value-7f2a"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 ORDINARY_VALUE = "ordinary-description-value-91c4"
 PRINCIPAL = "AWS:AIDAPRINCIPALVALUE5521"
 SOURCE_IP = "203.0.113.77"
@@ -91,7 +92,7 @@ def _assert_no_values(text):
 @pytest.mark.unit
 class TestAssetIndexerLogsNoFieldValues:
     def _run(self, event):
-        m = _load_indexer("assetIndexer")
+        m = _load_indexer("osAssetIndexer")
         mock_logger = MagicMock()
         with patch.object(m, "logger", mock_logger), \
                 patch.object(m, "asset_storage_table_name", ASSET_TABLE), \
@@ -122,7 +123,7 @@ class TestAssetIndexerLogsNoFieldValues:
 @pytest.mark.unit
 class TestFileIndexerLogsNoFieldValues:
     def _run(self, event):
-        m = _load_indexer("fileIndexer")
+        m = _load_indexer("osFileIndexer")
         mock_logger = MagicMock()
         with patch.object(m, "logger", mock_logger), \
                 patch.object(m, "asset_storage_table_name", ASSET_TABLE), \
@@ -221,7 +222,7 @@ def _logged_calls(mock_logger):
 @pytest.mark.unit
 class TestIndexerSearchServiceErrorsCarryNoValues:
     def _client(self):
-        client = MagicMock()
+        client = route_bulk_to_single_document_calls(MagicMock())
         client.index.side_effect = _immense_term_error()
         manager = MagicMock()
         manager.is_available.return_value = True
@@ -229,7 +230,7 @@ class TestIndexerSearchServiceErrorsCarryNoValues:
         return manager
 
     def test_asset_document_index_failure(self):
-        m = _load_indexer("assetIndexer")
+        m = _load_indexer("osAssetIndexer")
         mock_logger = MagicMock()
         document = MagicMock(str_databaseid="db1", str_assetid="x-asset1", bool_archived=False)
         document.dict.return_value = {"MD_note": VALUE_FRAGMENT}
@@ -241,7 +242,7 @@ class TestIndexerSearchServiceErrorsCarryNoValues:
         mock_logger.exception.assert_not_called()
 
     def test_file_document_index_failure(self):
-        m = _load_indexer("fileIndexer")
+        m = _load_indexer("osFileIndexer")
         mock_logger = MagicMock()
         document = MagicMock(str_databaseid="db1", str_assetid="x-asset1", str_key="/part.glb")
         document.dict.return_value = {"MD_note": VALUE_FRAGMENT}
@@ -253,9 +254,9 @@ class TestIndexerSearchServiceErrorsCarryNoValues:
         mock_logger.exception.assert_not_called()
 
     @pytest.mark.parametrize("module_name, function, document_kwargs", [
-        ("assetIndexer", "index_asset_document",
+        ("osAssetIndexer", "index_asset_document",
          {"str_databaseid": "db1", "str_assetid": "a1", "bool_archived": False}),
-        ("fileIndexer", "index_file_document", {"str_databaseid": "db1", "str_assetid": "a1", "str_key": "/p.glb"}),
+        ("osFileIndexer", "index_file_document", {"str_databaseid": "db1", "str_assetid": "a1", "str_key": "/p.glb"}),
     ])
     def test_rejected_geo_shape_is_not_echoed(self, module_name, function, document_kwargs):
         from opensearchpy.exceptions import RequestError
@@ -264,7 +265,7 @@ class TestIndexerSearchServiceErrorsCarryNoValues:
             400, "mapper_parsing_exception",
             {"error": {"root_cause": [{"type": "mapper_parsing_exception",
                                        "reason": "invalid_shape_exception " + bad_shape}]}})
-        client = MagicMock()
+        client = route_bulk_to_single_document_calls(MagicMock())
         client.index.side_effect = [geo_error, {"result": "created"}]
         manager = MagicMock()
         manager.is_available.return_value = True

@@ -76,9 +76,9 @@ class TestReplaceMetadataCopyArgsLimit:
         with pytest.raises(UserMetadataTooLargeError):
             replace_metadata_copy_args({}, _metadata_of_size(S3_USER_METADATA_LIMIT_BYTES + 1))
 
-    def test_size_counts_utf8_bytes_not_characters(self):
-        # "é" is two bytes in UTF-8
-        assert user_metadata_size({"k": "é"}) == 3
+    def test_size_counts_the_value_as_it_is_sent_not_characters(self):
+        # "é" is sent as the encoded word "=?UTF-8?B?w6k=?=" (16 bytes), not as one character (#2578)
+        assert user_metadata_size({"k": "é"}) == 1 + len("=?UTF-8?B?w6k=?=")
         metadata = {"k": "é" * (S3_USER_METADATA_LIMIT_BYTES // 2)}
         with pytest.raises(UserMetadataTooLargeError):
             replace_metadata_copy_args({}, metadata)

@@ -5,6 +5,7 @@
 
 import React, { useMemo, useState } from "react";
 import Dialog from "../components/Dialog";
+import type { ReturnFocusTo } from "../components/useReturnFocus";
 import Callout from "../components/Callout";
 import { ExecuteWizardBody } from "../wizard/ExecuteWizard";
 import WizardRail, { RailStep } from "../wizard/WizardRail";
@@ -24,6 +25,12 @@ interface ExecuteWorkflowModalProps {
     databaseId?: string;
     /** Preselects the input asset for the wizard. */
     assetId?: string;
+    /**
+     * Where focus returns as the dialog closes when its opener cannot take focus back: a row
+     * menu's item, which has closed with its menu (see `useReturnFocus`). Without it, or when the
+     * element it names cannot take focus, focus returns to the opener.
+     */
+    returnFocusTo?: ReturnFocusTo;
     /**
      * Files the launch should run on, when the caller already knows them (the asset file manager's
      * Automation action). Supplying these lets the picker validate the selection against each
@@ -50,6 +57,7 @@ const ExecuteWorkflowModal: React.FC<ExecuteWorkflowModalProps> = ({
     assetId,
     presetInputFiles,
     presetWorkflow,
+    returnFocusTo,
 }) => {
     const [selectedKey, setSelectedKey] = useState("");
     // The workflow at the moment Continue was pressed. Changing the selection afterwards leaves the
@@ -58,18 +66,32 @@ const ExecuteWorkflowModal: React.FC<ExecuteWorkflowModalProps> = ({
     const [stage, setStage] = useState<"workflow" | "wizard">(
         presetWorkflow ? "wizard" : "workflow"
     );
+    // Whether the wizard's launch request is in flight; the dialog stays open while it is.
+    const [launching, setLaunching] = useState(false);
 
     const listsEnabled = !presetWorkflow;
-    const { data: dbWorkflows = [] } = useAllWorkflows(databaseId, undefined, listsEnabled);
+    const {
+        data: dbWorkflows = [],
+        isLoading: dbWorkflowsLoading,
+        isError: dbWorkflowsFailed,
+        refetch: refetchDbWorkflows,
+    } = useAllWorkflows(databaseId, undefined, listsEnabled);
     // The GLOBAL catalog is fetched separately ONLY when scoped to a database: the unscoped list
     // (`/workflows`) already returns every workflow the caller can see, GLOBAL included. Fetching it
     // again there produced a list with each GLOBAL workflow twice — and duplicate option keys break
     // the picker's list reconciliation, which is why typing in its search appeared to do nothing.
-    const { data: globalWorkflows = [] } = useAllWorkflows(
-        "GLOBAL",
-        undefined,
-        !!databaseId && listsEnabled
-    );
+    const {
+        data: globalWorkflows = [],
+        isLoading: globalWorkflowsLoading,
+        isError: globalWorkflowsFailed,
+        refetch: refetchGlobalWorkflows,
+    } = useAllWorkflows("GLOBAL", undefined, !!databaseId && listsEnabled);
+    const workflowsLoading = dbWorkflowsLoading || globalWorkflowsLoading;
+    const workflowsFailed = dbWorkflowsFailed || globalWorkflowsFailed;
+    const retryWorkflows = () => {
+        if (dbWorkflowsFailed) refetchDbWorkflows();
+        if (globalWorkflowsFailed) refetchGlobalWorkflows();
+    };
     const allWorkflows = useMemo(() => {
         // Deduplicated defensively as well: a workflow must never appear twice even if both scopes
         // return it.
@@ -173,6 +195,8 @@ const ExecuteWorkflowModal: React.FC<ExecuteWorkflowModalProps> = ({
             title={title}
             size="lg"
             footer={footer}
+            busy={launching}
+            returnFocusTo={returnFocusTo}
         >
             {stage === "workflow" && (
                 <div className="flex flex-col gap-4 md:flex-row md:gap-6">
@@ -184,6 +208,9 @@ const ExecuteWorkflowModal: React.FC<ExecuteWorkflowModalProps> = ({
                             selectedKey={selectedKey}
                             onSelect={setSelectedKey}
                             presetInputFiles={presetInputFiles}
+                            loading={workflowsLoading}
+                            loadFailed={workflowsFailed}
+                            onRetry={retryWorkflows}
                         />
                     </div>
                 </div>
@@ -225,6 +252,7 @@ const ExecuteWorkflowModal: React.FC<ExecuteWorkflowModalProps> = ({
                         onJumpTo={(stepId) => {
                             if (stepId === "workflow") setStage("workflow");
                         }}
+                        onLaunchingChange={setLaunching}
                     />
                 </div>
             )}

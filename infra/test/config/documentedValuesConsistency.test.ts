@@ -225,11 +225,18 @@ describe("documented values match the code that produces them", () => {
             expect(offending).toEqual([]);
         });
 
-        test("states that the bucket must be in the deployment Region", () => {
-            // getConfig() now rejects a mismatch, so the page must not describe it as merely recommended.
-            expect(extMd).toMatch(
-                /same AWS Region as the deployment|must equal the VAMS deployment Region/i
-            );
+        test("states the default-bucket Region rule and describes cross-Region buckets as supported", () => {
+            // getConfig() accepts a non-default bucket in another Region of the partition and rejects
+            // only a cross-Region DEFAULT bucket, so the page must say exactly that — neither "must
+            // equal the deployment Region" for every bucket nor "cross-Region is not supported".
+            expect(extMd).toMatch(/default asset bucket[^\n]*must be in the deployment Region/i);
+            expect(extMd).toMatch(/^## Cross-Region buckets$/m);
+            const offending = extMd
+                .split("\n")
+                .filter((l) =>
+                    /cross-Region is not supported|must equal the VAMS deployment Region/i.test(l)
+                );
+            expect(offending).toEqual([]);
         });
 
         test("does not describe the external KMS grant as manual-only", () => {
@@ -598,8 +605,13 @@ describe("no partition guard blocks the NVIDIA GenAI pipelines", () => {
         if (config.app.useAlb?.enabled) {
             config.app.useAlb.domainHost = "vams-t1.example.com";
             config.app.useAlb.certificateArn =
-                "arn:aws:acm:us-east-1:123456789012:certificate/" +
-                "11111111-2222-3333-4444-555555555555";
+                `arn:${
+                    region.startsWith("us-gov")
+                        ? "aws-us-gov"
+                        : region.startsWith("eusc")
+                        ? "aws-eusc"
+                        : "aws"
+                }:acm:${region}:123456789012:certificate/` + "11111111-2222-3333-4444-555555555555";
             config.app.useAlb.optionalHostedZoneId = "";
         }
         mutate?.(config);

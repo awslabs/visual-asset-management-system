@@ -12,7 +12,6 @@ import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../../config/config";
 import { generateUniqueNameHash } from "../../../helper/security";
 
-/* eslint-disable @typescript-eslint/no-empty-interface */
 export interface SecurityGroupGatewayPipelineConstructProps extends cdk.StackProps {
     config: Config.Config;
     vpc: ec2.IVpc;

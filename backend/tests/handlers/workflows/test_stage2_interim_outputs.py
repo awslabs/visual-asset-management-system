@@ -282,6 +282,7 @@ class TestInterimPipelineTracking:
              patch.object(ipt.eo, "record_pipeline_output_files", MagicMock()), \
              patch.object(ipt.eo, "set_pipeline_status", MagicMock()), \
              patch.object(ipt.eo, "set_pipeline_status_running", run_status), \
+             patch.object(ipt, "_next_pipeline_override_used", return_value=None), \
              patch.object(ipt, "_get_original_input_entries", return_value=[]):
             ipt.lambda_handler(self._event(body), MagicMock())
         run_status.assert_called_once()
@@ -345,6 +346,34 @@ class TestInterimPipelineTracking:
         # Shadowed entry keeps the original asset identity for traceability.
         assert by_rel["/test/pump.e57"]["assetId"] == "a1"
         assert result["inputManifestS3Location"].endswith("pipeline2/manifest.json")
+
+    @pytest.mark.parametrize("sent, expected", [
+        ({"outputAssetRootS3Key": "a1xyz/"}, "a1xyz/"),
+        ({"outputAssetRootS3Key": ""}, ""),   # a results-only run
+        ({}, ""),                             # a definition generated before ASL schema version 7
+    ])
+    def test_next_manifest_names_the_output_asset_root_key(self, sent, expected):
+        # #2292: a later step's manifest carries the output asset's root key the launch sent, so
+        # {{outputTargetAssetRootS3Key}} renders the same value at every step.
+        inputs_table = MagicMock(query=MagicMock(return_value={"Items": []}))
+        body = {
+            "workflowExecutionId": "EXEC1",
+            "workflowExecutionS3InputOutputBucket": "abkt",
+            "outputFilesPrefix": "pipelines/wei/EXEC1/files/",
+            "nextPipelineManifestS3Key": "pipelines/workflowExecutionInputs/EXEC1/pipeline2/manifest.json",
+            "nextPipelineConfigS3Key": "pipelines/workflowExecutionInputs/EXEC1/pipeline2/config.json",
+            "outputAssetId": "a1", "outputDatabaseId": "db", **sent,
+        }
+        captured = {}
+        put_object = MagicMock(side_effect=lambda **kw: captured.update({kw["Key"]: kw["Body"]}))
+        with patch.object(ipt.dynamodb, "Table", return_value=inputs_table), \
+             patch.object(ipt.s3c, "put_object", put_object), \
+             patch.object(ipt.s3c, "get_object", MagicMock(side_effect=_absent_object_error())), \
+             patch.object(ipt.eo, "list_current_output_files", return_value=[]):
+            ipt.prepare_next_pipeline(body)
+        envelope = json.loads(captured[body["nextPipelineManifestS3Key"]].decode("utf-8"))
+        assert envelope["outputTarget"]["assetId"] == "a1"
+        assert envelope["outputTarget"]["assetRootS3Key"] == expected
 
     def test_next_pipeline_config_template_tags_rendered(self):
         # The interim lambda reads the next pipeline's raw config from S3, renders its template tags
@@ -743,6 +772,8 @@ class TestInterimRunIoHonoursTheBasePrefix:
         _written, _listed, manifest, _result = _run_interim(dict(_PREFIXED_BODY))
         assert manifest["outputs"] == {
             "bucket": "run-bkt",
+            # The run bucket is the default asset bucket, which is in the deployment Region.
+            "bucketRegion": "us-east-1",
             "files": "vams-assets/pipelines/p1/job-1/output/EXEC1/files/",
             "previews": "vams-assets/pipelines/p1/job-1/output/EXEC1/previews/",
             "metadata": "vams-assets/pipelines/p1/job-1/output/EXEC1/metadata/",

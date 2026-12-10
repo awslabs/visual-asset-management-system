@@ -9,18 +9,27 @@ import * as ecr from "aws-cdk-lib/aws-ecr";
 import * as codebuild from "aws-cdk-lib/aws-codebuild";
 import * as s3assets from "aws-cdk-lib/aws-s3-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as kms from "aws-cdk-lib/aws-kms";
 import * as cr from "aws-cdk-lib/custom-resources";
 import * as path from "path";
 import { Stack, RemovalPolicy, Duration } from "aws-cdk-lib";
 import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../../../../config/config";
 import { contentImageTag } from "../../../../../helper/containerImageTag";
+import {
+    NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY,
+    NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+    addIamNagSuppressions,
+} from "../../../../../helper/security";
+import { codeBuildTriggerCode } from "../../../constructs/codeBuildTrigger";
 
 export interface SplatToolboxCodeBuildConstructProps extends cdk.StackProps {
     config: Config.Config;
     vpc: ec2.IVpc;
     pipelineSubnets: ec2.ISubnet[];
     pipelineSecurityGroups: ec2.ISecurityGroup[];
+    /** `storageResources.encryption.kmsKey`: the shared VAMS key, undefined when the CMK is off. */
+    kmsKey?: kms.IKey;
 }
 
 export interface PipelineEcrRepo {
@@ -52,8 +61,17 @@ export class SplatToolboxCodeBuildConstruct extends Construct {
         const account = Stack.of(this).account;
 
         // ECR Repository — no explicit repositoryName so CDK auto-generates a unique name
-        // per deployment (avoids collisions across multiple VAMS stacks in the same region)
+        // per deployment (avoids collisions across multiple VAMS stacks in the same region).
+        // Encrypted with the shared VAMS key when the CMK is on, imported by ARN so no derived grant
+        // reaches the storage stack's key policy (infra/CLAUDE.md, encryption trap 2); AES-256 without.
+        const encryptionKey = props.kmsKey
+            ? kms.Key.fromKeyArn(this, "SplatToolboxEcrKmsKeyRef", props.kmsKey.keyArn)
+            : undefined;
         const repository = new ecr.Repository(this, "EcrRepo-splat-toolbox", {
+            encryption: encryptionKey
+                ? ecr.RepositoryEncryption.KMS
+                : ecr.RepositoryEncryption.AES_256,
+            encryptionKey,
             removalPolicy: RemovalPolicy.DESTROY,
             emptyOnDelete: true,
             imageScanOnPush: true,
@@ -143,24 +161,7 @@ export class SplatToolboxCodeBuildConstruct extends Construct {
             runtime: Config.LAMBDA_PYTHON_RUNTIME,
             handler: "index.handler",
             timeout: Duration.minutes(1),
-            code: cdk.aws_lambda.Code.fromInline(`
-import boto3
-import cfnresponse
-
-def handler(event, context):
-    try:
-        request_type = event.get("RequestType", "")
-        if request_type in ("Create", "Update"):
-            project_name = event["ResourceProperties"]["ProjectName"]
-            client = boto3.client("codebuild")
-            response = client.start_build(projectName=project_name)
-            build_id = response["build"]["id"]
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {"BuildId": build_id})
-        else:
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
-    except Exception as e:
-        cfnresponse.send(event, context, cfnresponse.FAILED, {"Error": str(e)})
-`),
+            code: codeBuildTriggerCode(),
         });
 
         // Grant the trigger Lambda permission to start builds
@@ -175,11 +176,16 @@ def handler(event, context):
             onEventHandler: triggerFunction,
         });
 
+        // EcrRepositoryUri is a trigger input: AWS CloudFormation invokes the Update handler only when a
+        // property changes, and a CMK flip replaces the repository (its encryption is immutable) while
+        // ProjectName and SourceHash stay the same. The new URI re-fires the build into the new, empty
+        // repository the job definition then points at.
         new cdk.CustomResource(this, "BuildTriggerCR-splat-toolbox", {
             serviceToken: triggerProvider.serviceToken,
             properties: {
                 ProjectName: project.projectName,
                 SourceHash: sourceAsset.assetHash,
+                EcrRepositoryUri: repository.repositoryUri,
             },
         });
 
@@ -222,10 +228,6 @@ def handler(event, context):
             triggerProvider,
             [
                 {
-                    id: "AwsSolutions-IAM4",
-                    reason: "Custom resource provider framework uses AWS managed policies for basic Lambda execution. This is CDK-managed infrastructure.",
-                },
-                {
                     id: "AwsSolutions-IAM5",
                     reason: "Custom resource provider framework requires wildcard permissions for log group creation. This is CDK-managed infrastructure.",
                 },
@@ -236,15 +238,19 @@ def handler(event, context):
             ],
             true
         );
+        addIamNagSuppressions(triggerProvider, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "Custom resource provider framework uses AWS managed policies for basic Lambda execution. This is CDK-managed infrastructure.",
+                appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
+            },
+            NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+        ]);
 
         // Suppressions for the trigger function itself
         NagSuppressions.addResourceSuppressions(
             triggerFunction,
             [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
-                },
                 {
                     id: "AwsSolutions-IAM5",
                     reason: "Build trigger Lambda role requires wildcard for log stream creation under its log group.",
@@ -252,6 +258,14 @@ def handler(event, context):
             ],
             true
         );
+        addIamNagSuppressions(triggerFunction, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
+                appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
+            },
+            NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+        ]);
 
         this.splatToolboxRepo = {
             repository,
@@ -262,7 +276,7 @@ def handler(event, context):
         new cdk.CfnOutput(this, "SplatToolboxCodeBuildProject", {
             value: project.projectName,
             description:
-                "CodeBuild project name for the Splat Toolbox container. Check build status: aws codebuild list-builds-for-project --project-name <value>",
+                "CodeBuild project name for the Splat Toolbox container. Check build status, then run the pipeline once it prints SUCCEEDED: aws codebuild batch-get-builds --ids \"$(aws codebuild list-builds-for-project --project-name <value> --no-paginate --query 'ids[0]' --output text)\" --query 'builds[0].buildStatus' --output text",
         });
     }
 }

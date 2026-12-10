@@ -67,7 +67,7 @@ def _env(upload_record):
             patch.object(uf, "get_default_bucket_details", return_value={
                 "bucketId": "b1", "bucketName": "asset-bucket", "baseAssetsPrefix": "",
                 "bucketRegion": "us-east-1"}), \
-            patch.object(uf, "bucket_region_for_name", return_value="us-east-1", create=True), \
+            patch.object(uf, "bucket_region_for_name", return_value="us-east-1"), \
             patch.object(uf, "get_database_details", return_value={"databaseId": "db-1"}), \
             patch.object(uf, "asset_upload_table", MagicMock()), \
             patch.object(uf, "asset_table", MagicMock()), \
@@ -118,7 +118,7 @@ def _external_request(*keys):
     return CompleteExternalUploadRequestModel(
         assetId="asset-1", databaseId="db-1", uploadType="assetFile",
         files=[{"relativeKey": k, "tempKey": TEMP_PREFIX + k.lstrip("/")} for k in keys],
-        workflowId="wf1", workflowExecutionId="0123456789abcdef0123456789abcdef",
+        workflowId="wf1", workflowExecutionId="0123456789abcdef0123456789abcdef",  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         changeUserId="user1")
 
 

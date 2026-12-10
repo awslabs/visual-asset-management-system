@@ -73,14 +73,52 @@ jobs:
             - name: Prettier Check
               run: npm run prettier-check
 
-            # web/.eslintrc.cjs loads eslint-plugin-react-hooks, which only web/ installs. The viewer
-            # postinstall builds are skipped: ESLint does not load them.
-            - name: Npm ci web directory
-              working-directory: web
-              run: npm ci --ignore-scripts
-
             - name: eslint
               run: npm run lint
+
+    # Lock check and vulnerability audit of every Python project that has a uv.lock. The script finds
+    # the projects with `git ls-files`, so a new uv.lock is audited without editing this job, and
+    # infra/test/ci/pythonDependencyLocks.test.ts fails a new Python dependency set that has neither a
+    # uv.lock nor an exemption. Per project: `uv lock --check`, regeneration of each committed export
+    # (requirements.txt) with a diff, and pip-audit of the exports. Any advisory not on
+    # .github/python-audit-allowlist.json for its project fails the job, as does an allowlist entry with
+    # no reason, no projects, a past review date or a project with no matching finding, and an advisory
+    # service that cannot be reached. One job loops over the projects (no matrix): each check takes
+    # seconds, and one job writes one summary. Before the audit, the job checks that every ignore rule
+    # in .grype.yaml is exact-scoped and cites an allowlist entry for its package and project.
+    python-dependency-audit:
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout repo
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/checkout@v4
+
+            - name: Setup Python Version
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.13
+
+            # Static: reads .grype.yaml, the allowlist and the tracked uv.lock files; no grype, no network.
+            - name: Check .grype.yaml against the allowlist
+              run: python .github/scripts/grype_ignore_check.py
+
+            # The uv version every pyproject.toml requires (`[tool.uv] required-version`), checked
+            # against the SHA-256 of its release archive. No cache: the audit resolves nothing new.
+            - name: Setup uv
+              uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+              with:
+                  version: "0.13.8"
+                  checksum: 5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91 # pragma: allowlist secret
+                  enable-cache: false
+
+            - name: Check and audit every uv.lock
+              env:
+                  PIP_AUDIT_VERSION: "2.10.1"
+              run: python .github/scripts/python_dependency_audit.py
 
     # Security scan of the source tree. Findings are report-only; a scan that does not run fails the
     # job. It runs before any dependency install, so it scans the checked-out source only.
@@ -264,7 +302,7 @@ jobs:
                   path: ash-output/
                   retention-days: 7
 
-    # The VamsCLI suite. Its build backend is setuptools, so no Poetry install is needed.
+    # The VamsCLI suite, installed from tools/VamsCLI/uv.lock. Its build backend stays setuptools.
     vamscli-test:
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
         runs-on: ubuntu-latest
@@ -281,10 +319,25 @@ jobs:
               with:
                   python-version: 3.12.16
 
+            # The uv version every pyproject.toml requires (`[tool.uv] required-version`), checked
+            # against the SHA-256 of its release archive. No cache: the suite installs from the lock.
+            - name: Setup uv
+              uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+              with:
+                  version: "0.13.8"
+                  checksum: 5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91 # pragma: allowlist secret
+                  enable-cache: false
+
+            # The locked set (tools/VamsCLI/uv.lock) with the dev extra, in tools/VamsCLI/.venv; the venv's
+            # bin directory goes on PATH so the suites below run in it. uv does not change what users
+            # install: the published package keeps its ranged dependencies and pip.
             - name: Install VamsCLI dependencies
               working-directory: tools/VamsCLI
+              env:
+                  UV_PYTHON_DOWNLOADS: never
               run: |
-                  pip install -e ".[dev]"
+                  uv sync --frozen --extra dev --python 3.12
+                  echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
             - name: Run VamsCLI pytest tests
               working-directory: tools/VamsCLI
@@ -358,6 +411,41 @@ jobs:
                   include-hidden-files: true
                   retention-days: 1
 
+    # Builds the documentation site on every pull request and on pushes to development and
+    # development-*, without deploying it. The site fails its build on a broken link or anchor
+    # (docusaurus.config.ts), and docs.yml builds it only on pushes to main and release/**, so without
+    # this job a broken link merged on development would first fail at release time. Pushes to main
+    # and release/** skip it: docs.yml builds the site there.
+    docs-build:
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) && !(github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))) }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - name: Checkout repo
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/checkout@v4
+
+            - name: Setup node
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-node@v4
+              with:
+                  node-version: "22"
+                  cache: npm
+                  cache-dependency-path: documentation/docusaurus-site/package-lock.json
+
+            - name: Pin npm version
+              run: npm install -g npm@11.19.1
+
+            - name: Npm ci documentation site
+              working-directory: documentation/docusaurus-site
+              run: npm ci
+
+            - name: Build documentation site
+              working-directory: documentation/docusaurus-site
+              run: npm run build
+
     # One TypeScript type check over all of infra (lib, bin, config, test). The infra Jest suite
     # compiles transpile-only (infra/tsconfig.json sets isolatedModules), so a type error fails here and
     # not in the shards.
@@ -408,9 +496,10 @@ jobs:
               uses: actions/checkout@v4
 
             - name: Download web build
-              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
-              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
-              uses: actions/download-artifact@v4
+              # Pinned to the commit of v4.3.0 (the release the v4 tag points to) rather than the major tag:
+              # dependency scanners read `@v4` as version 4.0.0, inside the range of an advisory fixed in
+              # 4.1.3, and report it.
+              uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
               with:
                   name: web-dist
                   path: web/dist
@@ -462,9 +551,10 @@ jobs:
               uses: actions/checkout@v4
 
             - name: Download web build
-              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
-              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
-              uses: actions/download-artifact@v4
+              # Pinned to the commit of v4.3.0 (the release the v4 tag points to) rather than the major tag:
+              # dependency scanners read `@v4` as version 4.0.0, inside the range of an advisory fixed in
+              # 4.1.3, and report it.
+              uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
               with:
                   name: web-dist
                   path: web/dist
@@ -536,10 +626,20 @@ jobs:
               working-directory: web
               run: npm ci --ignore-scripts
 
+            # Only the Cesium viewer's install script (the other viewer postinstall builds are not needed
+            # by the unit tests): it installs the lockfile-pinned @cesium/engine under the 7-day
+            # min-release-age rule (customInstalls/cesium/.npmrc) and bundles public/viewers/cesium/Cesium.js,
+            # which the real-Cesium request hook tests load.
+            - name: Install the Cesium bundle
+              working-directory: web
+              run: node ./customInstalls/cesium/cesiumInstall.js
+
             - name: Web test
               working-directory: web
               env:
                   CI: "true"
+                  # A missing Cesium bundle fails the real-Cesium suite instead of skipping it.
+                  REQUIRE_CESIUM_BUNDLE: "1"
               run: npx jest --ci --coverage
 
     # The backend suite, on every push and pull request the workflow runs for.
@@ -551,11 +651,11 @@ jobs:
     #
     # `backendPipelines` runs in the pipelines-test job below, not here.
     #
-    # The backend requires Python >= 3.13 (backend/pyproject.toml: requires-python = ">=3.13,<4"),
-    # and EVERY line of requirements-dev.txt carries a `; python_version >= "3.13"` marker
-    # because it is exported from a lock resolved under that constraint. Under an older interpreter
-    # every marker evaluates FALSE, so `pip install -r requirements-dev.txt` installs nothing,
-    # exits 0, and pytest then fails at collection.
+    # The backend requires Python >= 3.13 (backend/pyproject.toml: requires-python = ">=3.13,<4").
+    # requirements-dev.txt is the pinned export of backend/uv.lock (dev group included), and pip
+    # installs that file so the suite runs on exactly the versions backend/tests/
+    # test_base_layer_dependency_parity.py compares with the base layer. The lock is resolved for
+    # Python 3.13 and newer, so keep setup-python on 3.13.
     backend-test:
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
         runs-on: ubuntu-latest
@@ -585,7 +685,8 @@ jobs:
     # The pipeline suites under backendPipelines/. Their test modules share basenames across pipelines
     # and no tests directory is a package, so one pytest process over the tree fails at collection.
     # backendPipelines/ci/pipeline_tests.py finds every tests directory, builds each one's environment
-    # from its own requirements, and runs one pytest process per directory. It splits the directories
+    # from its own requirements (uv installs the committed exports of the uv locks), and runs one pytest
+    # process per directory. It splits the directories
     # into three groups, one job each, so a new directory runs without a workflow edit. A directory
     # whose tests render is marked in backendPipelines/ci/suite-settings.json and runs under xvfb-run. A directory
     # that cannot run on a CPU-only runner is listed with its reason in
@@ -614,6 +715,16 @@ jobs:
               with:
                   python-version: 3.12.16
 
+            # The runner builds each suite's environment with uv from the committed exports. The version
+            # every pyproject.toml requires (`[tool.uv] required-version`), checked against the SHA-256 of
+            # its release archive.
+            - name: Setup uv
+              uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+              with:
+                  version: "0.13.8"
+                  checksum: 5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91 # pragma: allowlist secret
+                  enable-cache: false
+
             - name: Install the system packages the group's suites need
               # A suite that renders (headlessDisplay in suite-settings.json) runs under xvfb-run; the runner
               # prints that group's packages and nothing for the other groups.
@@ -639,6 +750,47 @@ jobs:
                   path: ${{ runner.temp }}/pipeline-tests/logs/
                   retention-days: 7
 
+    # Golden round trip of the 3D Basic Conversion image: builds the container exactly as CDK does,
+    # runs it under the Lambda runtime interface emulator against an S3 stand-in (moto), and converts a
+    # generated fixture of every accepted input format to every written output format, checking triangle
+    # and point counts, bounding box and textures. The unit suite in pipelines-test stubs or bypasses the
+    # image; this job is what proves the image's own dependency set converts. The fixtures are generated
+    # by tests/test_3dbasic_golden_round_trip.py, so nothing is downloaded. Python 3.12 matches the image.
+    conversion-3dbasic-golden:
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        steps:
+            - name: Checkout repo
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/checkout@v4
+
+            - name: Setup Python
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.12.16
+
+            # The image's own locked packages (to generate fixtures and load results with the same trimesh
+            # the image ships), then the test tools that are not part of the image.
+            - name: Install the test environment
+              run: |
+                  python -m pip install --require-hashes -r backendPipelines/conversion/3dBasic/lambdaContainer/requirements.txt
+                  python -m pip install pytest==9.2.0 boto3==1.44.5 "moto[server,s3]==5.2.5"
+
+            - name: Build the image and run the golden round trip
+              run: bash backendPipelines/conversion/3dBasic/lambdaContainer/tests/golden/run_golden.sh
+
+            # The same cells on the image's AWS Batch target (non-root user, batch_entry.py entrypoint), so a
+            # change that breaks the Batch output or entrypoint cannot pass with the Lambda run alone.
+            - name: Build the Batch target and run the golden round trip
+              env:
+                  GOLDEN_TARGET: batch
+                  GOLDEN_IMAGE: vams-3dbasic-golden-batch
+              run: bash backendPipelines/conversion/3dBasic/lambdaContainer/tests/golden/run_golden.sh
+
     # The VamsMCP suite. The server imports vamscli, which is not on PyPI, so VamsCLI is installed from
     # its directory first. The mcp SDK needs Pydantic v2, so this suite has a job of its own rather
     # than sharing the backend's Pydantic v1 environment.
@@ -659,11 +811,24 @@ jobs:
               with:
                   python-version: 3.12.16
 
+            # The uv version every pyproject.toml requires (`[tool.uv] required-version`), checked
+            # against the SHA-256 of its release archive. No cache: the suite installs from the lock.
+            - name: Setup uv
+              uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+              with:
+                  version: "0.13.8"
+                  checksum: 5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91 # pragma: allowlist secret
+                  enable-cache: false
+
+            # The locked set (tools/VamsMCP/uv.lock) with the dev extra, in tools/VamsMCP/.venv. The lock
+            # resolves vamscli from ../VamsCLI as an editable install, as this job always installed it.
             - name: Install VamsMCP dependencies
               working-directory: tools/VamsMCP
+              env:
+                  UV_PYTHON_DOWNLOADS: never
               run: |
-                  pip install -e ../VamsCLI
-                  pip install -e ".[dev]"
+                  uv sync --frozen --extra dev --python 3.12
+                  echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
             - name: Run VamsMCP pytest tests
               working-directory: tools/VamsMCP

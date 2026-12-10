@@ -27,13 +27,16 @@ jest.mock("react-router", () => ({
 }));
 
 jest.mock("../../services/APIService", () => ({
-    fetchAsset: jest.fn(
-        async ({ databaseId, assetId }: { databaseId: string; assetId: string }) => ({
-            assetId,
-            databaseId,
-            assetName: `Asset ${assetId}`,
-            isDistributable: true,
-        })
+    fetchAssetWithStatus: jest.fn(
+        async ({ databaseId, assetId }: { databaseId: string; assetId: string }) => [
+            true,
+            {
+                assetId,
+                databaseId,
+                assetName: `Asset ${assetId}`,
+                isDistributable: true,
+            },
+        ]
     ),
     fetchFileInfo: jest.fn(
         async ({ assetId, fileKey }: { databaseId: string; assetId: string; fileKey: string }) => [
@@ -66,9 +69,9 @@ jest.mock("../../visualizerPlugin/components/DynamicViewer", () => ({
     ),
 }));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const ViewFile = require("./ViewFile").default;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { fetchFileInfo } = require("../../services/APIService");
 
 /** A pasted link: no navigation state, the file path in the URL. */

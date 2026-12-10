@@ -35,14 +35,13 @@ os.environ.setdefault("AWS_REGION", "us-east-1")
 
 # The real handler loaders from the suites that already drive each path. They are imported at
 # module level: the assetExportService loader pulls in the assetFiles suite, whose module-level
-# import must run before the root conftest's autouse fixture. (2.6.7 hotfix port: the streamAsset
-# loader comes from the Range-casing suite; release/2.6.7 has no test_stream_expose_headers.py.)
+# import must run before the root conftest's autouse fixture.
 from tests.handlers.assets.test_assetExportService_authz_fail_closed import (  # noqa: E402
     _load_asset_export_service,
 )
 from tests.handlers.assets.test_downloadAsset_bulk import _load as _load_download  # noqa: E402
 from tests.handlers.assets.test_downloadAsset_key_containment import _wire as _wire_download_module  # noqa: E402
-from tests.handlers.assets.test_streamAsset_range_header_casing import (  # noqa: E402
+from tests.handlers.assets.test_stream_expose_headers import (  # noqa: E402
     _load as _load_stream,
     _wire as _wire_stream,
 )

@@ -159,7 +159,7 @@ describe("no hardcoded commercial partition ARNs reach a restricted template", (
         const s = synth(name);
         const hits = s.grep(/"arn:aws:[a-z0-9-]+:/);
         BASELINE.set(name, hits.length);
-        // eslint-disable-next-line no-console
+
         console.log(
             `[T1] ${name}: ${hits.length} resource(s) contain a literal commercial ARN` +
                 (hits.length

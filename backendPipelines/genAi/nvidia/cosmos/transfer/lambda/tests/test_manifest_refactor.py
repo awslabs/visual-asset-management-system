@@ -109,6 +109,8 @@ class TestVamsExecute:
             "inputMetadataS3Location": "s3://abkt/pipelines/workflowExecutionInputs/E1/metadata.json",
             "systemConfig": {"orchestrationBusArn": "arn:bus",
                              "orchestrationEventPrefix": "vams.prod.execution.E1.pipeline.P1"},
+            # Written by VAMS for each input asset root: no other asset is stored inside this one.
+            "assetNestedLocations": [],
         }
 
     def _metadata_envelope(self, prompt="A rainy city street", control_type="seg",
@@ -183,8 +185,7 @@ class TestVamsExecute:
         # The boundary extraction (prompt / control) yields the SAME value whether the
         # metadata is read from S3 (manifest path) or from the legacy inline payload field.
         mod = self._load()
-        envelope = self._metadata_envelope(prompt="Cyberpunk alley", control_type="seg",
-                                           control_path="c/seg.mp4")
+        envelope = self._metadata_envelope(prompt="Cyberpunk alley", control_type="seg", control_path="")
 
         # (a) read from S3 via the manifest's inputMetadataS3Location.
         s3_a = self._s3_with(self._manifest(), envelope, {})
@@ -208,7 +209,7 @@ class TestVamsExecute:
 
         assert payload_a["cosmosPrompt"] == payload_b["cosmosPrompt"] == "Cyberpunk alley"
         assert payload_a["controlType"] == payload_b["controlType"] == "seg"
-        assert payload_a["controlPath"] == payload_b["controlPath"] == "c/seg.mp4"
+        assert payload_a["controlPath"] == payload_b["controlPath"] == ""
 
     def test_legacy_fallback_without_manifest(self):
         mod = self._load()

@@ -11,6 +11,10 @@ import * as cdk from "aws-cdk-lib";
 import { Stack, NestedStack } from "aws-cdk-lib";
 import { GarnetFrameworkBuilderNestedStack } from "./garnetFramework/garnetFrameworkBuilder-nestedStack";
 import { PhysnaSyncBuilderNestedStack } from "./physna/physnaSyncBuilder-nestedStack";
+import { EdhWorkstationsBuilderNestedStack } from "./edhWorkstations/edhWorkstationsBuilder-nestedStack";
+import { MirisBuilderNestedStack } from "./miris/mirisBuilder-nestedStack";
+import { MirisUploadBuilderNestedStack } from "./miris/upload/mirisUploadBuilder-nestedStack";
+import { SecurityGroupGatewayPipelineConstruct } from "../pipelines/constructs/securitygroup-gateway-pipeline-construct";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
 import { RouteRegistry } from "../apiLambda/apiRouteRegistry";
@@ -20,15 +24,21 @@ import { LAMBDA_NODE_RUNTIME } from "../../../config/config";
 import * as kms from "aws-cdk-lib/aws-kms";
 import { NagSuppressions } from "cdk-nag";
 import { suppressCdkNagLambda } from "../../helper/security";
+import { ADDON_APP_FEATURES } from "../../../common/addonAppFeatures";
+import { VAMS_APP_FEATURES } from "../../../common/vamsAppFeatures";
 
 export interface AddonBuilderNestedStackProps extends cdk.StackProps {
     config: Config.Config;
     vpc: ec2.IVpc;
     privateSubnets: ec2.ISubnet[];
     isolatedSubnets: ec2.ISubnet[];
+    vpceSecurityGroup: ec2.ISecurityGroup;
     storageResources: storageResources;
     lambdaCommonBaseLayer: LayerVersion;
     registry: RouteRegistry;
+    apiKeyServiceFunction: lambda.IFunction;
+    // vamsSchema import CR lambda name (ApiBuilder2), for add-on pipelines that register with VAMS.
+    importGlobalPipelineWorkflowV2FunctionName: string;
 }
 
 /**
@@ -38,6 +48,18 @@ const defaultProps: Partial<AddonBuilderNestedStackProps> = {};
 
 export class AddonBuilderNestedStack extends NestedStack {
     public pipelineVamsLambdaFunctionNames: string[] = [];
+    /** Feature switches for the enabled add-ons, pushed by the core stack. */
+    public readonly enabledFeatures: string[] = [];
+    /**
+     * True when an enabled add-on invokes `apiKeyServiceFunction`, so the core stack deploys this
+     * stack after ApiBuilder. With no such add-on the stack keeps the dependencies it has without one.
+     */
+    public readonly usesApiKeyService: boolean = false;
+    /**
+     * True when an enabled add-on builds a pipeline that registers with VAMS through the vamsSchema
+     * import Lambda (ApiBuilder2); the core stack then deploys this stack after ApiBuilder2.
+     */
+    public invokesVamsSchemaImportFunction = false;
 
     constructor(parent: Construct, name: string, props: AddonBuilderNestedStackProps) {
         super(parent, name);
@@ -74,6 +96,113 @@ export class AddonBuilderNestedStack extends NestedStack {
                     lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
                     registry: props.registry,
                 }
+            );
+
+            // The Physna add-on frontend features (viewer today, more planned)
+            // are gated by a single feature flag so the web UI only surfaces
+            // them when the add-on is deployed.
+            this.enabledFeatures.push(ADDON_APP_FEATURES.PHYSNA_ADDON);
+        }
+
+        //EDH Workstations
+        if (props.config.app.addons.useEdhWorkstations.enabled) {
+            const edhWorkstationsBuilderNestedStack = new EdhWorkstationsBuilderNestedStack(
+                this,
+                "EdhWorkstationsBuilderNestedStack",
+                {
+                    ...props,
+                    config: props.config,
+                    storageResources: props.storageResources,
+                    vpc: props.vpc,
+                    privateSubnets: props.privateSubnets,
+                    isolatedSubnets: props.isolatedSubnets,
+                    lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+                    registry: props.registry,
+                    apiKeyServiceFunction: props.apiKeyServiceFunction,
+                }
+            );
+
+            // The add-on mints the desktop session keys through the API key service.
+            this.usesApiKeyService = true;
+
+            // The EDH Workstations add-on gates its web pages, CLI group and MCP tools on one flag,
+            // with a further flag for each of the optional container-job and AMI recipe surfaces.
+            this.enabledFeatures.push(ADDON_APP_FEATURES.EDH_WORKSTATIONS);
+            if (props.config.app.addons.useEdhWorkstations.containers.enabled) {
+                this.enabledFeatures.push(ADDON_APP_FEATURES.EDH_CONTAINERS);
+            }
+            if (props.config.app.addons.useEdhWorkstations.amiBuilds.enabled) {
+                this.enabledFeatures.push(ADDON_APP_FEATURES.EDH_AMI_RECIPES);
+            }
+        }
+
+        //Miris Spatial Streaming
+        if (props.config.app.addons.useMirisStreaming.enabled) {
+            const mirisBuilderNestedStack = new MirisBuilderNestedStack(
+                this,
+                "MirisBuilderNestedStack",
+                {
+                    ...props,
+                    config: props.config,
+                    storageResources: props.storageResources,
+                    vpc: props.vpc,
+                    isolatedSubnets: props.isolatedSubnets,
+                    lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+                    registry: props.registry,
+                }
+            );
+
+            // The Miris streaming viewer is gated by this flag, so the web UI only surfaces it
+            // when the add-on is deployed.
+            this.enabledFeatures.push(ADDON_APP_FEATURES.MIRIS_ADDON);
+
+            //Miris upload pipeline (AWS Batch on Fargate in the private pipeline subnets)
+            if (props.config.app.addons.useMirisStreaming.upload.enabled) {
+                const pipelineNetwork = new SecurityGroupGatewayPipelineConstruct(
+                    this,
+                    "PipelineNetwork",
+                    {
+                        config: props.config,
+                        vpc: props.vpc,
+                        vpceSecurityGroup: props.vpceSecurityGroup,
+                        privateSubnets: props.privateSubnets,
+                        isolatedSubnets: props.isolatedSubnets,
+                    }
+                );
+
+                const mirisUploadBuilderNestedStack = new MirisUploadBuilderNestedStack(
+                    this,
+                    "MirisUploadBuilderNestedStack",
+                    {
+                        config: props.config,
+                        storageResources: props.storageResources,
+                        vpc: props.vpc,
+                        pipelineSubnets: pipelineNetwork.privateSubnets.pipeline,
+                        pipelineSecurityGroups: [pipelineNetwork.securityGroups.pipeline],
+                        lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+                        importGlobalPipelineWorkflowV2FunctionName:
+                            props.importGlobalPipelineWorkflowV2FunctionName,
+                    }
+                );
+                this.pipelineVamsLambdaFunctionNames.push(
+                    mirisUploadBuilderNestedStack.pipelineVamsLambdaFunctionName
+                );
+                this.invokesVamsSchemaImportFunction = true;
+
+                // Gates the viewer's "Stream with Miris" action, which runs this pipeline.
+                this.enabledFeatures.push(ADDON_APP_FEATURES.MIRIS_UPLOAD);
+            }
+        }
+
+        // Add-on switches are declared in ADDON_APP_FEATURES (common/addonAppFeatures.ts). A core
+        // switch is enabled by the core stack only; publishing one from here would tell the web
+        // that a core feature is deployed when it is not.
+        const coreFeatures = new Set<string>(Object.values(VAMS_APP_FEATURES));
+        const coreReturned = this.enabledFeatures.filter((feature) => coreFeatures.has(feature));
+        if (coreReturned.length > 0) {
+            throw new Error(
+                `AddonBuilder: add-on stacks enabled core VAMS_APP_FEATURES values; declare add-on ` +
+                    `switches in ADDON_APP_FEATURES: ${coreReturned.join(", ")}`
             );
         }
 

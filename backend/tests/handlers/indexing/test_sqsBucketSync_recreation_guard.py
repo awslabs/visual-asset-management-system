@@ -43,7 +43,6 @@ def _load():
     saved = {name: sys.modules.get(name) for name in stub_names}
     create_asset_stub = types.ModuleType("handlers.assets.createAsset")
     create_asset_stub.create_asset = MagicMock()
-    create_asset_stub.AssetIdInUseError = type("AssetIdInUseError", (Exception,), {})
     sys.modules["handlers.assets.createAsset"] = create_asset_stub
     asset_count_stub = types.ModuleType("handlers.assets.assetCount")
     asset_count_stub.update_asset_count = MagicMock()
@@ -162,7 +161,7 @@ class TestProcessS3RecordCreateGuard:
         m.create_new_asset = MagicMock(return_value="x-asset-1")
         m.object_still_exists = MagicMock(return_value=object_exists)
         # Neutralize post-create work so the test focuses on the guard.
-        m.update_s3_metadata = MagicMock(return_value=True)
+        m.tag_version = MagicMock(return_value=None)
         m.update_asset_type = MagicMock(return_value=True)
 
     def test_skips_creation_when_object_gone(self):

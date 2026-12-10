@@ -7,7 +7,8 @@ import React, { useState } from "react";
 import NeedleUSDControls from "./NeedleUSDControls";
 import NeedleUSDSceneGraph from "./NeedleUSDSceneGraph";
 import NeedleUSDMaterialLibrary, { MaterialLibraryItem } from "./NeedleUSDMaterialLibrary";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { KeptSceneTreeHeight } from "../../components/useKeptSceneTreeHeight";
+import { VIEWER_LAYER, PANEL_BOTTOM } from "../../core/viewerLayers";
 
 interface NeedleUSDPanelProps {
     scene: any;
@@ -42,6 +43,8 @@ interface NeedleUSDPanelProps {
     animationPaused: boolean;
     onToggleAnimation: (paused: boolean) => void;
     activeTabRef?: React.MutableRefObject<"sceneGraph" | "materialLibrary" | "controls">;
+    // Scene tree height the user picked, kept by the viewer while the scene graph tab is closed
+    keptTreeHeight?: KeptSceneTreeHeight;
     // The panel's root element, which the viewer measures against its info box
     panelRef?: React.Ref<HTMLDivElement>;
 }
@@ -78,6 +81,7 @@ const NeedleUSDPanel: React.FC<NeedleUSDPanelProps> = ({
     animationPaused,
     onToggleAnimation,
     activeTabRef,
+    keptTreeHeight,
 }) => {
     const [activeTab, setActiveTab] = useState<"sceneGraph" | "materialLibrary" | "controls">(
         "sceneGraph"
@@ -116,7 +120,7 @@ const NeedleUSDPanel: React.FC<NeedleUSDPanelProps> = ({
                 position: "fixed",
                 top: "20px",
                 left: "10px",
-                bottom: "20px",
+                bottom: PANEL_BOTTOM,
                 backgroundColor: "rgba(0, 0, 0, 0.85)",
                 color: "white",
                 borderRadius: "8px",
@@ -259,6 +263,7 @@ const NeedleUSDPanel: React.FC<NeedleUSDPanelProps> = ({
                         onCreateAndAssign={onCreateAndAssign}
                         onEditMaterial={handleEditMaterialWithTabSwitch}
                         animationPaused={animationPaused}
+                        keptTreeHeight={keptTreeHeight}
                     />
                 </div>
             )}

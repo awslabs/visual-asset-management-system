@@ -13,6 +13,7 @@ import base64
 import tempfile
 import time
 from botocore.exceptions import ClientError
+from urllib3.util import Retry
 
 # Import custom logging utilities
 from customLogging.logger import safeLogger
@@ -61,6 +62,42 @@ except ImportError as e:
     client = None
     ApiException = Exception  # Fallback type for ApiException
     logger.warning("Will attempt to import kubernetes module at runtime")
+
+# Kubernetes API request settings. The client takes a per-request timeout only through each call's
+# _request_timeout argument, the user agent only on the ApiClient, and a retry policy only as a urllib3
+# Retry in Configuration.retries.
+K8S_REQUEST_TIMEOUT = (30, 60)  # (connect, read) seconds
+K8S_USER_AGENT = "vams-eks-pipeline/1.0"
+K8S_RETRY_TOTAL = 5
+
+
+def k8s_retry_policy():
+    """urllib3 retry policy for Kubernetes API requests: resend only when no response was received.
+
+    The client resends after a connection failure, the case where the request never reached the API
+    server. It does not resend after a read timeout or on any response status, Retry-After included:
+    with_retries() wraps the pipeline's Kubernetes API calls and already retries 429 and 5xx responses
+    and timeouts, and a second layer would multiply its attempts and the time a call can take.
+    """
+    return Retry(total=K8S_RETRY_TOTAL, read=0, respect_retry_after_header=False)
+
+
+def new_k8s_api_client(k8s_client, configuration):
+    """ApiClient that sends K8S_USER_AGENT and applies K8S_REQUEST_TIMEOUT to every call that sets none.
+
+    Every generated API method passes _request_timeout to ApiClient.call_api as a keyword, None when the
+    caller set no timeout.
+    """
+
+    class TimeoutApiClient(k8s_client.ApiClient):
+        def call_api(self, *args, **kwargs):
+            if kwargs.get("_request_timeout") is None:
+                kwargs["_request_timeout"] = K8S_REQUEST_TIMEOUT
+            return super().call_api(*args, **kwargs)
+
+    api_client = TimeoutApiClient(configuration)
+    api_client.user_agent = K8S_USER_AGENT
+    return api_client
 
 def validate_env_vars(required_vars):
     """
@@ -402,30 +439,16 @@ def get_k8s_client():
         # Note: We don't set ssl_context when using ssl_ca_cert - they're mutually exclusive
         # The Kubernetes client will create its own SSL context using the CA cert file
 
-        # Enhanced connection and timeout settings
-        configuration.connection_pool_maxsize = 20  # Increased pool size
-        configuration.retries = 5  # More retries for resilience
-        configuration.timeout = 120  # 2 minute timeout for large operations
-
-        # Add additional timeout configurations
-        configuration.socket_timeout = 60  # Socket timeout
-        configuration.connect_timeout = 30  # Connection timeout
-        logger.info("Configured connection timeouts and retry settings")
+        # Connection pool size and retry policy. The per-request timeout and the user agent are not
+        # Configuration settings; new_k8s_api_client() applies them to the ApiClient below.
+        configuration.connection_pool_maxsize = 20
+        configuration.retries = k8s_retry_policy()
+        logger.info("Configured connection pool and connection-retry settings")
 
         # Hostname verification is automatically enabled when verify_ssl=True
         # Don't set assert_hostname separately as it can cause issues with the Kubernetes client
         logger.info("⚠️ AUTH DEBUG: SSL verification and hostname validation enabled")
         logger.info("⚠️ SECURITY NOTE: Using proper security settings for EKS authentication")
-
-        # Add user agent for debugging
-        configuration.user_agent = "vams-eks-pipeline/1.0"
-
-        # Configure retry settings
-        configuration.retries_config = {
-            'total': 5,
-            'backoff_factor': 1,
-            'status_forcelist': [429, 500, 502, 503, 504]
-        }
 
         logger.info(f"Configured Kubernetes client for endpoint: {endpoint}")
         logger.info(f"SSL context configured with verify_ssl: {configuration.verify_ssl}")
@@ -549,7 +572,7 @@ def get_k8s_client():
 
                 session = boto3.Session()
                 credentials = session.get_credentials()
-                region = session.region_name or 'us-west-2'
+                region = session.region_name
                 sts_host = sts_host_for_region(region)
 
                 # Log credential details (without exposing secrets)
@@ -665,18 +688,18 @@ def get_k8s_client():
                     import json
 
                     # Create temporary kubeconfig
-                    with tempfile.NamedTemporaryFile(delete=False) as kube_config: # nosemgrep: tempfile-without-flush
-                        kube_config_path = kube_config.name # nosemgrep: tempfile-without-flush
+                    with tempfile.NamedTemporaryFile(delete=False) as kube_config: # nosemgrep: tempfile-without-flush -- only the file name is used; nothing is written through this handle
+                        kube_config_path = kube_config.name # nosemgrep: tempfile-without-flush -- only the file name is used; nothing is written through this handle
 
                     # Try to get aws-auth ConfigMap using AWS CLI
                     logger.error("⚠️ Attempting to check aws-auth ConfigMap...")
                     cmd = f"AWS_STS_REGIONAL_ENDPOINTS=regional aws eks update-kubeconfig --name {cluster_name} --kubeconfig {kube_config_path}"
-                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit
-                    subprocess.run(cmd, shell=True, check=False)  # nosemgrep: subprocess-shell-true  # nosec B602
+                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit -- no user or asset input: cmd holds only the deployment's EKS_CLUSTER_NAME and a tempfile path
+                    subprocess.run(cmd, shell=True, check=False)  # nosec B602 - no user or asset input: cmd holds only the deployment's EKS_CLUSTER_NAME and a tempfile path
 
                     cmd = f"kubectl --kubeconfig={kube_config_path} get configmap -n kube-system aws-auth -o json"
-                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit
-                    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)  # nosemgrep: subprocess-shell-true  # nosec B602
+                    # nosemgrep: subprocess-shell-true, dangerous-subprocess-use-audit -- no user or asset input: cmd holds only a tempfile path and constants
+                    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False)  # nosec B602 - no user or asset input: cmd holds only a tempfile path and constants
 
                     if result.returncode == 0:
                         aws_auth = json.loads(result.stdout)
@@ -701,6 +724,7 @@ def get_k8s_client():
                     import base64
                     import datetime
                     import json
+                    from botocore.model import ServiceId
                     from botocore.signers import RequestSigner
                     from botocore.awsrequest import AWSRequest
 
@@ -708,14 +732,14 @@ def get_k8s_client():
                     session = boto3.session.Session()
                     sts = session.client('sts', config=retry_config)
                     service_id = 'sts'
-                    region = session.region_name or 'us-west-2'
+                    region = session.region_name
 
                     logger.warning(f"⚠️ AUTH DEBUG: Using region {region} for token generation")
                     logger.warning(f"⚠️ AUTH DEBUG: Using cluster name {cluster_name}")
 
                     # Get STS token (official method)
                     signer = RequestSigner(
-                        'sts',
+                        ServiceId('sts'),
                         region,
                         'sts',
                         'v4',
@@ -775,7 +799,7 @@ def get_k8s_client():
                         # Get session and credentials
                         session = boto3.Session()
                         credentials = session.get_credentials()
-                        region = session.region_name or 'us-west-2'
+                        region = session.region_name
                         sts_host = sts_host_for_region(region)
 
                         # Check credentials
@@ -812,27 +836,22 @@ def get_k8s_client():
 
                         # Method 1: Use STS client to generate proper presigned URL
                         try:
+                            from botocore.model import ServiceId
                             from botocore.signers import RequestSigner
 
-                            # Create request signer
+                            # Create request signer. RequestSigner needs a ServiceId, not a plain string.
                             signer = RequestSigner(
-                                'sts', region, 'sts', 'v4',
+                                ServiceId('sts'), region, 'sts', 'v4',
                                 credentials, session.events
                             )
 
-                            # Create request parameters
-                            params = {
-                                'Action': 'GetCallerIdentity',
-                                'Version': '2011-06-15'
-                            }
-
-                            # Create request dictionary for presigning
+                            # Create request dictionary for presigning. generate_presigned_url reads
+                            # 'url', so the Regional STS host (partition-aware) goes in the URL.
                             request_dict = {
-                                'url_path': '/',
-                                'query_string': urllib.parse.urlencode(params),
                                 'method': 'GET',
+                                'url': 'https://{}/?Action=GetCallerIdentity&Version=2011-06-15'.format(sts_host),
                                 'headers': {'x-k8s-aws-id': cluster_name},
-                                'body': b'',
+                                'body': {},
                                 'context': {}
                             }
 
@@ -984,7 +1003,7 @@ def get_k8s_client():
             logger.warning(f"⚠️ AUTH DEBUG: Could not get cluster info: {e}")
 
         # Create API client
-        api_client = client.ApiClient(configuration)
+        api_client = new_k8s_api_client(client, configuration)
         logger.warning("⚠️ AUTH DEBUG: Successfully created Kubernetes API client")
 
         # Test the connection
@@ -1061,7 +1080,8 @@ def create_job(job_manifest, namespace="default"):
         namespace (str): The Kubernetes namespace to create the job in
 
     Returns:
-        str: The name of the created job
+        str: The name of the created job, or of the job with the same name and job-id label that an
+        earlier create attempt made
 
     Raises:
         ValueError: If the job manifest is invalid
@@ -1199,6 +1219,39 @@ def create_job(job_manifest, namespace="default"):
         # Create the job with enhanced retry logic
         logger.info(f"Creating Kubernetes job: {job_name}")
 
+        # CONSTRUCT_PIPELINE generates a random 128-bit job-id per run, builds the job name from it and
+        # labels the job with it, so an existing job with this name and job-id label is this run's job.
+        # A create the API server applied can still fail on the client (a server error such as 504, a
+        # dropped connection, or the read timeout after the request was sent), and its resend is then
+        # answered 409.
+        manifest_job_id = (metadata.get('labels') or {}).get('job-id')
+
+        def job_from_earlier_create_attempt():
+            """The existing job named job_name when it carries this manifest's job-id label, else None."""
+            if not manifest_job_id:
+                logger.error(f"Job {job_name} already exists and the manifest has no job-id label to match it by")
+                return None
+
+            try:
+                def read_conflicting_job():
+                    return batch_v1.read_namespaced_job(name=job_name, namespace=namespace)
+
+                existing_job = with_retries(read_conflicting_job, max_retries=2, operation_name="read_conflicting_job")
+            except Exception as e:
+                logger.error(f"Job {job_name} already exists and could not be read to compare its job-id: {str(e)}")
+                return None
+
+            existing_job_id = (getattr(existing_job.metadata, 'labels', None) or {}).get('job-id')
+            if existing_job_id != manifest_job_id:
+                logger.error(
+                    f"Job {job_name} already exists with job-id {existing_job_id}, not this run's {manifest_job_id}")
+                return None
+
+            logger.warning(
+                f"Job {job_name} with job-id {manifest_job_id} already exists: an earlier create attempt "
+                "for this run created it, adopting it")
+            return existing_job
+
         def create_k8s_job():
             try:
                 result = batch_v1.create_namespaced_job(
@@ -1213,6 +1266,9 @@ def create_job(job_manifest, namespace="default"):
                 # Add specific error handling for common issues
                 if ApiException is not None and isinstance(e, ApiException):
                     if e.status == 409:
+                        existing_job = job_from_earlier_create_attempt()
+                        if existing_job is not None:
+                            return existing_job
                         raise ValueError(f"Job {job_name} already exists (conflict)")
                     elif e.status == 422:
                         raise ValueError(f"Job manifest validation failed: {e.body}")
@@ -1699,7 +1755,7 @@ def cleanup_completed_job(job_name, namespace="default", force=False):
 
         # Optionally wait a moment and verify deletion
         import time
-        time.sleep(2) # nosemgrep: arbitrary-sleep
+        time.sleep(2) # nosemgrep: arbitrary-sleep -- one short pause before a single status read that only picks the log message
 
         try:
             # Try to get the job to see if it's really deleted

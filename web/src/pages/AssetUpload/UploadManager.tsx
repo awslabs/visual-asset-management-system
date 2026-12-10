@@ -18,6 +18,7 @@ import {
 } from "@cloudscape-design/components";
 import { FileUploadTableItem, FileUploadTable } from "./FileUploadTable";
 import { CompleteUploadResponse } from "../../services/AssetUploadService";
+import AsyncUploadOutcome from "./AsyncUploadOutcome";
 import { Metadata } from "../../components/single/Metadata";
 import { AssetDetail } from "./AssetUpload";
 import {
@@ -33,7 +34,12 @@ import {
 } from "./hooks/useMultiSequenceUpload";
 import { useFilePartsUpload } from "./hooks/useFilePartsUpload";
 import { useAssetOperations } from "./hooks/useAssetOperations";
-import { formatRetryMessage } from "./uploadRetry";
+import {
+    MANUAL_PART_RETRY_LIMIT,
+    formatRetryMessage,
+    partsEligibleForManualRetry,
+    partsExhaustedManualRetries,
+} from "./uploadRetry";
 import { storedNoFile, UploadOutcome } from "./uploadOutcome";
 import { PREVIEW_FILE_PATTERN } from "../../common/constants/fileFormats";
 import Synonyms from "../../synonyms";
@@ -124,6 +130,10 @@ export default function UploadManager({
     });
 
     const [fileUploadItems, setFileUploadItems] = useState<FileUploadTableItem[]>(fileItems);
+    // Uploads whose completion accepted files over 1 GiB for asynchronous processing.
+    const [asyncUploadIds, setAsyncUploadIds] = useState<string[]>([]);
+    // Set once every large file processed after the upload is in the asset.
+    const [asyncFilesLanded, setAsyncFilesLanded] = useState(false);
     const [isMultiSequence, setIsMultiSequence] = useState(false);
     const [totalSequences, setTotalSequences] = useState(0);
     const [completedInitSequences, setCompletedInitSequences] = useState(0);
@@ -267,6 +277,12 @@ export default function UploadManager({
                                 ...prev,
                                 largeFileAsynchronousHandling: true,
                             }));
+                            const asyncUploadId = (result as any).uploadId || uploadId;
+                            setAsyncUploadIds((prev) =>
+                                prev.includes(asyncUploadId) ? prev : [...prev, asyncUploadId]
+                            );
+                            // A new large-file upload has files still to land.
+                            setAsyncFilesLanded(false);
                         }
                     }
                 }
@@ -878,9 +894,13 @@ export default function UploadManager({
     const handleRetry = useCallback(async () => {
         // Get the updated parts synchronously by using functional state update
         let updatedParts: any[] = [];
+        let eligibleCount = 0;
+        let exhaustedCount = 0;
         setFileParts((prev) => {
+            eligibleCount = partsEligibleForManualRetry(prev).length;
+            exhaustedCount = partsExhaustedManualRetries(prev).length;
             updatedParts = prev.map((part) => {
-                if (part.status === "failed" && part.retryCount < 5) {
+                if (part.status === "failed" && part.retryCount < MANUAL_PART_RETRY_LIMIT) {
                     return {
                         ...part,
                         status: "pending",
@@ -891,6 +911,24 @@ export default function UploadManager({
             });
             return updatedParts;
         });
+
+        // No parts left to re-queue: empty uploadFileParts queues report success and leave the
+        // page stuck on In Progress with no Retry/Skip path (see #812).
+        if (eligibleCount === 0) {
+            const message =
+                exhaustedCount > 0
+                    ? `${exhaustedCount} file part(s) failed after ${MANUAL_PART_RETRY_LIMIT} retries. Skip the failed parts or go back to review.`
+                    : "No failed file parts are available to retry.";
+            setUploadState((prev) => ({
+                ...prev,
+                uploadStatus: "failed",
+                errors: [
+                    ...prev.errors.filter((e) => e.step !== "File Upload"),
+                    { step: "File Upload", message },
+                ],
+            }));
+            return;
+        }
 
         // Calculate current progress based on completed parts only
         const completedPartsCount = updatedParts.filter((p) => p.status === "completed").length;
@@ -972,12 +1010,16 @@ export default function UploadManager({
 
             // Get the updated parts synchronously for this specific file
             let updatedParts: any[] = [];
+            let eligibleCount = 0;
+            let exhaustedCount = 0;
             setFileParts((prev) => {
+                eligibleCount = partsEligibleForManualRetry(prev, fileIndex).length;
+                exhaustedCount = partsExhaustedManualRetries(prev, fileIndex).length;
                 updatedParts = prev.map((part) => {
                     if (
                         part.status === "failed" &&
                         part.fileIndex === fileIndex &&
-                        part.retryCount < 5
+                        part.retryCount < MANUAL_PART_RETRY_LIMIT
                     ) {
                         return {
                             ...part,
@@ -989,6 +1031,22 @@ export default function UploadManager({
                 });
                 return updatedParts;
             });
+
+            if (eligibleCount === 0) {
+                const message =
+                    exhaustedCount > 0
+                        ? `File part(s) for this file failed after ${MANUAL_PART_RETRY_LIMIT} retries. Skip the failed parts or go back to review.`
+                        : "No failed file parts are available to retry for this file.";
+                setUploadState((prev) => ({
+                    ...prev,
+                    uploadStatus: "failed",
+                    errors: [
+                        ...prev.errors.filter((e) => e.step !== "File Upload"),
+                        { step: "File Upload", message },
+                    ],
+                }));
+                return;
+            }
 
             // Calculate current progress based on completed parts only
             const completedPartsCount = updatedParts.filter((p) => p.status === "completed").length;
@@ -1622,7 +1680,7 @@ export default function UploadManager({
                     </Alert>
                 )}
 
-                {(uploadState.largeFileAsynchronousHandling ||
+                {((uploadState.largeFileAsynchronousHandling && !asyncFilesLanded) ||
                     uploadState.hasUnverifiedCompletions) && (
                     <Alert type="warning" header="Extended Processing Time">
                         The service returned some responses indicating longer processing times. Your
@@ -1630,6 +1688,16 @@ export default function UploadManager({
                         process. Please check the asset's file manager shortly to verify your files.
                     </Alert>
                 )}
+
+                {asyncUploadIds.length > 0 &&
+                    (uploadState.createdAssetId || assetDetail.assetId) && (
+                        <AsyncUploadOutcome
+                            uploadIds={asyncUploadIds}
+                            assetId={(uploadState.createdAssetId || assetDetail.assetId) as string}
+                            databaseId={assetDetail.databaseId || ""}
+                            onAllLanded={() => setAsyncFilesLanded(true)}
+                        />
+                    )}
 
                 {isMultiSequence && totalSequences > 1 && (
                     <Alert type="info" header="Multi-Sequence Upload">

@@ -4,53 +4,58 @@
 import os
 import boto3
 import json
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from boto3.dynamodb.conditions import Key
 from botocore.config import Config
-from botocore.exceptions import ClientError
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
+from common.assetLocations import normalize_base_prefix
+from common.fileAttribution import nested_locations_of_asset
 from common.constants import STANDARD_JSON_RESPONSE
-from common.s3MetadataKeys import (
-    VAMS_STATUS_METADATA_KEY,
-    VAMS_STATUS_ARCHIVED,
-    VAMS_STATUS_DELETED,
+from common.dynamodb import asset_authorization_object
+from common.validators import validate
+# Shared download-eligibility checks (asset, key, version pin, delete marker, blocklist).
+# is_file_archived and normalize_s3_path keep their historical names in this module.
+from common.downloadEligibility import (  # noqa: F401 (is_file_archived, normalize_s3_path)
+    check_file_eligibility,
+    get_distributable_asset_context as _get_distributable_asset_context,
+    is_file_archived,
+    normalize_s3_path,
+    s3_object_exists,
 )
-from common.validators import validate, exceeds_s3_object_key_limit
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_file_download, log_file_download_bulk
+from customLogging.auditLogging import log_file_download, log_file_download_bulk, audited_handler
 from common.s3 import (
+    bucket_region_fields,
+    region_routing_s3_client,
     validateS3AssetExtensionsAndContentType,
     validateUnallowedFileExtensionAndContentType,
     list_all_objects,
     presigned_get_object_params,
-    asset_file_paths,
 )
+from common.compliance.quarantineGuard import (
+    QuarantineBlockedResponse, check_quarantine_block, quarantine_refusal,
+)
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.assetsV3 import (
-    DownloadAssetRequestModel, DownloadAssetResponseModel, DownloadAssetFileUrlModel
+    DownloadAssetRequestModel, DownloadAssetResponseModel, DownloadAssetFileUrlModel,
+    MAX_DOWNLOAD_RESPONSE_BYTES
 )
 from handlers.assets.assetVersions import (
     resolve_file_version_from_asset_version,
     resolve_asset_version_id_from_alias
 )
 
-#Set environment variable for S3 client configuration
-#'regional' set to add region decriptor to presigned urls for us-east-1 (ignored for non us-east-1 regions)
-os.environ["AWS_S3_US_EAST_1_REGIONAL_ENDPOINT"] = "regional" 
-
-# Configure AWS clients. The connection pool must cover the bulk worker pool
-# or threads serialize on connections. Adaptive retries add a client-side rate
-# limiter so a burst of HeadObject calls (e.g. many concurrent whole-asset
-# downloads of the same S3 prefix) degrades to slower-but-successful instead of
-# surfacing 503 SlowDown as per-file failures.
+# Configure AWS clients. The S3 client is the Region-routing client from common.s3 (its per-Region
+# clients carry S3_ASSET_CLIENT_CONFIG: SigV4, adaptive retries, a connection pool covering the bulk
+# worker pool). Adaptive retries add a client-side rate limiter so a burst of calls degrades to
+# slower-but-successful instead of surfacing throttling as per-file failures.
 region = os.environ['AWS_REGION']
-s3_config = Config(signature_version='s3v4', s3={'addressing_style': 'path'},
-                   max_pool_connections=50,
-                   retries={'max_attempts': 5, 'mode': 'adaptive'})
-s3 = boto3.client('s3', region_name=region, config=s3_config)
+s3 = region_routing_s3_client()
 retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 dynamodb = boto3.resource('dynamodb', config=retry_config)
 logger = safeLogger(service_name="DownloadAsset")
@@ -94,6 +99,7 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -102,19 +108,16 @@ def get_default_bucket_details(bucketId):
         if not bucket_name or not base_assets_prefix:
             raise VAMSGeneralErrorResponse(f"Error getting database default bucket details.")
         
-        #Make sure we end in a slash for the path
-        if not base_assets_prefix.endswith('/'):
-            base_assets_prefix += '/'
-
-        # Remove leading slash from file path if present
-        if base_assets_prefix.startswith('/'):
-            base_assets_prefix = base_assets_prefix[1:]
+        base_assets_prefix = normalize_base_prefix(base_assets_prefix)
 
         return {
             'bucketId': bucket_id,
             'bucketName': bucket_name,
-            'baseAssetsPrefix': base_assets_prefix
+            'baseAssetsPrefix': base_assets_prefix,
+            **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting bucket details.")
@@ -136,66 +139,6 @@ def get_asset_details(databaseId, assetId):
         logger.exception(f"Error getting asset details: {e}")
         raise VAMSGeneralErrorResponse(f"Error retrieving asset.")
 
-def is_file_archived(metadata):
-    """Determine if file is archived based on S3 metadata
-    
-    Args:
-        metadata: The S3 object metadata
-        
-    Returns:
-        True if file is archived, False otherwise
-    """
-    vams_status = metadata.get('Metadata', {}).get(VAMS_STATUS_METADATA_KEY, '')
-    storage_class = metadata.get('StorageClass', 'STANDARD')
-
-    # File is archived if:
-    # 1. Has vams-status=archived or deleted metadata, OR
-    # 2. Storage class is GLACIER/DEEP_ARCHIVE
-    return (vams_status in [VAMS_STATUS_ARCHIVED, VAMS_STATUS_DELETED] or
-            storage_class in ['GLACIER', 'DEEP_ARCHIVE'])
-
-def is_delete_marker(bucket, key, version_id=None):
-    """Check if a specific version is a delete marker
-    
-    Args:
-        bucket: S3 bucket name
-        key: S3 object key
-        version_id: Optional version ID to check
-        
-    Returns:
-        True if version is a delete marker, False otherwise
-    """
-    try:
-        # If no version ID provided, check if the latest version is a delete marker
-        if not version_id:
-            response = s3.list_object_versions(
-                Bucket=bucket,
-                Prefix=key,
-                MaxKeys=1
-            )
-            
-            delete_markers = response.get('DeleteMarkers', [])
-            if delete_markers and delete_markers[0].get('IsLatest', False):
-                return True
-            return False
-            
-        # If version ID provided, check if it's a delete marker
-        response = s3.list_object_versions(
-            Bucket=bucket,
-            Prefix=key,
-            MaxKeys=100  # Increase this if needed to find the specific version
-        )
-        
-        # Check delete markers
-        for marker in response.get('DeleteMarkers', []):
-            if marker.get('VersionId') == version_id:
-                return True
-                
-        return False
-    except Exception as e:
-        logger.warning(f"Error checking delete marker: {e}")
-        return False
-
 def check_s3_object_exists(bucket, key, version_id=None):
     """Check if S3 object exists
     
@@ -207,88 +150,41 @@ def check_s3_object_exists(bucket, key, version_id=None):
     Returns:
         True if object exists, False otherwise
     """
-    try:
-        params = {'Bucket': bucket, 'Key': key}
-        if version_id:
-            params['VersionId'] = version_id
-            
-        s3.head_object(**params)
-        return True
-    except ClientError as e:
-        if e.response['Error']['Code'] == '404':
-            return False
-        logger.warning(f"Error checking if object exists: {e}")
-        raise
-        
-def validate_prefix_content_types(bucket, prefix):
-    """Validate every object under an S3 prefix against the file blocklists
+    return s3_object_exists(s3, bucket, key, version_id)
 
-    Args:
-        bucket: S3 bucket name
-        prefix: S3 key prefix covering the objects to validate
-
-    Returns:
-        True when every object under the prefix is allowed, False when any object
-        carries an unallowed extension or content type
-
-    Raises:
-        The underlying botocore error when a HeadObject fails, so a failed check
-        is never read as a pass
-    """
-    objects = list_all_objects(bucket, prefix, client=s3)
-    if not objects:
-        return True
-
-    def _check_one(key):
-        head = s3.head_object(Bucket=bucket, Key=key)
-        return validateUnallowedFileExtensionAndContentType(key, head.get('ContentType', ''))
-
-    # One HeadObject per object, fanned out over a bounded worker pool: an asset
-    # prefix holds thousands of objects and serial round trips exceed the API
-    # Gateway integration timeout. The first disallowed object fails the whole
-    # prefix and the remaining queued checks are cancelled.
-    max_workers = min(MAX_PARALLEL_S3_WORKERS, len(objects))
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = [executor.submit(_check_one, obj['Key']) for obj in objects]
-        try:
-            for future in as_completed(futures):
-                if not future.result():
-                    return False
-        finally:
-            for future in futures:
-                future.cancel()
-    return True
 
 #######################
 # Core Download Logic
 #######################
 
-def get_distributable_asset_context(databaseId, assetId):
-    """Get the asset's bucket and base key, verifying the asset is downloadable"""
-    asset = get_asset_details(databaseId, assetId)
-    if not asset:
-        raise VAMSGeneralErrorResponse("Asset not found in database")
+def get_distributable_asset_context(databaseId, assetId, quarantine_checked_per_key=False):
+    """Get the asset's bucket and base key, verifying the asset is downloadable.
 
-    # Check if asset is distributable
-    if not asset.get('isDistributable', False):
-        raise VAMSGeneralErrorResponse("Asset not distributable")
-
-    # Get asset location
-    asset_location = asset.get('assetLocation')
-    if not asset_location:
-        raise VAMSGeneralErrorResponse("Asset location not found")
-
-    # Get bucket details from bucketId
-    bucketDetails = get_default_bucket_details(asset.get('bucketId'))
-    return bucketDetails['bucketName'], asset_location.get('Key')
+    The compliance quarantine block runs in the shared checks, after the distributable check and
+    before the location is read (no-op unless COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD is on). The
+    caller has already passed authorization, so a denied caller never reaches this read.
+    `quarantine_checked_per_key` leaves the block to `resolve_and_sign_file_key`, which applies it
+    to the one resolved key (a single-file download, whose key may be a preview companion); every
+    other caller is guarded here for the whole asset."""
+    return _get_distributable_asset_context(
+        databaseId, assetId,
+        get_asset=get_asset_details,
+        get_bucket_details=get_default_bucket_details,
+        check_quarantine=None if quarantine_checked_per_key else check_quarantine_block,
+    )
 
 def resolve_and_sign_file_key(databaseId, assetId, asset_bucket, asset_base_key, raw_key,
                               version_id=None, asset_version_id=None, asset_version_alias=None,
-                              paths=None):
+                              check_quarantine_for_key=False):
     """Resolve one file key against the asset and generate its presigned URL
 
-    ``paths`` is the location's path mapping for this request (``common.s3.asset_file_paths``),
-    shared by the keys of one bulk request; it is built when omitted.
+    The eligibility checks (key containment and length, asset-version pin,
+    existence, delete marker, blocklist) run in common.downloadEligibility with
+    this module's clients and helpers; signing stays here. With
+    `check_quarantine_for_key` (a single-file download) the quarantine block runs
+    there on the resolved key, before any S3 call: a preview companion at its
+    current version is served for a quarantined asset (#1495), any other key, or
+    any version pin, is refused.
 
     Returns:
         (downloadUrl, versionId) tuple
@@ -297,68 +193,24 @@ def resolve_and_sign_file_key(databaseId, assetId, asset_bucket, asset_base_key,
         VAMSGeneralErrorResponse for per-file failures (missing, archived, disallowed
         type, key outside the asset's own prefix, resolved key over the S3 key limit)
     """
-    if paths is None:
-        paths = asset_file_paths(asset_bucket, asset_base_key, client=s3)
+    def check_key_quarantine(final_key, version_pinned):
+        check_quarantine_block(databaseId, assetId, object_key=None if version_pinned else final_key)
 
-    # Determine final S3 key. The location key itself and a key under the location folder are used as
-    # given; a bucket-root key that only shares the location's characters (the base 'assets/pfx' and
-    # 'assets/pfxOTHER/secret.txt') is another asset's object; anything else is asset-relative.
-    if raw_key:
-        final_key = paths.download_key_for(raw_key)
-        if final_key is None:
-            raise VAMSGeneralErrorResponse("Requested file is not part of this asset")
-    else:
-        # If no key provided, use base key directly
-        final_key = asset_base_key
-
-    # The request model bounded the asset-relative key; the resolved key carries the
-    # asset prefix as well and is what S3 measures. Refuse it here so an over-long
-    # key never reaches head_object or the presigner. Raised through the same
-    # per-file channel as the other refusals, so a bulk request skips just this key.
-    if exceeds_s3_object_key_limit(final_key):
-        raise VAMSGeneralErrorResponse("File key exceeds the maximum S3 object key length")
-
-    # Resolve version ID first -- an asset-version pin (whole-set) resolves the
-    # per-file S3 version from the snapshot; otherwise version_id is either the
-    # per-file version passed in or None (latest).
-    if asset_version_alias or asset_version_id:
-        # The path the file is listed at, without its leading slash: how fileKey is stored in
-        # version records
-        relative_file_key = (paths.path_for(final_key) or final_key).lstrip('/')
-
-        if asset_version_alias:
-            resolved_asset_version_id = resolve_asset_version_id_from_alias(databaseId, assetId, asset_version_alias)
-            version_id = resolve_file_version_from_asset_version(databaseId, assetId, resolved_asset_version_id, relative_file_key)
-        else:
-            version_id = resolve_file_version_from_asset_version(databaseId, assetId, asset_version_id, relative_file_key)
-
-    if final_key.endswith('/'):
-        # Prefix download (asset base location): validate every object under it
-        if not validate_prefix_content_types(asset_bucket, final_key):
-            raise VAMSGeneralErrorResponse("Unallowed file extension or content type in asset file")
-        if not check_s3_object_exists(asset_bucket, final_key):
-            raise VAMSGeneralErrorResponse("File not found in S3")
-    else:
-        # Single file: one HeadObject covers both the existence check and the
-        # extension/content-type validation - critical for bulk requests where
-        # per-key S3 round trips bound the whole request's latency. When a
-        # specific version is requested, head THAT version so an older version
-        # is still downloadable even if the latest version is a delete marker.
-        head_params = {'Bucket': asset_bucket, 'Key': final_key}
-        if version_id:
-            head_params['VersionId'] = version_id
-        try:
-            head = s3.head_object(**head_params)
-        except ClientError as e:
-            if e.response['Error']['Code'] in ('404', 'NoSuchKey'):
-                raise VAMSGeneralErrorResponse("File not found in S3")
-            if e.response['Error']['Code'] in ('405', 'MethodNotAllowed'):
-                # This version is a delete marker
-                raise VAMSGeneralErrorResponse("File version has been archived and cannot be downloaded", status_code=410)
-            logger.exception(f"Error checking file: {e}")
-            raise VAMSGeneralErrorResponse("Error checking file in S3")
-        if not validateUnallowedFileExtensionAndContentType(final_key, head.get('ContentType', '')):
-            raise VAMSGeneralErrorResponse("Unallowed file extension or content type in asset file")
+    final_key, version_id = check_file_eligibility(
+        databaseId, assetId, s3, asset_bucket, asset_base_key, raw_key,
+        version_id=version_id,
+        asset_version_id=asset_version_id,
+        asset_version_alias=asset_version_alias,
+        resolve_file_version=resolve_file_version_from_asset_version,
+        resolve_alias=resolve_asset_version_id_from_alias,
+        max_workers=MAX_PARALLEL_S3_WORKERS,
+        list_objects=list_all_objects,
+        is_allowed=validateUnallowedFileExtensionAndContentType,
+        object_exists=check_s3_object_exists,
+        check_key_quarantine=check_key_quarantine if check_quarantine_for_key else None,
+        nested=nested_locations_of_asset(asset_table, buckets_table, None, asset_bucket, asset_base_key,
+                                         asset_table_name=asset_storage_table_name),
+    )
 
     # Generate presigned URL
     try:
@@ -393,13 +245,15 @@ def download_asset_file(databaseId, assetId, request_model):
     Returns:
         DownloadAssetResponseModel instance
     """
-    asset_bucket, asset_base_key = get_distributable_asset_context(databaseId, assetId)
+    asset_bucket, asset_base_key = get_distributable_asset_context(
+        databaseId, assetId, quarantine_checked_per_key=True)
 
     url, version_id = resolve_and_sign_file_key(
         databaseId, assetId, asset_bucket, asset_base_key, request_model.key,
         version_id=request_model.versionId,
         asset_version_id=request_model.assetVersionId,
-        asset_version_alias=request_model.assetVersionIdAlias
+        asset_version_alias=request_model.assetVersionIdAlias,
+        check_quarantine_for_key=True
     )
 
     # Return response model
@@ -409,6 +263,15 @@ def download_asset_file(databaseId, assetId, request_model):
         downloadType="assetFile",
         versionId=version_id
     )
+
+def bulk_response_bytes(response):
+    """The size of a bulk download response as the Lambda proxy sends it.
+
+    The body is serialized to JSON and then carried as a string inside the proxy
+    envelope, which escapes it once more, so a quote or the backslash of an
+    escaped non-ASCII character in a key costs an extra byte there.
+    """
+    return len(json.dumps(json.dumps(response.dict())))
 
 def download_asset_files_bulk(databaseId, assetId, request_model):
     """Generate download URLs for multiple files of the same asset
@@ -427,7 +290,6 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
         DownloadAssetResponseModel instance with per-file entries
     """
     asset_bucket, asset_base_key = get_distributable_asset_context(databaseId, assetId)
-    paths = asset_file_paths(asset_bucket, asset_base_key, client=s3)
 
     def _sign_one(entry):
         # entry is {'key': str, 'versionId': Optional[str]} (normalized in the model)
@@ -438,8 +300,7 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
                 databaseId, assetId, asset_bucket, asset_base_key, raw_key,
                 version_id=per_file_version,
                 asset_version_id=request_model.assetVersionId,
-                asset_version_alias=request_model.assetVersionIdAlias,
-                paths=paths
+                asset_version_alias=request_model.assetVersionIdAlias
             )
             return DownloadAssetFileUrlModel(
                 key=raw_key, downloadUrl=url, versionId=version_id, success=True
@@ -470,13 +331,27 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
 
     # Top-level downloadUrl carries the first successful URL for compatibility
     # with single-URL response consumers
-    return DownloadAssetResponseModel(
+    response = DownloadAssetResponseModel(
         downloadUrl=successful[0].downloadUrl,
         expiresIn=int(token_timeout),
         downloadType="assetFile",
         files=file_entries,
         message=message
     )
+
+    # Each URL carries its file's key percent-encoded, so the key-count cap alone does not keep
+    # the response under the Lambda response limit. Refuse a response over the budget here, with
+    # a message that does not echo the keys, so the caller gets a 400 it can act on and not the
+    # opaque 502 of an oversized Lambda response. No URL is returned, so nothing is audited.
+    response_bytes = bulk_response_bytes(response)
+    if response_bytes > MAX_DOWNLOAD_RESPONSE_BYTES:
+        logger.warning("Bulk download response over the response budget; request refused",
+                       extra={'keyCount': len(file_entries), 'responseBytes': response_bytes,
+                              'budgetBytes': MAX_DOWNLOAD_RESPONSE_BYTES})
+        raise VAMSGeneralErrorResponse(
+            "Download request too large; split the keys across several requests")
+
+    return response
 
 def download_asset_preview(databaseId, assetId, request_model):
     """Generate download URL for asset preview
@@ -497,9 +372,18 @@ def download_asset_preview(databaseId, assetId, request_model):
     # Check if asset is distributable
     if not asset.get('isDistributable', False):
         raise VAMSGeneralErrorResponse("Asset not distributable")
-        
+
     # Get preview location
     preview_location = asset.get('previewLocation')
+
+    # Quarantine block (no-op unless COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD is on). The caller has
+    # already passed authorization, so a denied caller never reaches this read. The asset's preview
+    # image is still served for a quarantined asset (#1495); a preview location without an allowed
+    # preview image extension is guarded like a file.
+    check_quarantine_block(databaseId, assetId,
+                           object_key=(preview_location or {}).get('Key') or None,
+                           asset_preview=True)
+
     if not preview_location:
         raise VAMSGeneralErrorResponse("Asset preview location not found")
         
@@ -542,6 +426,8 @@ def download_asset_preview(databaseId, assetId, request_model):
 # Lambda Handler
 #######################
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for asset download API"""
     claims_and_roles = request_to_claims(event)
@@ -604,15 +490,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             return authorization_error()
 
         # Authorize before existence and the distributable check, so a refused caller gets the
-        # same 403 for a missing asset as for an existing one. A found record is checked as an
-        # annotated copy; for a missing one the request's ids stand in.
-        if asset:
-            authorization_object = {**asset, 'object__type': 'asset'}
-        else:
-            authorization_object = {'databaseId': database_id, 'assetId': asset_id, 'object__type': 'asset'}
+        # same 403 for a missing asset as for an existing one (the request's ids stand in for a
+        # missing record).
         casbin_enforcer = CasbinEnforcer(claims_and_roles)
         if not (casbin_enforcer.enforceAPI(event)
-                and casbin_enforcer.enforce(authorization_object, "GET")):
+                and casbin_enforcer.enforce(asset_authorization_object(asset, database_id, asset_id), "GET")):
             return authorization_error()
 
         if not asset:
@@ -641,11 +523,16 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     {"downloadType": request_model.downloadType}
                 )
             else:
+                # An asset preview is the stored preview the URL was signed for; the request names none
+                if request_model.downloadType == "assetPreview":
+                    audited_path = (asset.get('previewLocation') or {}).get('Key') or "asset_preview"
+                else:
+                    audited_path = request_model.key if request_model.key else "asset_root"
                 log_file_download(
                     event,
                     database_id,
                     asset_id,
-                    request_model.key if request_model.key else "asset_root",
+                    audited_path,
                     {
                         "downloadType": request_model.downloadType,
                         "versionId": request_model.versionId
@@ -653,6 +540,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 )
 
             return success(body=response.dict())
+        except QuarantineBlockedResponse as refusal:
+            # An expected refusal: one INFO line, no traceback (D174).
+            return quarantine_refusal(refusal, event)
+        except BucketNotConnectedError as e:
+            return bucket_not_connected_error(e, event)
         except VAMSGeneralErrorResponse as e:
             # Extract status code if provided
             status_code = getattr(e, 'status_code', 400)
@@ -664,6 +556,10 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValueError as v:
         logger.exception(f"Value error: {v}")
         return validation_error(body={'message': str(v)}, event=event)
+    except QuarantineBlockedResponse as refusal:
+        return quarantine_refusal(refusal, event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         # Extract status code if provided

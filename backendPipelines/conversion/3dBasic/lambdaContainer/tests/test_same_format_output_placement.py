@@ -46,6 +46,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from inprocess_worker import in_process_worker  # noqa: E402
+
 _LAMBDA_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _LAMBDA_DIR not in sys.path:
     sys.path.insert(0, _LAMBDA_DIR)
@@ -188,7 +191,7 @@ def _run(relative_path, output_type):
     what it read and wrote. Nothing is hand-passed: the subdirectory that places the output is the one
     the module derives from the manifest itself."""
     module = _load()
-    input_key = f"{ASSET_ROOT}{relative_path.lstrip('/')}"
+    input_key = f"{ASSET_ROOT}{relative_path[1:] if relative_path.startswith('/') else relative_path}"
     manifest = {
         "inputFiles": [{
             "bucket": ASSET_BUCKET,
@@ -224,8 +227,10 @@ def _run(relative_path, output_type):
         uploaded["bucket"], uploaded["key"] = bucket, key
         return key
 
-    def _download(bucket, key, path):
+    def _download(bucket, key, path, **kwargs):
         downloaded["bucket"], downloaded["key"] = bucket, key
+        # The real download always writes the file, and the handler reads it before loading.
+        open(path, "wb").close()
         return path
 
     # The export stub writes its output file: the upload reads the export directory back from disk,
@@ -244,7 +249,7 @@ def _run(relative_path, output_type):
     with patch.object(module, "s3_client", stub_s3), \
             patch.object(module, "download", MagicMock(side_effect=_download)), \
             patch.object(module, "uploadV2", MagicMock(side_effect=_upload)), \
-            patch.object(module, "trimesh", trimesh_stub):
+            patch.object(module, "run_worker", in_process_worker(trimesh_stub)):
         response = module.lambda_handler({"body": json.dumps({
             "inputManifestS3Location": MANIFEST_LOCATION,
             "inputConfigurationS3Location": CONFIG_LOCATION,
@@ -401,6 +406,39 @@ class TestFormatChangingConversionIsUnchanged:
 
 
 @pytest.mark.unit
+class TestEmptySegmentPaths:
+    """An input whose path holds an empty segment is converted beside its own file. ``//model.obj`` is
+    its own file in the empty-named folder, so its output is staged at ``files//model.glb`` (the
+    workflow's output step writes that to ``//model.glb``), never at ``files/model.glb``, which is
+    where the output of the other file ``/model.obj`` goes."""
+
+    @pytest.mark.parametrize("relative_path, staged", [
+        ("/model.obj", "model.glb"),
+        ("//model.obj", "/model.glb"),
+        ("///model.obj", "//model.glb"),
+        ("/a//model.obj", "a//model.glb"),
+        ("/sub/model.obj", "sub/model.glb"),
+    ])
+    def test_a_format_changing_output_is_staged_at_the_inputs_own_folder(self, relative_path, staged):
+        assert _run(relative_path, ".glb").output_relative_path == staged
+
+    @pytest.mark.parametrize("relative_path, staged", [
+        ("/model.glb", "optimized/model.glb"),
+        ("//model.glb", "/optimized/model.glb"),
+        ("/a//model.glb", "a//optimized/model.glb"),
+    ])
+    def test_a_same_format_output_is_staged_in_the_inputs_own_folder(self, relative_path, staged):
+        assert _same_format_subdir() == "optimized"
+        assert _run(relative_path, ".glb").output_relative_path == staged
+
+    def test_a_double_slash_file_beside_its_single_slash_neighbour_keeps_apart(self):
+        assert _run("//model.obj", ".glb").uploaded_key != _run("/model.obj", ".glb").uploaded_key
+
+    def test_the_double_slash_input_is_read_from_its_own_key(self):
+        assert _run("//model.obj", ".glb").downloaded["key"] == f"{ASSET_ROOT}/model.obj"
+
+
+@pytest.mark.unit
 class TestPlacementMatchesRapidPipeline:
     """The two conversion pipelines place a converted file the same way, asserted against
     ``multi/rapidPipeline``'s own source. A change to either one fails here rather than producing two
@@ -412,6 +450,9 @@ class TestPlacementMatchesRapidPipeline:
         "model.obj",
         "/a/b/c/model.obj",
         "/parts/housing/",
+        "//model.obj",
+        "///model.obj",
+        "/a//b.obj",
         "",
         None,
     ])
@@ -429,6 +470,9 @@ class TestPlacementMatchesRapidPipeline:
         ("", ".glb", ".glb"),
         ("", ".obj", ".glb"),
         ("/parts/housing/", ".stl", ".stl"),
+        ("/", ".glb", ".glb"),
+        ("/", ".obj", ".glb"),
+        ("a//", ".glb", ".glb"),
         (None, ".gltf", ".gltf"),
         (None, ".obj", ".glb"),
     ])

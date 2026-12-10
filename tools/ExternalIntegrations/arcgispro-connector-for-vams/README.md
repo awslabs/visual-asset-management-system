@@ -60,16 +60,17 @@ The connector uses the **VAMS CLI** (`vamscli`) for all VAMS operations. The CLI
 ```bash
 # From the VAMS repository
 pip install -e /path/to/vams/tools/VamsCLI
-
-# Or if published to a package registry
-pip install vamscli
 ```
+
+VamsCLI is not published on PyPI, so install it from a checkout of the VAMS repository.
 
 Verify the installation:
 
 ```bash
-vamscli --version
+vamscli --version    # VamsCLI version 2.6.7 or later
 ```
+
+The connector reads this version before its first sign-in or listing and, when the CLI is older than 2.6.7, shows a message that names the installed and the needed version. A version it cannot read, or a `--version` call that fails, does not block: the first real command reports the failure. Install the CLI from the same VAMS release as the connector.
 
 #### 2. Configure a VAMS CLI profile
 
@@ -99,7 +100,8 @@ For VAMS deployments using AWS Cognito as the identity provider. Enter your VAMS
 CLI equivalent:
 
 ```bash
-vamscli auth login -u user@example.com -p yourpassword
+vamscli auth login -u user@example.com            # prompts for the password
+printf '%s\n' "$VAMS_PASSWORD" | vamscli auth login -u user@example.com --password-stdin   # in a script
 ```
 
 #### Token Override Authentication (IDP JWT Token or VAMS API Key)
@@ -112,8 +114,9 @@ For VAMS deployments using an external identity provider, or when authenticating
 CLI equivalent:
 
 ```bash
-vamscli auth login --user-id user@example.com --token-override "vams_your-api-key"
-vamscli auth login --user-id user@example.com --token-override "eyJhbGciOiJSUzI1NiIs..."
+# The key or token is read from stdin, so it never appears in the process's arguments
+echo "$VAMS_API_KEY" | vamscli auth login --user-id user@example.com --token-override-stdin
+echo "$IDP_JWT" | vamscli auth login --user-id user@example.com --token-override-stdin
 ```
 
 The connector automatically determines which authentication method to use based on the `auth_type` field in your VAMS CLI profile (`Cognito` or `External`).
@@ -377,15 +380,16 @@ https://vams.example.com/#/databases/building/assets/x7150f39c-abc123/file/image
 
 ### Common Issues
 
-| Issue                              | Solution                                                                                                                    |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Context menu not appearing**     | Ensure you're right-clicking on a VamsFileItem                                                                              |
-| **"No selection" error**           | Select features in the target layer first                                                                                   |
-| **Field creation fails**           | Check if layer is editable and you have write permissions                                                                   |
-| **Context menu option greyed out** | Ensure table has VAMS reference fields and selected rows                                                                    |
-| **Preview doesn't open**           | Check network connectivity and VAMS authentication                                                                          |
-| **Login fails**                    | Verify VAMS CLI is installed (`vamscli --version`) and profile is configured (`vamscli profile info default --json-output`) |
-| **"Profile may not be set up"**    | Run `vamscli setup <api-gateway-url>` to configure the CLI profile                                                          |
+| Issue                              | Solution                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Context menu not appearing**     | Ensure you're right-clicking on a VamsFileItem                                                                                                          |
+| **"No selection" error**           | Select features in the target layer first                                                                                                               |
+| **Field creation fails**           | Check if layer is editable and you have write permissions                                                                                               |
+| **Context menu option greyed out** | Ensure table has VAMS reference fields and selected rows                                                                                                |
+| **Preview doesn't open**           | Check network connectivity and VAMS authentication                                                                                                      |
+| **Login fails**                    | Verify VAMS CLI is installed (`vamscli --version`) and profile is configured (`vamscli profile info default --json-output`)                             |
+| **"needs VAMS CLI ... or later"**  | The installed `vamscli` is older than 2.6.7 (`vamscli --version`). Install the CLI from the same VAMS release as the connector, then restart ArcGIS Pro |
+| **"Profile may not be set up"**    | Run `vamscli setup <api-gateway-url>` to configure the CLI profile                                                                                      |
 
 ### Debug Information
 

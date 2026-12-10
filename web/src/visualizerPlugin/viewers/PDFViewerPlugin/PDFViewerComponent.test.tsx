@@ -38,7 +38,7 @@ jest.mock("react-pdf", () => ({
 // moved out of the component.
 jest.mock("./pdfWorker", () => ({}));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const PDFViewerComponent = require("./PDFViewerComponent").default;
 
 const props = {
@@ -111,5 +111,32 @@ describe("PDFViewerComponent theming", () => {
         // theme, so styling only its border leaves a white box in dark mode.
         expect(style).toMatch(/background-color:\s*var\(--color-/);
         expect(style).toMatch(/(^|;)\s*color:\s*var\(--color-/);
+    });
+});
+
+describe("PDFViewerComponent download failures (#1211)", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it("names the missing permission when the API refuses the download with 403", async () => {
+        mockDownloadAsset.mockResolvedValue([false, "Not Authorized", 403]);
+
+        render(<PDFViewerComponent {...props} />);
+
+        await waitFor(() =>
+            expect(
+                screen.getByText(/You do not have permission to view or download this file\./)
+            ).toBeInTheDocument()
+        );
+        expect(screen.queryByTestId("pdf-document")).toBeNull();
+    });
+
+    it("[control] keeps the generic wording for a server error", async () => {
+        mockDownloadAsset.mockResolvedValue([false, "Internal error", 500]);
+
+        render(<PDFViewerComponent {...props} />);
+
+        await waitFor(() =>
+            expect(screen.getByText(/Failed to download PDF file/)).toBeInTheDocument()
+        );
     });
 });

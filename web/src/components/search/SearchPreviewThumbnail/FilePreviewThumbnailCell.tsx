@@ -4,9 +4,12 @@
  */
 
 import React, { useEffect, useState } from "react";
-import { Box, Spinner } from "@cloudscape-design/components";
+import Box from "@cloudscape-design/components/box";
+import Spinner from "@cloudscape-design/components/spinner";
 import { downloadAsset, fetchFileInfo } from "../../../services/APIService";
-import { previewFileFormats } from "../../../common/constants/fileFormats";
+import { downloadRefusalReason } from "../../../visualizerPlugin/core/streamFailure";
+import { isSelfPreviewable } from "../../../common/constants/fileFormats";
+import { previewPathInAsset } from "../../../common/assetPaths";
 import cacheManager from "./SearchCacheManager";
 import "./PreviewThumbnailCell.css"; // Reuse the same CSS as PreviewThumbnailCell
 
@@ -41,6 +44,8 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
     const [url, setUrl] = useState<string | null>(null);
     const [loading, setLoading] = useState<boolean>(true);
     const [error, setError] = useState<boolean>(false);
+    // The API's own reason when it refused the file (D166), shown in place of the fixed text.
+    const [refusal, setRefusal] = useState<string | null>(null);
     const [previewKey, setPreviewKey] = useState<string | null>(null);
     const [downloadType, setDownloadType] = useState<"assetPreview" | "assetFile">("assetFile");
 
@@ -109,6 +114,7 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
                         setDownloadType(currentDownloadType);
                         setLoading(false);
                         setError(false);
+                        setRefusal(null);
                         return;
                     }
 
@@ -121,8 +127,10 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
                     keyToUse = fileKey;
 
                     if (previewFileKey) {
-                        // Dedicated preview file exists in the index
-                        filePreviewKey = previewFileKey;
+                        // Dedicated preview file exists in the index; the index stores its full
+                        // key, and the download route is sent its path in the asset
+                        filePreviewKey =
+                            previewPathInAsset(fileKey, previewFileKey) ?? previewFileKey;
                         keyToUse = filePreviewKey;
                         setPreviewKey(filePreviewKey);
                         setDownloadType(currentDownloadType);
@@ -135,11 +143,7 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
                         });
                     } else {
                         // No preview file — check if the file itself is a previewable image
-                        const fileExt = fileName.substring(fileName.lastIndexOf(".")).toLowerCase();
-                        const isPreviewFormat = previewFileFormats.includes(fileExt);
-                        const isSizeOk = fileSize !== undefined && fileSize < 5 * 1024 * 1024;
-
-                        if (!isPreviewFormat || !isSizeOk) {
+                        if (!isSelfPreviewable(fileName, fileSize)) {
                             cacheManager.setFile(fileCacheKey, {
                                 previewKey: "",
                                 downloadType: "assetFile",
@@ -166,6 +170,7 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
                     setUrl(null);
                     setLoading(true);
                     setError(false);
+                    setRefusal(null);
                     setPreviewKey(null);
                     //console.log(`[Cache MISS] File details for ${fileName}`);
                     const [success, fileInfo] = await fetchFileInfo({
@@ -199,11 +204,7 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
                             hasPreview: true,
                         });
                     } else {
-                        const fileExt = fileName.substring(fileName.lastIndexOf(".")).toLowerCase();
-                        const isPreviewFormat = previewFileFormats.includes(fileExt);
-                        const isSizeOk = fileSize !== undefined && fileSize < 5 * 1024 * 1024;
-
-                        if (!isPreviewFormat || !isSizeOk) {
+                        if (!isSelfPreviewable(fileName, fileSize)) {
                             cacheManager.setFile(fileCacheKey, {
                                 previewKey: "",
                                 downloadType: "assetFile",
@@ -254,6 +255,7 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
                     if (response[0] === false) {
                         console.error("Error downloading preview:", response[1]);
                         setError(true);
+                        setRefusal(downloadRefusalReason(response));
                     } else {
                         const imageDataUrl = response[1];
                         setUrl(imageDataUrl);
@@ -299,6 +301,15 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
     const handleImageError = () => {
         setError(true);
     };
+
+    // A preview the API refused shows the API's reason (D166); any other failure shows nothing.
+    if (!loading && refusal) {
+        return (
+            <div className="preview-thumbnail-error" title={refusal} style={{ fontSize: "12px" }}>
+                {refusal}
+            </div>
+        );
+    }
 
     // If we're not loading and there's an error or no URL, show blank
     if (!loading && (error || !url)) {

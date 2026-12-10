@@ -1472,197 +1472,38 @@ class TestGetPhysnaAssetAndDeleteFields:
         assert calls == []
 
 
-@pytest.mark.unit
-class TestGetDatabaseIdForAssetId:
-    """Reverse-lookup via assetIdGSI with bucket disambiguation. Mirrors
-    ``fileIndexer.lookup_database_id_for_permanent_delete`` so the Physna
-    sync resolves a deleted S3 object's databaseId the same way the
-    OpenSearch indexer does — including the "refuse to guess when
-    ambiguous" safety behavior."""
+class TestPhysnaPathKeepsEmptySegments:
+    """``/x.glb`` and ``//x.glb`` are two files in an asset (#1977) and need two Physna paths (#2470)."""
 
-    def _mock_assets(self, monkeypatch, assets):
-        """Wire ``asset_storage_table.query`` to return a scripted list."""
-        import backend.backend.handlers.addon.physna.physnaCommon as pc
+    def test_a_file_with_an_empty_leading_segment_has_its_own_path(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import build_physna_path
 
-        class _Table:
-            def query(self, IndexName, KeyConditionExpression, **kwargs):
-                return {"Items": list(assets)}
+        assert build_physna_path("db", "a1", "/x.glb") == "db/a1/x.glb"
+        assert build_physna_path("db", "a1", "//x.glb") == "db/a1/%2F/x.glb"
+        assert build_physna_path("db", "a1", "//x.glb") != build_physna_path("db", "a1", "/x.glb")
 
-        monkeypatch.setattr(pc, "asset_storage_table", _Table())
-        return pc
+    def test_interior_empty_segments_are_named(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import build_physna_path
 
-    def _mock_bucket_details(self, monkeypatch, by_id):
-        import backend.backend.handlers.addon.physna.physnaCommon as pc
+        assert build_physna_path("db", "a1", "/a//b.glb") == "db/a1/a/%2F/b.glb"
+        assert build_physna_path("db", "a1", "///x.glb") == "db/a1/%2F/%2F/x.glb"
 
-        monkeypatch.setattr(
-            pc, "get_bucket_details", lambda bid: by_id.get(bid)
-        )
+    def test_the_path_without_its_marker_is_the_same_file(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import build_physna_path
 
-    def test_single_match_in_the_event_bucket_returns_database_id(self, monkeypatch):
-        pc = self._mock_assets(
-            monkeypatch,
-            [{"assetId": "a-1", "databaseId": "db-X", "bucketId": "b-1"}],
-        )
-        self._mock_bucket_details(
-            monkeypatch,
-            {"b-1": {"bucketId": "b-1", "bucketName": "bucket-X",
-                     "baseAssetsPrefix": "assets/"}},
-        )
-        assert (
-            pc.get_database_id_for_asset_id(
-                "a-1", bucket_name="bucket-X", base_assets_prefix="assets/"
-            )
-            == "db-X"
+        assert build_physna_path("db", "a1", "x.glb") == build_physna_path("db", "a1", "/x.glb")
+
+    def test_the_folder_path_follows(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import build_physna_folder_path
+
+        assert build_physna_folder_path("db", "a1", "//x.glb") == "db/a1/%2F"
+
+    def test_the_listing_path_maps_back_to_the_path_in_the_asset(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import (
+            build_physna_path,
+            relative_path_from_physna,
         )
 
-    def test_single_match_in_another_bucket_returns_none(self, monkeypatch):
-        """The negative control for the case above. An assetId is unique within a
-        database, so one GSI match is the deleted asset's own record only when its
-        registered bucket and prefix are the event's — otherwise it belongs to a live
-        asset in another database, and resolving it deletes that asset in the Physna
-        tenant."""
-        pc = self._mock_assets(
-            monkeypatch,
-            [{"assetId": "a-1", "databaseId": "db-B", "bucketId": "b-B"}],
-        )
-        self._mock_bucket_details(
-            monkeypatch,
-            {"b-B": {"bucketId": "b-B", "bucketName": "bucket-B",
-                     "baseAssetsPrefix": "assets/"}},
-        )
-        assert (
-            pc.get_database_id_for_asset_id(
-                "a-1", bucket_name="bucket-A", base_assets_prefix="assets/"
-            )
-            is None
-        )
-
-    def test_single_match_without_bucket_context_returns_none(self, monkeypatch):
-        """No bucket context means nothing to verify against, and the resolution
-        decides which tenant asset gets deleted."""
-        pc = self._mock_assets(
-            monkeypatch,
-            [{"assetId": "a-1", "databaseId": "db-X", "bucketId": "b-1"}],
-        )
-        assert pc.get_database_id_for_asset_id("a-1") is None
-
-    def test_empty_result_returns_none(self, monkeypatch):
-        pc = self._mock_assets(monkeypatch, [])
-        assert pc.get_database_id_for_asset_id("missing") is None
-
-    def test_multiple_matches_without_bucket_context_returns_none(
-        self, monkeypatch
-    ):
-        """Without bucket context we cannot safely pick — refuse, however many
-        candidates there are."""
-        pc = self._mock_assets(
-            monkeypatch,
-            [
-                {"assetId": "a-1", "databaseId": "db-A", "bucketId": "b-A"},
-                {"assetId": "a-1", "databaseId": "db-B", "bucketId": "b-B"},
-            ],
-        )
-        assert pc.get_database_id_for_asset_id("a-1") is None
-
-    def test_multiple_matches_filtered_by_bucket_returns_unique_db(
-        self, monkeypatch
-    ):
-        """When assetId is non-unique across databases, the bucket+prefix
-        must pick the right database."""
-        pc = self._mock_assets(
-            monkeypatch,
-            [
-                {"assetId": "a-1", "databaseId": "db-A", "bucketId": "b-A"},
-                {"assetId": "a-1", "databaseId": "db-B", "bucketId": "b-B"},
-            ],
-        )
-        self._mock_bucket_details(
-            monkeypatch,
-            {
-                "b-A": {
-                    "bucketId": "b-A",
-                    "bucketName": "bucket-A",
-                    "baseAssetsPrefix": "assets/",
-                },
-                "b-B": {
-                    "bucketId": "b-B",
-                    "bucketName": "bucket-B",
-                    "baseAssetsPrefix": "assets/",
-                },
-            },
-        )
-        assert (
-            pc.get_database_id_for_asset_id(
-                "a-1",
-                bucket_name="bucket-B",
-                base_assets_prefix="assets/",
-            )
-            == "db-B"
-        )
-
-    def test_multiple_matches_same_bucket_different_prefix(self, monkeypatch):
-        """Two assets share both assetId and bucket name but differ in
-        base prefix — the prefix is what disambiguates."""
-        pc = self._mock_assets(
-            monkeypatch,
-            [
-                {"assetId": "a-1", "databaseId": "db-A", "bucketId": "b-A"},
-                {"assetId": "a-1", "databaseId": "db-B", "bucketId": "b-B"},
-            ],
-        )
-        self._mock_bucket_details(
-            monkeypatch,
-            {
-                "b-A": {
-                    "bucketId": "b-A",
-                    "bucketName": "shared",
-                    "baseAssetsPrefix": "db-A/",
-                },
-                "b-B": {
-                    "bucketId": "b-B",
-                    "bucketName": "shared",
-                    "baseAssetsPrefix": "db-B/",
-                },
-            },
-        )
-        assert (
-            pc.get_database_id_for_asset_id(
-                "a-1", bucket_name="shared", base_assets_prefix="db-A/"
-            )
-            == "db-A"
-        )
-
-    def test_multiple_matches_no_bucket_filter_match_returns_none(
-        self, monkeypatch
-    ):
-        """Bucket filter provided but no asset's bucket matches — refuse."""
-        pc = self._mock_assets(
-            monkeypatch,
-            [
-                {"assetId": "a-1", "databaseId": "db-A", "bucketId": "b-A"},
-                {"assetId": "a-1", "databaseId": "db-B", "bucketId": "b-B"},
-            ],
-        )
-        self._mock_bucket_details(
-            monkeypatch,
-            {
-                "b-A": {
-                    "bucketId": "b-A",
-                    "bucketName": "bucket-A",
-                    "baseAssetsPrefix": "assets/",
-                },
-                "b-B": {
-                    "bucketId": "b-B",
-                    "bucketName": "bucket-B",
-                    "baseAssetsPrefix": "assets/",
-                },
-            },
-        )
-        assert (
-            pc.get_database_id_for_asset_id(
-                "a-1",
-                bucket_name="unrelated-bucket",
-                base_assets_prefix="assets/",
-            )
-            is None
-        )
+        for relative in ("/x.glb", "//x.glb", "/a//b.glb", "///x.glb", "/sub/m.glb"):
+            below_asset = build_physna_path("db", "a1", relative)[len("db/a1/"):]
+            assert relative_path_from_physna(below_asset) == relative

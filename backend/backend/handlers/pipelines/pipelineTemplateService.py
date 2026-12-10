@@ -37,7 +37,8 @@ from common.auth.apiEvent import normalize_event
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_actions
+from common.eventLogSummary import event_log_summary
+from customLogging.auditLogging import audited_handler, log_action, log_actions
 from models.common import (
     APIGatewayProxyResponseV2,
     success,
@@ -64,18 +65,27 @@ from common.workflows import templateTagSchema as tts
 from common.workflows.defaultBucket import (
     resolve_default_bucket,
     default_bucket_key,
+    DEFAULT_BUCKET_UNRESOLVED_MESSAGE,
     DefaultBucketNotFoundError,
 )
+from common.s3 import region_routing_s3_client
 from common.workflows.triggerTemplateValidation import (
     triggers_referencing_template,
+    workflows_referencing_template,
     validate_template_not_breaking_triggers,
+)
+from common.workflows.systemRecords import (
+    is_schema_import_call,
+    template_locked_field_changed,
+    system_template_locked_field_message,
+    SYSTEM_TEMPLATE_LOCKED_MESSAGE,
 )
 
 logger = safeLogger(service_name="PipelineTemplateService")
 
 retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 dynamodb = boto3.resource("dynamodb", config=retry_config)
-s3_client = boto3.client("s3", config=retry_config)
+s3_client = region_routing_s3_client()
 
 try:
     pipeline_table_name = get_table_name(ResourceKeys.PIPELINE_STORAGE_TABLE_V2)
@@ -572,10 +582,22 @@ def create_template(database_id, pipeline_id, request, username, event=None):
     return success(body={"message": _template_to_response(record, tag_schema_fields=tag_fields).dict()})
 
 
-def update_template(database_id, pipeline_id, template_id, request, username, event=None):
+def update_template(database_id, pipeline_id, template_id, request, username, event=None,
+                    locked=False):
     row = _get_template_row(database_id, pipeline_id, template_id)
     if not row:
         return validation_error(status_code=404, body={"message": "Template not found"})
+
+    # A system pipeline's template may change only its content (configBody, tagSchema, webFormJson).
+    # The rule is value-based because the web form sends the whole template on every save: a locked
+    # field equal to the stored value is not a change, a differing one is refused and named.
+    if locked:
+        changed = template_locked_field_changed(request.dict(exclude_none=True), row)
+        if changed is not None:
+            logger.info(f"Update of system template {database_id}:{pipeline_id}:{template_id} "
+                        f"refused: '{changed}' is locked")
+            return validation_error(
+                body={"message": system_template_locked_field_message(changed)}, event=event)
 
     # Validate the tag schema before applying any field/body changes (all-or-nothing).
     if request.tagSchema is not None:
@@ -732,6 +754,28 @@ def _delete_reference_warnings(database_id, pipeline_id, template_id):
     ]
 
 
+def _delete_workflow_reference_warnings(database_id, pipeline_id, template_id):
+    """Non-blocking warnings for a template being deleted that workflow steps still name as their
+    `defaultTemplateId` (empty list when none). A run of such a workflow resolves that template for the
+    step and is refused when it is gone, so the caller is told which workflows to repoint (N1 of the
+    #1411 fix, which refuses a save that names an unknown template)."""
+    refs, complete = workflows_referencing_template(_workflow_table(), database_id, pipeline_id, template_id)
+    if not refs:
+        return []
+    logger.info(f"Template {database_id}:{pipeline_id}:{template_id} being deleted is the default template "
+                f"of a step in {len(refs)}{'' if complete else '+'} workflow(s)")
+    labels = [f"'{db}:{wf}'" for (db, wf) in refs[:MAX_REFERENCING_TRIGGER_LABELS]]
+    if len(refs) > MAX_REFERENCING_TRIGGER_LABELS:
+        labels.append(f"and {len(refs) - MAX_REFERENCING_TRIGGER_LABELS} more")
+    if not complete:
+        labels.append("and possibly more")
+    return [
+        f"this template is the default template of a step in workflow(s) {', '.join(labels)}. Runs of "
+        f"those workflows that use that step's default template will fail until the workflow names a "
+        f"different default template for this pipeline."
+    ]
+
+
 def delete_template(database_id, pipeline_id, template_id, event=None):
     composite = pr.pipeline_composite_key(database_id, pipeline_id)
     row = _get_template_row(database_id, pipeline_id, template_id)
@@ -739,7 +783,8 @@ def delete_template(database_id, pipeline_id, template_id, event=None):
         return validation_error(status_code=404, body={"message": "Template not found"})
     # Read the trigger references BEFORE the row goes, so the warnings describe the state the caller
     # acted on.
-    warnings = _delete_reference_warnings(database_id, pipeline_id, template_id)
+    warnings = (_delete_reference_warnings(database_id, pipeline_id, template_id)
+                + _delete_workflow_reference_warnings(database_id, pipeline_id, template_id))
     _templates_table().delete_item(
         Key={"pipelineDatabaseId:pipelineId": composite, "templateId": template_id}
     )
@@ -783,9 +828,10 @@ def _validate_ids(path_parameters):
     return None
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     normalize_event(event)
-    logger.info(event)
+    logger.info(f"Event: {event_log_summary(event)}")
     try:
         path_parameters = event.get("pathParameters", {}) or {}
         query_parameters = event.get("queryStringParameters", {}) or {}
@@ -833,6 +879,12 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 
         is_tag_schema = API_PIPELINE_TEMPLATE_TAG_SCHEMA.matches(path)
 
+        # The templates of a system pipeline are part of the shipped bundle: none may be added or
+        # deleted through the API, and an update may change only their content. The importer's own
+        # cross-call re-asserts the bundle and is exempt. The tag-schema route is open on every
+        # pipeline.
+        system_locked = bool(pipeline_item.get("isSystem")) and not is_schema_import_call(event)
+
         if is_tag_schema:
             # The tag schema is a sub-resource of a template; the template must exist.
             template_row = _get_template_row(database_id, pipeline_id, template_id)
@@ -840,6 +892,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 return validation_error(status_code=404, body={"message": "Template not found"}, event=event)
             if method == "GET":
                 fields = _load_tag_schema_fields(database_id, pipeline_id, template_id) or []
+                log_action(event, "pipelineTemplateTagSchemaGet", database_id=database_id,
+                           pipelineId=pipeline_id, templateId=template_id)
                 return success(body={"message": TagSchemaResponseModel(
                     pipelineDatabaseId=database_id, pipelineId=pipeline_id,
                     templateId=template_id, fields=fields).dict()})
@@ -852,6 +906,9 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     database_id, pipeline_id, template_id, template_row, fields, username)
                 if errors:
                     return validation_error(body={"message": errors}, event=event)
+                log_action(event, "pipelineTemplateTagSchemaUpdate", database_id=database_id,
+                           pipelineId=pipeline_id, templateId=template_id, item_count=len(fields),
+                           changes={"fields": fields})
                 return success(body={"message": TagSchemaResponseModel(
                     pipelineDatabaseId=database_id, pipelineId=pipeline_id,
                     templateId=template_id, fields=fields).dict()})
@@ -863,11 +920,18 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 if not row:
                     return validation_error(status_code=404, body={"message": "Template not found"}, event=event)
                 fields = _load_tag_schema_fields(database_id, pipeline_id, template_id)
+                log_action(event, "pipelineTemplateGet", database_id=database_id, pipelineId=pipeline_id,
+                           templateId=template_id)
                 return success(body={"message": _template_to_response(row, tag_schema_fields=fields).dict()})
-            return success(body={
-                "message": list_templates(database_id, pipeline_id, query_parameters).dict()})
+            listing = list_templates(database_id, pipeline_id, query_parameters)
+            log_action(event, "pipelineTemplateList", database_id=database_id, pipelineId=pipeline_id,
+                       item_count=len(listing.Items), request_parameters=dict(query_parameters or {}))
+            return success(body={"message": listing.dict()})
 
         if method == "POST":
+            if system_locked:
+                logger.info(f"Template create on system pipeline {database_id}:{pipeline_id} refused")
+                return validation_error(body={"message": SYSTEM_TEMPLATE_LOCKED_MESSAGE}, event=event)
             request = CreateTemplateRequestModel(**_request_body(event))
             return create_template(database_id, pipeline_id, request, username, event)
 
@@ -875,11 +939,15 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             if not template_id:
                 return validation_error(body={"message": "templateId required"}, event=event)
             request = UpdateTemplateRequestModel(**_request_body(event))
-            return update_template(database_id, pipeline_id, template_id, request, username, event)
+            return update_template(database_id, pipeline_id, template_id, request, username, event,
+                                   locked=system_locked)
 
         if method == "DELETE":
             if not template_id:
                 return validation_error(body={"message": "templateId required"}, event=event)
+            if system_locked:
+                logger.info(f"Template delete on system pipeline {database_id}:{pipeline_id} refused")
+                return validation_error(body={"message": SYSTEM_TEMPLATE_LOCKED_MESSAGE}, event=event)
             return delete_template(database_id, pipeline_id, template_id, event)
 
         return validation_error(body={"message": "Method not allowed"}, event=event)
@@ -903,7 +971,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return internal_error(event=event)
     except DefaultBucketNotFoundError as de:
         logger.exception(f"Default bucket not resolved: {de}")
-        return internal_error(event=event)
+        return validation_error(body={"message": DEFAULT_BUCKET_UNRESOLVED_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={"message": str(v)}, event=event)

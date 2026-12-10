@@ -18,6 +18,13 @@ import { useParams } from "react-router";
 import { revertAssetVersion } from "../../../../services/AssetVersionService";
 import { AssetVersion } from "../AssetVersionManager";
 import Synonyms from "../../../../synonyms";
+import { useAllowedRoutes } from "../../../../features/orchestration/permissions/useAllowedRoutes";
+import { routeDisabledReason } from "../../../../features/orchestration/permissions/routeDisabledReason";
+
+export const REVERT_VERSION_ROUTE =
+    "/database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}";
+export const ASSET_METADATA_ROUTE = "/database/{databaseId}/assets/{assetId}/metadata";
+export const FILE_METADATA_ROUTE = "/database/{databaseId}/assets/{assetId}/metadata/file";
 
 interface RevertVersionModalProps {
     visible: boolean;
@@ -40,6 +47,33 @@ export const RevertVersionModal: React.FC<RevertVersionModalProps> = ({
     const [comment, setComment] = useState<string>("");
     const [revertMetadata, setRevertMetadata] = useState<boolean>(false);
 
+    // Each action is offered only when the API allows the routes it calls; the API still authorizes
+    // the request. Restoring metadata also removes the asset's metadata keys (DELETE on the asset
+    // metadata route) and, for a version that holds files, those files' metadata and attributes
+    // (DELETE on the file metadata route).
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+    } = useAllowedRoutes({ databaseId, assetId });
+    const revertDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", REVERT_VERSION_ROUTE),
+        `Your role does not allow reverting this ${Synonyms.asset}.`
+    );
+    const versionHoldsFiles = version.fileCount !== 0;
+    const revertMetadataDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("DELETE", ASSET_METADATA_ROUTE) &&
+            (!versionHoldsFiles || can("DELETE", FILE_METADATA_ROUTE)),
+        versionHoldsFiles
+            ? `Your role does not allow removing the metadata of this ${Synonyms.asset} and its files.`
+            : `Your role does not allow removing the metadata of this ${Synonyms.asset}.`
+    );
+    const restoreMetadata = revertMetadata && !revertMetadataDisabledReason;
+
     // Handle revert
     const handleRevert = async () => {
         if (!databaseId || !assetId) {
@@ -56,7 +90,7 @@ export const RevertVersionModal: React.FC<RevertVersionModalProps> = ({
                 assetId,
                 assetVersionId: `${version.Version}`,
                 comment,
-                revertMetadata,
+                revertMetadata: restoreMetadata,
             });
 
             if (success) {
@@ -97,7 +131,8 @@ export const RevertVersionModal: React.FC<RevertVersionModalProps> = ({
                             variant="primary"
                             onClick={handleRevert}
                             loading={loading}
-                            disabled={loading || !comment.trim()}
+                            disabled={loading || !comment.trim() || !!revertDisabledReason}
+                            disabledReason={revertDisabledReason}
                         >
                             Revert
                         </Button>
@@ -121,11 +156,12 @@ export const RevertVersionModal: React.FC<RevertVersionModalProps> = ({
                         Permanently deleted files will not be restored and will be discarded from
                         the new version.
                     </div>
-                    {revertMetadata && (
+                    {restoreMetadata && (
                         <div style={{ marginTop: "8px" }}>
                             <strong>Note:</strong> Metadata and attributes will also be reverted to
-                            match version v{version.Version}, replacing all current metadata and
-                            {`attributes for the ${Synonyms.asset} and its files.`}
+                            match version v{version.Version} for the {Synonyms.asset} and the files
+                            this revert restores. Files that version does not hold keep their own
+                            metadata and attributes.
                         </div>
                     )}
                 </Alert>
@@ -154,14 +190,15 @@ export const RevertVersionModal: React.FC<RevertVersionModalProps> = ({
                     description="Choose what to revert from this version"
                 >
                     <Toggle
-                        checked={revertMetadata}
+                        checked={restoreMetadata}
+                        disabled={!!revertMetadataDisabledReason}
                         onChange={({ detail }) => setRevertMetadata(detail.checked)}
                     >
                         <Box variant="span">
                             <strong>Revert Metadata and Attributes</strong>
                             <Box variant="p" color="text-body-secondary" margin={{ top: "xxs" }}>
-                                Also restore the metadata and attributes from this version to the
-                                {`${Synonyms.asset} and files (default: off)`}
+                                {revertMetadataDisabledReason ??
+                                    `Also restore the metadata and attributes from this version to the ${Synonyms.asset} and files (default: off)`}
                             </Box>
                         </Box>
                     </Toggle>

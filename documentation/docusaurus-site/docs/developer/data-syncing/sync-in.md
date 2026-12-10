@@ -50,8 +50,8 @@ sequenceDiagram
 ## Sync Mapping Configuration
 
 A sync integration should never hardcode where data goes. Just as the
-[Physna add-on](../physna-integration.md) externalizes its target `tenantId` (and the
-[Garnet add-on](../garnet-framework.md) its ingestion queue URL) as configuration rather
+[Physna add-on](../addon/physna-integration.md) externalizes its target `tenantId` (and the
+[Garnet add-on](../addon/garnet-framework.md) its ingestion queue URL) as configuration rather
 than embedding it in code, a sync-in integration keeps a small **mapping configuration**
 that translates source-system identifiers into VAMS destinations. Externalizing these
 values lets the same script run against staging and production, or route different source
@@ -115,7 +115,7 @@ profile once, then log in with the key:
 
 ```bash
 vamscli setup https://your-vams-api-url --skip-version-check
-vamscli auth login --user-id sync-bot@example.com --token-override "$VAMS_API_KEY"
+printenv VAMS_API_KEY | vamscli auth login --user-id sync-bot@example.com --token-override-stdin
 ```
 
 `--user-id` is the VAMS user the key was issued for. Unlike a Cognito password login, an
@@ -443,7 +443,7 @@ vamscli() { command vamscli --profile "$VAMS_PROFILE" "$@"; }
 
 # Authenticate with the integration's API key (injected as a secret)
 vamscli setup "$VAMS_URL" --skip-version-check
-vamscli auth login --user-id sync-bot@example.com --token-override "$VAMS_API_KEY"
+printenv VAMS_API_KEY | vamscli auth login --user-id sync-bot@example.com --token-override-stdin
 
 # 1. Pull the latest from the external source into the staging directory
 #    (implement fetch_from_source for your system: rsync, S3 copy, API download, ...)

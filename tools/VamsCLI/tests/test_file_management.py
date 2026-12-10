@@ -428,6 +428,45 @@ class TestFileListCommand:
             # The upload row carries no workflow ids, so the sub-lines appear exactly once.
             assert result.output.count('Change Execution:') == 1
 
+    def test_list_shows_relocation_mark(self, cli_runner, file_command_mocks):
+        """Test file list keeps a moved version's change source and adds its relocation mark."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].list_asset_files.return_value = {
+                'items': [
+                    {
+                        'fileName': 'model.gltf',
+                        'relativePath': '/model.gltf',
+                        'isFolder': False,
+                        'size': 1024,
+                        'isArchived': False,
+                        'changeSource': 'direct',
+                        'relocatedBy': 'fileRelocate'
+                    },
+                    {
+                        'fileName': 'notes.txt',
+                        'relativePath': '/notes.txt',
+                        'isFolder': False,
+                        'size': 10,
+                        'isArchived': False,
+                        'changeSource': 'fileRelocate',
+                        'changeUserId': 'SYSTEM_USER',
+                        'relocatedBy': 'fileRelocate'
+                    }
+                ]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'file', 'list',
+                '-d', 'test-db',
+                '-a', 'test-asset'
+            ])
+
+            assert result.exit_code == 0
+            assert '[direct, relocated by fileRelocate]' in result.output
+            # A row the relocation wrote itself names the relocation once, not twice.
+            assert '[fileRelocate by SYSTEM_USER]' in result.output
+            assert result.output.count('relocated by') == 1
+
     def test_list_shows_file_detail_fields(self, cli_runner, file_command_mocks):
         """Test file list shows detail sub-lines for fields returned by the API."""
         with file_command_mocks as mocks:
@@ -1056,8 +1095,145 @@ class TestFileInfoCommand:
             assert 'Changed By: SYSTEM' in result.output
             assert 'Change Source: copy' in result.output
             assert 'Changed By: alice' in result.output
-            assert 'Changed From: db-source/asset-source//source/file.gltf' in result.output
+            # The path already starts with "/", so only the asset id is followed by a separator.
+            assert 'Changed From: db-source/asset-source/source/file.gltf' in result.output
             assert 'Changed From Version: srcver-9' in result.output
+
+    @pytest.mark.parametrize('path, expected', [
+        ('/source/file.gltf', 'db-source/asset-source/source/file.gltf'),
+        # A path that really starts with an empty segment keeps it: only the separator
+        # that the join adds is removed, so "///x" is never printed and "//x" is not lost.
+        ('//x', 'db-source/asset-source//x'),
+        # A path with no leading separator is joined as it is.
+        ('source/file.gltf', 'db-source/asset-source/source/file.gltf'),
+    ])
+    def test_info_changed_from_joins_path_once(
+        self, path, expected, cli_runner, file_command_mocks
+    ):
+        """Test file info prints the Changed From path with a single join separator."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].get_file_info.return_value = {
+                'fileName': 'model.gltf',
+                'relativePath': '/model.gltf',
+                'isFolder': False,
+                'size': 1024,
+                'versions': [
+                    {
+                        'versionId': 'v2',
+                        'isLatest': True,
+                        'lastModified': '2022-12-31T00:00:00Z',
+                        'size': 1000,
+                        'changeSource': 'copy',
+                        'changeUserId': 'alice',
+                        'changeAssetFilePathFrom': path,
+                        'changeDatabaseIdFrom': 'db-source',
+                        'changeAssetIdFrom': 'asset-source',
+                        'changeAssetFileVersionFrom': 'srcver-9'
+                    }
+                ]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'file', 'info',
+                '-d', 'test-db',
+                '-a', 'test-asset',
+                '-p', '/model.gltf',
+                '--include-versions'
+            ])
+
+            assert result.exit_code == 0
+            assert f'Changed From: {expected}' in result.output
+
+    def test_info_shows_relocation_mark(self, cli_runner, file_command_mocks):
+        """Test file info prints the relocation mark next to the original change source."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].get_file_info.return_value = {
+                'fileName': 'model.gltf',
+                'relativePath': '/model.gltf',
+                'isFolder': False,
+                'size': 1024,
+                'changeSource': 'direct',
+                'relocatedBy': 'fileRelocate',
+                'versions': [
+                    {
+                        'versionId': 'v2',
+                        'isLatest': True,
+                        'lastModified': '2023-01-01T00:00:00Z',
+                        'size': 1024,
+                        'changeSource': 'direct',
+                        'relocatedBy': 'fileRelocate'
+                    },
+                    {
+                        'versionId': 'v1',
+                        'isLatest': False,
+                        'lastModified': '2022-12-31T00:00:00Z',
+                        'size': 1000,
+                        'changeSource': 'upload',
+                        'changeUserId': 'alice'
+                    }
+                ]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'file', 'info',
+                '-d', 'test-db',
+                '-a', 'test-asset',
+                '-p', '/model.gltf',
+                '--include-versions'
+            ])
+
+            assert result.exit_code == 0
+            assert 'Change Source: direct' in result.output
+            # Once for the file's current version, once for the moved version row.
+            assert result.output.count('Relocated By: fileRelocate') == 2
+            assert 'Change Source: upload' in result.output
+
+    def test_info_prints_the_source_of_every_version_and_delete_marker(self, cli_runner, file_command_mocks):
+        """Test file info prints a change source for an archived file, its marker and each version (#2151)."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].get_file_info.return_value = {
+                'fileName': 'scan.e57',
+                'relativePath': '/scan.e57',
+                'isFolder': False,
+                'isArchived': True,
+                'changeSource': 'direct',
+                'versions': [
+                    {'versionId': 'dm1', 'isLatest': True, 'isArchived': True, 'lastModified': '2026-11-30T10:03:00Z',
+                     'size': 0, 'changeSource': 'direct'},
+                    {'versionId': 'v2', 'isLatest': False, 'lastModified': '2026-11-30T10:02:00Z', 'size': 20,
+                     'changeSource': 'direct'},
+                    {'versionId': 'v1', 'isLatest': False, 'lastModified': '2026-11-30T10:01:00Z', 'size': 10,
+                     'changeSource': 'upload', 'changeUserId': 'alice'},
+                ]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'file', 'info', '-d', 'test-db', '-a', 'test-asset', '-p', '/scan.e57', '--include-versions'
+            ])
+
+            assert result.exit_code == 0
+            # The file's current version (its marker), the marker's row and the direct overwrite
+            assert result.output.count('Change Source: direct') == 3
+            assert 'Change Source: upload' in result.output
+
+    def test_list_prints_direct_for_a_direct_write_and_an_archived_file(self, cli_runner, file_command_mocks):
+        """Test file list prints the direct change source of a direct write and of a direct delete (#2151)."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].list_asset_files.return_value = {
+                'items': [
+                    {'fileName': 'a.bin', 'relativePath': '/a.bin', 'isFolder': False, 'size': 3,
+                     'isArchived': False, 'changeSource': 'direct'},
+                    {'fileName': 'b.bin', 'relativePath': '/b.bin', 'isFolder': False, 'size': 3,
+                     'isArchived': True, 'changeSource': 'direct'},
+                ]
+            }
+
+            result = cli_runner.invoke(cli, ['file', 'list', '-d', 'test-db', '-a', 'test-asset',
+                                             '--include-archived'])
+
+            assert result.exit_code == 0
+            assert '/a.bin (3 bytes) [direct]' in result.output
+            assert '/b.bin (3 bytes) [direct] (archived)' in result.output
 
 
 class TestFileOperationCommands:
@@ -1217,8 +1393,9 @@ class TestFileOperationCommands:
         """Test archive command help."""
         result = cli_runner.invoke(cli, ['file', 'archive', '--help'])
         assert result.exit_code == 0
-        assert 'Archive a file or files under a prefix (soft delete)' in result.output
+        assert 'Archive a file or every file in a folder (soft delete)' in result.output
         assert '--prefix' in result.output
+        assert 'Treat the path as a folder' in result.output
     
     def test_archive_prefix(self, cli_runner, file_command_mocks):
         """Test archiving files under a prefix."""
@@ -1246,8 +1423,9 @@ class TestFileOperationCommands:
         """Test delete command help."""
         result = cli_runner.invoke(cli, ['file', 'delete', '--help'])
         assert result.exit_code == 0
-        assert 'Permanently delete a file or files under a prefix' in result.output
+        assert 'Permanently delete a file or every file in a folder' in result.output
         assert '--confirm' in result.output
+        assert 'Treat the path as a folder' in result.output
     
     def test_delete_requires_confirmation(self, cli_runner, file_command_mocks):
         """Test that delete requires confirmation."""
