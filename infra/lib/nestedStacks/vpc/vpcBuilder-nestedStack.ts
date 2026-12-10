@@ -14,7 +14,12 @@ import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../config/config";
 import { generateUniqueNameHash } from "../../helper/security";
 import { searchLambdasInVpc } from "../../helper/searchPlacement";
-import { addonInterfaceEndpoints, addonNeedsPrivateSubnets } from "../addon/addonVpcEndpoints";
+import { addonInterfaceEndpoints } from "../addon/addonVpcEndpoints";
+import {
+    resolveSubnetMasks,
+    vpcAvailabilityZoneCount,
+    vpcHasPrivateAndPublicSubnets,
+} from "../../helper/vpcSubnetLayout";
 
 export interface VPCBuilderNestedStackProps extends cdk.StackProps {
     config: Config.Config;
@@ -58,13 +63,7 @@ export class VPCBuilderNestedStack extends NestedStack {
         //keep the synthesized subnet set stable across feature toggles (avoids subnet add/remove churn).
         //OpenSearchProvisioned - configurable (2 or 3) - Private Subnet (Each)
         //OpenSearchServerless (non-public) - 2 AZs - the AOSS VPC endpoint is placed across 2 AZs for high availability.
-        if (props.config.app.openSearch.useProvisioned.enabled) {
-            this.azCount = props.config.app.openSearch.useProvisioned.availabilityZoneCount;
-        } else {
-            //2 AZs covers the baseline as well as a non-public Serverless collection, whose VPC endpoint
-            //requires at least 2 Availability Zones.
-            this.azCount = 2;
-        }
+        this.azCount = vpcAvailabilityZoneCount(props.config);
 
         console.log("VPC AZ Count: ", this.azCount);
 
@@ -319,22 +318,25 @@ export class VPCBuilderNestedStack extends NestedStack {
             /**
              * Subnets
              */
+            // Masks come from app.useGlobalVpc.*SubnetCidrMask; a key left out keeps /23, /26, /26.
+            const subnetMasks = resolveSubnetMasks(props.config.app.useGlobalVpc);
+
             const subnetIsolatedConfig: ec2.SubnetConfiguration = {
                 name: "isolated-subnet",
                 subnetType: ec2.SubnetType.PRIVATE_ISOLATED,
-                cidrMask: 23, // 507 usable IPs (AWS reserves 5 per subnet)
+                cidrMask: subnetMasks.isolated, // default /23: 507 usable IPs (AWS reserves 5 per subnet)
             };
 
             const subnetPrivateConfig: ec2.SubnetConfiguration = {
                 name: "private-subnet",
                 subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-                cidrMask: 26, // 59 usable IPs (AWS reserves 5 per subnet)
+                cidrMask: subnetMasks.private, // default /26: 59 usable IPs (AWS reserves 5 per subnet)
             };
 
             const subnetPublicConfig: ec2.SubnetConfiguration = {
                 name: "public-subnet",
                 subnetType: ec2.SubnetType.PUBLIC,
-                cidrMask: 26, // 59 usable IPs (AWS reserves 5 per subnet)
+                cidrMask: subnetMasks.public, // default /26: 59 usable IPs (AWS reserves 5 per subnet)
             };
 
             /**
@@ -355,28 +357,10 @@ export class VPCBuilderNestedStack extends NestedStack {
 
             const subnetConfigurations: ec2.SubnetConfiguration[] = [subnetIsolatedConfig];
 
-            if (
-                (props.config.app.useAlb.enabled && props.config.app.useAlb.usePublicSubnet) ||
-                props.config.app.pipelines.useRapidPipeline.useEcs.enabled ||
-                props.config.app.pipelines.useRapidPipeline.useEks.enabled ||
-                props.config.app.pipelines.useModelOps.enabled ||
-                props.config.app.pipelines.useSplatToolbox.enabled ||
-                props.config.app.pipelines.useIsaacLabTraining.enabled ||
-                props.config.app.pipelines.useNvidiaCosmos.enabled ||
-                props.config.app.pipelines.useNvidiaCosmos3?.enabled ||
-                props.config.app.pipelines.useNvidiaGr00t.enabled ||
-                (props.config.app.pipelines.useGenAiCadStepAgent?.enabled &&
-                    props.config.app.pipelines.useGenAiCadStepAgent.runtime === "fargate") ||
-                props.config.app.pipelines.useImageTo3d?.enabled ||
-                addonNeedsPrivateSubnets(props.config)
-            ) {
-                // Only features whose compute is placed in PRIVATE subnets belong here: those
-                // pipelines, and an add-on that asks for private subnets (addonNeedsPrivateSubnets).
-                // A pipeline running in isolated subnets reaches AWS through the interface endpoints
-                // created below, so listing it would add public subnets and one NAT gateway per
-                // Availability Zone that nothing routes through. The CAD STEP agent counts only on
-                // its Fargate runtime: on AgentCore the agent container runs outside the VPC entirely.
-                // The isolated group stays first, so adding these groups keeps its subnet CIDRs.
+            if (vpcHasPrivateAndPublicSubnets(props.config)) {
+                // The condition and the reasoning behind it live in vpcHasPrivateAndPublicSubnets
+                // (helper/vpcSubnetLayout.ts). The isolated group stays first, so adding these
+                // groups keeps its subnet CIDRs.
                 subnetConfigurations.push(subnetPublicConfig);
                 subnetConfigurations.push(subnetPrivateConfig);
             }

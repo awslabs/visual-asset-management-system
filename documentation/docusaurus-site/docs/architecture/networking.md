@@ -187,11 +187,13 @@ VAMS supports three VPC modes:
 
 When VAMS creates its own VPC, the following subnet types are provisioned. The usable address counts exclude the 5 addresses AWS reserves in every subnet, and [CIDR and IP Address Planning](#cidr-and-ip-address-planning) gives the VPC range each combination of subnet types needs.
 
-| Subnet Type                         | CIDR Mask            | Purpose                                       | Always Created |
-| ----------------------------------- | -------------------- | --------------------------------------------- | -------------- |
-| **Isolated** (`PRIVATE_ISOLATED`)   | /23 (507 usable IPs) | Lambda functions, VPC endpoints               | Yes            |
-| **Private** (`PRIVATE_WITH_EGRESS`) | /26 (59 usable IPs)  | Pipeline compute (AWS Batch with NAT Gateway) | Conditional    |
-| **Public**                          | /26 (59 usable IPs)  | ALB, pipeline compute requiring internet      | Conditional    |
+| Subnet Type                         | Default CIDR Mask    | Setting                               | Purpose                                       | Always Created |
+| ----------------------------------- | -------------------- | ------------------------------------- | --------------------------------------------- | -------------- |
+| **Isolated** (`PRIVATE_ISOLATED`)   | /23 (507 usable IPs) | `useGlobalVpc.isolatedSubnetCidrMask` | Lambda functions, VPC endpoints               | Yes            |
+| **Private** (`PRIVATE_WITH_EGRESS`) | /26 (59 usable IPs)  | `useGlobalVpc.privateSubnetCidrMask`  | Pipeline compute (AWS Batch with NAT Gateway) | Conditional    |
+| **Public**                          | /26 (59 usable IPs)  | `useGlobalVpc.publicSubnetCidrMask`   | ALB, pipeline compute requiring internet      | Conditional    |
+
+Each mask is a whole number from 16 to 28 and is the same for every Availability Zone. A key that is left out keeps its default, and the VPC then synthesizes exactly the subnets it did before the settings existed. The masks apply to a VPC that VAMS creates; combining a non-default mask with an imported VPC (`optionalExternalVpcId`) is rejected. [Sizing the VAMS-Managed VPC](#sizing-the-vams-managed-vpc) gives recommended masks and the `vpcCidrRange` each needs.
 
 Private and public subnets are created when any of the following are enabled:
 
@@ -252,7 +254,7 @@ A VPC is optional in the commercial partition. With `app.useGlobalVpc.enabled = 
 | Assumption                         | Value used                                                                                                                                                                                                                                                                    |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Availability Zones                 | 2, or `openSearch.useProvisioned.availabilityZoneCount` (2 or 3) when Amazon OpenSearch Service (Provisioned) is on. See [Availability Zone Configuration](#availability-zone-configuration).                                                                                 |
-| Subnet sizes in a VAMS-created VPC | Isolated /23 (507 usable addresses), private /26 (59 usable), public /26 (59 usable). The sizes are fixed in the VPC builder and do not follow `vpcCidrRange`.                                                                                                                |
+| Subnet sizes in a VAMS-created VPC | Isolated /23 (507 usable addresses), private /26 (59 usable), public /26 (59 usable) by default. The masks are set with `useGlobalVpc.isolatedSubnetCidrMask`, `privateSubnetCidrMask` and `publicSubnetCidrMask` and do not follow `vpcCidrRange`.                           |
 | Reserved addresses                 | AWS reserves 5 addresses in every subnet ([subnet CIDR blocks](https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html)). Each figure below is added to those 5 when a subnet is sized.                                                                           |
 | Unit                               | Addresses of one subnet, that is, per Availability Zone. An interface endpoint, a NAT gateway, an AWS Lambda function in the VPC and an Amazon EFS mount target each take one address in each subnet they use.                                                                |
 | Low-end                            | The addresses the enabled option takes at its configured or built-in maximum, spread evenly across the Availability Zones.                                                                                                                                                    |
@@ -347,7 +349,7 @@ These options take no address and place no requirement on the CIDR range. Each r
 
 ### Sizing the VAMS-Managed VPC
 
-The VPC builder allocates the subnets in order, isolated first, from `useGlobalVpc.vpcCidrRange`. The address space the allocation needs is fixed by the subnet groups and the Availability Zone count:
+The VPC builder allocates the subnets in order, isolated first, from `useGlobalVpc.vpcCidrRange`. The address space the allocation needs follows from the subnet groups, their masks and the Availability Zone count. The first table gives the default masks (/23, /26, /26); [Subnet Masks and Recommended Sizes](#subnet-masks-and-recommended-sizes) gives the larger ones.
 
 | Subnet groups created                              | Availability Zones | Address space allocated | Smallest VPC CIDR that synthesizes |
 | -------------------------------------------------- | ------------------ | ----------------------- | ---------------------------------- |
@@ -363,7 +365,42 @@ A `/22` with the private and public groups fails at synthesis, because the alloc
 | Isolated subnets only, 2 zones (endpoints, search, isolated-subnet pipelines) | /22              | /21               | The /21 also holds the private and public groups that a later pipeline adds without a new VPC. |
 | Any profile with a private and public group, or with 3 zones                  | /21              | /20               | Twice the allocated space, which holds a further subnet group and subnets that are not VAMS's. |
 
-The high-end range follows the same buffer rule as the address figures: twice the space of the low-end range. The default `10.1.0.0/16` holds every profile above. Choose a smaller range when the VPC is peered or attached to a transit gateway, because the ranges of connected networks must not overlap. The subnet sizes are fixed, so a larger `vpcCidrRange` does not enlarge a subnet.
+The high-end range follows the same buffer rule as the address figures: twice the space of the low-end range. The default `10.1.0.0/16` holds every profile above. Choose a smaller range when the VPC is peered or attached to a transit gateway, because the ranges of connected networks must not overlap. A larger `vpcCidrRange` does not enlarge a subnet; the masks do.
+
+#### Subnet Masks and Recommended Sizes
+
+The default masks (isolated /23, private /26, public /26) hold the low-end figure of every profile except the private subnets of the Full profile (122 addresses against 59 usable), and they do not hold the high-end figure of the larger profiles (see [Does Each Subnet Fit?](#does-each-subnet-fit)). A VPC that VAMS creates for those profiles needs larger masks. The recommended masks are:
+
+| Subnet group | Default | Recommended | Usable addresses at the recommended mask | Why                                                                                                                                                 |
+| ------------ | ------- | ----------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Isolated     | /23     | /22         | 1,019                                    | Holds the high-end figure of the Full profile (593) and of the Standard profile with the isolated-subnet Fargate pipelines (525).                   |
+| Private      | /26     | /24         | 251                                      | Holds the high-end figure of the Full profile (239). Use /23 (507) with the EKS pipeline at its maximum of 10 nodes, whose pod addresses add to it. |
+| Public       | /26     | /26         | 59                                       | Holds the high-end figure of the Full profile (7) with the ALB (+18). An ALB needs /27 or larger.                                                   |
+
+The VPC builder allocates the subnets one after another from the start of `vpcCidrRange`, each aligned to its own size, in the order isolated, public, private. The smallest `vpcCidrRange` that holds each combination follows from that allocation; `getConfig()` computes the same layout and names the smallest range that fits when the range is too small:
+
+| Masks (isolated / private / public) | Subnet groups created        | Availability Zones | Address space allocated | Smallest VPC CIDR that synthesizes |
+| ----------------------------------- | ---------------------------- | ------------------ | ----------------------- | ---------------------------------- |
+| /23 / /26 / /26 (default)           | Isolated only                | 2                  | 1,024                   | /22                                |
+| /23 / /26 / /26 (default)           | Isolated, private and public | 2                  | 1,280                   | /21                                |
+| /23 / /26 / /26 (default)           | Isolated, private and public | 3                  | 1,920                   | /21                                |
+| /22 / /24 / /26 (recommended)       | Isolated only                | 2                  | 2,048                   | /21                                |
+| /22 / /24 / /26 (recommended)       | Isolated, private and public | 2                  | 2,816                   | /20                                |
+| /22 / /24 / /26 (recommended)       | Isolated, private and public | 3                  | 4,096                   | /20                                |
+| /22 / /23 / /26 (recommended, EKS)  | Isolated, private and public | 2                  | 3,584                   | /20                                |
+| /22 / /23 / /26 (recommended, EKS)  | Isolated, private and public | 3                  | 5,120                   | /19                                |
+
+The recommended masks therefore need a `vpcCidrRange` of /20 or larger; the default `10.1.0.0/16` holds all of them. `getConfig()` also rejects a mask outside /16 to /28, the masks together with an imported VPC, and a mask longer than /27 for the subnets the ALB uses: an Application Load Balancer needs /27 or larger, so `publicSubnetCidrMask` when the ALB is in the public subnets (`useAlb.usePublicSubnet`), and `isolatedSubnetCidrMask` when an internal ALB (`usePublicSubnet` false) is placed in the isolated subnets.
+
+:::warning[Set the masks before the subnets exist]
+The masks fix the CIDR of each subnet, and a subnet's CIDR cannot change in place: changing the mask of a subnet group that is already deployed makes CloudFormation replace every subnet of that group. The replacement can fail on the overlapping CIDR while Lambda functions, endpoints, NAT gateways or mount targets still use the old subnets, and where it succeeds it interrupts them. The settings are safe in these cases:
+
+-   Leaving the keys out, or setting them to the defaults, changes nothing on an upgrade.
+-   Enabling the first pipeline that needs the private and public groups with the masks already set creates those two groups at the chosen size. The isolated subnets keep their CIDRs, because the isolated group is always allocated first.
+-   Setting the masks on a new deployment.
+
+To move an existing deployment to larger subnets, deploy a second stack under a new `app.baseStackName` with the new masks and move the data to it. Where the pipeline offers a concurrency setting (`maxVCpus`, `computeVcpu`, the compute tiers), lowering it keeps the pipeline inside the existing subnets until then. The masks of an existing group cannot be resized in place.
+:::
 
 #### Does Each Subnet Fit?
 

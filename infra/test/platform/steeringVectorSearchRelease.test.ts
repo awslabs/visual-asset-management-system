@@ -35,13 +35,18 @@ function flagsIn(block: string): Set<string> {
     return out;
 }
 
-/** The three VPC condition blocks, keyed by the anchors the security test also uses. */
+/** The three VPC condition blocks, keyed by the anchors the security test also uses (the subnet one is the shared predicate in vpcSubnetLayout.ts). */
 function vpcBlocks(): { subnetBlock: string; batchBlock: string; ecsBlock: string } {
     const source = readRepo(
         path.join("infra", "lib", "nestedStacks", "vpc", "vpcBuilder-nestedStack.ts")
     );
-    const subnetStart = source.indexOf("subnetConfigurations.push(subnetPublicConfig)");
-    const subnetBlock = source.slice(source.lastIndexOf("if (", subnetStart), subnetStart);
+    // The private and public subnet condition lives in one shared predicate (#2581).
+    const layoutSource = readRepo(path.join("infra", "lib", "helper", "vpcSubnetLayout.ts"));
+    const predicateStart = layoutSource.indexOf("export function vpcHasPrivateAndPublicSubnets");
+    const subnetBlock = layoutSource.slice(
+        predicateStart,
+        layoutSource.indexOf("\n}\n", predicateStart)
+    );
     const batchStart = source.indexOf('"BatchEndpoint"');
     const batchBlock = source.slice(source.lastIndexOf("if (", batchStart), batchStart);
     const ecsStart = source.indexOf("const needsEcsIsolated");
