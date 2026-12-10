@@ -400,7 +400,7 @@ describe("a built image reference fits inside the ECS and Batch limit", () => {
 
     it("[control] both measurements are real shapes, not guesses", () => {
         const splat =
-            "465557923944.dkr.ecr.us-west-2.amazonaws.com/vams-core-prod5-us-west-2-pipelinebuilderne" +
+            "123456789012.dkr.ecr.us-west-2.amazonaws.com/vams-core-test1-us-west-2-pipelinebuilderne" +
             "-splattoolboxbuildernestedstacknestedstacks-1mkj56iwrqm6d-splattoolboxcodebuildecrrepospl" +
             "attoolbox4795a7b1-a5vasqcbjxnd";
         expect(splat.length).toBe(LONGEST_FITTING_AUTO_NAMED_URI);
