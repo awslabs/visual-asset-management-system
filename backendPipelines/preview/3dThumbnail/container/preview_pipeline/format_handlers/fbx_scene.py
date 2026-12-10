@@ -11,8 +11,8 @@ pre-transforming the vertices, a copy of the geometry for every placement, all b
 runs. A file of a few kilobytes whose models each sit under both models of the level above describes
 2^depth placements. ``scene_size`` counts the placed models, vertices and triangles from the file's
 ``Objects`` and ``Connections`` in one pass whose work grows linearly with the file (ASCII or binary),
-so the loader can refuse a scene over the ``SceneLimit`` bounds before Assimp sees it (ARCC BSC1: size
-limits on untrusted input; BSC12: the upload is parsed by a library).
+so the loader can refuse a scene over the ``SceneLimit`` bounds before Assimp sees it (size
+limits on untrusted input; the upload is parsed by a library).
 
 The count must never be lower than what Assimp builds, so the file is read the way Assimp 5.4.2 (the
 version Open3D 0.19 bundles) reads it. Where this reading is looser it finds more, never less:
@@ -36,8 +36,8 @@ A cycle in the model graph counts as over the bound.
 
 The parser reads a scope (ASCII ``{ }`` block) or a node record list (binary) by descending into each
 level as it opens, so the same pass measures how deeply the file nests and refuses one that nests past
-``MAX_FBX_NESTING_DEPTH`` before the file is read, whatever else it holds (ARCC BSC1: bound untrusted
-input before parsing; BSC12: validate structure before a native parser reads it).
+``MAX_FBX_NESTING_DEPTH`` before the file is read, whatever else it holds (bound untrusted
+input before parsing; validate structure before a native parser reads it).
 """
 
 import mmap
@@ -88,8 +88,8 @@ def scene_size(file_path: str, max_models: int) -> SceneSize:
     """The models, vertices and triangles the file's scene places. Model counting stops at
     ``max_models + 1``; a cycle counts as that. A file whose scopes (ASCII) or node records (binary)
     nest deeper than ``MAX_FBX_NESTING_DEPTH`` is refused with a ``ValueError`` before it is counted
-    further, since the parser reads them by descending into each level (ARCC BSC1: bound untrusted
-    input before parsing; BSC12: validate structure before a native parser reads it)."""
+    further, since the parser reads them by descending into each level (bound untrusted
+    input before parsing; validate structure before a native parser reads it)."""
     models, geometries, connections = set(), {}, []
     if os.path.getsize(file_path):
         with open(file_path, "rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
