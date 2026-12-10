@@ -29,7 +29,12 @@ from common.bucketRegistrations import (
     registration_state,
     require_connected,
 )
-from common.assetCapabilities import CapabilityNotAvailableError, capability_error_body, validate_database_capabilities
+from common.assetCapabilities import (
+    CapabilityNotAvailableError,
+    capability_error_body,
+    denied_governing_route_for_database,
+    validate_database_capabilities,
+)
 from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
 from handlers.authz import CasbinEnforcer
@@ -439,6 +444,16 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
                 # registration, so such a database cannot move onto one.
                 if database_id_reserved_on(registration, database_id):
                     raise ReservedDatabaseIdError(RESERVED_DATABASE_ID_MESSAGE)
+
+        # A capability added to the default list also needs the Tier 1 governing route of its registry entry
+        # (the check an asset's own capability toggle makes), judged on the editor's own roles. Allowing a
+        # capability without defaulting it, a removal, an unchanged list and a bucket move are not probed.
+        # A denial is the same 403 as any refused update, is audited with the route, and writes nothing.
+        added_defaults = set(update_data.get('defaultAssetCapabilities') or []) - set(
+            database.get('defaultAssetCapabilities') or [])
+        if added_defaults and denied_governing_route_for_database(
+                casbin_enforcer, added_defaults, database_id, event) is not None:
+            raise DatabaseAccessDeniedError("Access denied")
 
         # The allowed and default capability lists, after the Tier 2 check and the bucket's own checks, so
         # an unknown, retired or unreadable bucket answers first whatever capability the body names.
