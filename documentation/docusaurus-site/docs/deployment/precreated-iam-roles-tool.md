@@ -276,23 +276,27 @@ Synthesis fails when a new role has no mapping, but it does not notice new or ch
 
     ```bash
     vams-iam-roles plan cdk.out --out new.json --mapped-report <same options as the first plan>
-    vams-iam-roles diff plan.json new.json --check
+    vams-iam-roles finalize new.json --out new.final.json
+    vams-iam-roles narrow new.final.json --apply --confirm <identity pool id> --out new.narrowed.json
+    vams-iam-roles diff plan.json new.narrowed.json --check
     ```
 
-    Exit 0 means no change, 10 means additions or option changes only, and 11 means removals or a changed trust document. `diff` without `--check` lists them.
+    If the deployed roles were finalized and narrowed, run `finalize` and `narrow` on the new plan **before** `diff`, `apply` and the removal step, and use `new.narrowed.json` from here on. `narrow` finds the roles already narrowed and writes no IAM change. A plain `diff` of the finalized live plan against an unfinalized new plan reports every finalized role as changed, and the removal step would put the generated-name patterns back in place of the exact ARNs. `diff` prints a hint line naming `finalize` and `narrow` when it sees this, and `apply --allow-removal` refuses a removal plan that only undoes `finalize` (exit 7). If the deployment was never finalized, skip the two commands and use `new.json` wherever `new.narrowed.json` appears below.
+
+    Exit 0 means no change (a target that changes no IAM gives 0 after `finalize` and `narrow`), 10 means additions or option changes only, and 11 means removals or a changed trust document. `diff` without `--check` lists them. Use the narrowed plan in the commands below and keep it as the base plan of the next update.
 
 3.  **Add first.** Validate and apply the new plan. The additive pass creates the new roles and adds the new statements. It keeps the old ones, so a policy that both gains and loses a statement is written with both until the removal step, and `apply` reports the removals it blocked (exit 7).
 
     ```bash
-    vams-iam-roles validate new.json --approve
-    vams-iam-roles apply new.json --apply
+    vams-iam-roles validate new.narrowed.json --approve
+    vams-iam-roles apply new.narrowed.json --apply
     ```
 
 4.  **Map and deploy.** Add the mappings of any new role from `new.mapping.json`, synthesize and deploy.
 5.  **Remove after a good deployment.** Run the end-to-end checks of the manual procedure, then write the removal plan and run the removals it lists. Diff from the **oldest plan whose statements are still live** in IAM, not from the latest previous plan. After several additive passes, a diff from the latest plan lists only the last step and leaves the removals of the earlier passes blocked (a live proof left 54 of them).
 
     ```bash
-    vams-iam-roles diff plan.json new.json --removal-plan removal.json
+    vams-iam-roles diff plan.json new.narrowed.json --removal-plan removal.json
     vams-iam-roles apply removal.json --apply --allow-removal
     vams-iam-roles audit removal.json
     ```
