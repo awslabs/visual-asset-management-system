@@ -36,6 +36,7 @@ ADDON_FEATURE_EDH_CONTAINERS = "EDH_CONTAINERS"
 ADDON_FEATURE_EDH_AMI_RECIPES = "EDH_AMI_RECIPES"
 ADDON_FEATURE_MIRIS = "MIRIS_ADDON"
 ADDON_FEATURE_MIRIS_UPLOAD = "MIRIS_UPLOAD"
+ADDON_FEATURE_ASSET_DATA_CATALOG = "ASSET_DATA_CATALOG_ADDON"
 
 # A core feature a deployment can switch off is gated by the same mechanism: its routes carry the
 # switch in ``ApiRoute.addon_feature``, and the core stack adds the name to the same environment
@@ -54,6 +55,7 @@ ADDON_FEATURES = (
     ADDON_FEATURE_EDH_AMI_RECIPES,
     ADDON_FEATURE_MIRIS,
     ADDON_FEATURE_MIRIS_UPLOAD,
+    ADDON_FEATURE_ASSET_DATA_CATALOG,
 )
 
 # The environment variable the core stack sets on the listing Lambdas.
