@@ -26,9 +26,9 @@ jest.mock("../../features/orchestration/api/queries", () => ({
 // context the manager provides, which is the contract this suite exercises.
 jest.mock("./components/FileDetailsPanel", () => ({
     FileDetailsPanel: () => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { useContext: useCtx } = require("react");
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { FileManagerContext: Ctx } = require("./components/FileTreeView");
         const ctx = useCtx(Ctx);
         return (

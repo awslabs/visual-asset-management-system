@@ -1257,9 +1257,13 @@ class TestNumericLogParams:
 @pytest.mark.unit
 class TestStartingTokenValidation:
     def test_undecodable_token_is_a_400(self):
+        # The listing's token is opaque (common.pagingToken); one it did not issue is refused with the
+        # 400 the handler answers for InvalidPagingTokenError.
+        from common.pagingToken import InvalidPagingTokenError
         le.claims_and_roles = {"tokens": ["u1"]}
-        resp = le.get_global_executions({}, {"startingToken": "not-base64"})
-        assert resp["statusCode"] == 400
+        with pytest.raises(InvalidPagingTokenError) as refused:
+            le.get_global_executions({}, {"startingToken": "not-base64"})
+        assert refused.value.status_code == 400
 
     def test_decode_rejects_a_non_mapping(self):
         token = base64.b64encode(json.dumps([1, 2]).encode("utf-8")).decode("utf-8")

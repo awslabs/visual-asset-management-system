@@ -29,6 +29,7 @@ import types
 from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.handlers.osSemanticSearch.bulkWriteShim import route_bulk_to_single_document_calls
 
 from backend.tests.ssmParametersStub import serve_parameters_from
 
@@ -325,7 +326,7 @@ class TestFileDocumentId:
             str_assetid=ASSET_ID,
         )
 
-        client = MagicMock()
+        client = route_bulk_to_single_document_calls(MagicMock())
         client.index.return_value = {"result": "created"}
         manager = MagicMock()
         manager.is_available.return_value = True

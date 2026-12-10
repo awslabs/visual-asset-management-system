@@ -23,6 +23,7 @@ from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action, log_actions
 from common.auditSearchText import search_text_parameters
 from common.dynamodb import validate_pagination_info, batch_get_items, asset_authorization_object
+from common.pagingToken import bind_request, issue_token, read_token
 from common.logRedaction import redact_log_text, redact_log_events
 from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
@@ -1069,8 +1070,10 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
         served_through_id = ''
         starting_token = query_params.get('startingToken') if query_params else None
         if starting_token:
-            decoded = _decode_starting_token(starting_token)
-            if decoded is None:
+            # An opaque token (common.pagingToken): one not issued for this caller and request is
+            # refused with 400 "Invalid pagination token" before either query runs.
+            decoded = read_token(starting_token)
+            if not isinstance(decoded, dict) or not decoded:
                 return validation_error(
                     body={'message': "startingToken is invalid."}, event=event)
             (resume_inputs_key, resume_output_key, inputs_drained,
@@ -1558,8 +1561,7 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
             if output_last_evaluated_key:
                 token_payload['outputKey'] = output_last_evaluated_key
             if 'inputsKey' in token_payload or 'outputKey' in token_payload:
-                result["NextToken"] = base64.b64encode(
-                    json.dumps(token_payload).encode('utf-8')).decode('utf-8')
+                result["NextToken"] = issue_token(token_payload)
             # Named so a capped page reads as a stated bound rather than the end of the asset's
             # history. The advice matches what the response offers: a token is present whenever the
             # walk can continue, and its absence means this really is the end.
@@ -6321,8 +6323,10 @@ def get_global_executions(event, query_params):
     # are hidden can depend on the scoped workflow, which is read through that enforcer's memo.
     starting_token = query_params.get("startingToken") or query_params.get("NextToken")
     if starting_token:
-        decoded = _decode_starting_token(starting_token)
-        if decoded is None:
+        # An opaque token (common.pagingToken): one not issued for this caller and request is
+        # refused with 400 "Invalid pagination token" before anything is read.
+        decoded = read_token(starting_token)
+        if not isinstance(decoded, dict) or not decoded:
             return validation_error(body={"message": "startingToken is invalid."}, event=event)
         query_kwargs["ExclusiveStartKey"] = decoded
 
@@ -6486,8 +6490,7 @@ def get_global_executions(event, query_params):
     else:
         next_key = (last_resp or {}).get("LastEvaluatedKey")
     if next_key is not None:
-        result["NextToken"] = base64.b64encode(
-            json.dumps(next_key).encode("utf-8")).decode("utf-8")
+        result["NextToken"] = issue_token(next_key)
     # Every reason this page may be shorter than pageSize, APPENDED in order — the entity bound first,
     # because it is the pre-existing message and callers index it. Overwriting instead of appending would
     # silently drop one bound's explanation.
@@ -7138,6 +7141,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     if not _route_served_here(event):
         return validation_error(status_code=404, body={"message": "Not Found"}, event=event)
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     # Fresh per-request asset and decision caches: a warm container reuses module globals across
     # invocations, and every authorization path reads asset attributes through the asset memo, so a
     # carried-over row would decide the next request's ABAC check on stale attributes. The decision memo

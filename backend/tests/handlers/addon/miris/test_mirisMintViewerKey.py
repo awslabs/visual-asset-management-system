@@ -301,6 +301,28 @@ class TestAuthorizationAndValidation:
         assert (response["statusCode"], body["message"]) == (400, "Asset not found")
         assert miris_api.calls == []
 
+    def test_a_caller_who_may_not_read_gets_the_same_403_whether_or_not_the_asset_exists(
+            self, miris_api):
+        """Access is decided before existence, as the core download route decides it: the request's
+        ids stand in for a missing record."""
+        missing_enforcer, refused_enforcer = _enforcer(entity=False), _enforcer(entity=False)
+        missing, missing_body = _invoke(_event(), miris_api, asset_table=_asset_table(found=False),
+                                        enforcer=missing_enforcer)
+        refused, refused_body = _invoke(_event(), miris_api, enforcer=refused_enforcer)
+
+        assert (missing["statusCode"], missing_body) == (refused["statusCode"], refused_body)
+        assert missing["statusCode"] == 403
+        stand_in, action = missing_enforcer.enforce.call_args.args
+        assert (stand_in, action) == (
+            {"databaseId": DATABASE_ID, "assetId": ASSET_ID, "object__type": "asset"}, "GET")
+        assert miris_api.calls == []
+
+    def test_a_caller_who_may_read_gets_the_asset_not_found_answer(self, miris_api):
+        """[control] The same missing asset, for a caller the stand-in is allowed for."""
+        response, body = _invoke(_event(), miris_api, asset_table=_asset_table(found=False),
+                                 enforcer=_enforcer())
+        assert (response["statusCode"], body["message"]) == (400, "Asset not found")
+
     @pytest.mark.parametrize("event", [
         _event(None),
         _event("/../secret.usd"),
@@ -374,7 +396,7 @@ class TestAssetDistributionRule:
         response, _ = _invoke(_event(), miris_api, metadata_table=metadata_table, key_table=key_table)
         assert_is_the_quarantine_refusal(response)
         quarantine_block.get_item.assert_called_once_with(
-            Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+            Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID}, ConsistentRead=True)
         metadata_table.get_item.assert_not_called()
         assert miris_api.calls == []
         key_table.put_item.assert_not_called()
@@ -744,3 +766,156 @@ class TestCoreStreamControls:
 
         assert response["statusCode"] == 502
         streamed.assert_not_called()
+
+
+class VersionedFileS3:
+    """head_object over the file's current object and its versions: a dict is the HeadObject
+    response, a str a ClientError code. An unknown version answers NoSuchVersion."""
+
+    def __init__(self, current, versions):
+        self.current, self.versions, self.head_calls = current, versions, []
+
+    def head_object(self, **kwargs):
+        self.head_calls.append(kwargs)
+        outcome = (self.versions.get(kwargs["VersionId"], "NoSuchVersion") if "VersionId" in kwargs
+                   else self.current)
+        if isinstance(outcome, str):
+            raise ClientError({"Error": {"Code": outcome, "Message": "x"}}, "HeadObject")
+        return outcome
+
+
+ALLOWED = {"ContentType": "model/vnd.usd"}
+BLOCKED = {"ContentType": "application/x-msdownload"}
+
+
+class TestStreamedSourceVersion:
+    """The blocklist reads the version the key streams: the source version the Miris asset was built
+    from (`miris_source_version_id`) when the stream metadata names one, else the current object."""
+
+    @staticmethod
+    def _metadata(source_version=None):
+        values = {"miris_asset_uuid": STORED_UUID}
+        if source_version is not None:
+            values["miris_source_version_id"] = source_version
+        return _metadata_table({f"{DATABASE_ID}:{ASSET_ID}:/scene.usd": values})
+
+    def _call(self, miris_api, file_s3, source_version=None):
+        return TestCoreStreamControls._invoke_with_controls(
+            miris_api, file_s3, metadata_table=self._metadata(source_version))
+
+    def test_a_blocked_source_version_gets_no_key_even_when_the_current_object_is_allowed(self, miris_api):
+        file_s3 = VersionedFileS3(ALLOWED, {"v-source": BLOCKED})
+
+        response, body, streamed = self._call(miris_api, file_s3, "v-source")
+
+        assert (response["statusCode"], body) == (
+            400, {"message": "Unallowed file extension or content type in asset file"})
+        assert file_s3.head_calls == [{"Bucket": ASSET_BUCKET, "Key": f"{ASSET_ID}/scene.usd"},
+                                      {"Bucket": ASSET_BUCKET, "Key": f"{ASSET_ID}/scene.usd",
+                                       "VersionId": "v-source"}]
+        assert miris_api.calls == []
+        streamed.assert_not_called()
+
+    def test_an_allowed_source_version_gets_a_key_when_only_the_current_object_is_blocked(self, miris_api):
+        """The key streams the source version's bytes, as the core stream route serves the version it
+        is asked for, so that version's type decides, not the current object's."""
+        miris_api.responses.extend([BOUND, CREATED])
+        file_s3 = VersionedFileS3(BLOCKED, {"v-source": ALLOWED})
+
+        response, _, streamed = self._call(miris_api, file_s3, "v-source")
+
+        assert response["statusCode"] == 200
+        assert streamed.call_args.args[4]["versionId"] == "v-source"
+
+    @pytest.mark.parametrize("source_version", [None, "", "   "], ids=["absent", "empty", "blank"])
+    def test_without_a_source_version_the_current_object_decides(self, miris_api, source_version):
+        file_s3 = VersionedFileS3(BLOCKED, {})
+
+        response, _, _ = self._call(miris_api, file_s3, source_version)
+
+        assert response["statusCode"] == 400
+        assert [c.get("VersionId") for c in file_s3.head_calls] == [None]
+        assert miris_api.calls == []
+
+    def test_without_a_source_version_an_allowed_current_object_gets_a_key(self, miris_api):
+        miris_api.responses.extend([BOUND, CREATED])
+        file_s3 = VersionedFileS3(ALLOWED, {})
+
+        response, _, streamed = self._call(miris_api, file_s3)
+
+        assert response["statusCode"] == 200
+        assert len(file_s3.head_calls) == 1
+        assert streamed.call_args.args[4]["versionId"] is None
+
+    @pytest.mark.parametrize("code", ["NoSuchVersion", "404", "405", "MethodNotAllowed"],
+                             ids=["no-such-version", "not-found", "delete-marker", "method-not-allowed"])
+    def test_a_source_version_that_no_longer_exists_gets_no_key(self, miris_api, code):
+        """The file is live, so a missing source version is not reported as an archived file."""
+        file_s3 = VersionedFileS3(ALLOWED, {"v-source": code})
+
+        response, body, streamed = self._call(miris_api, file_s3, "v-source")
+
+        assert response["statusCode"] == 404
+        assert body["state"] == "sourceVersionNotFound"
+        assert body["state"] != "fileNotFound"
+        assert miris_api.calls == []
+        streamed.assert_not_called()
+
+    def test_a_renamed_file_whose_copied_metadata_names_the_old_keys_version_is_not_archived(
+            self, miris_api):
+        """A move or rename copies the `miris_*` metadata to the new key, where the old key's version
+        does not exist: the live file answers `sourceVersionNotFound`, which the viewer meets with the
+        upload offer, never `fileNotFound`, which it reports as an archived file."""
+        file_s3 = VersionedFileS3(ALLOWED, {})
+        metadata = _metadata_table({f"{DATABASE_ID}:{ASSET_ID}:/renamed.usd": {
+            "miris_asset_uuid": STORED_UUID, "miris_source_version_id": "v-of-the-old-key"}})
+
+        response, body, streamed = TestCoreStreamControls._invoke_with_controls(
+            miris_api, file_s3, file_path="/renamed.usd", metadata_table=metadata)
+
+        assert (response["statusCode"], body["state"]) == (404, "sourceVersionNotFound")
+        assert "Upload the file to Miris again" in body["message"]
+        assert file_s3.head_calls[-1] == {"Bucket": ASSET_BUCKET, "Key": f"{ASSET_ID}/renamed.usd",
+                                          "VersionId": "v-of-the-old-key"}
+        assert miris_api.calls == []
+        streamed.assert_not_called()
+
+    def test_an_archived_file_with_a_source_version_is_still_file_not_found(self, miris_api):
+        """[control] The current object decides first: an archived file answers `fileNotFound` and
+        its source version is never headed."""
+        file_s3 = VersionedFileS3({"Metadata": {"vams-status": "archived"}}, {"v-source": ALLOWED})
+
+        response, body, _ = self._call(miris_api, file_s3, "v-source")
+
+        assert (response["statusCode"], body) == (404, {"message": "File not found", "state": "fileNotFound"})
+        assert [c.get("VersionId") for c in file_s3.head_calls] == [None]
+        assert miris_api.calls == []
+
+    def test_the_null_source_version_is_headed_as_null(self, miris_api):
+        file_s3 = VersionedFileS3(ALLOWED, {"null": BLOCKED})
+
+        response, _, _ = self._call(miris_api, file_s3, "null")
+
+        assert response["statusCode"] == 400
+        assert file_s3.head_calls[-1]["VersionId"] == "null"
+        assert miris_api.calls == []
+
+    def test_a_failed_source_version_head_is_500_and_never_read_as_passing(self, miris_api):
+        file_s3 = VersionedFileS3(ALLOWED, {"v-source": "AccessDenied"})
+
+        response, _, streamed = self._call(miris_api, file_s3, "v-source")
+
+        assert response["statusCode"] == 500
+        assert miris_api.calls == []
+        streamed.assert_not_called()
+
+    def test_a_blocked_extension_is_refused_whatever_version_is_named(self, miris_api):
+        file_s3 = VersionedFileS3(ALLOWED, {"v-source": ALLOWED})
+        metadata = _metadata_table({f"{DATABASE_ID}:{ASSET_ID}:/scene.bat": {
+            "miris_asset_uuid": STORED_UUID, "miris_source_version_id": "v-source"}})
+
+        response, _, _ = TestCoreStreamControls._invoke_with_controls(
+            miris_api, file_s3, file_path="/scene.bat", metadata_table=metadata)
+
+        assert response["statusCode"] == 400
+        assert miris_api.calls == []

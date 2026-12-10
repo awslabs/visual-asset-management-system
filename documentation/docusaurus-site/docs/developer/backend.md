@@ -292,7 +292,7 @@ class CreateItemRequestModel(BaseModel, extra='ignore'):
     _trim_names = validator('databaseId', 'itemName', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'tags': {
@@ -391,32 +391,35 @@ your_table.update_item(
 
 ### Pagination Pattern
 
-VAMS uses Base64-encoded `NextToken` pagination:
+VAMS listings return an opaque `NextToken` built by `common.pagingToken`, which the asset, database, bucket, metadata schema, pipeline, workflow, workflow trigger, workflow execution, role, user role, subscription, tag, tag type and compliance listings, the compliance sweep and Evaluate All, and the asset export use; the asset comment listing returns no `NextToken` and reads `startingToken` through the same helper, so it refuses any token; other listings, for example asset files, asset versions, asset history, pipeline templates, execution details, Download as Zip jobs, API keys, constraints, metadata, compliance schema bindings, audit log search and Cognito users, keep their own token formats. A new listing uses `common.pagingToken`. The token is sealed (AES-256-GCM, per-deployment key), tied to the caller and the request, and expires after 24 hours:
 
 ```python
-import base64
+from common.pagingToken import bind_request, issue_token, read_token
 
-def get_paginated_items(event, query_params):
+# In lambda_handler, right after request_to_claims:
+#     bind_request(event, claims_and_roles)
+
+def get_paginated_items(query_params):
     max_items = int(query_params.get('maxItems', '100'))
-    next_token = query_params.get('NextToken')
+    starting_token = query_params.get('startingToken')
 
     scan_kwargs = {'Limit': max_items}
 
-    if next_token:
-        decoded = json.loads(base64.b64decode(next_token).decode('utf-8'))
-        scan_kwargs['ExclusiveStartKey'] = decoded
+    if starting_token:
+        # Any token this deployment did not issue for this caller and request is a 400
+        scan_kwargs['ExclusiveStartKey'] = read_token(starting_token)
 
     response = your_table.scan(**scan_kwargs)
     items = response.get('Items', [])
 
     result = {'Items': items}
     if 'LastEvaluatedKey' in response:
-        result['NextToken'] = base64.b64encode(
-            json.dumps(response['LastEvaluatedKey']).encode('utf-8')
-        ).decode('utf-8')
+        result['NextToken'] = issue_token(response['LastEvaluatedKey'])
 
     return success(body=result)
 ```
+
+The Lambda that serves the listing also needs `grantPagingTokenSecretRead(fun, storageResources)` in its CDK builder, which gives it `PAGING_TOKEN_SECRET_ARN` and read access to that one secret.
 
 ## Input Validation
 
@@ -482,7 +485,7 @@ System-owned key names, path prefixes, and file-name patterns are defined once i
 
 | Module                    | Defines                                                                                                                                                                             |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `s3MetadataKeys.py`       | S3 object user-metadata keys (`assetid`, `databaseid`, `vams-*` status and change-provenance keys)                                                                                  |
+| `s3MetadataKeys.py`       | S3 object user-metadata keys (`assetid`, `databaseid`, `vams-*` status and change-provenance keys); stores a non-ASCII value as an RFC 2047 encoded word and decodes it on read     |
 | `s3PathPatterns.py`       | Reserved S3 prefix folders, the `.previewFile.` marker, allowed preview extensions, write prefixes, and `select_newest_preview_file` (the preview attached when a file has several) |
 | `dynamoDbMetadataKeys.py` | Special DynamoDB metadata keys (`REINDEX_METADATA_RECORD`) and internal field prefixes (`VAMS_`, `_`)                                                                               |
 

@@ -350,7 +350,7 @@ An add-on's commands, client methods and MCP tools use an add-on lane that mirro
 -   Start, stall and stop: `edh workstation start --wait` polls for up to `START_WAIT_TIMEOUT_SECONDS` (600) and exits 1 with `EdhStartStalledError` (`{"waitOutcome": "stalled"}`) as soon as it reads a start the sweep recorded `START_STALLED`. `list` and `get` print `STALLED` for `START_STALLED` and for `LAUNCH_STALLED` (a new launch EDH has not placed after 3 hours; `get` adds the `edh workstation delete` line, its way out), and a stall outranks `DESKTOP_ERROR`; the service never writes `LAUNCH_STALLED` with `DESKTOP_ERROR`, since EDH's `error` on a launch that never ran makes it `ORPHANED`. `EdhDesktopErrorError` (`{"code": "DESKTOP_ERROR"}`) is the `409` of a connect, desktop sign-in or start of a workstation that has run which EDH reports in error. `edh workstation stop` asks unless `--yes` is passed (`--json-output` without `--yes` exits 1 with one `Confirmation required` object), and the MCP tool `stop_edh_workstation(session_id, confirm=False)` sends nothing until `confirm=True`; the API refuses a stop of a `LAUNCH_STALLED` launch with a `409` naming Delete. The full rules: `tools/VamsCLI/CLAUDE.md` ("Add-on Commands"), `tools/VamsMCP/CLAUDE.md` ("Add-on Tools") and their mirror in `.kiro/steering/ADDON_EDH_WORKSTATIONS.md`.
 -   `edh workstation connect` prints only the DCV host in CLI mode; the `connectionUrl`, which carries a session auth token, is returned only with `--json-output`. `--show-sign-in` adds the desktop sign-in under `signIn` (a Windows user name and password, a directory account's user name, or for Linux that no password is needed), which no MCP tool reads.
 -   `addon_tools/edh.py` holds 18 read, 17 write and 8 destructive tools, pre-flighting `FEATURE_EDH_CONTAINERS` (container tools), `FEATURE_EDH_AMI_RECIPES` (AMI recipe tools) or `FEATURE_EDH_WORKSTATIONS` (the rest). The nine compute tools (`create_edh_workstation`, `renew_edh_workstation`, `start_edh_workstation`, `stop_edh_workstation`, `stop_edh_admin_instance`, `submit_edh_container_job`, `start_edh_ami_recipe_build`, `deactivate_edh_admin_instance`, `kill_edh_container_job`) stay out of `autoApprove`. `get_edh_workstation_connect` changes no stored data but issues the DCV `connectionUrl`, so it is the one read placed in the write tier (behind `VAMS_ENABLE_WRITES`) and never enters `autoApprove`. No tool calls `get_edh_workstation_os_sign_in`.
--   Tests: `tests/addon/test_edh.py` and `tests/addon/test_edh_client.py` (CLI), `tests/addon/test_edh_tools.py` (MCP). The command details and the add-on's other components: `.kiro/steering/ADDON_EDH_WORKSTATIONS.md`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/edh-workstations/cli-commands.md` and `cli-troubleshooting.md`.
+-   Tests: `tests/addon/test_edh.py` and `tests/addon/test_edh_client.py` (CLI), `tests/addon/test_edh_tools.py` (MCP). The command details and the add-on's other components: `.kiro/steering/ADDON_EDH_WORKSTATIONS.md`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/addon/edh-workstations/cli-commands.md` and `cli-troubleshooting.md`.
 
 #### **Compliance Client and Command Details**
 
@@ -952,7 +952,7 @@ All CLI documentation lives in the Docusaurus documentation site at `documentati
 
 -   **Command changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/commands/`
 -   **New command group** → Create new page in `cli/commands/`, update `cli/command-reference.md`, and add to `sidebars.ts`
--   **Add-on command group** → The add-on's own CLI commands and troubleshooting pages under `documentation/docusaurus-site/docs/developer/<addon>/` (see the `DOCUMENTATION_WORKFLOW.md` "New or reclassified add-on" row)
+-   **Add-on command group** → The add-on's own CLI commands and troubleshooting pages under `documentation/docusaurus-site/docs/developer/addon/<addon>/` (see the `DOCUMENTATION_WORKFLOW.md` "New or reclassified add-on" row)
 -   **Installation/auth changes** → Update `cli/getting-started.md` and `cli/installation.md`
 -   **Automation patterns** → Update `cli/automation.md`
 -   **Troubleshooting changes** → Update the relevant page in `documentation/docusaurus-site/docs/cli/troubleshooting/` (CLI troubleshooting lives under the CLI section, not the top-level `troubleshooting/`)
@@ -2452,7 +2452,7 @@ if not required_param:
 ### **Build & Distribution**
 
 -   [ ] Clean build: `rm -rf build/ dist/ *.egg-info/`
--   [ ] Build wheel: `python -m build`
+-   [ ] Build wheel: `pip install build`, then `python -m build`
 -   [ ] Test installation: `pip install dist/vamscli-*.whl`
 -   [ ] Verify CLI functionality
 -   [ ] Create distribution package
@@ -2519,7 +2519,7 @@ until shown otherwise.
 -   Move a locked package: `uv lock --upgrade-package <package>` (one flag per package), then re-export `requirements.lock`. VamsMCP's lock resolves VamsCLI's dependencies too, so a package both locks hold (the shared packages are at the same versions today) is moved in both in the same change; no test compares the two locks. A range edit goes into `pyproject.toml`, `setup.py` and `requirements.txt` together (`tests/test_packaging_manifests.py`), then `uv lock`.
 -   `requirements.lock` is a hashed export of `uv.lock` (runtime dependencies plus the `build` group, which must equal `[build-system] requires`): `uv export --frozen --no-emit-project --no-dev --no-annotate --group build -o requirements.lock`. The EDH AMI recipes install it with `--require-hashes --only-binary :all:`; the audit regenerates it and fails when it is stale. Never edit it by hand.
 -   The hand-written ranged files are listed under `rangedInputs` in `.github/python-lock-exemptions.json`, each with a reason; a new hand-written `requirements*.txt` beside a lock fails the CI test unless it is a uv export. The audit fails an entry that is stale, has no `uv.lock` beside it, names a package the lock does not hold, or is installed or copied by a Dockerfile, AMI recipe, workflow, script or CDK bundling command. Keep the list to the VamsCLI files. The audit also covers every group and extra of the lock, so the `dev` extras of both packages are checked.
--   VamsMCP's lock resolves `vamscli` from `../VamsCLI` (`[tool.uv.sources]`, editable), because vamscli is not on PyPI; that setting is not part of the published metadata, and the audit leaves the local package out of the export it audits.
+-   VamsMCP's lock resolves `vamscli` from `../VamsCLI` (`[tool.uv.sources]`, editable), because vamscli is not on PyPI. VamsMCP lists it in its `cli` dependency group, which uv installs by default (`[tool.uv] default-groups`), not in `[project] dependencies`, so the built `vams-mcp` wheel does not require it; the audit leaves the local package out of the export it audits. Users install both packages from the wheels built from `tools/VamsCLI` and `tools/VamsMCP`, never by name. `tests/test_install_sources.py` reads every tracked text file and fails when one of the forms its docstring lists names `vamscli` or `vams-mcp` by name: install commands (as a line, a list or tuple of strings, or an MCP host configuration in JSON, TOML or YAML), a pip `--group` install of a group that lists either package, requirements and conda environment files, PEP 723 inline script metadata, `pyproject.toml`, `setup.py` and `setup.cfg`. It is a text scan of those shapes and is not exhaustive: other spellings and other files can pass it, and the docstring's "Not checked" list names known gaps only, so new or changed install text still needs a human read. Never install VamsMCP's `cli` group with pip: pip does not read `[tool.uv.sources]`.
 
 ## 🛠️ **Development Commands**
 
@@ -2537,6 +2537,7 @@ pytest                            # Run tests
 pytest --cov=vamscli             # Run tests with coverage
 
 # Build and test
+pip install build                 # The build frontend (not in the dev extra)
 python -m build                   # Build wheel
 pip install dist/vamscli-*.whl   # Test installation
 

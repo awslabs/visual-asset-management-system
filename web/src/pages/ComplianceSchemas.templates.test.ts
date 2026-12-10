@@ -81,6 +81,19 @@ describe("Compliance schema templates", () => {
         }
     });
 
+    it("selects model files in any letter case in the pipeline template's file-scope rule", () => {
+        // The backend searches `includePaths` with Python `re`, where a leading `(?i)` makes the
+        // pattern case-insensitive; the browser never compiles it, so the flag is mirrored with "i".
+        const rule = SCHEMA_TEMPLATES.pipelineRules.body.rules["model-file-metadata"];
+        const [pattern] = rule.includePaths;
+        expect(pattern.startsWith("(?i)")).toBe(true);
+        const regex = new RegExp(pattern.slice("(?i)".length), "i");
+        for (const key of ["m/part.stl", "m/PART.STL", "Model.GLB", "a/b/part.Fbx"]) {
+            expect(regex.test(key)).toBe(true);
+        }
+        expect(regex.test("m/readme.txt")).toBe(false);
+    });
+
     it("passes the builder's validation on every metadata rule's scope", () => {
         const scopes = new Set<string>();
         for (const { body } of Object.values(SCHEMA_TEMPLATES)) {

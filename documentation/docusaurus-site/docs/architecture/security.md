@@ -1,6 +1,6 @@
 # Security Architecture
 
-![Security Architecture](/img/security.jpeg)
+![Authentication and authorization: the identity provider, the custom Lambda authorizer and the two Casbin tiers](/img/security_authFlow.png)
 
 VAMS implements a defense-in-depth security architecture with multiple layers of protection for authentication, authorization, encryption, network isolation, and audit logging. This page describes each security control and how they work together.
 
@@ -718,14 +718,16 @@ Every CDK Nag suppression must include a detailed justification explaining why t
 
 ### Common Suppressed Rules
 
-| Rule ID             | Reason                                                                                              |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| `AwsSolutions-IAM5` | Amazon S3 `grantReadWrite` generates wildcard actions; scoped to VAMS buckets                       |
-| `AwsSolutions-IAM4` | Managed policies (`AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`) used for Lambda |
-| `AwsSolutions-L1`   | Lambda runtimes are explicitly managed (Python 3.12, Node.js 22.x)                                  |
-| `AwsSolutions-COG3` | Amazon Cognito AdvancedSecurityMode not available in AWS GovCloud                                   |
-| `AwsSolutions-S1`   | Access logs bucket cannot log to itself                                                             |
-| `AwsSolutions-SQS3` | A dead-letter queue terminates its source queue's redrive chain, so it takes no redrive policy      |
+| Rule ID             | Reason                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `AwsSolutions-IAM5` | Amazon S3 `grantReadWrite` generates wildcard actions; scoped to VAMS buckets                                       |
+| `AwsSolutions-IAM4` | Managed policies (`AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`) used for Lambda                 |
+| `AwsSolutions-L1`   | Lambda runtimes are explicitly managed (Python 3.12, Node.js 22.x)                                                  |
+| `AwsSolutions-COG3` | Amazon Cognito AdvancedSecurityMode not available in AWS GovCloud                                                   |
+| `AwsSolutions-COG2` | Amazon Cognito MFA is optional so each deployment chooses its own MFA policy                                        |
+| `AwsSolutions-CFR1` | CloudFront geo restriction is a deployment policy; VAMS sets none, a deployment adds it with its own web ACL policy |
+| `AwsSolutions-S1`   | Access logs bucket cannot log to itself                                                                             |
+| `AwsSolutions-SQS3` | A dead-letter queue terminates its source queue's redrive chain, so it takes no redrive policy                      |
 
 ## VPC Isolation
 
@@ -747,7 +749,7 @@ Each partition entry carries both a standard and a FIPS hostname, so `useFips` r
 
 ## Blocked File Types
 
-The blocked type lists, the asset `isDistributable` flag and the quarantine block apply to the VAMS download, stream, export and Download as Zip paths. They do not apply to the Physna add-on's sync or viewer, which are outside these download controls by design (see [Physna Integration](../developer/physna-integration.md#download-controls-do-not-apply-to-the-sync)).
+The blocked type lists, the asset `isDistributable` flag and the quarantine block apply to the VAMS download, stream, export and Download as Zip paths. They do not apply to the Physna add-on's sync or viewer, which are outside these download controls by design (see [Physna Integration](../developer/addon/physna-integration.md#download-controls-do-not-apply-to-the-sync)).
 
 VAMS checks the file name of every upload, and the destination file name of a move, rename or copy, against the blocked extension list. The blocked MIME type list is checked against the content type Amazon S3 reports for a stored object: when an upload completes, when a workflow output is ingested, when the large object copy engine copies a workflow output over 1 GiB or an upload over 5 GiB into its asset, and when a file is downloaded, streamed, exported or added to a zip download. When an upload completes, the object checked is the staged upload, which VAMS creates with the content type `application/octet-stream`. That type is not on the list, so the MIME type check never refuses an upload by itself; the extension list is what refuses one. A workflow output is checked against the content type its pipeline wrote it with. A fork that adds `application/octet-stream` to the list refuses every upload (see [Upload deny lists](../developer/customizing-vams.md#upload-deny-lists)). A file written to an asset bucket outside VAMS with a blocked content type is not handed out: a download, stream or zip download of it is refused, and an export withholds its download URL. The comparison is case-insensitive on the file extension and on the media-type part of the reported content type (any parameter such as `; charset=binary` is ignored), so `.EXE` and `Application/X-Msdownload` are blocked exactly like their lower-case forms. The extension is everything from the last dot of the file name, read from the key's last non-empty path segment after any trailing dots and whitespace are removed, so `payload.exe.`, `payload.exe `, `.exe`, `..exe` and `payload.exe/` are blocked like `payload.exe`; dotfiles such as `.gitignore` are not affected, and a folder whose own name ends in a blocked extension (`builds.exe/`) cannot be downloaded as a prefix. Every colon-separated piece of the file name is checked against the list, because a Windows client writes whichever piece survives: a `:` opens an NTFS alternate data stream that is not part of the file written to disk, so `payload.exe::$DATA` and `payload.exe:evil` are blocked like `payload.exe`, and a browser that cannot write `:` substitutes it and keeps the rest of the name, so `a:b.exe` is blocked like `b.exe`. A file path that creates a new object (upload, move or copy destination) is also rejected when its final name ends in a dot or whitespace, because Windows drops that character when the file is written to disk, and an upload path is rejected when it ends in a slash, because a file is never a folder. A path that creates a new object (upload, create folder, move or copy destination) is rejected when it contains a `:` anywhere, because Windows forbids that character in a file or folder name.
 

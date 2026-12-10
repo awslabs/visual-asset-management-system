@@ -473,7 +473,8 @@ def build_manifest_outputs(bucket="", files="", previews="", metadata="", result
 def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
                             aux_bucket, aux_temp_prefix,
                             system_config=None, output_target=None,
-                            aux_preview_pipeline_suffix=""):
+                            aux_preview_pipeline_suffix="", asset_nested_locations=None,
+                            input_assets=None, custom_template_override_used=None):
     """The per-pipeline manifest envelope (schemaVersion-stamped): resolved input files plus
     the metadata, output, and auxiliary-bucket locations, the output-target identity, and the
     systemConfig block.
@@ -482,8 +483,15 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
     `auxBucket` is the auxiliary bucket NAME only, and `auxTempPrefix` is a bucket-relative
     temporary working prefix. Per-input-file aux preview locations live on each input file entry
     (`auxPreviewPrefix`); `auxPreviewPipelineSuffix` is a per-pipeline viewer subfolder (e.g.
-    '/PotreeViewer', empty by default) a pipeline appends to its input file's preview prefix."""
-    return {
+    '/PotreeViewer', empty by default) a pipeline appends to its input file's preview prefix.
+    `assetNestedLocations` (`fileAttribution.manifest_asset_nested_locations`, written only when given)
+    names, per input asset root, the stored locations of other assets nested in it; a pipeline that reads
+    a file of the run's asset named by a run setting refuses one they hold, and refuses any such file when
+    the key is absent. `inputAssets` (`manifest_input_assets`, written only when given) carries each input
+    asset's name and whether VAMS would hand out its content. `customTemplateOverrideUsed` (written only
+    when given) says whether the step's configuration is a caller-supplied override body rather than the
+    pipeline's saved template, so a pipeline can take a setting from the saved template only."""
+    envelope = {
         "schemaVersion": MANIFEST_SCHEMA_VERSION,
         "inputFiles": input_files or [],
         "inputMetadataS3Location": input_metadata_s3_location or "",
@@ -501,6 +509,60 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
         "auxPreviewPipelineSuffix": aux_preview_pipeline_suffix or "",
         "systemConfig": system_config or {},
     }
+    if asset_nested_locations is not None:
+        envelope["assetNestedLocations"] = asset_nested_locations
+    if input_assets is not None:
+        envelope["inputAssets"] = input_assets
+    if custom_template_override_used is not None:
+        envelope["customTemplateOverrideUsed"] = bool(custom_template_override_used)
+    return envelope
+
+
+def manifest_input_assets(input_files, read_asset, read_quarantine_blocked, warn=None):
+    """The manifest's `inputAssets`: one record per distinct (databaseId, assetId) among `input_files`
+    entries that name both, in entry order, `{"databaseId", "assetId", "assetName", "isDistributable",
+    "quarantineBlocked"}`. A pipeline reads the asset's name and whether VAMS would hand out its content
+    from here, never from a VAMS table.
+
+    `read_asset(database_id, asset_id)` returns the live asset record or None; an asset it does not find
+    has no record. `read_quarantine_blocked(database_id, asset_id)` answers whether the deployment's
+    quarantine block refuses the asset's content (`quarantineGuard.quarantine_blocks_asset`, False while
+    the block is off). A reader that raises leaves its values None, and the launch or step carries on:
+    a pipeline that needs them refuses on None. `warn` receives one line per failed read."""
+    records, seen = [], set()
+    for entry in input_files or ():
+        database_id = (entry or {}).get("databaseId") or ""
+        asset_id = (entry or {}).get("assetId") or ""
+        if not database_id or not asset_id or (database_id, asset_id) in seen:
+            continue
+        seen.add((database_id, asset_id))
+        try:
+            asset = read_asset(database_id, asset_id)
+            if asset is not None and not isinstance(asset, dict):
+                raise TypeError("not an asset record")
+        except Exception as e:
+            if warn:
+                warn(f"The input asset record could not be read for the manifest: {type(e).__name__}")
+            records.append({"databaseId": database_id, "assetId": asset_id, "assetName": None,
+                            "isDistributable": None, "quarantineBlocked": None})
+            continue
+        if not asset:
+            continue
+        try:
+            blocked = bool(read_quarantine_blocked(database_id, asset_id))
+        except Exception as e:
+            if warn:
+                warn(f"The input asset's quarantine state could not be read for the manifest: "
+                     f"{type(e).__name__}")
+            blocked = None
+        records.append({
+            "databaseId": database_id,
+            "assetId": asset_id,
+            "assetName": asset.get("assetName") if isinstance(asset.get("assetName"), str) else "",
+            "isDistributable": bool(asset.get("isDistributable", False)),
+            "quarantineBlocked": blocked,
+        })
+    return records
 
 
 def build_manifest_system_config(orchestration_bus_arn="", orchestration_event_prefix=""):

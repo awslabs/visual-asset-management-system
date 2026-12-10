@@ -78,7 +78,7 @@ vamscli setup https://your-api-gateway-url.execute-api.region.amazonaws.com
 **Example:**
 
 ```bash
-vamscli setup https://7bx3w05l79.execute-api.us-west-2.amazonaws.com
+vamscli setup https://example.execute-api.us-west-2.amazonaws.com
 ```
 
 ### 2. Setup Options
@@ -229,7 +229,7 @@ python -m build
 
 For isolated installations, use a virtual environment:
 
-### Using venv (Python 3.3+)
+### Using venv (Python 3.12+)
 
 ```bash
 # Create virtual environment
@@ -256,7 +256,7 @@ vamscli --version
 
 ```bash
 # Create conda environment
-conda create -n vamscli python=3.9
+conda create -n vamscli python=3.12
 
 # Activate environment
 conda activate vamscli

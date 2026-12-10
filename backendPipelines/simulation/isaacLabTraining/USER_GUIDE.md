@@ -59,8 +59,9 @@ Reference a checkpoint within the same asset using a relative path:
 
 **Option 2: Full S3 URI**
 
-Specify the complete S3 path to a checkpoint inside the asset the execution runs against. A URI
-naming any other bucket is rejected before the job starts:
+Specify the complete S3 address of a checkpoint file of the asset the execution runs against,
+`s3://<asset bucket>/<asset folder>/<path>`. An address in another asset or bucket, or a file of an asset
+stored inside the asset's folder, is rejected before the job starts:
 
 ```json
 {
@@ -263,6 +264,11 @@ After upload, note the S3 URI (e.g., `s3://vams-assets-bucket/asset-123/`)
 
 ### Execute Workflow with Custom Environment
 
+Custom environment packages come from the pipeline's saved template. A pipeline administrator adds a
+template whose configuration body sets `customEnvironmentPath` (or `customEnvironmentS3Uri`) to the
+package uploaded in Step 2; a customized configuration or JSON input file that sets either one is refused
+before the job starts. Run that template without customizing its configuration.
+
 ```json
 {
     "trainingConfig": {
@@ -348,16 +354,16 @@ Most per-run parameters are declared as template tags on the two shipped templat
 renders a field for each and substitutes the value into the configuration body at launch. The
 **Template tag** column names that field; a `-` means the parameter is set only by editing the body.
 
-| Parameter                | Template tag | Type    | Default                 | Description                                                                                                                                            |
-| ------------------------ | ------------ | ------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `mode`                   | -            | string  | `train`                 | Execution mode: `train` or `evaluate`. Fixed by the template, because it is what selects the training or the evaluation pipeline                       |
-| `task`                   | `TASK`       | string  | `Isaac-Cartpole-Direct` | Environment task name                                                                                                                                  |
-| `rlLibrary`              | `RL_LIBRARY` | string  | `rsl_rl`                | RL framework: `rsl_rl`, `skrl`, `rl_games`. Any other value fails the execution before a GPU node is provisioned, rather than falling back to `rsl_rl` |
-| `physics`                | `PHYSICS`    | string  | `newton_mjwarp`         | Physics engine: `newton_mjwarp` or `isaacsim_physx`. A blank field means Newton                                                                        |
-| `seed`                   | `SEED`       | integer | null                    | Random seed for reproducibility; a blank field leaves it unset                                                                                         |
-| `customEnvironmentPath`  | -            | string  | -                       | Path to a custom environment package relative to the asset root                                                                                        |
-| `customEnvironmentS3Uri` | -            | string  | -                       | Full S3 URI to the package; must name the executing asset's own bucket                                                                                 |
-| `stageAssetPaths`        | -            | list    | -                       | Files and folders of the executing asset downloaded into `/tmp/assets` (`VAMS_ASSET_FILES_DIR`) before the run, keeping their asset-relative paths     |
+| Parameter                | Template tag | Type    | Default                 | Description                                                                                                                                               |
+| ------------------------ | ------------ | ------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`                   | -            | string  | `train`                 | Execution mode: `train` or `evaluate`. Fixed by the template, because it is what selects the training or the evaluation pipeline                          |
+| `task`                   | `TASK`       | string  | `Isaac-Cartpole-Direct` | Environment task name                                                                                                                                     |
+| `rlLibrary`              | `RL_LIBRARY` | string  | `rsl_rl`                | RL framework: `rsl_rl`, `skrl`, `rl_games`. Any other value fails the execution before a GPU node is provisioned, rather than falling back to `rsl_rl`    |
+| `physics`                | `PHYSICS`    | string  | `newton_mjwarp`         | Physics engine: `newton_mjwarp` or `isaacsim_physx`. A blank field means Newton                                                                           |
+| `seed`                   | `SEED`       | integer | null                    | Random seed for reproducibility; a blank field leaves it unset                                                                                            |
+| `customEnvironmentPath`  | -            | string  | -                       | Path to a custom environment package relative to the asset root. Set it in a saved template; a customized configuration or JSON input file cannot set it  |
+| `customEnvironmentS3Uri` | -            | string  | -                       | Full S3 URI to the package, a file of the executing asset itself. Set it in a saved template; a customized configuration or JSON input file cannot set it |
+| `stageAssetPaths`        | -            | list    | -                       | Files and folders of the executing asset downloaded into `/tmp/assets` (`VAMS_ASSET_FILES_DIR`) before the run, keeping their asset-relative paths        |
 
 **Training Mode Parameters:**
 
@@ -371,7 +377,7 @@ renders a field for each and substitutes the value into the configuration body a
 | Parameter         | Template tag        | Type    | Default         | Description                                                                                 |
 | ----------------- | ------------------- | ------- | --------------- | ------------------------------------------------------------------------------------------- |
 | `checkpointPath`  | `CHECKPOINT_PATH`   | string  | -               | Relative path to checkpoint within asset (e.g., `checkpoints/<executionId>/model_300.pt`)   |
-| `policyS3Uri`     | -                   | string  | -               | Full S3 URI to trained policy (`.pt` file); must name the executing asset's own bucket      |
+| `policyS3Uri`     | -                   | string  | -               | Full S3 URI to a trained policy (`.pt` file) of the executing asset itself                  |
 | `numEnvs`         | `NUM_ENVS`          | integer | 100             | Number of parallel environments                                                             |
 | `numEpisodes`     | `NUM_EPISODES`      | integer | 50              | Number of episodes to evaluate                                                              |
 | `stepsPerEpisode` | `STEPS_PER_EPISODE` | integer | 1000            | Maximum simulation steps in one episode                                                     |

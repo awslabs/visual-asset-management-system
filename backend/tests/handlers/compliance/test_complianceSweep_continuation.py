@@ -13,6 +13,8 @@ Now a call that leaves assets unreached returns `NextToken`; the next call passe
 `startingToken` and evaluates only the assets not evaluated since the sweep started, so with 513
 assets three calls evaluate each exactly once, `assetsRemaining` falls 313, 113, 0, and the last
 response carries no token. A call without the token also advances (least recently evaluated first).
+The token is sealed to the caller and the request (`common.pagingToken`); its own checks are in
+test_complianceSweep_sealedToken.py.
 
 Run against DynamoDB doubles built from the CDK table definitions; the evaluation itself is a
 stand-in that records its start on the row the way the evaluation's claim does (`lastEvaluatedAt`).
@@ -172,22 +174,22 @@ class TestASweepOfMoreThanOneCallFinishes:
         counts = Counter(evaluations.calls)
         assert len(counts) == 200 and set(counts.values()) == {2}
 
-    def test_a_token_of_the_earlier_form_goes_on_from_the_start(self, tables):
-        """A token from before the walk was paged (the start instant alone) is accepted: it starts
-        the walk over and skips what was evaluated since that instant."""
+    def test_a_token_of_the_earlier_form_is_refused_and_nothing_is_evaluated(self, tables):
+        """A token in the plain form (Base64 JSON of the start instant) is not one this deployment
+        sealed (`common.pagingToken`): it is refused, and the walk does not start over from it."""
         _seed(tables, DB_A, 5)
         started = datetime.now(timezone.utc) - timedelta(minutes=1)
-        tables["complianceAssetStateStorage"].update_item(
-            Key={"databaseId": DB_A, "assetId": "x0000"},
-            UpdateExpression="SET lastEvaluatedAt = :at",
-            ExpressionAttributeValues={":at": datetime.now(timezone.utc).isoformat()})
         token = base64.b64encode(json.dumps(
             {"sweepStartedAt": started.isoformat()}).encode()).decode()
         evaluations = Evaluations(tables)
-        body = _call(evaluations, _database_sweep(token))
-        assert sorted(asset_id for _, asset_id in evaluations.calls) == [
-            "x0001", "x0002", "x0003", "x0004"]
-        assert "NextToken" not in body
+        for event in (_database_sweep(token), _schema_sweep(token)):
+            with patch.object(evaluate_svc, "request_to_claims", claims_for(USER)), \
+                    patch.object(evaluate_svc, "CasbinEnforcer", return_value=enforcer()), \
+                    patch.object(store, "run_evaluation", evaluations):
+                response = evaluate_svc.lambda_handler(event, MagicMock())
+            assert response["statusCode"] == 400
+            assert body_of(response)["message"] == "Invalid pagination token"
+        assert evaluations.calls == []
 
     def test_each_call_reads_only_the_pages_it_goes_on_from(self, tables):
         """No call reads the records of a page an earlier call finished: the asset-state queries

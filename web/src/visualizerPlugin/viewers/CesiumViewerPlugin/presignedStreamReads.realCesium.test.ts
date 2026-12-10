@@ -39,7 +39,6 @@ if (!bundleInstalled) {
             );
         });
     } else {
-        // eslint-disable-next-line no-console
         console.warn(
             `SKIPPED: real-Cesium hook tests, no bundle at ${BUNDLE} (set REQUIRE_CESIUM_BUNDLE=1 to fail)`
         );
@@ -141,13 +140,13 @@ describeIfBundle("installPresignedStreamReads with the real Cesium build", () =>
 
     beforeAll(() => {
         // jsdom lacks the web stream classes the bundle touches while it initializes.
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const streams = require("stream/web");
         for (const name of ["TransformStream", "ReadableStream", "WritableStream"]) {
             (globalThis as any)[name] ??= streams[name];
         }
         // The bundle is a classic script that sets the global `Cesium`.
-        // eslint-disable-next-line no-eval
+
         (0, eval)(fs.readFileSync(BUNDLE, "utf8"));
         Cesium = (globalThis as any).Cesium;
     });

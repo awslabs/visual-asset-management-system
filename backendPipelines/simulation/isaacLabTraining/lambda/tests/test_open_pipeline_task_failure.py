@@ -72,6 +72,9 @@ def _load():
     return importlib.import_module("openPipeline")
 
 
+from isaaclab_manifest_stub import MANIFEST_URI, serving_manifest  # noqa: E402
+
+
 def _empty_s3():
     """An s3 client whose config load yields nothing and whose listings are empty."""
     s3 = MagicMock()
@@ -79,7 +82,7 @@ def _empty_s3():
     paginator = MagicMock()
     paginator.paginate.return_value = [{"Contents": []}]
     s3.get_paginator.return_value = paginator
-    return s3
+    return serving_manifest(s3)
 
 
 def _event(**overrides):
@@ -90,6 +93,7 @@ def _event(**overrides):
         "inputS3AssetFilePath": "s3://asset-bucket/xid130a6/scene.usd",
         "outputS3AssetFilesPath": "s3://asset-bucket/pipelines/p1/JOB/output/E1/files/",
         "externalSfnTaskToken": TOKEN,
+        "inputManifestS3Location": MANIFEST_URI,
     }
     event.update(overrides)
     return event
@@ -120,7 +124,7 @@ REJECTIONS = {
     "evaluation_with_no_discoverable_policy": _event(trainingConfig={"mode": "evaluate"}),
     # An operator-supplied S3 URI reaches the container as an object it downloads and then executes
     # (pip runs the environment package's setup code; torch deserializes the policy), so a URI
-    # outside the executing asset's own bucket is rejected here rather than deep inside the job.
+    # naming anything but a file of the executing asset is rejected here rather than deep inside the job.
     "custom_environment_uri_outside_asset_bucket": _event(
         trainingConfig={"mode": "train", "task": "Isaac-Cartpole-Direct",
                         "customEnvironmentS3Uri": "s3://other-asset-bucket/env.tar.gz"}),
@@ -135,6 +139,12 @@ REJECTIONS = {
         trainingConfig={"mode": "evaluate", "policyS3Uri": "s3://other-asset-bucket/model.pt"}),
     "policy_path_outside_asset_bucket": _event(
         trainingConfig={"mode": "evaluate", "policyPath": "s3://other-asset-bucket/model.pt"}),
+    # The same bucket is not enough: the address must name a file of the executing asset itself.
+    "policy_uri_in_another_asset": _event(
+        trainingConfig={"mode": "evaluate", "policyS3Uri": "s3://asset-bucket/xother999/checkpoints/model.pt"}),
+    "custom_environment_uri_in_another_asset": _event(
+        trainingConfig={"mode": "train", "task": "Isaac-Cartpole-Direct",
+                        "customEnvironmentS3Uri": "s3://asset-bucket/xother999/env.tar.gz"}),
 }
 
 
@@ -210,12 +220,12 @@ class TestCallbackDiscipline:
 
 @pytest.mark.unit
 class TestOperatorSuppliedUrisAreScopedToTheAssetBucket:
-    """The bucket scope, from the other side.
+    """The run-asset scope, from the other side.
 
-    The rejections in `REJECTIONS` prove a foreign bucket is refused; on their own they are equally
-    satisfied by a guard that refuses every URI, which would make the feature unusable rather than
-    safe. These assert the legitimate spellings still resolve, and that the message names the bucket
-    so an operator can act on it.
+    The rejections in `REJECTIONS` prove a foreign bucket or another asset is refused; on their own they
+    are equally satisfied by a guard that refuses every URI, which would make the feature unusable rather
+    than safe. These assert the legitimate spellings still resolve, and that the message names the address
+    and the asset-relative setting to use instead, so an operator can act on it.
     """
 
     def _build(self, event, s3=None):
@@ -264,20 +274,26 @@ class TestOperatorSuppliedUrisAreScopedToTheAssetBucket:
             {"Key": "xid130a6/checkpoints/model_499.pt", "LastModified": None},
         ]}]
         s3.get_paginator.return_value = paginator
-        _, payload = self._build(_event(trainingConfig={"mode": "evaluate"}), s3=s3)
+        _, payload = self._build(_event(trainingConfig={"mode": "evaluate"}), s3=serving_manifest(s3))
         assert json.loads(payload["definition"])["trainingConfig"]["policyS3Uri"] == \
             "s3://asset-bucket/xid130a6/checkpoints/model_499.pt"
 
-    @pytest.mark.parametrize("case,field", [
-        ("custom_environment_uri_outside_asset_bucket", "customEnvironmentS3Uri"),
-        ("policy_uri_outside_asset_bucket", "policyS3Uri"),
+    @pytest.mark.parametrize("case,field,relative,address", [
+        ("custom_environment_uri_outside_asset_bucket", "customEnvironmentS3Uri", "customEnvironmentPath",
+         "s3://other-asset-bucket/env.tar.gz"),
+        ("policy_uri_outside_asset_bucket", "policyS3Uri", "checkpointPath", "s3://other-asset-bucket/model.pt"),
+        ("policy_uri_in_another_asset", "policyS3Uri", "checkpointPath",
+         "s3://asset-bucket/xother999/checkpoints/model.pt"),
+        ("custom_environment_uri_in_another_asset", "customEnvironmentS3Uri", "customEnvironmentPath",
+         "s3://asset-bucket/xother999/env.tar.gz"),
     ])
-    def test_the_rejection_names_the_field_and_both_buckets(self, case, field):
+    def test_the_rejection_names_the_field_the_address_and_what_to_use_instead(
+            self, case, field, relative, address):
         _, sfn, error = _invoke(REJECTIONS[case])
         cause = sfn.send_task_failure.call_args.kwargs["cause"]
-        assert field in cause
-        assert "asset-bucket" in cause and "other-asset-bucket" in cause
-        assert field in str(error)
+        assert cause.startswith(f"{field} must name a file of the run's own asset; copy the file into the asset")
+        assert f"or name it with {relative}" in cause and address in cause
+        assert len(str(error)) <= 256 and str(error) == cause
 
 
 @pytest.mark.unit

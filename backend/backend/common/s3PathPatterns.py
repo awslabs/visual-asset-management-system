@@ -293,11 +293,18 @@ def is_self_previewable(file_name: str, size: Optional[int]) -> bool:
 # so they agree on which preview is current.
 # ---------------------------------------------------------------------------
 def preview_file_has_allowed_extension(file_key: str) -> bool:
-    """True when the text after ``.previewFile.`` is an allowed preview image extension."""
+    """True when the text after each ``.previewFile.`` marker is an allowed preview image extension.
+
+    A preview of a file whose name already holds the marker (``m.glb.previewFile.png.previewFile.webp``)
+    has one extension per marker, and the file's own extension is the text after the LAST one, so every
+    part is checked: reading only the first takes ``x.glb.previewFile.png.previewFile.txt`` for a ``.png``.
+    The upload handlers, the web (``isPreviewExtensionAllowed``) and the CLI (``validate_file_for_upload``)
+    apply the same rule.
+    """
     if PREVIEW_FILE_PATTERN not in file_key:
         return False
-    extension = "." + file_key.split(PREVIEW_FILE_PATTERN)[1]
-    return extension.lower() in ALLOWED_PREVIEW_FILE_EXTENSIONS
+    return all(("." + part).lower() in ALLOWED_PREVIEW_FILE_EXTENSIONS
+               for part in file_key.split(PREVIEW_FILE_PATTERN)[1:])
 
 
 def preview_modified_timestamp(value: Any) -> float:

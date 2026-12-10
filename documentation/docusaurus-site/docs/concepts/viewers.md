@@ -265,6 +265,7 @@ The following viewers use WASM:
 | Cesium 3D Tileset Viewer           | `@cesium/engine` (draco/KTX2 decoding)                    | None                  |
 | SuperSplat Editor (PlayCanvas)     | PlayCanvas engine (WebGL shader compilation)              | `ALLOWUNSAFEEVAL`     |
 | Three.js Viewer (CAD formats only) | OpenCascade (`opencascade.js`)                            | `ALLOWUNSAFEEVAL`     |
+| Three.js Viewer (Draco glTF)       | Draco decoder (`draco_decoder.wasm`)                      | None                  |
 | ThatOpen IFC BIM Viewer            | `web-ifc` (That Open Engine)                              | `ALLOWUNSAFEEVAL`     |
 | Robotics Data Viewer (Lichtblick)  | Lichtblick (SQLite for `.db3`, decompression for `.mcap`) | `ALLOWUNSAFEEVAL`     |
 | Miris Spatial Streaming            | Miris web SDK                                             | `ALLOWUNSAFEEVAL`     |
@@ -273,7 +274,7 @@ The following viewers use WASM:
 Enabling `ALLOWUNSAFEEVAL` adds `unsafe-eval` to the Content Security Policy `script-src` directive. This is required by the SuperSplat Editor, by the Robotics Data Viewer, by add-on viewers that need it (see [Add-on viewers](#add-on-viewers)), and by WASM loaders for OpenCascade, Needle USD, web-ifc (the ThatOpen IFC BIM viewer), and rhino3dm (the Online 3D Viewer's `.3dm` support). Review this setting with your organization's security team before enabling. Set `app.webUi.allowUnsafeEvalFeatures` to `true` in the CDK `config.json` to enable.
 :::
 
-The Three.js Viewer works without `ALLOWUNSAFEEVAL` for standard mesh formats (`.gltf`, `.glb`, `.obj`, `.fbx`, `.stl`, `.ply`, `.dae`, `.3ds`, `.3mf`) and for USD (`.usd`, `.usda`, `.usdc`, `.usdz`), which it parses in JavaScript. The WASM requirement applies only to CAD formats (`.stp`, `.step`, `.iges`, `.igs`, `.brep`) which use the OpenCascade library.
+The Three.js Viewer works without `ALLOWUNSAFEEVAL` for standard mesh formats (`.gltf`, `.glb`, `.obj`, `.fbx`, `.stl`, `.ply`, `.dae`, `.3ds`, `.3mf`) and for USD (`.usd`, `.usda`, `.usdc`, `.usdz`), which it parses in JavaScript. The WASM requirement applies only to CAD formats (`.stp`, `.step`, `.iges`, `.igs`, `.brep`) which use the OpenCascade library. A `.gltf` or `.glb` file whose meshes use Draco compression is decoded with the Draco WebAssembly decoder, which the deployment serves from its own web origin (never a CDN); it needs neither `ALLOWUNSAFEEVAL` nor `SharedArrayBuffer`.
 
 The ThatOpen IFC BIM Viewer uses the multithreaded `web-ifc-mt.wasm` build when cross-origin isolation is available (provided by the COI service worker) and transparently falls back to the single-threaded `web-ifc.wasm` otherwise. Both builds require `ALLOWUNSAFEEVAL`: the flag gates whether the viewer registers at all, so the thread mode does not affect it.
 
@@ -303,7 +304,7 @@ Some viewers are provided by optional VAMS add-ons and are gated by a feature fl
 | **Physna Viewer**           | [Physna](https://www.physna.com/) | `.3ds`, `.asm`, `.catpart`, `.catproduct`, `.glb`, `.iam`, `.iges`, `.igs`, `.ipt`, `.jt`, `.obj`, `.par`, `.prt`, `.sldasm`, `.sldprt`, `.stl`, `.step`, `.stp`, `.x_b`, `.x_t` | `PHYSNA_ADDON` | `app.addons.usePhysnaSync.enabled` is `true`     |
 | **Miris Spatial Streaming** | [Miris](https://miris.com/)       | `.usd`, `.usda`, `.usdc`, `.usdz`                                                                                                                                                | `MIRIS_ADDON`  | `app.addons.useMirisStreaming.enabled` is `true` |
 
-The Physna Viewer renders the Physna-hosted 3D/CAD viewer inside VAMS. A VAMS-authorized endpoint applies both authorization tiers and returns a Physna viewer token to the browser, which then loads the viewer directly from Physna; the Physna client credentials stay in AWS Secrets Manager and never reach the browser. That token carries no asset scope, so Physna-hosted viewer access is flat across every synced database. See the [Physna Integration](../developer/physna-integration.md#physna-viewer) developer guide for architecture, configuration, and the side effects of that limitation.
+The Physna Viewer renders the Physna-hosted 3D/CAD viewer inside VAMS. A VAMS-authorized endpoint applies both authorization tiers and returns a Physna viewer token to the browser, which then loads the viewer directly from Physna; the Physna client credentials stay in AWS Secrets Manager and never reach the browser. That token carries no asset scope, so Physna-hosted viewer access is flat across every synced database. See the [Physna Integration](../developer/addon/physna-integration.md#physna-viewer) developer guide for architecture, configuration, and the side effects of that limitation.
 
 The Miris Spatial Streaming viewer streams USD files from Miris instead of downloading them. It needs `ALLOWUNSAFEEVAL` as well, matches USD files at priority 0 and opens them automatically, with the other USD viewers still in the viewer selector. See the [Miris Spatial Streaming add-on](../developer/addon/miris-spatial-streaming/overview.md).
 

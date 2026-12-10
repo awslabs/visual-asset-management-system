@@ -122,7 +122,7 @@ GLOBAL pipelines and workflows are shared by every database, so managing them is
 
 Standard working access within a specific database. Can view all data, create and update assets, upload files, archive (soft delete) assets, add, edit, and remove the database's metadata, and execute workflows. Cannot view, unarchive, or permanently delete archived assets, permanently delete assets, create or delete pipelines/workflows/metadata schemas, create the database, edit its details or delete it, or use asset ingestion.
 
-**Constraint summary (20 constraints):**
+**Constraint summary (21 constraints):**
 
 | #   | Constraint                   | Object Type      | Permissions            | Scope                                                                                                                                                                                         |
 | --- | ---------------------------- | ---------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -131,7 +131,8 @@ Standard working access within a specific database. Can view all data, create an
 | 3   | API routes (GET)             | `api`            | GET                    | Broad read access                                                                                                                                                                             |
 | 4   | API routes (POST)            | `api`            | POST                   | Asset operations + database metadata + workflow execution; `/database/` with a trailing slash leaves out `POST /database` (excludes `/ingest-asset`, `/metadataschema`, `/tags`)              |
 | 5   | API routes (PUT)             | `api`            | PUT                    | Asset and database metadata updates under `/database/{DATABASE_ID}/`, which leaves out `PUT /database/{DATABASE_ID}` (excludes `/pipelines`, `/workflows`, `/metadataschema`, `/tags`)        |
-| 6   | API routes (DELETE)          | `api`            | DELETE                 | Archive paths + `/database/{DATABASE_ID}/metadata` + `/workflows/executions` (abort) + standard non-asset deletes                                                                             |
+| 6   | API routes (DELETE)          | `api`            | DELETE                 | `/database/{DATABASE_ID}/metadata` + `/workflows/executions` (abort) + standard non-asset deletes                                                                                             |
+| 6b  | API routes (DELETE archive)  | `api`            | DELETE                 | Paths under `/database/` containing `/assets/` and ending in `/archiveAsset` or `/archiveFile` (archive an asset or a file)                                                                   |
 | 7   | API routes (executions deny) | `api`            | GET, DELETE (deny)     | Paths ending in `/logs` and `/permanent` (admin-only execution routes)                                                                                                                        |
 | 8   | API routes (unarchive deny)  | `api`            | PUT (deny)             | Paths under `/database/{DATABASE_ID}/` ending in `/unarchiveAsset` (admin-only)                                                                                                               |
 | 9   | Database entity              | `database`       | GET, PUT, POST, DELETE | Scoped to specific database; PUT, POST and DELETE reach only the database metadata routes (Tier 1 leaves out create, edit details and delete)                                                 |
@@ -149,7 +150,7 @@ Standard working access within a specific database. Can view all data, create an
 
 **Key design decisions:**
 
--   **Archive vs. permanent delete (two-tier enforcement)** -- The asset entity constraint grants DELETE at Tier 2 because both archive and permanent delete require DELETE on the asset entity. The differentiation happens at Tier 1 API routes: the DELETE API constraint uses the `contains` operator to only match paths containing `archiveAsset` or `archiveFile`, blocking permanent delete paths.
+-   **Archive vs. permanent delete (two-tier enforcement)** -- The asset entity constraint grants DELETE at Tier 2 because both archive and permanent delete require DELETE on the asset entity. The differentiation happens at Tier 1 API routes: the `delete-archive` API constraint matches only the two archive routes, by their own last segment (`ends_with` `/archiveAsset` or `/archiveFile`, with `starts_with` `/database/` and `contains` `/assets/`), so the permanent delete paths are refused.
 -   **No archived records** -- The `database` and `asset` constraints name only `{DATABASE_ID}`, so the role does not reach the database's archived assets or its archived database record (see [Permissions Model: Archived records](../concepts/permissions-model.md#archived-records)). Its compliance constraints name only `{DATABASE_ID}` as well, so the compliance records of archived assets are withheld from it in the same way. The `unarchive deny` constraint also withholds `PUT .../unarchiveAsset` at Tier 1. It names the database because a deny applies across all of a user's roles: an unscoped deny would also block unarchiving in a database where the same user holds an admin role. Archiving and unarchiving files (`archiveFile`, `unarchiveFile`) and asset versions (`assetversions/{id}/archive`, `.../unarchive`) stay available.
 -   **Everyday execution vs. administrative execution routes** -- The Database User can execute workflows, list executions, view execution details, page an execution's detail metadata and files (`/workflows/executions/{executionId}/details/metadata`, `.../details/files`), read its full results (`.../details/results`), abort executions, and re-run executions. Two execution routes are withheld and reserved for administrators: the detailed execution **logs** route (`/workflows/executions/{executionId}/logs`, which exposes full CloudWatch logs) and the execution **permanent delete** route (`/workflows/executions/{executionId}/permanent`). The template grants the broad `/workflows` prefix on POST (execute + re-run) and on DELETE `/workflows/executions` (abort), then layers an explicit `deny` API constraint on paths ending in `/logs` (GET) and `/permanent` (DELETE) — a `deny` overrides the broad `allow`, so those two routes remain admin-only.
 -   **API route method separation** -- Unlike the admin (which uses a single API constraint with all methods), the user has four separate `allow` API constraints, one per HTTP method, each allowing a different route subset, plus the two `deny` constraints above.
@@ -158,26 +159,60 @@ Standard working access within a specific database. Can view all data, create an
 
 **Example constraint: API routes DELETE (archive only)**
 
-This constraint prevents permanent asset deletion while allowing archive operations:
+This constraint allows archive operations and nothing else under an asset, so it prevents permanent asset deletion:
+
+```json
+{
+    "name": "my-project-user-api-routes-delete-archive",
+    "description": "Allow DELETE for archive operations only",
+    "objectType": "api",
+    "criteriaAnd": [
+        {
+            "field": "route__path",
+            "id": "api-arc1",
+            "operator": "starts_with",
+            "value": "/database/"
+        },
+        {
+            "field": "route__path",
+            "id": "api-arc2",
+            "operator": "contains",
+            "value": "/assets/"
+        }
+    ],
+    "criteriaOr": [
+        {
+            "field": "route__path",
+            "id": "api-arc3",
+            "operator": "ends_with",
+            "value": "/archiveAsset"
+        },
+        {
+            "field": "route__path",
+            "id": "api-arc4",
+            "operator": "ends_with",
+            "value": "/archiveFile"
+        }
+    ],
+    "groupPermissions": [
+        {
+            "groupId": "my-project-user",
+            "id": "api-delete-archive",
+            "permission": "DELETE",
+            "permissionType": "allow"
+        }
+    ]
+}
+```
+
+The other DELETE routes of the role sit in their own constraint, each matched by its prefix:
 
 ```json
 {
     "name": "my-project-user-api-routes-delete",
-    "description": "Allow DELETE for archive operations only",
+    "description": "Allow DELETE for subscriptions, asset links and comments",
     "objectType": "api",
     "criteriaOr": [
-        {
-            "field": "route__path",
-            "id": "api-del1",
-            "operator": "contains",
-            "value": "archiveAsset"
-        },
-        {
-            "field": "route__path",
-            "id": "api-del2",
-            "operator": "contains",
-            "value": "archiveFile"
-        },
         {
             "field": "route__path",
             "id": "api-del3",
@@ -214,7 +249,7 @@ This constraint prevents permanent asset deletion while allowing archive operati
 }
 ```
 
-The `contains` operator on `archiveAsset` matches `/database/{id}/assets/{id}/archiveAsset` but does **not** match `/database/{id}/assets/{id}/deleteAsset`. This is the Tier 1 enforcement that distinguishes archive from permanent delete.
+`ends_with` `/archiveAsset` matches `/database/{id}/assets/{id}/archiveAsset` and does **not** match `/database/{id}/assets/{id}/deleteAsset`: the last segment of an archive route is always the route's own name. This is the Tier 1 enforcement that distinguishes archive from permanent delete.
 
 **Example constraint: Asset entity (DELETE for archive, protected by Tier 1)**
 
@@ -339,9 +374,9 @@ The split between the two constraint pairs is what makes the pattern work. Read 
 
 Compliance management for one database: the database's schemas, read access to `GLOBAL` schemas (bindable, not editable), schema binding on the database and its assets, evaluation and sweeps, quarantine release and exceptions, and approval of the database's cascades.
 
-**Key constraints (16 constraints):**
+**Key constraints (17 constraints):**
 
--   `web` -- Allow GET on paths starting with `/compliance` or `/databases` (the compliance pages and the database compliance overview)
+-   `web` -- Allow GET on paths starting with `/compliance`, on the path that `equals` `/databases` (the Databases page), and, in a second constraint, on paths that start with `/databases/` and end with `/compliance` (the database compliance overview). No other page under `/databases/` (asset, upload, pipeline and workflow pages) is granted
 -   `api` -- Allow GET, PUT, POST, and DELETE on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile` (one `criteriaOr` constraint)
 -   `api` -- Allow GET on the path that `equals` `/database`: the database list, from which the Databases page links to the database's compliance overview. The exact match leaves every route below it (`/database/{databaseId}/...`) and `/buckets` ungranted
 -   `complianceSchema` -- Allow GET, PUT, POST, DELETE where `databaseId equals {DATABASE_ID}`
@@ -354,15 +389,15 @@ Compliance management for one database: the database's schemas, read access to `
 -   `api` -- Allow POST where `route__path ends_with /execute` and `route__path starts_with /workflows/{DATABASE_ID}/` or `/workflows/GLOBAL/`: the workflow execute route only (no workflow create, update, archive or re-run route)
 -   `workflow`, `pipeline` -- Allow GET where `databaseId equals {DATABASE_ID}`, and where `databaseId equals GLOBAL`, so the role may run those workflows and save pipeline rules that name them; no workflow or pipeline write
 
-Binding a schema is authorized on the database's `complianceBinding` object (`PUT` binds and `DELETE` unbinds, on the database and on each of its assets), on a `GET` of the schema in its scope, and on a `GET` of the database or asset the binding targets. The Database Admin template carries the same compliance constraints for its database. A binding changes compliance records only, so the `asset` and `database` constraints are read-only and the role adds no write on the database or its assets to any other role a user holds. The database list returns only the databases the caller may `GET`, which for this role is `{DATABASE_ID}`. A user who holds only this role binds, changes and removes the database's schema on the database compliance overview, with the API or with `vamscli compliance bind`; the Databases page shows the role **Create** disabled and no **Edit** or **Delete Selected** action, and links the database name to the compliance overview, because the role cannot search the database's assets. For the same reason the Databases page shows the role no **Metadata** link, and the compliance pages show the database name in the breadcrumb and each asset name as plain text rather than as links to pages the role cannot open. The role reads an asset's evaluation history and revokes an exception from the asset's row on the database compliance overview (**History**, **Revoke exception**), since it cannot open the asset's Compliance tab.
+Binding a schema is authorized on the database's `complianceBinding` object (`PUT` binds and `DELETE` unbinds, on the database and on each of its assets), on a `GET` of the schema in its scope, and on a `GET` of the database or asset the binding targets. The Database Admin template carries the same compliance constraints for its database. The bind itself changes compliance records only, so the `asset` and `database` constraints are read-only and the role adds no direct write on the database or its assets to any other role a user holds. With automatic evaluation on (the default), a database bind queues an evaluation of each asset it reaches, and a change to an asset's binding queues one of that asset. An evaluation of a schema with pipeline rules runs their workflows as the system user, and a workflow that writes its outputs into its input asset (the built-in 3D conversion workflow that `3d-model-quality` names does) writes them into each evaluated asset; see [Compliance: Authorization model](../concepts/compliance.md#authorization-model). The database list returns only the databases the caller may `GET`, which for this role is `{DATABASE_ID}`. A user who holds only this role binds, changes and removes the database's schema on the database compliance overview, with the API or with `vamscli compliance bind`; the Databases page shows the role **Create** disabled and no **Edit** or **Delete Selected** action, and links the database name to the compliance overview, because the role cannot search the database's assets. For the same reason the Databases page shows the role no **Metadata** link, and the compliance pages show the database name in the breadcrumb and each asset name as plain text rather than as links to pages the role cannot open. The role reads an asset's evaluation history and revokes an exception from the asset's row on the database compliance overview (**History**, **Revoke exception**), since it cannot open the asset's Compliance tab.
 
 ### Compliance read-only
 
 Read-only compliance access: the database's and `GLOBAL` schemas, and the evaluation history, compliance state, quarantine list, cascades and audit trail of one database. The Database User template carries the same compliance constraints for its database.
 
-**Key constraints (11 constraints):**
+**Key constraints (12 constraints):**
 
--   `web` -- Allow GET on paths starting with `/compliance` or `/databases`
+-   `web` -- As for the Compliance Admin: `/compliance`, the `/databases` page and the database compliance overview
 -   `api` -- Allow GET on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile`
 -   `api` -- Allow POST on paths starting with `/auth/routes` or `/auth/loginProfile` (non-mutating)
 -   `api` -- Allow GET on the path that `equals` `/database`: the database list, from which the Databases page links to the database's compliance overview. As for the Compliance Admin, the exact match leaves every route below it and `/buckets` ungranted
@@ -379,9 +414,9 @@ The role reads each asset's evaluation history from **History** on the database 
 
 Management of `GLOBAL` compliance schemas and read access to every database's compliance, for a central compliance team (`compliance-global-admin.json`, `ROLE_NAME` only).
 
-**Key constraints (14 constraints):**
+**Key constraints (15 constraints):**
 
--   `web` -- Allow GET on paths starting with `/compliance` or `/databases`
+-   `web` -- As for the Compliance Admin: `/compliance`, the `/databases` page and the database compliance overview
 -   `api` -- Allow GET on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile`, and POST on `/auth/routes` and `/auth/loginProfile`
 -   `api` -- Allow POST, PUT, DELETE on paths starting with `/compliance/schemas`
 -   `api` -- Allow GET on the path that `equals` `/database`
@@ -443,6 +478,28 @@ This matches any database whose ID starts with `team-alpha-` (for example, `team
 :::warning
 Do not use `criteriaAnd` with multiple `databaseId equals` conditions. A single entity can only have one `databaseId` value, so multiple equals conditions in `criteriaAnd` will never match simultaneously. Use `criteriaOr` instead.
 :::
+
+Give the role a `database` constraint with `GET` on the same databases as well. Listing a database's assets, metadata schemas, pipelines or workflows needs `GET` on that database, and without it those listings answer `403` (see [Listings scoped to one database](../concepts/permissions-model.md#listings-scoped-to-one-database)):
+
+```json
+{
+    "name": "multi-db-editor-databases",
+    "description": "Read the finance and operations databases",
+    "objectType": "database",
+    "criteriaOr": [
+        { "field": "databaseId", "id": "db1", "operator": "equals", "value": "finance-db" },
+        { "field": "databaseId", "id": "db2", "operator": "equals", "value": "operations-db" }
+    ],
+    "groupPermissions": [
+        {
+            "groupId": "multi-db-editor",
+            "id": "database-get",
+            "permission": "GET",
+            "permissionType": "allow"
+        }
+    ]
+}
+```
 
 ### Deny by tag
 
@@ -545,23 +602,32 @@ VAMS includes pre-built permission templates that you can import to quickly set 
 | Template                  | File                           | Variables                     | Description                                                                                                                                                                                                                           |
 | ------------------------- | ------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Database Admin            | `database-admin.json`          | `DATABASE_ID`, `ROLE_NAME`    | Full management of a specific database, including its compliance (21 constraints)                                                                                                                                                     |
-| Database User             | `database-user.json`           | `DATABASE_ID`, `ROLE_NAME`    | Standard user access with archive-only delete, read-only compliance (25 constraints)                                                                                                                                                  |
+| Database User             | `database-user.json`           | `DATABASE_ID`, `ROLE_NAME`    | Standard user access with archive-only delete, read-only compliance (26 constraints)                                                                                                                                                  |
 | Database Read-Only        | `database-readonly.json`       | `DATABASE_ID`, `ROLE_NAME`    | View-only access to a specific database, plus unsubscribing yourself from asset notifications (18 constraints)                                                                                                                        |
 | Database Tag Admin        | `database-tag-admin.json`      | `DATABASE_ID`, `ROLE_NAME`    | Database-scoped tag and tag type management with global read (7 constraints)                                                                                                                                                          |
 | Global Read-Only          | `global-readonly.json`         | `ROLE_NAME`                   | Read-only access across all databases, plus unsubscribing yourself from asset notifications (18 constraints)                                                                                                                          |
 | Deny Tagged Asset Editing | `deny-tagged-assets.json`      | `ROLE_NAME`, `TAG_VALUE`      | Overlay: deny editing of assets with a specific tag (1 constraint)                                                                                                                                                                    |
-| Compliance Admin          | `compliance-admin.json`        | `DATABASE_ID`, `ROLE_NAME`    | Compliance schema management, schema binding, evaluation, quarantine actions and cascade approval for one database; runs the database's and `GLOBAL` workflows so it can save pipeline rules (16 constraints)                         |
-| Compliance Readonly       | `compliance-readonly.json`     | `DATABASE_ID`, `ROLE_NAME`    | Read-only compliance access for one database (11 constraints)                                                                                                                                                                         |
-| Compliance Global Admin   | `compliance-global-admin.json` | `ROLE_NAME`                   | `GLOBAL` schema management and read-only compliance across every database; runs `GLOBAL` workflows so it can save pipeline rules (14 constraints)                                                                                     |
+| Compliance Admin          | `compliance-admin.json`        | `DATABASE_ID`, `ROLE_NAME`    | Compliance schema management, schema binding, evaluation, quarantine actions and cascade approval for one database; runs the database's and `GLOBAL` workflows so it can save pipeline rules (17 constraints)                         |
+| Compliance Readonly       | `compliance-readonly.json`     | `DATABASE_ID`, `ROLE_NAME`    | Read-only compliance access for one database (12 constraints)                                                                                                                                                                         |
+| Compliance Global Admin   | `compliance-global-admin.json` | `ROLE_NAME`                   | `GLOBAL` schema management and read-only compliance across every database; runs `GLOBAL` workflows so it can save pipeline rules (15 constraints)                                                                                     |
 | Audit Reader              | `audit-reader.json`            | `ROLE_NAME`, `ALLOWED_GROUPS` | Search and read the audit log groups matching `ALLOWED_GROUPS` (default `.*`, every group): the Audit Log Search page, the audit routes, the sign-in probes and one `auditLog` constraint (6 constraints). Use an `mfaRequired` role. |
 
 Templates are located in the `documentation/permissionsTemplates/` directory.
 
 Every role template, the add-on ones included, carries one `bucket` constraint that allows `GET` on every asset bucket registration (`bucketId` `contains` `.*`), so a role built from it keeps its bucket listing and can put a database on any bucket where it holds the routes. Narrow it, for example to `bucketName` `starts_with` `team-a-`, to limit a team to its own buckets. The Deny Tagged Asset Editing overlay carries none: it is applied on top of an existing role, which keeps that role's own `bucket` constraint. A role built from an older template has no `bucket` constraint: the migration's `bucketReadConstraints` step adds this one to every role allowed `GET /buckets`, `POST /database` or `PUT /database/{databaseId}` that has none; without it, re-import the template.
 
-The Database Admin, Database User, Database Read-Only, and Global Read-Only templates grant `GET` on `/addon/physna/viewer`, the route the Physna viewer plugin calls, with a `starts_with` criterion in their GET API route constraint (the all-methods API route constraint in Database Admin). On a deployment without the Physna add-on the criterion matches no route. The viewer token that route returns is tenant-scoped (see [Physna Viewer](./physna-integration.md#physna-viewer)); to withhold the viewer from a template-built role, remove the `/addon/physna/viewer` criterion from its imported constraint.
+The Database Admin, Database User, Database Read-Only, and Global Read-Only templates grant `GET` on `/addon/physna/viewer`, the route the Physna viewer plugin calls, with a `starts_with` criterion in their GET API route constraint (the all-methods API route constraint in Database Admin). On a deployment without the Physna add-on the criterion matches no route. The viewer token that route returns is tenant-scoped (see [Physna Viewer](./addon/physna-integration.md#physna-viewer)); to withhold the viewer from a template-built role, remove the `/addon/physna/viewer` criterion from its imported constraint.
 
 The same four templates grant the two routes the Miris Spatial Streaming viewer calls, with `equals` criteria: `GET` on `/addon/miris/asset-status` in their GET API route constraint and `POST` on `/addon/miris/viewer-key` in their POST API route constraint (both in the all-methods API route constraint in Database Admin). The viewer key route authorizes the asset as a `GET`, so a read-only role can stream the assets it can view. On a deployment without the Miris add-on the criteria match no route. The seeded `basicReadOnly` role gains both routes when the add-on is enabled. See [Miris Spatial Streaming](./addon/miris-spatial-streaming/security-and-networking.md#permissions).
+
+#### Writing your own templates and route constraints
+
+The shipped templates are starting points, and you can write your own or edit an imported role. VAMS checks each constraint as written and does not review it against the shipped templates, so the rules below are yours to apply. They add to the route matching rule in [Common role patterns](../concepts/permissions-model.md#common-role-patterns).
+
+-   **`route__path` is the full request path, including every ID in it.** An asset or database ID is chosen by whoever creates the asset or database, and a file stream route's path ends in the file's own path, so a criterion that matches a part of the path can be satisfied by an ID or a file path. `contains` `report` matches the path of any asset whose ID contains that word, and `contains` `/report` matches an ID that starts with it.
+-   **Name the whole route.** For an `allow` on `DELETE`, `PUT` or `POST`, prefer `equals` with a pattern of the whole route, such as `/database/[^/]+/assets/[^/]+/download`. `starts_with` and `ends_with` each fix one end of the path only, and `contains` fixes neither.
+-   **Check what a rule reaches.** For each `allow`, list the routes in `GET /auth/routes/api` whose path the criteria match, and test with an asset whose ID holds the criterion's word.
+-   **Import adds constraints and never replaces or removes them.** Each import creates new constraints beside the role's existing ones, so importing an older copy of a template onto a role that already has the current one adds the older rules back. Keep your template files up to date with the release you run. After an import, list the constraints (`vamscli role constraint list --auto-paginate`) and check those granted to the role.
 
 #### Zip download routes on roles built from earlier templates
 

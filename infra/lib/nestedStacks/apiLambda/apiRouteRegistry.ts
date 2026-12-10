@@ -54,7 +54,6 @@ export interface apiGatewayLambdaConfiguration {
  * resources) but is currently unused.
  */
 export function attachFunctionToApi(
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     scope: Construct,
     lambdaFunction: lambda.Function,
     apiGatewayConfiguration: apiGatewayLambdaConfiguration

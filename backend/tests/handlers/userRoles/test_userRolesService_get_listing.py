@@ -1,7 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The user-role listing tolerates a row stored without `createdOn`, and orders totally.
+"""The user-role listing tolerates a row stored without `createdOn`, orders totally, and pages
+each user exactly once on a sealed continuation token (#2554).
 
 `get_user_roles` scans the whole user-roles table and groups it by userId. Every writer in this
 repo sets `createdOn` -- both create paths and the CDK auth-defaults seeds -- but rows without it
@@ -13,12 +14,11 @@ workaround, and role assignment is how VAMS grants access.
 Three properties are pinned, and they are separable defects:
 
 * **A row without the attribute does not fail the listing.** The absent value takes a default.
-* **The default is a CONSTANT.** `createdOn` is also the pagination token -- `NextToken` on the
-  way out, `startingToken` on the way back in -- and the resume loop DISCARDS every item whose
-  value does not equal the token. A default computed per request (a timestamp of now) therefore
-  matches nothing on the next page and the page comes back EMPTY, trading a loud failure for
-  silent data loss. The default is asserted to be identical across two separate requests rather
-  than asserted to equal a literal, because it is the stability that matters.
+* **The default is a CONSTANT.** The order is `(createdOn, userId)` and the continuation token
+  carries the position of the last user returned. A default computed per request (a timestamp of
+  now) would move the defaulted users in the order between two requests, so a walk would skip or
+  repeat them. The default is asserted to be identical across two separate requests rather than
+  asserted to equal a literal, because it is the stability that matters.
 * **The default is not `None`.** A bare `.get("createdOn")` -- the idiom the sibling
   `roleService.py` uses -- is not sufficient here, because roleService never sorts by the value
   and this listing does: `sorted` raises `TypeError: '<' not supported between instances of 'str'
@@ -35,11 +35,14 @@ answer; that case is independent of `createdOn` being absent and fails on its ow
 Every case is paired with a positive control, because a listing that returned nothing at all
 would satisfy several of the assertions above on its own.
 
-One consequence of the constant default is recorded rather than fixed, as an `xfail` at the end
-of `TestPagingOverALegacyRow`: the default is falsy and the token IS the value, so a page
-boundary landing inside the defaulted rows emits an empty `NextToken` that reads as
-end-of-list. Carrying a token past it means keying pagination on `userId` instead, which
-changes the API contract.
+Paging (#2554). The token used to be the `createdOn` of the next user, and a request resumed at
+the first user whose value equalled it. `createdOn` is not unique (the two CDK seeds share one),
+so a walk with a small `maxItems` repeated users or returned the same page forever, a token that
+matched nothing returned an empty page that read as the end of the list, and a page boundary
+inside the defaulted rows emitted an empty token. The token is now sealed by `common.pagingToken`
+(bound to the caller and the route, 24 hours) and carries the `(createdOn, userId)` of the last
+user returned; the next page starts strictly after it. `TestPagingOnTheSealedToken` drives this
+through `lambda_handler`, which binds the request as a deployed Lambda does.
 """
 
 import json
@@ -49,7 +52,9 @@ from unittest.mock import MagicMock, patch
 
 from boto3.dynamodb.types import TypeDeserializer
 
+from common import pagingToken
 from backend.backend.handlers.userRoles import userRolesService
+from backend.tests.pagingTokenAssertions import assert_token_reveals_nothing, cursor_of, token_for
 
 
 _TOKENS = ["tester"]
@@ -332,9 +337,11 @@ class TestPagingOverALegacyRow:
         assert status_one == 200 and status_two == 200, (
             f"page 1 failed with a legacy row present: {first} / {second}"
         )
-        assert first["NextToken"] == second["NextToken"], (
-            "two identical page-1 requests handed out different NextTokens: "
-            f"{first['NextToken']!r} then {second['NextToken']!r}"
+        # Each sealed token has its own nonce, so the position inside is what must match.
+        first_cursor, second_cursor = cursor_of(first["NextToken"]), cursor_of(second["NextToken"])
+        assert first_cursor == second_cursor, (
+            "two identical page-1 requests resume from different positions: "
+            f"{first_cursor!r} then {second_cursor!r}"
         )
         assert _user_ids(first) == _user_ids(second)
 
@@ -354,26 +361,271 @@ class TestPagingOverALegacyRow:
         )
         assert _user_ids(page_two) == ["u-c"], f"unexpected page 2: {page_two}"
 
-    @pytest.mark.xfail(
-        reason="the pagination token IS createdOn, so a page boundary that lands inside the "
-               "defaulted rows emits an empty NextToken, which every consumer reads as "
-               "end-of-list; carrying a token past it means keying pagination on userId, "
-               "which changes the API contract"
-    )
     def test_a_boundary_inside_the_defaulted_rows_still_carries_a_token(self):
-        """The one place the constant default is visible: it is falsy, and the token is the value.
+        """More grouped users lack `createdOn` than `maxItems` admits (#2554).
 
-        Reachable only when MORE grouped users lack `createdOn` than `maxItems` admits -- the
-        total ordering puts every defaulted row on page 1, and `maxItems` defaults to 30000 --
-        so it is recorded here rather than worked around. Without it the listing stops early
-        and reports completion, which is quieter than the failure it replaced.
+        The token used to BE the value, and the defaulted value is falsy, so a page boundary
+        inside the defaulted rows emitted an empty NextToken that reads as end-of-list. The
+        token now carries the last user's (createdOn, userId), so the walk reaches every user.
         """
         rows = [_row(f"u-{i}", "admin") for i in range(5)]
 
-        status, page_one = _list_user_roles(rows, max_items=2)
+        walked, token, pages = [], None, 0
+        while True:
+            status, page = _list_user_roles(rows, max_items=2, starting_token=token)
+            assert status == 200, f"page {pages + 1} failed: {page}"
+            walked += _user_ids(page)
+            token = page.get("NextToken")
+            pages += 1
+            if not token or pages >= 10:
+                break
 
-        assert status == 200, f"page 1 failed: {page_one}"
-        assert page_one.get("NextToken"), (
-            "three of five users are unreachable: the NextToken is empty, which the web "
-            "listing loop and this handler's own resume guard both read as end-of-list"
+        assert walked == [f"u-{i}" for i in range(5)], (
+            f"the walk over five users without createdOn did not return each once: {walked}"
         )
+
+
+# --------------------------------------------------------------------------------------------
+# Paging on the sealed token, through lambda_handler (#2554)
+# --------------------------------------------------------------------------------------------
+
+#: The CDK auth-defaults seed both seeded user-role rows with this one value
+#: (infra/lib/helper/seedCustomResource.ts), so every new deployment has a tie.
+_SEED = "2026-12-03T00:00:00.000Z"
+_LATER = "2026-12-04T00:00:00.000Z"
+_INVALID = "Invalid pagination token"
+_PAGE_LIMIT = 10
+
+
+class _MarkedEnforcer:
+    """Allows the route, and a user-role row unless its userId is marked hidden."""
+
+    def __init__(self, claims_and_roles=None):
+        pass
+
+    def enforceAPI(self, event, *args, **kwargs):
+        return True
+
+    def enforce(self, obj, action=None, *args, **kwargs):
+        return "hidden" not in obj.get("userId", "")
+
+
+def _handler_event(user, max_items, starting_token=None, path="/user-roles"):
+    params = {"maxItems": str(max_items), "pageSize": "1000"}
+    if starting_token is not None:
+        params["startingToken"] = starting_token
+    return {
+        "requestContext": {"http": {"method": "GET", "path": path},
+                           "authorizer": {"lambda": {"vams:tokens": json.dumps([user])}},
+                           "requestId": "req"},
+        "pathParameters": {},
+        "queryStringParameters": params,
+        "headers": {},
+    }
+
+
+def _claims_of(event):
+    return {"tokens": json.loads(event["requestContext"]["authorizer"]["lambda"]["vams:tokens"]),
+            "roles": [], "externalAttributes": [], "mfaEnabled": True}
+
+
+def _call(rows, max_items, token=None, user="alice", path="/user-roles"):
+    """(statusCode, listing payload or error body, whether the table was read) of one request."""
+    paginate_result = MagicMock()
+    paginate_result.build_full_result.return_value = {"Items": list(rows)}
+    paginator = MagicMock()
+    paginator.paginate.return_value = paginate_result
+    client = MagicMock()
+    client.get_paginator.return_value = paginator
+    with patch.object(userRolesService, "dynamodb_client", client), \
+            patch.object(userRolesService, "request_to_claims", _claims_of), \
+            patch.object(userRolesService, "CasbinEnforcer", _MarkedEnforcer):
+        response = userRolesService.lambda_handler(
+            _handler_event(user, max_items, token, path), MagicMock())
+    body = json.loads(response["body"])
+    payload = body.get("message") if response["statusCode"] == 200 else body
+    return response["statusCode"], payload, client.get_paginator.called
+
+
+def _walk(rows, max_items, user="alice", between_pages=None):
+    """Every userId of a token walk, page by page, bounded at _PAGE_LIMIT pages.
+
+    `between_pages(page_number)` returns the rows the next page scans (a change between pages).
+    """
+    walked, token, pages, tokens = [], None, 0, []
+    while True:
+        status, payload, _read = _call(rows, max_items, token, user)
+        assert status == 200, f"page {pages + 1} failed: {payload}"
+        walked += _user_ids(payload)
+        token = payload.get("NextToken")
+        pages += 1
+        if not token or pages >= _PAGE_LIMIT:
+            return walked, pages, tokens
+        tokens.append(token)
+        if between_pages is not None:
+            rows = between_pages(pages)
+
+
+def _one_page(rows, user="alice"):
+    status, payload, _read = _call(rows, 1000, user=user)
+    assert status == 200 and "NextToken" not in payload, payload
+    return _user_ids(payload)
+
+
+@pytest.mark.unit
+class TestPagingOnTheSealedToken:
+    """#2554: each user once, whatever createdOn ties; a token this listing did not issue is 400."""
+
+    _TIED_PAIR = [_row("vams-system", "admin", _SEED), _row("admin-user", "admin", _SEED)]
+    _ROWS = [
+        _row("u-early", "viewer", _T1),
+        _row("u-tie-c", "viewer", _T2),
+        _row("u-tie-a", "editor", _T2),
+        _row("u-tie-b", "viewer", _T2),
+        _row("u-late", "admin", _T3),
+    ]
+
+    def test_two_seeded_users_sharing_createdOn_page_once_each_at_maxItems_1(self):
+        walked, pages, _tokens = _walk(self._TIED_PAIR, max_items=1)
+
+        assert pages < _PAGE_LIMIT, f"the walk did not end: {walked}"
+        assert walked == ["admin-user", "vams-system"], (
+            f"two users sharing a createdOn were not each returned once: {walked}"
+        )
+
+    def test_three_tied_users_behind_an_earlier_one_are_not_repeated(self):
+        walked, pages, _tokens = _walk(self._ROWS, max_items=2)
+
+        assert pages < _PAGE_LIMIT, f"the walk did not end: {walked}"
+        assert walked == _one_page(self._ROWS), f"the walk skipped or repeated a user: {walked}"
+        assert len(walked) == len(set(walked)) == 5
+
+    def test_maxItems_may_change_between_pages(self):
+        status, first, _read = _call(self._ROWS, 1)
+        assert status == 200 and first.get("NextToken"), first
+
+        status, rest, _read = _call(self._ROWS, 4, token=first["NextToken"])
+
+        assert status == 200, rest
+        assert _user_ids(first) + _user_ids(rest) == _one_page(self._ROWS)
+        assert "NextToken" not in rest, rest
+
+    def test_the_walk_continues_when_the_next_user_is_removed_between_pages(self):
+        """The first user page 2 would have shown loses its roles before page 2 is asked for."""
+        rows = [_row("u-a", "admin", _T1), _row("u-b", "admin", _T2),
+                _row("u-c", "admin", _T3), _row("u-d", "admin", _LATER)]
+        removed = [row for row in rows if row["userId"]["S"] != "u-c"]
+
+        walked, _pages, _tokens = _walk(rows, max_items=2, between_pages=lambda _page: removed)
+
+        assert walked == ["u-a", "u-b", "u-d"], (
+            f"the users after a removed user were lost: {walked}"
+        )
+
+    def test_a_restricted_caller_walks_exactly_its_one_page_answer(self):
+        rows = [_row("u-hidden-1", "admin", _SEED), _row("u-open-1", "viewer", _SEED),
+                _row("u-hidden-2", "admin", _SEED), _row("u-open-2", "viewer", _SEED),
+                _row("u-open-3", "viewer", _LATER)]
+
+        walked, pages, _tokens = _walk(rows, max_items=1)
+
+        assert pages < _PAGE_LIMIT, f"the walk did not end: {walked}"
+        assert walked == _one_page(rows) == ["u-open-1", "u-open-2", "u-open-3"], walked
+
+    def test_the_walk_passes_a_userId_of_256_letters_outside_the_bmp(self):
+        """The longest userId the USERID validator accepts gives the longest token.
+
+        Each letter outside the Basic Multilingual Plane is sealed as a 12-character escape, so
+        the token issued after this user is longer than the 4096 characters the other listings
+        accept; the next page must still take it.
+        """
+        long_user = "\U00020000" * 256
+        rows = [_row("u-before", "viewer", _T1), _row(long_user, "viewer", _T2),
+                _row("u-after", "viewer", _T3)]
+
+        walked, pages, tokens = _walk(rows, max_items=1)
+
+        assert max(len(token) for token in tokens) > 4096, "the fixture no longer exercises the bound"
+        assert pages == 3 and walked == ["u-before", long_user, "u-after"], (
+            f"the walk did not get past the 256-letter userId: {[u[:8] for u in walked]}"
+        )
+
+    def test_every_token_is_opaque(self):
+        _walked, _pages, tokens = _walk(self._ROWS, max_items=1)
+
+        assert len(tokens) == 4, tokens
+        for token in tokens:
+            assert_token_reveals_nothing(token, *{row["userId"]["S"] for row in self._ROWS},
+                                         *{row["createdOn"]["S"] for row in self._ROWS})
+
+    @pytest.mark.parametrize("token", [
+        "not-a-token",
+        _T2,
+        "v1.",
+        "v1." + "A" * 64,
+    ], ids=["garbage", "plain-createdOn-from-before-the-upgrade", "empty-sealed", "forged-sealed"])
+    def test_a_token_this_listing_did_not_issue_is_refused_before_any_table_read(self, token):
+        status, body, read = _call(self._ROWS, 2, token=token)
+
+        assert status == 400 and _INVALID in body["message"], (status, body)
+        assert not read, "the table was scanned for a refused token"
+
+    def test_an_edited_token_is_refused(self):
+        status, first, _read = _call(self._ROWS, 2)
+        token = first["NextToken"]
+        edited = token[:-2] + ("A" if token[-2] != "A" else "B") + token[-1]
+
+        status, body, read = _call(self._ROWS, 2, token=edited)
+
+        assert status == 400 and _INVALID in body["message"], (status, body)
+        assert not read
+
+    def test_another_users_token_is_refused(self):
+        _status, first, _read = _call(self._ROWS, 2, user="alice")
+
+        status, body, read = _call(self._ROWS, 2, token=first["NextToken"], user="bob")
+
+        assert status == 400 and _INVALID in body["message"], (status, body)
+        assert not read
+
+    def test_another_listings_token_is_refused(self):
+        token = token_for(["", "u-a"], user="alice", path="/roles")
+
+        status, body, _read = _call(self._ROWS, 2, token=token)
+
+        assert status == 400 and _INVALID in body["message"], (status, body)
+
+    def test_an_expired_token_is_refused(self):
+        _status, first, _read = _call(self._ROWS, 2)
+        later = pagingToken.time.time() + pagingToken.TOKEN_TTL_SECONDS + 5
+
+        with patch.object(pagingToken.time, "time", return_value=later):
+            status, body, read = _call(self._ROWS, 2, token=first["NextToken"])
+
+        assert status == 400 and _INVALID in body["message"], (status, body)
+        assert not read
+
+    def test_a_sealed_cursor_of_another_shape_is_refused(self):
+        token = token_for({"ExclusiveStartKey": "u-a"}, user="alice", path="/user-roles")
+
+        status, body, read = _call(self._ROWS, 2, token=token)
+
+        assert status == 400 and _INVALID in body["message"], (status, body)
+        assert not read
+
+    def test_a_key_that_cannot_be_read_is_a_500_naming_nothing(self, monkeypatch):
+        monkeypatch.delenv(pagingToken.SECRET_ARN_ENV, raising=False)
+        pagingToken._state.update(key=None, aead=None, aead_key=None, client=None)
+
+        status, body, _read = _call(self._ROWS, 2)
+
+        assert status == 500, (status, body)
+        assert "secret" not in json.dumps(body).lower() and _INVALID not in json.dumps(body)
+
+    def test_one_page_issues_no_token(self):
+        """Positive control: the default listing (web app, vamscli) is one page, as before."""
+        status, payload, read = _call(self._ROWS, 30000)
+
+        assert status == 200 and read
+        assert "NextToken" not in payload
+        assert _user_ids(payload) == ["u-early", "u-tie-a", "u-tie-b", "u-tie-c", "u-late"]

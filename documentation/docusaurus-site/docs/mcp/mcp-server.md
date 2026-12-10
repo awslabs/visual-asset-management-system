@@ -28,18 +28,39 @@ The MCP SDK requires Pydantic v2. Install the server into its own virtual enviro
 
 ## Install
 
-VAMS ships the MCP server and the CLI as source in the repository, under `tools/VamsMCP` and `tools/VamsCLI`. Install the CLI first: the server depends on the `vamscli` package, which is not published to PyPI.
+VAMS ships the MCP server and the CLI as source in the repository, under `tools/VamsMCP` and `tools/VamsCLI`. Build a wheel of each and install both files into one virtual environment: the server reuses the CLI's `vamscli` package, which is installed from its own wheel.
+
+macOS and Linux:
 
 ```bash
 git clone https://github.com/awslabs/visual-asset-management-system.git
 cd visual-asset-management-system/tools/VamsMCP
 
 python3.12 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 
-pip install -e ../VamsCLI        # the VAMS CLI, which the server reuses
-pip install -e .                 # the MCP server (vams-mcp)
+pip install build
+python -m build --wheel ../VamsCLI    # the VAMS CLI, which the server reuses
+python -m build --wheel .             # the MCP server (vams-mcp)
+pip install ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
 ```
+
+Windows PowerShell:
+
+```powershell
+git clone https://github.com/awslabs/visual-asset-management-system.git
+cd visual-asset-management-system\tools\VamsMCP
+
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+
+pip install build
+python -m build --wheel ..\VamsCLI
+python -m build --wheel .
+pip install (Get-ChildItem ..\VamsCLI\dist\vamscli-*-py3-none-any.whl).FullName (Get-ChildItem dist\vams_mcp-*-py3-none-any.whl).FullName
+```
+
+To work on the server's code, install both from source in editable mode instead: `pip install -e ../VamsCLI`, then `pip install -e '.[dev]'` (see `tools/VamsMCP/CLAUDE.md`).
 
 The virtual environment now holds two commands, `vamscli` and `vams-mcp`. Note the absolute path of `vams-mcp` (for example `/home/you/visual-asset-management-system/tools/VamsMCP/.venv/bin/vams-mcp`); the client configuration below needs it.
 
@@ -293,16 +314,33 @@ The server starts even when the profile is not set up or nobody is signed in. Ev
 
 ### Upgrade steps
 
-From the repository checkout, with the server's virtual environment active:
+From the repository checkout, with the server's virtual environment active.
+
+macOS and Linux:
 
 ```bash
 git pull
 cd tools/VamsMCP
-pip install -e ../VamsCLI
-pip install --upgrade -e .
+rm -rf ../VamsCLI/build ../VamsCLI/dist build dist
+pip install build
+python -m build --wheel ../VamsCLI
+python -m build --wheel .
+pip install --upgrade --force-reinstall ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
 ```
 
-The last two commands also install the new minimum versions of `mcp` and `pydantic`. Then:
+Windows PowerShell:
+
+```powershell
+git pull
+cd tools\VamsMCP
+Remove-Item -Recurse -Force ..\VamsCLI\build, ..\VamsCLI\dist, build, dist -ErrorAction SilentlyContinue
+pip install build
+python -m build --wheel ..\VamsCLI
+python -m build --wheel .
+pip install --upgrade --force-reinstall (Get-ChildItem ..\VamsCLI\dist\vamscli-*-py3-none-any.whl).FullName (Get-ChildItem dist\vams_mcp-*-py3-none-any.whl).FullName
+```
+
+Removing `build` keeps files deleted from the source out of the new wheels. `--force-reinstall` replaces both packages even when their version has not changed, for example between two commits of one release. The install also brings in the new minimum versions of `mcp` and `pydantic`. An editable install is upgraded with `pip install -e ../VamsCLI` and `pip install --upgrade -e .` instead. Then:
 
 1. Update the client's approval list if you use one (see [Auto-approval](#auto-approval)).
 2. Restart the server in the client: reload or restart its entry in Kiro, run `/mcp` in Claude Code, or restart Claude Desktop. A client keeps the tool list it read when it connected.
@@ -318,7 +356,7 @@ The last two commands also install the new minimum versions of `mcp` and `pydant
 | A tool returns `error_type` `FeatureDisabledError`                                    | The deployment has not enabled the feature the tool needs. An administrator enables it; then sign in again and restart the server.                                                                                                                                                          |
 | A tool returns a `403` error                                                          | Your VAMS user is not permitted to do this. Call `list_allowed_api_routes` to see what the user may call, or ask an administrator for the permission.                                                                                                                                       |
 | The server fails at start with `ImportError: cannot import name 'eval_type_backport'` | An `mcp` release from 1.10.0 to 1.21.1 is installed with `pydantic` 2.12 or later. Upgrade `mcp` (`pip install --upgrade "mcp>=1.21.2"`), or keep that `mcp` release and install `pydantic` below 2.12 (`pip install "pydantic>=2.11,<2.12"`).                                              |
-| `pip install -e .` fails resolving `vamscli`                                          | Install the CLI first (`pip install -e ../VamsCLI`); it is not on PyPI.                                                                                                                                                                                                                     |
+| The server fails at start with `vams-mcp needs the vamscli package`                   | The `vamscli` package is not in the server's virtual environment. Install the CLI's wheel into it (see [Install](#install)), then start the server again.                                                                                                                                   |
 | The client lists no VAMS tools, or still shows old descriptions                       | The client did not start the server, or kept the tool list from an earlier connection. Check that `command` is the absolute path of `vams-mcp` in the virtual environment, then restart the server in the client. The server logs to standard error, which the client shows in its MCP log. |
 
 ## Remote hosting

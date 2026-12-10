@@ -20,11 +20,13 @@ VamsCLI writes UTF-8 output regardless of the system code page, so no environmen
 ## Quick Install
 
 1. Clone or download the VAMS repository.
-2. Navigate to the CLI directory and install in development mode:
+2. In the CLI directory, build the wheel and install it from the file (in a virtual environment; Windows and other options are in [Installation and Profile Management](installation.md)):
 
 ```bash
 cd tools/VamsCLI
-pip install -e .
+pip install build
+python -m build --wheel
+pip install dist/vamscli-*-py3-none-any.whl
 ```
 
 3. Verify the installation:

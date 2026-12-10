@@ -26,6 +26,7 @@ import {
     suppressCdkNagErrorsByGrantReadWrite,
     grantReadWritePermissionsToAllAssetBuckets,
     grantReadPermissionsToAllAssetBuckets,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
@@ -194,6 +195,7 @@ export function buildAssetService(
     grantReadWritePermissionsToAllAssetBuckets(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -767,6 +769,7 @@ export function buildAssetExportService(
     // Apply security helpers
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -2097,7 +2100,7 @@ export function grantZipDownloadLaunch(
  * engine's sweep, no task timeout sets this bound: the container is the only writer of parts, uploads
  * no part after it sees the stop (stopRequestedAt, or AWS Batch's SIGTERM, with SIGKILL 30 s later)
  * and aborts again after its last part. The passes cover what S3 lists again after those aborts (2 to
- * 8 minutes later on demo21). The service's sweep branch only aborts, so its 15-minute function
+ * 8 minutes later on a test deployment). The service's sweep branch only aborts, so its 15-minute function
  * timeout does not bound it either. Same values as backend common/zipDownloads.py
  * SWEEP_FIRST_WAIT_SECONDS / SWEEP_SECOND_WAIT_SECONDS.
  */
@@ -2123,7 +2126,7 @@ export const ZIP_DOWNLOAD_SWEEP_RETRY = {
 
 /**
  * With app.pipelines.useZipDownloads on: the delayed sweep of a stopped zip download job (#1125 D16). An abort's
- * immediate answer is not final (on demo21 an upload whose abort had answered, and whose ListParts
+ * immediate answer is not final (on a test deployment an upload whose abort had answered, and whose ListParts
  * then answered NoSuchUpload, was listed again minutes later with a part accepted before the stop),
  * so every stopper also starts this Standard state machine, once per job (backend
  * common/zipDownloads.schedule_delayed_sweep): Wait, a sweep pass, Wait, a last pass. Each pass is the

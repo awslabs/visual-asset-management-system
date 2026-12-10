@@ -193,25 +193,25 @@ class TestTheMetricIsPerDeployment:
         return metric
 
     def test_the_line_declares_deployment_and_reason_and_carries_both(self, monkeypatch):
-        metric = self._skip_line(monkeypatch, "/vams-demo21/resourceNames")
+        metric = self._skip_line(monkeypatch, "/vams-test1/resourceNames")
         [declaration] = metric["_aws"]["CloudWatchMetrics"]
         assert declaration["Dimensions"] == [["Deployment", "Reason"]]
-        assert (metric["Deployment"], metric["Reason"], metric["VamsTagsSkipped"]) == ("vams-demo21", "tagLimit", 1)
+        assert (metric["Deployment"], metric["Reason"], metric["VamsTagsSkipped"]) == ("vams-test1", "tagLimit", 1)
         # Every declared dimension has its value on the line, or CloudWatch drops the datapoint
         assert all(isinstance(metric[d], str) and metric[d] for d in declaration["Dimensions"][0])
 
     def test_two_deployments_write_two_series(self, monkeypatch):
-        first = self._skip_line(monkeypatch, "/vams-demo21/resourceNames")
-        second = self._skip_line(monkeypatch, "/vams-demo22/resourceNames")
-        assert (first["Deployment"], second["Deployment"]) == ("vams-demo21", "vams-demo22")
+        first = self._skip_line(monkeypatch, "/vams-test1/resourceNames")
+        second = self._skip_line(monkeypatch, "/vams-test2/resourceNames")
+        assert (first["Deployment"], second["Deployment"]) == ("vams-test1", "vams-test2")
 
     def test_without_a_prefix_the_dimension_still_has_a_value(self, monkeypatch):
         assert self._skip_line(monkeypatch, None)["Deployment"] == "unknown"
 
     @pytest.mark.parametrize("prefix,deployment", [
-        ("/vams-demo21/resourceNames", "vams-demo21"),
-        ("/vams-demo21/resourceNames/", "vams-demo21"),
-        ("vams-demo21/resourceNames", "vams-demo21"),
+        ("/vams-test1/resourceNames", "vams-test1"),
+        ("/vams-test1/resourceNames/", "vams-test1"),
+        ("vams-test1/resourceNames", "vams-test1"),
         ("", "unknown"),
         ("/", "unknown"),
     ])

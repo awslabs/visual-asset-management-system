@@ -22,6 +22,7 @@ import {
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
     isCognitoMfaCheckEnabled,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 import * as Service from "../../lib/helper/service-helper";
 import * as Config from "../../config/config";
@@ -70,7 +71,6 @@ export function buildSubscriptionService(
                 "sns:Subscribe",
                 "sns:DeleteTopic",
                 "sns:ListSubscriptionsByTopic",
-                "sns:BatchUnsubscribe",
                 "sns:Unsubscribe",
                 "sns:GetSubscriptionAttributes",
             ],
@@ -99,6 +99,7 @@ export function buildSubscriptionService(
     storageResources.dynamo.userStorageTable.grantReadWriteData(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     return fun;
@@ -178,7 +179,6 @@ export function buildUnSubscribeFunction(
                 "sns:Subscribe",
                 "sns:DeleteTopic",
                 "sns:ListSubscriptionsByTopic",
-                "sns:BatchUnsubscribe",
                 "sns:Unsubscribe",
                 "sns:GetSubscriptionAttributes",
             ],

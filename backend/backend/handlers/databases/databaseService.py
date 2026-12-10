@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
-import base64
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -32,6 +31,7 @@ from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
+from common.pagingToken import bind_request, issue_token, read_token, InvalidPagingTokenError, PagingTokenUnavailableError
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action
 from models.common import APIGatewayProxyResponseV2, commonHeaders, internal_error, success, validation_error, authorization_error, general_error, VAMSGeneralErrorResponse, validation_error_message
@@ -247,12 +247,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
         
         # Add ExclusiveStartKey if startingToken provided
         if request_model.startingToken:
-            try:
-                decoded_token = base64.b64decode(request_model.startingToken).decode('utf-8')
-                scan_params['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            scan_params['ExclusiveStartKey'] = read_token(request_model.startingToken)
         
         # Single scan call with pagination
         response = dbClient.scan(**scan_params)
@@ -305,12 +300,13 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
         # Build response with nextToken
         result = GetDatabasesResponseModel(Items=items)
         
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result.NextToken = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result.NextToken = issue_token(response['LastEvaluatedKey'])
         
         return result
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        raise
     except Exception as e:
         logger.exception(f"Error getting databases: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting databases.")
@@ -700,12 +696,7 @@ def get_buckets(query_params, claims_and_roles=None):
         
         # Add ExclusiveStartKey if startingToken provided
         if request_model.startingToken:
-            try:
-                decoded_token = base64.b64decode(request_model.startingToken).decode('utf-8')
-                scan_params['ExclusiveStartKey'] = json.loads(decoded_token)
-            except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-                logger.exception(f"Invalid startingToken format: {e}")
-                raise VAMSGeneralErrorResponse("Invalid pagination token")
+            scan_params['ExclusiveStartKey'] = read_token(request_model.startingToken)
         
         # Single scan call with pagination
         response = dbClient.scan(**scan_params)
@@ -750,15 +741,14 @@ def get_buckets(query_params, claims_and_roles=None):
         # Build response with nextToken
         result = GetBucketsResponseModel(Items=items)
         
-        # Return LastEvaluatedKey as nextToken if present (base64 encoded)
+        # Return LastEvaluatedKey as nextToken if present (common.pagingToken)
         if 'LastEvaluatedKey' in response:
-            json_str = json.dumps(response['LastEvaluatedKey'])
-            result.NextToken = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+            result.NextToken = issue_token(response['LastEvaluatedKey'])
         
         return result
-    except VAMSGeneralErrorResponse:
-        # A malformed pagination token carries its own caller-facing message; the catch-all below
-        # would replace it with a generic one.
+    except (VAMSGeneralErrorResponse, PagingTokenUnavailableError):
+        # A refused pagination token carries its own caller-facing message, and a token that cannot
+        # be issued is a server error; the catch-all below would replace either with a generic one.
         raise
     except Exception as e:
         logger.exception(f"Error getting buckets: {e}")
@@ -804,6 +794,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 
         # Get claims and roles
         claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
         
         # Check if method is allowed on API
         method_allowed_on_api = False

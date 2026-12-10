@@ -32,6 +32,7 @@ import {
     suppressCdkNagLambda,
     suppressCdkNagErrorsByGrantReadWrite,
     grantReadPermissionsToAllAssetBuckets,
+    grantPagingTokenSecretRead,
 } from "../helper/security";
 
 /**
@@ -253,6 +254,7 @@ export function buildComplianceSchemaServiceFunction(
     );
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -360,6 +362,7 @@ export function buildComplianceEvaluateServiceFunction(
     grantAssetTopicNotifications(fun, storageResources, config);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -412,6 +415,7 @@ export function buildComplianceQuarantineServiceFunction(
     grantAssetTopicNotifications(fun, storageResources, config);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -545,6 +549,7 @@ export function buildComplianceCascadeServiceFunction(
     grantRetirementRecordRead(fun, storageResources, true);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -590,6 +595,7 @@ export function buildComplianceAuditServiceFunction(
     grantRetirementRecordRead(fun, storageResources, true);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);

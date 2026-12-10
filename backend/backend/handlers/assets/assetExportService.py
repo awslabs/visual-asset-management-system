@@ -4,10 +4,10 @@
 import os
 import boto3
 import json
-import base64
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from common.timestamps import utc_now
+from common.pagingToken import bind_request, issue_token, read_token, InvalidPagingTokenError
 from typing import Dict, List, Optional, Tuple, Any
 from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeDeserializer
@@ -16,10 +16,10 @@ from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
-from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY
+from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY, decode_metadata_value
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
-    ALLOWED_PREVIEW_FILE_EXTENSIONS,
+    preview_file_has_allowed_extension,
     select_newest_preview_file,
 )
 from common.apiRoutes import API_ASSET_EXPORT
@@ -115,7 +115,6 @@ INLINE_RESPONSE_MAX_BYTES = 102400  # 100KB
 # bucket's preview and viewer data sits under {databaseId}/, and the dot is a character no database
 # ID can contain, so the expiry on this prefix never reaches a database's auxiliary data.
 EXPORT_STAGING_PREFIX = "vams.assetExports/"
-ALLOWED_PREVIEW_EXTENSIONS = ALLOWED_PREVIEW_FILE_EXTENSIONS
 # Concurrency cap for parallel per-asset export work. Bounds Lambda memory; not a data cap.
 MAX_PARALLEL_EXPORT_WORKERS = 10
 # Concurrency cap for the per-file S3 calls within one asset. The two pools multiply, so an
@@ -212,6 +211,9 @@ def get_asset_with_permissions(databaseId: str, assetId: str, operation: str, cl
         logger.exception(f"Error getting asset with permissions: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving asset")
 
+# The purpose an export continuation token is issued for, so it is read only by this export.
+EXPORT_TOKEN_PURPOSE = "assetExport"
+
 def create_pagination_token(last_index: int, asset_tree: List[Dict],
                             file_resume_after_key: Optional[str] = None) -> str:
     """Create pagination token
@@ -229,17 +231,15 @@ def create_pagination_token(last_index: int, asset_tree: List[Dict],
     }
     if file_resume_after_key:
         token_data['fileResumeAfterKey'] = file_resume_after_key
-    json_str = json.dumps(token_data)
-    return base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+    return issue_token(token_data, purpose=EXPORT_TOKEN_PURPOSE)
 
 def parse_pagination_token(token: str) -> Dict:
-    """Parse pagination token"""
-    try:
-        json_str = base64.b64decode(token.encode('utf-8')).decode('utf-8')
-        return json.loads(json_str)
-    except Exception as e:
-        logger.exception(f"Error parsing pagination token: {e}")
-        raise VAMSGeneralErrorResponse("Invalid pagination token format")
+    """Read a pagination token this export issued for this caller and asset (common.pagingToken).
+    Any other token is answered 400 "Invalid pagination token"."""
+    token_data = read_token(token, purpose=EXPORT_TOKEN_PURPOSE)
+    if not isinstance(token_data, dict):
+        raise InvalidPagingTokenError()
+    return token_data
 
 def stage_export_payload(payload_bytes: bytes, databaseId: str, assetId: str) -> str:
     """Write an export payload to the auxiliary bucket and return a presigned URL for it"""
@@ -1015,7 +1015,7 @@ def enrich_files_with_primary_type(bucket: str, files: List[Dict]) -> None:
         try:
             version_info = s3_client.head_object(Bucket=bucket, Key=file_item['key'])
             metadata = version_info.get('Metadata', {})
-            primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
+            primary_type = decode_metadata_value(metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, ''))
             file_item['primaryType'] = primary_type if primary_type else None
         except Exception as e:
             logger.warning(f"Error getting object metadata for {file_item['key']}: {e}")
@@ -1157,11 +1157,8 @@ def get_base_file_for_preview(preview_file_path: str) -> str:
     return preview_file_path.split(PREVIEW_FILE_PATTERN)[0]
 
 def is_allowed_preview_extension(file_path: str) -> bool:
-    """Check if a preview file has an allowed extension"""
-    if PREVIEW_FILE_PATTERN in file_path:
-        extension = '.' + file_path.split(PREVIEW_FILE_PATTERN)[1]
-        return extension.lower() in ALLOWED_PREVIEW_EXTENSIONS
-    return False
+    """Check if a preview file has an allowed extension (after each .previewFile. marker)"""
+    return preview_file_has_allowed_extension(file_path)
 
 def spends_file_budget(file: Dict, include_folders: bool = False) -> bool:
     """Whether a listed row costs the caller one unit of `maxFiles`.
@@ -2035,6 +2032,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for asset export operations"""
     global claims_and_roles, bucket_cache
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     # Clear bucket cache for each new request
     bucket_cache = {}

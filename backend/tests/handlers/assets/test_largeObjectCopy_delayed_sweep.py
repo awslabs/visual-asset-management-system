@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""#1123 in-dev D5, live recheck on demo21: an abort's immediate answer is not final.
+"""#1123 in-dev D5, live recheck on a test deployment: an abort's immediate answer is not final.
 
 All three cancel paths (the Executions UI abort, a StopExecution of the copy execution, a
 StopExecution of the workflow execution) still left 1-2 parts after their cleanup. Every sweep ended
@@ -14,7 +14,7 @@ copy state machine's sweep branch (Wait 5 min, sweep, Wait 11 min, sweep), start
 the cancel path and by the engine's failure cleanup. Each pass decides by the landed object first,
 lists the uploads at the job's exact key and aborts only the upload the job row recorded.
 
-``_GhostS3`` is moto with what demo21 showed: the first abort of an upload answers 204 and does not
+``_GhostS3`` is moto with what a test deployment showed: the first abort of an upload answers 204 and does not
 remove it; for ``hidden_for`` seconds afterwards ListParts and a repeated abort answer NoSuchUpload
 and ListMultipartUploads does not list it; after that it is listed again with its parts, and an
 abort removes it.
@@ -46,7 +46,7 @@ def _no_such_upload(op):
 
 
 class _GhostS3:
-    """moto's S3 with the abort behaviour demo21 showed (see the module docstring)."""
+    """moto's S3 with the abort behaviour a test deployment showed (see the module docstring)."""
 
     def __init__(self, s3, hidden_for):
         self._s3 = s3
@@ -137,7 +137,7 @@ def _reconcile(env, job, status="ABORTED", error=loc.STOP_ERROR_CANCELLED):
 # --------------------------------------------------------------------------------------------- #
 
 @BUCKETS
-@pytest.mark.parametrize("hidden_for", [120, 480])  # listed again 2 and 8 minutes later (demo21)
+@pytest.mark.parametrize("hidden_for", [120, 480])  # listed again 2 and 8 minutes later (seen on a test deployment)
 def test_the_cancel_path_leaves_no_part_after_the_delayed_sweep(env, machine, bucket, hidden_for):
     """The Executions UI abort and a StopExecution of the workflow execution (both reach the cancel
     path), then the engine's reconcile of that stop."""

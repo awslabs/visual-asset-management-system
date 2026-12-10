@@ -90,7 +90,8 @@ def comment():
               help='List only the comments attached to this asset version')
 @click.option('--page-size', type=int, default=None, help='Number of comments per page')
 @click.option('--max-items', type=int, default=None, help='Maximum total comments to fetch')
-@click.option('--starting-token', default=None, help='Token for pagination')
+@click.option('--starting-token', default=None,
+              help='Not used by this listing, which returns no token; any value is refused with 400')
 @click.option('--show-archived', is_flag=True, help='Also find an archived asset')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context

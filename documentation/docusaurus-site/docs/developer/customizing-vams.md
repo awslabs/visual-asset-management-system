@@ -334,7 +334,7 @@ class CreateWidgetRequestModel(BaseModel, extra="ignore"):
     _trim_names = validator("widgetName", pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator("description", pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_widget_id(cls, values):
         if values.get("widgetId") is not None:
             (valid, message) = validate(

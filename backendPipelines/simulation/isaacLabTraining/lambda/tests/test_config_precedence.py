@@ -51,6 +51,9 @@ _ASSET_FILE = json.dumps({
 })
 
 
+from isaaclab_manifest_stub import MANIFEST_URI, serving_manifest  # noqa: E402
+
+
 def _load():
     if "openPipeline" in sys.modules:
         return importlib.reload(sys.modules["openPipeline"])
@@ -84,7 +87,7 @@ def _s3_returning(body):
     paginator = MagicMock()
     paginator.paginate.return_value = [{"Contents": []}]
     s3.get_paginator.return_value = paginator
-    return s3
+    return serving_manifest(s3)
 
 
 def _event(**overrides):
@@ -95,6 +98,7 @@ def _event(**overrides):
         "inputS3AssetFilePath": "s3://asset-bucket/xid130a6/unrelated-doc.json",
         "outputS3AssetFilesPath": "s3://asset-bucket/pipelines/p1/JOB/output/E1/files/",
         "externalSfnTaskToken": "tok-123",
+        "inputManifestS3Location": MANIFEST_URI,
     }
     event.update(overrides)
     return event

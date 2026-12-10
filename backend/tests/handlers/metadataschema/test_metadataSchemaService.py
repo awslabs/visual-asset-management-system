@@ -24,7 +24,7 @@ would move silently, because DynamoDB accepts whatever shape it is handed:
   row, which is not the one in the path. A regression that swapped either for the other would leave
   every same-database test passing.
 
-- **Pagination.** The listings emit a base64 `NextToken` wrapping `LastEvaluatedKey`; it has to be
+- **Pagination.** The listings emit an opaque `NextToken` carrying `LastEvaluatedKey`; it has to be
   accepted back on `startingToken` and reach the next read as `ExclusiveStartKey`, or page one looks
   perfect and every later page is unreachable.
 
@@ -37,6 +37,7 @@ import base64
 import json
 
 import pytest
+from backend.tests.pagingTokenAssertions import assert_token_reveals_nothing, cursor_of
 from unittest.mock import DEFAULT, MagicMock, patch
 
 from backend.backend.handlers.metadataschema import metadataSchemaService as svc
@@ -782,15 +783,15 @@ class TestListingPaginationTokenRoundTrip:
         "databaseId:metadataEntityType": {"S": f"{OWNING_DATABASE_ID}:{ENTITY_TYPE}"},
     }
 
-    def test_the_emitted_token_is_an_opaque_string_that_decodes_to_the_cursor(
+    def test_the_emitted_token_is_an_opaque_string_that_reads_back_to_the_cursor(
             self, enforcer, claims, ddb_client):
         ddb_client.scan.return_value = {"Items": [_ddb_item()], "LastEvaluatedKey": self._LAST_KEY}
 
         result = svc.get_all_metadata_schemas({"pageSize": 10})
 
         token = result["NextToken"]
-        assert isinstance(token, str)
-        assert json.loads(base64.b64decode(token).decode("utf-8")) == self._LAST_KEY
+        assert_token_reveals_nothing(token, SCHEMA_ID, OWNING_DATABASE_ID)
+        assert cursor_of(token) == self._LAST_KEY
 
     def test_feeding_the_token_back_resumes_the_scan_from_that_cursor(
             self, enforcer, claims, ddb_client):

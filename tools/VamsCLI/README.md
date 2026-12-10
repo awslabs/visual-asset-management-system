@@ -8,10 +8,16 @@ This README covers basic installation and a quick start. The complete CLI refere
 
 ## Installation
 
+Build the wheel from this directory and install it from the file:
+
 ```bash
 cd tools/VamsCLI
-pip install .
+pip install build
+python -m build --wheel
+pip install dist/vamscli-*-py3-none-any.whl
 ```
+
+For Windows, editable development installs and upgrades, see [Installation and Profile Management](https://awslabs.github.io/visual-asset-management-system/cli/installation).
 
 > **Note:** VamsCLI writes UTF-8 output regardless of the system code page, so no encoding configuration is required. On Windows, Windows Terminal renders its status indicators as intended.
 

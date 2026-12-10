@@ -166,9 +166,24 @@ def check_quarantine_block(database_id, asset_id, object_key=None, asset_preview
         return
     if object_key is not None and is_preview_object(object_key, asset_preview=asset_preview):
         return
+    # Strongly consistent: compliance writes the state row with consistent reads, so a download just
+    # after a verdict must see it. One item per request and asset (no caller reads it per file), so the
+    # extra read capacity is one RCU rather than half.
     response = compliance_asset_state_table.get_item(
-        Key={"databaseId": database_id, "assetId": asset_id}
+        Key={"databaseId": database_id, "assetId": asset_id}, ConsistentRead=True
     )
     item = response.get("Item")
     if item and item.get("complianceState") == "quarantined" and not item.get("exceptionGranted"):
         raise QuarantineBlockedResponse(database_id, asset_id, message)
+
+
+def quarantine_blocks_asset(database_id, asset_id):
+    """Whether the quarantine block refuses the whole asset's content: ``check_quarantine_block`` with no
+    object key raises for it. False while the block is off. A state row that cannot be read raises.
+
+    The workflow manifest's ``inputAssets`` carries this answer to pipelines, which read no VAMS table."""
+    try:
+        check_quarantine_block(database_id, asset_id)
+    except QuarantineBlockedResponse:
+        return True
+    return False

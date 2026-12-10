@@ -43,7 +43,7 @@ jest.mock("../components/search/SearchResults/DatabaseMapThumbnail", () => () =>
 // The routes the caller may call, as "METHOD path-template" strings.
 let mockAllowed: string[] = [];
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
         () => ({
             loading: false,
