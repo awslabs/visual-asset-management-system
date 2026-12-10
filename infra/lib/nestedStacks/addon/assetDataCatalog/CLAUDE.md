@@ -14,13 +14,18 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 
 This section records each core lane file the add-on fills and the entry it adds there.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   **Configuration** (`infra/config/addon/assetDataCatalogConfig.ts`, joined into `getConfig()` through `addonConfig.ts`; the ConfigBuilder counterpart is `ConfigBuilder/addon/assetDataCatalog.ts`).
+-   **Feature switch** (`ASSET_DATA_CATALOG_ADDON` in `common/addonAppFeatures.ts`, mirrored by `ADDON_FEATURE_ASSET_DATA_CATALOG`, `addonFeaturesEnabled.ASSET_DATA_CATALOG_ADDON` and `FEATURE_ASSET_DATA_CATALOG_ADDON`). `AddonBuilderNestedStack` pushes it together with the stack it advertises; until that stack exists the switch is defined and never published.
 
 ## Configuration
 
 This section records the `app.addons.useAssetDataCatalog` block, its module `infra/config/addon/assetDataCatalogConfig.ts` and its rules.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `app.addons.useAssetDataCatalog`: `enabled`, `launcher.maxConcurrency`, `catalog.distributedMapMaxConcurrency`, `catalog.maxLambdaExtractFileSizeMb`, `catalog.useFargateExtractor`, `catalog.reconcileSweepIntervalHours`, and under `query` `bytesScannedCutoffPerQuery`, `maxConcurrentQueries`, `maxConcurrentQueriesPerUser`, `maxQueryRuntimeSeconds`, `resultReuseMaxAgeMinutes`, `resultsRetentionDays`, `maxAssetsPerDatabaseQuery` and `maxBytesScannedPerUserPerHour`. Interface, defaults and validation live in `infra/config/addon/assetDataCatalogConfig.ts`; `applyAssetDataCatalogDefaults()` backfills each absent object and key.
+-   **On by default (owner decision 2026-12-08).** `enabled` is `true` in `config.template.commercial.json` and `config.json` and `false` in the GovCloud and EU Sovereign templates. When the block or the key is absent the code default is `true`, unless `app.govCloud.enabled` is `true` or the resolved partition is not `aws`. An operator may set `true` in a restricted partition (synth-verified only; the export-control warning stays). Precedent: `app.auditLogging.search.enabled`. The ConfigBuilder presets follow the templates through `applyAddonRestrictedPartitionDefaults()` (`ConfigBuilder/addon/index.ts`, called by `defaults.ts`).
+-   **No VPC in the default configuration.** Only `catalog.useFargateExtractor` (default `false`) requires one, reported by `assetDataCatalogVpcRequiringFeatures()` as `addons.useAssetDataCatalog.catalog.useFargateExtractor`, and `getConfig()` throws without `app.useGlobalVpc.enabled`. If a later change adds a default VPC requirement, the commercial default flips to off (`assetDataCatalogConfig.test.ts`, "the default commercial configuration needs no VPC").
+-   `applyAssetDataCatalogDerived()` in the ConfigBuilder module returns its input: `getConfig()` normalizes nothing in the block.
+-   A user-visible change to a key updates `docs/deployment/configuration-reference.md` (the add-on's section, an allowed place in `infra/test/addon/assetDataCatalog/docs/placement.ts`) and both changelog files.
 
 ## Stack invariants
 
@@ -52,4 +57,9 @@ Nothing else is recorded here yet. The task that builds the first entry adds it.
 
 This section records the configuration checks and warnings an operator meets at synth.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+`/deploy-check` runs these for a configuration with the add-on enabled (`validateAssetDataCatalogConfig()`; the ConfigBuilder rules `data-catalog-*` mirror them):
+
+-   The twelve range checks, each an integer: `launcher.maxConcurrency` 2 to 1000, `catalog.distributedMapMaxConcurrency` 1 to 100, `catalog.maxLambdaExtractFileSizeMb` 1 to 8192, `catalog.reconcileSweepIntervalHours` 1 to 168, `query.bytesScannedCutoffPerQuery` at least 10000000, `query.maxConcurrentQueries` 1 to 200, `query.maxConcurrentQueriesPerUser` 1 to `maxConcurrentQueries`, `query.maxQueryRuntimeSeconds` 30 to 1800, `query.resultReuseMaxAgeMinutes` 0 to 60, `query.resultsRetentionDays` at least 1, `query.maxAssetsPerDatabaseQuery` 1 to 5000, and `query.maxBytesScannedPerUserPerHour` 0 or at least `bytesScannedCutoffPerQuery`.
+-   `catalog.useFargateExtractor` without `app.useGlobalVpc.enabled`.
+-   Warning: more than 20 concurrent queries (the default Amazon Athena active DML query quota).
+-   Warning: the add-on enabled in `aws-us-gov` (export-controlled data in Athena names, partition values, query strings and Glue table Locations). Keyed on the partition, not on `app.govCloud.enabled`.
