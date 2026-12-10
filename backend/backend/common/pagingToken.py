@@ -37,6 +37,7 @@ import base64
 import binascii
 import json
 import os
+import re
 import time
 from typing import Any, Dict, Optional
 
@@ -145,6 +146,28 @@ def _secrets_client():
     return client
 
 
+_ERROR_CODE_PATTERN = re.compile(r"[A-Za-z0-9._]{1,64}")
+
+
+def _failure_label(error: BaseException) -> str:
+    """The class name of a failed read, plus the AWS error code for a botocore ClientError
+    (for example ``ClientError (AccessDeniedException)``). The code is checked against a
+    conservative pattern and is ``Unknown`` otherwise; no ARN, service message or request id."""
+    label = type(error).__name__
+    try:
+        from botocore.exceptions import ClientError
+    except ImportError:  # pragma: no cover - botocore ships with boto3
+        return label
+    if isinstance(error, ClientError):
+        response = error.response if isinstance(error.response, dict) else {}
+        details = response.get("Error")
+        code = details.get("Code") if isinstance(details, dict) else None
+        if not (isinstance(code, str) and _ERROR_CODE_PATTERN.fullmatch(code)):
+            code = "Unknown"
+        label = f"{label} ({code})"
+    return label
+
+
 def _read_secret() -> str:
     secret_arn = os.environ.get(SECRET_ARN_ENV, "")
     if not secret_arn:
@@ -152,8 +175,9 @@ def _read_secret() -> str:
     try:
         value = _secrets_client().get_secret_value(SecretId=secret_arn).get("SecretString") or ""
     except Exception as e:
-        # The error class only: no secret ARN and no service error text reach a log or a caller.
-        raise PagingTokenUnavailableError(f"could not read the paging token key: {type(e).__name__}") from None
+        # The error class and AWS error code only: no secret ARN, service error text or request id
+        # reaches a log or a caller. The handler's catch-all logs this message once at ERROR.
+        raise PagingTokenUnavailableError(f"could not read the paging token key: {_failure_label(e)}") from None
     if not value:
         raise PagingTokenUnavailableError("the paging token key is empty")
     return value
