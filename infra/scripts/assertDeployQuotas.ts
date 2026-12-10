@@ -380,7 +380,20 @@ export function checkImportedSubnetAddresses(
                 "json",
             ]);
             subnets = JSON.parse(out).Subnets ?? [];
-        } catch {
+        } catch (error) {
+            const stderr = String(
+                (error as { stderr?: unknown })?.stderr ?? (error as Error)?.message
+            );
+            if (/InvalidSubnetID\.NotFound/i.test(stderr)) {
+                // A wrong id is a configuration error, not a missing permission.
+                const named = stderr.match(/subnet-[0-9a-z]+/gi) ?? [];
+                unknown.push(
+                    `imported ${group} subnet id(s) not found in ${region}` +
+                        (named.length > 0 ? ` (${Array.from(new Set(named)).join(", ")})` : "") +
+                        `: check ${SUBNET_ID_KEYS[group]} and env.region`
+                );
+                continue;
+            }
             // Keep going: a FAIL already found for another group must not be dropped (exit 1 beats exit 2).
             unknown.push(
                 `could not describe the imported ${group} subnets. Grant ec2:DescribeSubnets or check ` +

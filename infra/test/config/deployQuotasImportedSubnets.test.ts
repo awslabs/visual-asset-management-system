@@ -249,3 +249,31 @@ describe("checkImportedSubnetAddresses: advice follows the failing group", () =>
         expect(r.message).not.toContain("security group pair");
     });
 });
+
+describe("checkImportedSubnetAddresses: a subnet id that does not exist", () => {
+    const withError = (stderr: string) =>
+        checkImportedSubnetAddresses(config(), REGION, (_file, args) => {
+            if (args[0] === "ec2") throw Object.assign(new Error("failed"), { stderr });
+            throw new Error("unexpected");
+        });
+
+    it("says the id was not found, not that the permission is missing", () => {
+        const r = withError(
+            "An error occurred (InvalidSubnetID.NotFound) when calling the DescribeSubnets operation: " +
+                "The subnet ID 'subnet-b' does not exist"
+        );
+        expect(r.status).toBe("UNKNOWN");
+        expect(r.message).toContain("not found in us-east-1");
+        expect(r.message).toContain("subnet-b");
+        expect(r.message).toContain("optionalExternalIsolatedSubnetIds");
+        expect(r.message).not.toContain("Grant ec2:DescribeSubnets");
+    });
+
+    it("keeps the permission message for any other describe failure", () => {
+        const r = withError(
+            "An error occurred (UnauthorizedOperation) when calling DescribeSubnets"
+        );
+        expect(r.status).toBe("UNKNOWN");
+        expect(r.message).toContain("Grant ec2:DescribeSubnets");
+    });
+});
