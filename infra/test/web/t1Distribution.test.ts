@@ -38,8 +38,15 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import * as cdk from "aws-cdk-lib";
+import { Template } from "aws-cdk-lib/assertions";
+import * as ec2 from "aws-cdk-lib/aws-ec2";
+import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2";
+import { RegionInfo } from "aws-cdk-lib/region-info";
 import govcloudTemplate from "../../config/config.template.govcloud.json";
 import { INDEX_HTML_INLINE_SCRIPT_HASHES } from "../../lib/helper/cspInlineScriptHashes";
+import { albListenerSslPolicy } from "../../lib/nestedStacks/staticWebApp/constructs/alb-s3-website-albDeploy-construct";
+import { newTestApp } from "../support/testApp";
 import {
     ALL_TEMPLATES,
     RESTRICTED_TEMPLATES,
@@ -60,8 +67,8 @@ const CSP_LISTENER_ATTRIBUTE = "routing.http.response.content_security_policy.he
 
 /**
  * The ALB branch built from the COMMERCIAL template. The shipped commercial config has
- * `useAlb.enabled: false`, so this branch is otherwise never synthesized in the `aws` partition — which
- * is precisely the partition FIX-036's owner constraint scopes the SslPolicy to. `useGlobalVpc` has to
+ * `useAlb.enabled: false`, so this branch is otherwise never synthesized in the `aws` partition — one
+ * of the two partitions FIX-036 scopes the SslPolicy to. `useGlobalVpc` has to
  * come up with it because the ALB, its subnets and the S3 interface endpoint all need a VPC.
  */
 const albHybrid = (c: any) => {
@@ -310,19 +317,21 @@ describe("harness controls: every variant synthesizes and exposes the property p
 
 // ---------------------------------------------------------------------------------------------
 // FIX-036 — S1-INFRA-027: the ALB HTTPS listener has no SslPolicy, so the ELB default
-// (ELBSecurityPolicy-2016-08, which still negotiates TLS 1.0/1.1) fronts the entire web app in the
-// restricted partitions.
+// (ELBSecurityPolicy-2016-08, which still negotiates TLS 1.0/1.1) fronts the entire web app.
 //
-// Owner constraint: set an explicit policy ONLY in the commercial (`aws`) partition and leave the
-// service default alone everywhere else, gated on `Partition() === "aws"` rather than on
-// `config.app.govCloud.enabled` (an operator flag that can be false while deploying into a restricted
-// partition).
+// The explicit policy is set in the commercial (`aws`), AWS GovCloud (US) (`aws-us-gov`) and AWS
+// European Sovereign Cloud (`aws-eusc`) partitions, where ELB publishes
+// ELBSecurityPolicy-TLS13-1-2-2021-06, and the service default is left alone everywhere else. The gate
+// is the partition `Partition()` returns rather than `config.app.govCloud.enabled`, which covers both
+// GovCloud and the AWS European Sovereign Cloud.
 // ---------------------------------------------------------------------------------------------
 
 describe("FIX-036 ALB HTTPS listener TLS policy", () => {
     /** A policy name whose floor is TLS 1.2. Deliberately loose: several names satisfy the fix. */
     const isTls12Floor = (p: string) =>
         /^ELBSecurityPolicy-(TLS13-1-2|FS-1-2|TLS-1-2)/.test(p) && !/-1-0-|-1-1-/.test(p);
+
+    const RECOMMENDED_TLS_POLICY = "ELBSecurityPolicy-TLS13-1-2-2021-06";
 
     it("FIX-036: the commercial-partition HTTPS listener pins an explicit TLS 1.2-floor SslPolicy", () => {
         // `alb.addListener()` in alb-s3-website-albDeploy-construct.ts passes
@@ -331,20 +340,16 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
         const listener = listenersOnPort(S.commercialAlb(), 443)[0];
         expect(typeof listener.properties.SslPolicy).toBe("string");
         expect(isTls12Floor(listener.properties.SslPolicy)).toBe(true);
+        expect(listener.properties.SslPolicy).toBe(RECOMMENDED_TLS_POLICY);
     });
 
     test.each(RESTRICTED_TEMPLATES)(
-        "%s leaves the HTTPS listener on the service default SSL policy",
+        "the %s HTTPS listener pins ELBSecurityPolicy-TLS13-1-2-2021-06",
         (name) => {
-            // Must keep passing AFTER the fix: the owner scoped the explicit policy to the commercial
-            // partition because a named policy may not be published in every partition.
-            const s = synthTemplate(name);
-            const https = listenersOnPort(s, 443);
-            expectAbsent(
-                `SslPolicy on the ${name} HTTPS listener`,
-                https.filter((l) => l.properties.SslPolicy !== undefined).map((l) => l.logicalId),
-                { description: `${name} emits an HTTPS listener at all`, count: https.length }
-            );
+            // govcloud synthesizes in aws-us-gov and eusovereign in aws-eusc; both ship with the ALB.
+            const https = listenersOnPort(synthTemplate(name), 443);
+            expect(https.length).toBe(1);
+            expect(https[0].properties.SslPolicy).toBe(RECOMMENDED_TLS_POLICY);
         }
     );
 
@@ -365,11 +370,11 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
         );
     });
 
-    it('FIX-036: the gate is Partition() === "aws", not config.app.govCloud.enabled', () => {
+    it("FIX-036: the gate is the partition Partition() returns, not config.app.govCloud.enabled", () => {
         // Asserted against the source the way restApiTlsPolicy.test.ts does, so a refactor cannot move
-        // the gate to the operator-set govCloud flag without failing a test. `govCloud.enabled` can be
-        // false while deploying into a restricted partition (a documented known gap), which would then
-        // assert a policy name the partition may not publish.
+        // the gate to the govCloud flag without failing a test. `govCloud.enabled` is set for both
+        // GovCloud and the AWS European Sovereign Cloud, so gating on it would assert a policy name in a
+        // partition that may not publish it.
         const src = SOURCE(
             "lib",
             "nestedStacks",
@@ -378,9 +383,60 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
             "alb-s3-website-albDeploy-construct.ts"
         );
         const flat = src.replace(/\s+/g, " ");
-        expect(flat).toMatch(/sslPolicy:/);
-        expect(flat).toMatch(/Partition\(\)\s*===\s*"aws"/);
+        expect(flat).toMatch(/sslPolicy: albListenerSslPolicy\(Partition\(\)\)/);
         expect(flat).not.toMatch(/govCloud\.enabled[^;]{0,200}sslPolicy/);
+    });
+
+    test.each([
+        ["aws", RECOMMENDED_TLS_POLICY],
+        ["aws-us-gov", RECOMMENDED_TLS_POLICY],
+        ["aws-iso", undefined],
+        ["aws-iso-b", undefined],
+        ["aws-iso-e", undefined],
+        ["aws-iso-f", undefined],
+        ["aws-eusc", RECOMMENDED_TLS_POLICY],
+        ["aws-cn", undefined],
+    ])("albListenerSslPolicy(%s) is %s", (partition, expected) => {
+        expect(albListenerSslPolicy(partition)).toBe(expected);
+    });
+
+    test.each([
+        ["us-east-1", RECOMMENDED_TLS_POLICY],
+        ["us-gov-west-1", RECOMMENDED_TLS_POLICY],
+        ["us-gov-east-1", RECOMMENDED_TLS_POLICY],
+        ["eusc-de-east-1", RECOMMENDED_TLS_POLICY],
+        ["us-iso-east-1", undefined],
+        ["us-isob-east-1", undefined],
+        ["cn-north-1", undefined],
+    ])("an HTTPS listener in %s carries SslPolicy %s", (region, expected) => {
+        // The construct passes the deployment partition through `albListenerSslPolicy`; this renders
+        // that value on a listener in a stack bound to each Region, so a partition without the named
+        // policy is shown to emit no SslPolicy property at all rather than an empty one.
+        const partition = RegionInfo.get(region).partition!;
+        const stack = new cdk.Stack(newTestApp(), "AlbTlsPolicy", {
+            env: { account: "123456789012", region },
+        });
+        const vpc = new ec2.Vpc(stack, "Vpc", { maxAzs: 2, natGateways: 0 });
+        const alb = new elbv2.ApplicationLoadBalancer(stack, "Alb", { vpc });
+        alb.addListener("Https", {
+            port: 443,
+            certificates: [
+                elbv2.ListenerCertificate.fromArn(
+                    `arn:${partition}:acm:${region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`
+                ),
+            ],
+            defaultAction: elbv2.ListenerAction.fixedResponse(200),
+            sslPolicy: albListenerSslPolicy(partition),
+        });
+        const listeners = Object.values(
+            Template.fromStack(stack).findResources(LISTENER, { Properties: { Port: 443 } })
+        );
+        expect(listeners.length).toBe(1);
+        expect(listeners[0].Properties.Protocol).toBe("HTTPS");
+        expect(listeners[0].Properties.SslPolicy).toBe(expected);
+        if (expected === undefined) {
+            expect(Object.keys(listeners[0].Properties)).not.toContain("SslPolicy");
+        }
     });
 
     test("no emitted template names an SSL policy weaker than TLS 1.2", () => {

@@ -82,6 +82,28 @@ const ALB_SECURITY_HEADERS: Record<string, string> = {
     "routing.http.response.x_frame_options.header_value": "SAMEORIGIN",
 };
 
+/**
+ * Partitions where Elastic Load Balancing publishes `ELBSecurityPolicy-TLS13-1-2-2021-06`, the CDK
+ * `RECOMMENDED_TLS` value: commercial, AWS GovCloud (US) and the AWS European Sovereign Cloud. An
+ * unknown policy name is rejected at deploy time, so a partition joins this list only once the name is
+ * confirmed there; the China and ISO partitions are not listed for that reason.
+ */
+const PARTITIONS_WITH_RECOMMENDED_TLS_POLICY: ReadonlySet<string> = new Set([
+    "aws",
+    "aws-us-gov",
+    "aws-eusc",
+]);
+
+/**
+ * The SSL policy for the web ALB's HTTPS listener in `partition`: `RECOMMENDED_TLS` where that name is
+ * published, otherwise `undefined`, which leaves the listener on the default its partition applies.
+ */
+export function albListenerSslPolicy(partition: string): elbv2.SslPolicy | undefined {
+    return PARTITIONS_WITH_RECOMMENDED_TLS_POLICY.has(partition)
+        ? elbv2.SslPolicy.RECOMMENDED_TLS
+        : undefined;
+}
+
 /** Elastic Load Balancing limit on a load balancer name. */
 const ALB_NAME_MAX_LENGTH = 32;
 
@@ -177,13 +199,14 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             // negotiates TLS 1.0 and TLS 1.1; ELBSecurityPolicy-TLS13-1-2-2021-06 (the CDK
             // `RECOMMENDED_TLS` value) raises the floor to TLS 1.2 while still accepting TLS 1.3.
             //
-            // A named policy is asserted only in the commercial partition, because ELB does not
-            // publish the same set of policy names everywhere and an unknown name is rejected at
-            // deploy time. The gate is the literal partition rather than the `app.govCloud`
-            // restricted-partition flag, which is operator-set and unvalidated against
-            // `env.partition` — it can be false while deploying into a restricted partition. Left
-            // unset elsewhere, which keeps the listener on whatever default its partition applies.
-            sslPolicy: Partition() === "aws" ? elbv2.SslPolicy.RECOMMENDED_TLS : undefined,
+            // A named policy is asserted in the commercial, AWS GovCloud (US) and AWS European
+            // Sovereign Cloud partitions (`albListenerSslPolicy`), because ELB does not publish the
+            // same set of policy names everywhere and an unknown name is rejected at deploy time.
+            // The gate is the literal partition string `Partition()` reads from the deployment
+            // Region, not a CloudFormation token and not the `app.govCloud` restricted-partition
+            // flag, which covers more than one partition. Left unset elsewhere, which keeps the
+            // listener on whatever default its partition applies.
+            sslPolicy: albListenerSslPolicy(Partition()),
         });
 
         //Setup target group to point to Special S3 VPC Endpoint Interface
