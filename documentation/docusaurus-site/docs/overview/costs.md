@@ -113,10 +113,10 @@ Processing pipeline costs are variable and depend on the number of assets proces
 | **AWS Batch (Fargate)**                        | 10 hours of processing                           | $3.56             | $4.88                      |
 | **Amazon S3 (Pipeline Output)**                | 300 GB storage, 30 GB transfer out               | $9.60             | $16.34                     |
 | **Amazon CloudWatch (Pipeline Logs)**          | 1 GB logs                                        | $3.28             | $4.12                      |
-| **Amazon Bedrock (SYSTEM GenAI metadata)**     | 1M input + 200K output tokens (Claude Haiku 4.5) | ~$2.00            | ~$9.00 (Claude Sonnet 4.5) |
+| **Amazon Bedrock (SYSTEM GenAI metadata)**     | 1M input + 200K output tokens (Claude Haiku 4.5) | ~$2.00            | ~$4.80 (Claude Sonnet 5.5) |
 | **AWS Lambda (SYSTEM GenAI metadata renders)** | 1,000 files at 10 GB memory, 60 s average        | ~$10.00           | ~$12.00                    |
 | **Amazon Transcribe (Video SOP/BOM)**          | 100 audio minutes (batch)                        | $0.60             | N/A                        |
-| **Amazon Bedrock (Video SOP/BOM)**             | 1M tokens (Claude Sonnet)                        | $18.00            | N/A                        |
+| **Amazon Bedrock (Video SOP/BOM)**             | 1M input + 1M output tokens (Claude Sonnet 5.5)  | $12.00            | N/A                        |
 | **Amazon ECR**                                 | 40 GB container images (in-region)               | $4.00             | $4.00                      |
 
 ### Pipeline compute by option
@@ -257,7 +257,7 @@ The pipeline runs once for every new version of a file, such as an upload, a cop
 | Each video window (`VIDEO_SEGMENT_SECONDS` of 2 or more) | ~$0.005, about $2 per hour of video at a 10-second interval                                                                        |
 | Fargate render of a file above the Lambda limits         | ~$0.016 per minute of render time (16 vCPU, 64 GiB of memory, and 200 GiB of storage, billed per second with a one-minute minimum) |
 
-With Claude Sonnet 4.5 ($3.00 per million input tokens and $15.00 per million output tokens through its `global.` profile) as the analysis model, the analysis call costs about three times as much, about $0.038 for the 9,000-token file. The pipeline sends the rendered views to the guardrail with the prompt text. Amazon Bedrock Guardrails bills image content filtering at $0.75 per 1,000 images when a guardrail's content filters are configured for images; the created guardrail's prompt-attack filter names no image modality, and these estimates bill no images.
+With Claude Sonnet 5.5 ($2.00 per million input tokens and $10.00 per million output tokens through its `global.` profile) as the analysis model, the analysis call costs about twice as much, about $0.025 for the 9,000-token file. The pipeline sends the rendered views to the guardrail with the prompt text. Amazon Bedrock Guardrails bills image content filtering at $0.75 per 1,000 images when a guardrail's content filters are configured for images; the created guardrail's prompt-attack filter names no image modality, and these estimates bill no images.
 
 ### Cost per asset summary
 
@@ -305,7 +305,7 @@ Enabling the feature on a deployment that already holds files, re-enabling it, c
 ### Cost controls
 
 -   **Keep `useFargateRenderer` off** unless files above the Lambda limits need rendered views. It is the only setting of the feature with a standing charge.
--   **Choose the analysis model.** Claude Haiku 4.5 is the commercial default; Claude Sonnet 4.5 costs about three times as much per file. `useGenAiAnalysis: false` removes the analysis call, its guardrail charges, and the renders, for about $0.005 per file version; natural-language search then finds documents, text, and data files by their content and every other file by its attributes.
+-   **Choose the analysis model.** Claude Haiku 4.5 is the commercial default; Claude Sonnet 5.5, the GovCloud default, costs about twice as much per file. `useGenAiAnalysis: false` removes the analysis call, its guardrail charges, and the renders, for about $0.005 per file version; natural-language search then finds documents, text, and data files by their content and every other file by its attributes.
 -   **Tune the template tags.** `RENDER_VIEWS` (8 by default; each 768-pixel view is about 800 input tokens), `MAX_TEXT_CHARS` (12,000 by default), `CONTENT_CHUNKING`, and `VIDEO_SEGMENT_SECONDS` set how much each file sends to Amazon Bedrock. See [Template](../pipelines/system-genai-metadata.md#template).
 -   **Match the PII filter to the data.** The created guardrail's PII filter is $0.10 of the $0.25 charged per 1,000 text units; `bedrockGuardrail.create.piiFilter: off` suits data that holds no personal information.
 -   **Set `lambdaLimits`.** AWS Lambda does not render a 3D file above `maxInputFileSizeMb` or a point cloud above `maxPointCloudPoints`; with the Fargate renderer on, AWS Fargate renders it instead. The limits do not apply to images, video, audio, documents, text, data or archives, which never run on Fargate.

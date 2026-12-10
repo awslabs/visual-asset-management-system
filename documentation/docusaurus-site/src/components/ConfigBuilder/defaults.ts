@@ -593,9 +593,11 @@ function buildGovCloud(): ConfigShape {
     // calls Amazon Bedrock with no guardrail, so the deployment creates one there as in commercial.
     cfg.app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled = true;
     // The GovCloud preset names the "us-gov." inference profile; getConfig() also accepts a "us."
-    // profile there, with a warning.
+    // profile there, with a warning. Claude Sonnet 5.5 refuses a temperature ("`temperature` is
+    // deprecated for this model"), so the preset sends none.
     cfg.app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId =
-        "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0";
+        "us-gov.anthropic.claude-sonnet-5-5";
+    cfg.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature = null;
     // Left empty: one model id serves the Video SOP/BOM pipeline's text and vision calls, and the
     // commercial default is a "global." inference profile, which getConfig() rejects here.
     cfg.app.pipelines.useGenAiVideoSopBom.bedrockModelId = "";
@@ -635,6 +637,8 @@ function buildEuSovereign(): ConfigShape {
     // pipeline's GenAI layer is off: enabling the pipeline there yields an attributes-only run.
     cfg.app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId = "";
     cfg.app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId = "";
+    // With no model preset, the template keeps the default temperature the GovCloud preset leaves out.
+    cfg.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature = 0.2;
     cfg.app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis = false;
     // Amazon Bedrock Guardrails availability there is unverified and the attributes-only pipeline makes
     // no Amazon Bedrock call, so no guardrail is created; turning on the GenAI layer requires one.
