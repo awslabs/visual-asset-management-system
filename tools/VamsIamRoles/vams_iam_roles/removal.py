@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 
-from .diff import atoms
+from .diff import atoms, diff_plans
 from .errors import InputError
 from .plan import dumps
 
@@ -46,14 +46,19 @@ def removal_entries(old: dict, new: dict, result: dict) -> list[dict]:
     return sorted(entries, key=lambda e: (e["role"], e["kind"], e["detail"]))
 
 
-def make_removal_plan(old: dict, new: dict, result: dict, old_text_sha: str) -> dict:
+def make_removal_plan(old: dict, new: dict, result: dict, old_text_sha: str, extra_old: list[dict] | None = None) -> dict:
+    """The removal list is the union over every old plan applied since the last removal pass."""
+    entries = removal_entries(old, new, result)
+    for other in extra_old or []:
+        entries += removal_entries(other, new, diff_plans(other, new))
+    unique = {(e["role"], e["kind"], e["detail"]): e for e in entries}
     marked = dict(new, mode="removal")
     marked["removal"] = {
         "basePlanSha256": old_text_sha,
         "diffExitCode": result["exitCode"],
         "finalizeReversalOnly": bool(result.get("finalizeReversalOnly")),
         "planBodySha256": body_hash(new),
-        "removals": removal_entries(old, new, result),
+        "removals": [unique[k] for k in sorted(unique)],
     }
     return marked
 

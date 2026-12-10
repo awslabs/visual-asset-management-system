@@ -50,6 +50,54 @@ class D1GainAndLoss(AwsCase):
         self.assertNotIn(json.dumps(lost, sort_keys=True), json.dumps(world.iam.roles[role["name"]]["inline"][policy], sort_keys=True))
 
 
+class D15IntermediatePlan(AwsCase):
+    """base plan, additive pre-deploy plan, finalized post-deploy plan: one diff from the base misses the middle plan."""
+
+    def three_plans(self):
+        base_path, base = self.make_plan()
+        world = World()
+        self.assertEqual(self.apply_all(world, base_path)[0], 0)
+        middle = copy.deepcopy(base)
+        role = next(r for r in middle["roles"] if r["inline"])
+        policy = next(iter(role["inline"]))
+        statements = role["inline"][policy]["Statement"]
+        broad = dict(copy.deepcopy(statements[0]), Action=["s3:GetBucketLocation"], Resource="*", Sid="BroadPre")
+        statements.append(broad)
+        role["statements"] = copy.deepcopy(statements)
+        middle_path = self.tmp / "middle.json"
+        self.write_plan(middle_path, middle)
+        self.assertEqual(self.apply_all(world, middle_path)[0], 0)
+        final = copy.deepcopy(middle)
+        frole = next(r for r in final["roles"] if r["name"] == role["name"])
+        fstatements = frole["inline"][policy]["Statement"]
+        fstatements[-1] = dict(broad, Resource="arn:aws:s3:::exact-bucket", Sid="NarrowPost")
+        frole["statements"] = copy.deepcopy(fstatements)
+        final_path = self.tmp / "final.json"
+        self.write_plan(final_path, final)
+        return base_path, middle_path, final_path, world
+
+    def test_a_diff_from_the_base_alone_leaves_the_removal_blocked(self):
+        base_path, _middle_path, final_path, world = self.three_plans()
+        removal_path = self.tmp / "removal.json"
+        run_cli("diff", str(base_path), str(final_path), "--removal-plan", str(removal_path))
+        self.apply_all(world, removal_path, "--allow-removal")
+        self.assertEqual(self.audit_code(world, final_path), 7)
+        code, out, _err = self.aws(world, "audit", str(final_path))
+        self.assertEqual(code, 7)
+        self.assertIn("add the earlier plans that were applied since the last removal pass", out)
+
+    def test_every_old_plan_applied_since_the_last_removal_pass_clears_the_removals(self):
+        base_path, middle_path, final_path, world = self.three_plans()
+        removal_path = self.tmp / "removal.json"
+        run_cli("diff", str(base_path), str(final_path), "--old", str(middle_path), "--removal-plan", str(removal_path))
+        code, out, _err = self.apply_all(world, removal_path, "--allow-removal")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.audit_code(world, final_path), 0)
+
+    def audit_code(self, world, plan_path):
+        return self.aws(world, "audit", str(plan_path), "--json")[0]
+
+
 class D2RemovalBinding(AwsCase):
     def removal_setup(self):
         old_path, old = self.make_plan()

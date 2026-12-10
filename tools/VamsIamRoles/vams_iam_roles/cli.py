@@ -101,6 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
     diff = sub.add_parser("diff", parents=[common], help="compare two plans (exit 0 none, 10 additions only, 11 removals)")
     diff.add_argument("old", help="baseline plan (or an export directory)")
     diff.add_argument("new", help="new plan (or an export directory)")
+    diff.add_argument("--old", dest="extra_old", action="append", default=[], metavar="PLAN", help="another older plan that was applied since the last removal pass (repeatable); the removal plan then lists the removals of every old plan's statements that the new plan no longer holds")
     diff.add_argument("--check", action="store_true", help="print the summary line only (for CI)")
     diff.add_argument("--out", help="also write the full result as JSON to this file")
     diff.add_argument("--removal-plan", metavar="FILE", help="write the new plan marked as a removal plan (needed by `apply --allow-removal`)")
@@ -268,10 +269,11 @@ def cmd_plan(args: argparse.Namespace) -> int:
 def cmd_diff(args: argparse.Namespace) -> int:
     old, new = read_plan(plan_input(args.old)[0]), read_plan(plan_input(args.new)[0])
     result = diff_plans(old, new)
+    extra_old = [read_plan(plan_input(path)[0]) for path in args.extra_old]
     if args.out:
         write_text(Path(args.out), dumps(result))
     if args.removal_plan:
-        marked = make_removal_plan(old, new, result, hashlib.sha256(dumps(old).encode("utf-8")).hexdigest())
+        marked = make_removal_plan(old, new, result, hashlib.sha256(dumps(old).encode("utf-8")).hexdigest(), extra_old)
         check_no_secrets(dumps(marked), "removal plan")
         _write_plan_files(marked, args.removal_plan, review=False)
     document = dict(result, ok=True, command="diff")

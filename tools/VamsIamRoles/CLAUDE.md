@@ -123,7 +123,7 @@ tools/VamsIamRoles/
     refused; a wildcard action on `Resource: "*"` needs its hash in the plan's `reviewedAllow`, `iam:PassRole` on `*` is
     always refused; documents are syntax-checked offline by `iamsyntax.py`, so IAM never rejects a document midway). A nameless
     passed-role ARN of a discovery report is completed from the `vams-iam-role-bundle.json` sidecar or set aside in the role's
-    `pending` (`needs-mapped-report`), never written. `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`).
+    `pending` (`needs-mapped-report`), never written. `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`). `diff OLD NEW --old PLAN ...` lists the union over every old plan applied since the last removal pass (the live policies hold all their statements); `audit` hints at this when removals stay.
     The additive union of a gain-and-loss policy is sized before the first write (`apply.check_unions`).
 13. **Quotas come from the account.** `apply.quota_check` reads `GetAccountSummary`; the documented limits in
     `DEFAULT_QUOTAS` are only the fallback for a missing key. Every document is checked before the first write.
