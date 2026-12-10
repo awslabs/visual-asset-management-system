@@ -2971,7 +2971,13 @@ if CONFIG.enable_writes:
     def update_database(
         database_id: str,
         description: Optional[str] = None,
-        default_bucket_id: Optional[str] = None,
+        default_bucket_id: Annotated[
+            Optional[str],
+            Field(
+                description="Moving to another bucket re-checks every allowed capability against it; "
+                "a capability it cannot serve is refused (400 `code` CAPABILITY_NOT_AVAILABLE_FOR_DATABASE)."
+            ),
+        ] = None,
         restrict_metadata_outside_schemas: Optional[bool] = None,
         restrict_file_uploads_to_extensions: Annotated[
             Optional[str], Field(description="Comma-separated extensions; '' removes the restriction.")
@@ -2983,7 +2989,7 @@ if CONFIG.enable_writes:
             Optional[List[str]], Field(description=_DEFAULT_CAPABILITIES_HELP)
         ] = None,
     ) -> Dict[str, Any]:
-        """Use to change a database (at least one field); None leaves a field, [] clears a list."""
+        """Use to change a database (at least one field); omit a field to keep it, [] clears a list."""
         changes = {
             "description": description,
             "defaultBucketId": default_bucket_id,

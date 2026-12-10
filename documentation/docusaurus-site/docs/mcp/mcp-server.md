@@ -177,7 +177,7 @@ The server registers each tool in one of three tiers (see [Tool tiers and annota
 
 `delete_file` and `delete_asset` remove data permanently; `archive_file` and `archive_asset` are the reversible soft deletes. `export_asset` reads one page per call (25 assets and 500 files by default, at most 100 and 1000) and never returns download URLs; pass its `NextToken` back as `starting_token` for the next page.
 
-File uploads, sync, and user, role and constraint administration have no tools. They stay in the [VAMS CLI](../cli/getting-started.md), and the server's instructions tell the agent to leave them to you. With both gates on, the server registers 149 core tools, and 192 with the EDH Workstations add-on; the four opt-in audit tools are additional. [Tool sets](#tool-sets) select fewer.
+File uploads, sync, and user, role and constraint administration have no tools. They stay in the [VAMS CLI](../cli/getting-started.md), and the server's instructions tell the agent to leave them to you. With both gates on, the server registers every core tool, and the EDH Workstations tools with that add-on; the four opt-in audit tools are additional. [Tool sets](#tool-sets) select fewer.
 
 ### Pipeline and workflow write tools
 

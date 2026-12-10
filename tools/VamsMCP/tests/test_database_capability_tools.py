@@ -174,7 +174,7 @@ async def test_the_database_list_parameters_name_their_codes(enabled_server, nam
     ("update_asset", "assetName, description, isDistributable, tags or assetCapabilities"),
     ("update_asset", "null leaves a field unchanged; [] clears a list"),
     ("create_database", "a default must also be allowed"),
-    ("update_database", "None leaves a field, [] clears a list"),
+    ("update_database", "omit a field to keep it, [] clears a list"),
 ])
 def test_the_descriptions_hold_their_fragments(enabled_server, name, fragment):  # noqa: F811
     docstring = " ".join((getattr(enabled_server, name).__doc__ or "").split())
@@ -226,3 +226,10 @@ def test_a_record_without_the_keys_keeps_them_absent(gated):  # noqa: F811
     client.api.get_database.return_value = {"databaseId": "db1", "description": "old record"}
     result = server.get_database("db1")
     assert "allowedAssetCapabilities" not in result and "defaultAssetCapabilities" not in result
+
+
+@pytest.mark.asyncio
+async def test_update_database_bucket_parameter_names_the_capability_recheck(enabled_server):  # noqa: F811
+    properties = _wire(await _tool(enabled_server, "update_database"))["inputSchema"]["properties"]
+    text = properties["default_bucket_id"]["description"]
+    assert "re-checks every allowed capability" in text and "CAPABILITY_NOT_AVAILABLE_FOR_DATABASE" in text
