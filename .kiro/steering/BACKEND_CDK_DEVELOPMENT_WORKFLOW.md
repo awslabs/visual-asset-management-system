@@ -1341,6 +1341,9 @@ Mirrors `backend/CLAUDE.md` "Workflow Execution Input Metadata: Opt-in Sections"
     Conditional or versioned writes are not used, because OpenSearch Serverless and provisioned
     domains do not offer the same document versioning. A test that stubs the file write also patches
     `reconcile_written_file_document`.
+-   **A document id never goes into a request path.** Indexer writes and deletes go through
+    `index_document` / `delete_document` (`common/indexing/openSearchDocumentWrites.py`), which send
+    the id in a `_bulk` body; never `client.index(id=…)` or `client.delete(id=…)` (#2602).
 -   **A query keeps each word in its field.** Never put a raw value with spaces into
     `query_string` text. The general keyword query uses `FieldClassifier.keyword_search_clause`
     over the terms `common.searchTerms.parse_search_terms` reads (a word, or a phrase in one pair of
@@ -1407,7 +1410,7 @@ Fields that can be referenced in ABAC policy rules: `databaseId`, `assetName`, `
 
 -   **Compliance objects.** The compliance handlers annotate `complianceSchema` objects with `complianceSchemaName`, `complianceEvaluation` objects with `databaseId` + `complianceState`, `complianceCascade` objects with `cascadeId`, and `complianceBinding` objects with `databaseId`.
 -   **`complianceState` is real on a few routes only.** It carries the asset's state only on the quarantine list, release and exception routes and on the single-asset state GET. Every other evaluation route passes `""`, and the docs say so, so a constraint on `complianceState` decides only those routes.
--   **Binding checks.** A schema bind or unbind checks `complianceBinding` `PUT`/`DELETE` on the database (an asset binding uses the asset's database), the schema, and a `GET` of the target `database`/`asset` row. It never checks a write on the target, because a binding writes compliance records only.
+-   **Binding checks.** A schema bind or unbind checks `complianceBinding` `PUT`/`DELETE` on the database (an asset binding uses the asset's database), the schema, and a `GET` of the target `database`/`asset` row. It never checks a write on the target, because the bind itself writes compliance records only. With automatic evaluation on, a database bind queues an evaluation of each asset it reaches and an asset binding change one of that asset, and those evaluations run the schema's pipeline rules as the system user.
 
 #### **Quarantine-Blocks-Download Guard Callers (`common/compliance/quarantineGuard.py`)**
 
@@ -2933,6 +2936,8 @@ optional_table = dynamodb.Table(optional_table_name) if optional_table_name else
 **Every path that writes an object under a new name checks that name first.** Upload initialize and completion (`uploadFile.py`) and the move, rename and copy destination (`assetFiles.py` `move_file` / `copy_file`) call `validateUnallowedFileExtensionAndContentType` on the key before any S3 write. A new write path gets the same check.
 
 **A multipart file completed with no parts is cancelled.** `complete_upload` (`uploadFile.py`) aborts that file's multipart upload, stores nothing and reports the file with `success=False`; `sqsUploadFileLarge.py` `complete_multipart_upload_for_large_file` does the same and returns `False`. Only a file initialized as `zero-byte` completes with an empty `parts` list.
+
+**S3 object metadata values are encoded on write and decoded on read (#2578).** S3 user metadata must be ASCII, and botocore refuses a non-ASCII `Metadata` value before sending the request, while an asset ID, a user ID, a file path and a primary type can hold other characters. Every writer passes its metadata through `common/s3MetadataKeys.encode_metadata` (`replace_metadata_copy_args`, `folder_marker_metadata` and `largeObjectCopy.build_job` do it for theirs): a non-ASCII value is sent as one RFC 2047 encoded word, `=?UTF-8?B?<base64>?=`, an ASCII value as it is. Amazon S3 decodes the word, stores the text and returns it in its own form: one `Q` word for a short value, several space-separated `B` words for a long one. So every reader of such a value reads it through `decode_metadata` / `decode_metadata_value`, which decode any run of well-formed `B` or `Q` words whose bytes are valid non-ASCII text, and a value already encoded in either form is sent again as one `B` word of its text. `user_metadata_size` measures the size as sent; a metadata refusal (`is_metadata_refusal`) answers 400 with `METADATA_REFUSED_MESSAGE`. Test a writer through a real botocore client with a local transport (`backend/tests/common/s3RealClient.py`), never a metadata stub, and feed a reader the form Amazon S3 returns (`s3_returned`), not the form VAMS sends. The v2.6 to v2.7 upgrade step `assetLocationFileToFolder` imports no backend code, so it carries its own copy of the two value functions for its move copies (the history backfill reads through it); `backend/tests/handlers/assets/test_asset_location_file_to_folder_non_ascii.py` checks the copy against these.
 
 **Upload records expire on `expiresAt`.** `AssetUploadsStorageTable` has a DynamoDB TTL on `expiresAt` (epoch seconds, set by every writer: 7 days from upload initialize, 1 day for workflow-output records). TTL removes an expired record only some time after it expires, so `complete_upload` still refuses a record whose `expiresAt` has passed. A new writer to the table sets `expiresAt` as a Number.
 

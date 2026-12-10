@@ -31,6 +31,7 @@ from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceParamKey
 from common.s3MetadataKeys import VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY, is_own_upload_object  # noqa: F401
+from common.s3MetadataKeys import encode_metadata
 from customLogging.logger import safeLogger
 from common.constants import SYSTEM_USER_ID
 
@@ -590,8 +591,8 @@ def build_job(kind, source, dest, metadata, content_headers, database_id, asset_
               delete_source_on_success=True):
     """The job document a copy execution carries. ``source``/``dest`` are {bucket, key, region}
     (source also versionId/etag/size when known); ``metadata`` is the complete user metadata of the
-    final object and ``content_headers`` the system headers to restate (both exactly what the
-    synchronous path writes)."""
+    final object, encoded here for storage (encode_metadata), and ``content_headers`` the system
+    headers to restate (both exactly what the synchronous path writes)."""
     if kind not in JOB_KINDS:
         raise ValueError(f"Unknown copy job kind {kind}")
     return {
@@ -599,7 +600,7 @@ def build_job(kind, source, dest, metadata, content_headers, database_id, asset_
         "kind": kind,
         "source": dict(source),
         "dest": dict(dest),
-        "metadata": dict(metadata or {}),
+        "metadata": encode_metadata(metadata),
         "contentHeaders": dict(content_headers or {}),
         "databaseId": database_id,
         "assetId": asset_id,

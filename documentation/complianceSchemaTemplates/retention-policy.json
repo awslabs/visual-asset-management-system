@@ -1,11 +1,11 @@
 {
     "metadata": {
         "name": "Retention Policy Schema",
-        "description": "Ensures assets have proper lifecycle and retention metadata. Use this to enforce data governance policies around asset expiry, archival, and disposal.",
+        "description": "Requires retention, disposal and ownership metadata, records review dates, and checks that every current file is captured in an asset version. VAMS does not act on the retention values.",
         "version": "2.1.0"
     },
     "schemaName": "retention-policy",
-    "description": "Enforces lifecycle and retention metadata for data governance compliance.",
+    "description": "Checks that retention, disposal and ownership metadata are present, records whether review dates are, and checks that every current file is in an asset version. The values are not checked, and VAMS does not act on them.",
     "schemaBody": {
         "schemaFormat": "vams-rules-v1",
         "rules": {
@@ -18,7 +18,7 @@
                 "checks": [
                     {
                         "name": "retention-fields-present",
-                        "description": "The asset states its retention period, the disposal method that applies once it expires, and the owner accountable for retention compliance.",
+                        "description": "The asset states its retention period, the disposal method that applies once it expires, and the owner accountable for its retention.",
                         "validateRequired": true,
                         "validateTypes": true,
                         "additionalRequiredFields": [

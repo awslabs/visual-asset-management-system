@@ -1027,7 +1027,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "auth",
         advanced: true,
-        help: "Keep true for an existing deployment, whose user pool already declares custom:groups (Amazon Cognito keeps a custom attribute for the life of the pool). Set false for a new deployment: Amazon Cognito rejects that attribute name when it creates a user pool. When the key is absent it resolves to true.",
+        help: "Keep the value the deployment's configuration has. True for a user pool first created before v2.6.6, which already declares custom:groups (Amazon Cognito keeps a custom attribute for the life of the pool). False for a user pool created on v2.6.6 or later and for a new deployment: Amazon Cognito rejects that attribute name, so creating a user pool with it, or adding it to a user pool created without it, fails. When the key is absent it resolves to true.",
         visibleWhen: (c) => !!getByPath(c, "app.authProvider.useCognito.enabled"),
     },
     {
