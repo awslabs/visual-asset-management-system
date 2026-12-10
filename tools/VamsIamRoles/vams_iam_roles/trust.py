@@ -29,7 +29,7 @@ SOURCE_ARN_KEYS = ("aws:sourcearn",)
 ACCOUNT_KEYS = ("aws:sourceaccount", "aws:principalaccount")
 ORG_KEYS = ("aws:principalorgid", "aws:principalorgpaths", "aws:sourceorgid", "aws:sourceorgpaths")
 PRINCIPAL_KINDS = ("Service", "AWS", "Federated")
-_PLACEHOLDER_RE = re.compile(r"^[a-z0-9-]+:" + PLACEHOLDER_POOL_ID + "$")
+PLACEHOLDER_RE = re.compile(r"^[a-z0-9-]+:" + PLACEHOLDER_POOL_ID + "$")
 
 _ARN_HEAD = re.compile(r"^arn:([\w-]+):([\w-]+):([\w-]*):(\d*):")
 
@@ -116,7 +116,7 @@ def _statement_problems(index: int, statement: dict, account: str, partition: st
             for value in _values(raw):
                 found = _condition_value_problems(tag, operator, key, value, account, partition)
                 if key in COGNITO_AUDIENCE_KEYS and isinstance(value, str) and not found:
-                    if not (_PLACEHOLDER_RE.match(value) or value in known_audiences):
+                    if not (PLACEHOLDER_RE.match(value) or value in known_audiences):
                         found = [f"{tag}: Cognito audience {value!r} is neither the placeholder nor a known identity pool of this account"]
                 out.extend(found)
                 if key in COGNITO_AUDIENCE_KEYS and not found and _is_string_equals(operator):

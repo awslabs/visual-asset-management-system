@@ -15,9 +15,9 @@ fileMatchPattern: ["tools/VamsIamRoles/**"]
 
 -   Not part of `vamscli`: it runs before any deployment and talks to no VAMS API. It does not import `vamscli`.
 -   Never runs CDK and never needs the VAMS repository: the input is the bundle the deploying team hands over.
--   Standard library only (`dependencies = []`). Python `>=3.12`, the minimum `tools/VamsCLI` declares. `pathlib` only, no shell calls, output files written as bytes with `\n` line ends.
+-   Standard library only for the offline commands (`dependencies = []`); the AWS commands need the optional extra `aws` (`boto3`), imported only inside functions of `aws.py`. Python `>=3.12`, the minimum `tools/VamsCLI` declares. `pathlib` only, no shell calls, output files written as bytes with `\n` line ends.
 -   Version bound to VAMS: `vams_iam_roles/__init__.py` `__version__` rolls with the other version files (root `CLAUDE.md` "Rolling the VAMS version"; `infra/test/config/vamsVersionSync.test.ts` checks it).
--   Commands: `inspect`, `plan`, `diff`. Exit codes: 0 ok, 1 usage, 2 unsupported input, 3 unresolved reference or token, 4 policy findings, 5 trust guard refused, 10 diff additions or option changes, 11 diff removals or a trust change, 70 internal error.
+-   Commands: `inspect`, `plan`, `diff` (offline); `validate`, `apply`, `audit`, `finalize`, `narrow` (AWS). Exit codes: 0 ok, 1 usage, 2 unsupported input, 3 unresolved reference or token, 4 policy findings, 5 trust guard refused, 6 AWS error or quota shortfall, 7 drift or a blocked removal, 10 diff additions or option changes, 11 diff removals or a trust change, 70 internal error.
 
 ## Rules
 
@@ -30,7 +30,9 @@ fileMatchPattern: ["tools/VamsIamRoles/**"]
 7.  Supported formats are an explicit list in `bundle.py`; a format outside it is exit 2. Adding one is an entry plus a golden bundle. `infra/test/config/vamsIamRolesToolFormat.test.ts` fails when the cloud assembly major that the installed `aws-cdk-lib` writes, or its major, is not in that list.
 8.  Golden bundles in `tests/fixtures/golden/<cell>/` are reduced real synths (`tests/fixtures/build_golden.py`); after an intended output change run `tests/fixtures/regenerate_expected.py` and review the diff of `expected/`.
 9.  A new or changed command, option, exit code or output file updates `README.md`, the docs-site user guide (documentation follows in a later change), `tools/VamsIamRoles/CLAUDE.md`, this document, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.
-10. The tool changes no VAMS authorization decision.
+10. AWS writes are additive and guarded: `apply` is a dry run unless `--apply` and never deletes, detaches or removes; a removal needs `--allow-removal` and a plan from `diff --removal-plan`. The trust guard runs on the plan before any call, on the exact document of each trust write and on every live trust after the last write. An unknown value is a never-matching placeholder, never a wildcard; `narrow` replaces it only by an identity pool looked up in the account; `finalize` only replaces a pattern by ARNs it already matches.
+11. The AWS commands are tested against `tests/fakeaws.py` (it guards every trust document it receives), never against AWS. A new IAM call needs a method on the fake and a test.
+12. The tool changes no VAMS authorization decision.
 
 ## Testing
 
@@ -39,4 +41,4 @@ cd tools/VamsIamRoles
 python -m unittest discover -s tests -v
 ```
 
-The suite is offline and needs no AWS credentials. CI runs it on Ubuntu with Python 3.12 (the minimum) and 3.13 (job `vamsiamroles-test`) and on Windows and macOS with 3.13 (job `vamsiamroles-desktop-test`; the setup-python manifest has no 3.12 build for those systems). `infra/test/ci/ciWorkflow.test.ts` allows that one job off Ubuntu and checks its Python release against a recorded list; every other job stays on the Ubuntu list.
+The suite is offline and needs no AWS credentials (tests that import boto3 are skipped without it). CI runs it on Ubuntu with Python 3.12 (the minimum) and 3.13 (job `vamsiamroles-test`) and on Windows and macOS with 3.13 (job `vamsiamroles-desktop-test`; the setup-python manifest has no 3.12 build for those systems). `infra/test/ci/ciWorkflow.test.ts` allows that one job off Ubuntu and checks its Python release against a recorded list; every other job stays on the Ubuntu list.

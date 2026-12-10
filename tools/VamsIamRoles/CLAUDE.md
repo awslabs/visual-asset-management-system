@@ -14,8 +14,9 @@ produced by `npx cdk synth` and writes a plan of roles, a `precreatedRoles` mapp
 -   **Not part of `vamscli`**: it runs before any deployment and talks to no VAMS API. It does not import
     `vamscli`, and `vamscli` does not import it.
 -   **Never runs CDK** and never needs the VAMS repository: the input is the bundle the deploying team hands over.
--   **Standard library only** (`dependencies = []`). The AWS commands that follow in a later release add `boto3`
-    as an optional extra; no module imports it at the top level.
+-   **Standard library only** (`dependencies = []`). The AWS commands (`validate`, `apply`, `audit`, `finalize`,
+    `narrow`) need `boto3`, the optional extra `aws`. Only `aws.py` imports boto3 or botocore, and only inside a
+    function, so the offline commands run without it (a test pins both).
 -   **Python**: `>=3.12`, the minimum `tools/VamsCLI` declares. Paths use `pathlib`, no shell calls, output files are
     written as bytes with `\n` line ends so Windows, macOS and Linux produce the same bytes (a test pins the line ends and
     the path handling; CI runs the suite on all three).
@@ -31,7 +32,8 @@ produced by `npx cdk synth` and writes a plan of roles, a `precreatedRoles` mapp
 
 ```
 tools/VamsIamRoles/
-  pyproject.toml            # package metadata, console script `vams-iam-roles`, no dependencies
+  pyproject.toml            # package metadata, console script `vams-iam-roles`, no dependencies, extra `aws` = boto3
+  uv.lock                   # CI audit lock for the `aws` extra (uv 0.13.8; `uv lock` after a dependency change)
   README.md                 # user-facing summary (the user guide is the docs-site page, see below)
   vams_iam_roles/
     __init__.py             # __version__ (rolls with VAMS_VERSION)
@@ -44,12 +46,20 @@ tools/VamsIamRoles/
     plan.py                 # builds the plan, mapping and manifest; option validation; writers
     review.py               # the human review file
     diff.py                 # compares two plans (permissions, not grouping)
-    cli.py                  # argparse commands: inspect, plan, diff
+    canon.py                # canonical form and content hash of policy and trust documents
+    aws.py                  # the only boto3 import: per-partition clients, error translation, pool lookup
+    live.py                 # desired vs live role state, `compare`, `execute` (trust guard on every trust write)
+    apply.py                # apply (dry run default, additive, removal plans) and audit
+    validate.py             # offline checks and IAM Access Analyzer ValidatePolicy
+    finalize.py             # finalize (exact ARNs from CloudFormation) and narrow (real identity pool id)
+    cli.py                  # argparse commands: inspect, plan, diff, validate, apply, audit, finalize, narrow
   tests/
     helpers.py              # in-process CLI runner, synthetic bundle writer
     test_trust.py           # trust guard cases, incl. the wildcard Cognito audience
     test_plan.py            # golden files, determinism, the six first-setup defects, options, formats
     test_diff_cli.py        # diff exit codes, --json, log redaction, usage errors
+    fakeaws.py              # in-memory IAM, STS, Cognito, CloudFormation and Access Analyzer; guards every trust it receives
+    test_aws_commands.py    # validate, apply, audit, finalize, narrow: idempotence, removals, guard, partitions, errors
     fixtures/
       example-config.json   # synthetic VAMS config the golden bundles come from (account 111111111111)
       build_golden.py       # reduces a real cdk.out to a golden bundle
@@ -89,7 +99,17 @@ tools/VamsIamRoles/
 9.  **Docs and steering move with the tool**: a new or changed command, option, exit code or output file updates
     `README.md`, the docs-site user guide (documentation follows in a later change),
     this file, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.
-10. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer
+10. **AWS writes are additive and guarded.** `apply` is a dry run unless `--apply`; it never deletes, detaches or
+    removes. A removal needs `--allow-removal` and a plan written by `diff --removal-plan`, and a removed role must carry
+    the plan's name prefix. The trust guard runs on the plan before any call, on the exact document of each trust write
+    (`live.guarded_trust`) and on every live trust after the last write. A value unknown before the first deploy is a
+    never-matching placeholder, never a wildcard, not even temporarily; `finalize` and `narrow` only ever replace the
+    placeholder by a pool looked up in the account (`DescribeIdentityPool`), and `finalize` only replaces a pattern by
+    ARNs the pattern already matches and only when the pattern carries the logical id it was made for.
+11. **The AWS commands are tested against `tests/fakeaws.py`**, never against AWS. The fake runs the trust guard on every
+    trust document it receives, so a test fails when a wide or foreign trust is sent at any point. A new IAM call used
+    by the tool needs a method on the fake and a test.
+12. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer
     and Casbin are unaffected.
 
 ---
@@ -101,7 +121,9 @@ cd tools/VamsIamRoles
 python -m unittest discover -s tests -v     # also runs under pytest
 ```
 
-The suite is offline and needs no AWS credentials. CI runs it on Ubuntu with Python 3.12 (the minimum) and 3.13 (job
+The suite is offline and needs no AWS credentials. The tests that import boto3 or botocore (a Stubber check of the
+Access Analyzer call shape, the real client settings, error translation) are skipped when it is not installed;
+`pip install boto3` to run them. CI runs it on Ubuntu with Python 3.12 (the minimum) and 3.13 (job
 `vamsiamroles-test`) and on Windows and macOS with 3.13 (job `vamsiamroles-desktop-test`; the setup-python manifest has no
 3.12 build for those systems). `infra/test/ci/ciWorkflow.test.ts` allows that one job off Ubuntu and checks its Python
 release against a recorded list; every other job stays on the Ubuntu list.

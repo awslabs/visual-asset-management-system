@@ -559,7 +559,7 @@ cd tools/VamsCLI && python -m pytest                       # Run CLI tests
 cd tools/VamsMCP && pip install -e ../VamsCLI && pip install -e '.[dev]'
 cd tools/VamsMCP && python -m pytest                       # Run MCP tests (no live deployment needed)
 
-# IAM roles tool (tools/VamsIamRoles/) — standard library only, nothing to install
+# IAM roles tool (tools/VamsIamRoles/) — offline commands need nothing to install; the AWS commands need `pip install "./tools/VamsIamRoles[aws]"`
 cd tools/VamsIamRoles && python -m unittest discover -s tests   # Run the tool tests (offline, no AWS credentials)
 
 # Project-wide (run from repo root — lint targets web/src, infra/lib, infra/bin, infra/test;
@@ -648,7 +648,7 @@ Runtime versions are in the Project Overview version table.
 -   **Infrastructure (`infra/`)**: AWS CDK (TypeScript), the core nested stacks listed in `infra/lib/core-stack.ts`, CDK Nag security checks, REST API (v1), custom Lambda authorizer (unified JWT + IP).
 -   **CLI (`tools/VamsCLI/`)**: Click command framework, profile-based multi-environment config, `--json-output` for machine-readable output.
 -   **MCP server (`tools/VamsMCP/`)**: Model Context Protocol server (`mcp` SDK) exposing the VAMS API as agent tools over stdio. Stores no credentials — reuses the `vamscli` profile and `APIClient`. Write and destructive tools are gated off by default via `VAMS_ENABLE_WRITES` / `VAMS_ENABLE_DESTRUCTIVE`.
--   **IAM roles tool (`tools/VamsIamRoles/`)**: standalone `vams-iam-roles` command (Python, standard library only) that turns the `cdk.out` folder of a VAMS synth into a plan of pre-created IAM roles (`inspect`, `plan`, `diff`). Not part of `vamscli`; refuses wide trust documents; its version rolls with VAMS.
+-   **IAM roles tool (`tools/VamsIamRoles/`)**: standalone `vams-iam-roles` command (Python, standard library only) that turns the `cdk.out` folder of a VAMS synth into a plan of pre-created IAM roles (`inspect`, `plan`, `diff`; with the optional boto3 extra also `validate`, `apply`, `audit`, `finalize`, `narrow`). Not part of `vamscli`; refuses wide trust documents; AWS writes are dry run by default and additive; its version rolls with VAMS.
 -   **Agent skill (`tools/VamsAgentSkill/`)**: Portable skill for operating a live deployment through `vamscli`; self-discovers commands, read-only by default. Surfaced in Claude Code as `/vams-agent`.
 
 ---

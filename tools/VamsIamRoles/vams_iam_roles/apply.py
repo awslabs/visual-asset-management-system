@@ -1,0 +1,294 @@
+"""`apply` and `audit`: reconcile live IAM roles with a plan, additively.
+
+Dry run is the default. `apply` never deletes, detaches or removes: a change that would remove something is
+reported as blocked (exit 7) unless the plan is a removal plan written by `diff --removal-plan` and the
+operator passes `--allow-removal`. The trust guard runs on every plan trust document before the first write,
+on the exact document of each trust write, and on the live trust of every role after the last write.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .aws import Aws, AwsError, identity_pool_verifier, is_missing, paged, translate
+from .canon import compact_json
+from .errors import EXIT_DRIFT, EXIT_OK, InputError, PolicyError, TrustGuardError, UsageError
+from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, compact_size
+from .live import Change, Desired, compare, desired_roles, execute, read_live, trust_audit, verified_audiences
+from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
+from .trust import trust_problems
+
+DEFAULT_TRUST_LIMIT = 2_048
+RAISED_TRUST_LIMIT = 4_096
+DEFAULT_ROLE_QUOTA = 1_000
+
+
+def check_plan(plan: dict, account: str, partition: str) -> None:
+    """Structural and policy checks of a plan that is about to be written to IAM (no AWS call)."""
+    if plan.get("status") == "error":
+        raise PolicyError("the plan has status error: fix its findings of severity error and plan again")
+    check_no_secrets(dumps(plan), "plan")
+    if not re.fullmatch(r"\d{12}", account or ""):
+        raise InputError("the plan holds no valid account id")
+    options = plan["options"]
+    if options.get("rolePath", "/") != "/":
+        raise InputError("only the root role path is supported")
+    tags = options.get("tags") or {}
+    for key, value in tags.items():
+        if not TAG_KEY_RE.fullmatch(key) or key.lower().startswith("aws:") or not isinstance(value, str) or not TAG_VALUE_RE.fullmatch(value):
+            raise InputError(f"invalid tag {key!r} in the plan")
+    boundary = options.get("permissionsBoundary") or ""
+    if boundary and not re.fullmatch(rf"arn:{re.escape(partition)}:iam::({account}|aws):policy/[\w+=,.@/-]+", boundary):
+        raise InputError("the plan's permissions boundary is not a managed policy ARN of this partition and account")
+    names: set = set()
+    for role in plan["roles"]:
+        name = role["name"]
+        if not isinstance(name, str) or len(name) > MAX_ROLE_NAME or not ROLE_NAME_RE.fullmatch(name):
+            raise InputError(f"role name {name!r} is not a valid IAM role name")
+        if name in names:
+            raise InputError(f"role name {name!r} appears twice in the plan")
+        names.add(name)
+        for arn in role["managedPolicyArns"]:
+            if not isinstance(arn, str) or not re.fullmatch(rf"arn:{re.escape(partition)}:iam::({account}|aws):policy/[\w+=,.@/-]+", arn):
+                raise InputError(f"{name}: managed policy ARN outside partition {partition} and account {account}: {arn!r}")
+        for policy_name in list((role.get("inline") or {})) + list((role.get("customerPolicies") or {})):
+            if not isinstance(policy_name, str) or len(policy_name) > MAX_POLICY_NAME or not re.fullmatch(r"[\w+=,.@-]+", policy_name):
+                raise InputError(f"{name}: invalid policy name {policy_name!r}")
+        for doc in list((role.get("inline") or {}).values()) + list((role.get("customerPolicies") or {}).values()):
+            if not isinstance(doc, dict) or not doc.get("Statement"):
+                raise InputError(f"{name}: a policy document has no statement")
+
+
+def guard_plan(plan: dict, account: str, partition: str, known: tuple) -> None:
+    problems = []
+    for role in plan["roles"]:
+        for problem in trust_problems(role["trust"], account, partition, known):
+            problems.append(f"{role['name']}: {problem}")
+    if problems:
+        raise TrustGuardError(f"trust guard refused {len(problems)} problem(s) in the plan; no IAM call was made: " + "; ".join(problems[:20]))
+
+
+def quota_check(summary: dict, desired: list[Desired], lives: dict) -> tuple[list[str], list[str]]:
+    """(shortfalls, notes): what the account limits would refuse, and what is close."""
+    short: list[str] = []
+    notes: list[str] = []
+    new_roles = sum(1 for d in desired if lives[d.name] is None)
+    roles, quota = summary.get("Roles"), summary.get("RolesQuota", DEFAULT_ROLE_QUOTA)
+    if roles is not None and roles + new_roles > quota:
+        short.append(f"IAM roles: {roles} used of {quota}, the plan creates {new_roles}")
+    per_role = summary.get("AttachedPoliciesPerRoleQuota", MANAGED_POLICIES_PER_ROLE)
+    new_policies = 0
+    for d in desired:
+        if len(d.attached) > per_role:
+            short.append(f"{d.name}: {len(d.attached)} attached policies exceed the quota of {per_role} per role")
+        inline = [doc for doc in d.inline.values()]
+        if inline and compact_size([s for doc in inline for s in doc["Statement"]]) > INLINE_LIMIT:
+            short.append(f"{d.name}: inline policies exceed {INLINE_LIMIT} characters")
+        for policy_name, doc in d.customer.items():
+            if compact_size(doc["Statement"]) > MANAGED_LIMIT:
+                short.append(f"{d.name}: customer-managed policy {policy_name} exceeds {MANAGED_LIMIT} characters")
+            if lives[d.name] is None or policy_name not in lives[d.name].customer:
+                new_policies += 1
+        size = len(compact_json(d.trust))
+        if size > RAISED_TRUST_LIMIT:
+            short.append(f"{d.name}: the trust document has {size} characters, above the maximum of {RAISED_TRUST_LIMIT}")
+        elif size > DEFAULT_TRUST_LIMIT:
+            notes.append(f"{d.name}: the trust document has {size} characters; the default quota is {DEFAULT_TRUST_LIMIT} (adjustable to {RAISED_TRUST_LIMIT})")
+    policies, policy_quota = summary.get("Policies"), summary.get("PoliciesQuota")
+    if policies is not None and policy_quota is not None and policies + new_policies > policy_quota:
+        short.append(f"customer-managed policies: {policies} used of {policy_quota}, the plan creates {new_policies}")
+    return short, notes
+
+
+def removal_info(plan: dict) -> dict | None:
+    if plan.get("mode") != "removal":
+        return None
+    info = plan.get("removal")
+    if not isinstance(info, dict) or not isinstance(info.get("removedRoles"), list) or not all(isinstance(n, str) for n in info["removedRoles"]):
+        raise InputError("the removal plan has no valid removal section; write it again with `diff --removal-plan`")
+    return info
+
+
+def _delete_role(iam: Any, name: str, account: str, partition: str) -> None:
+    for arn in [p["PolicyArn"] for p in paged(iam, "list_attached_role_policies", "AttachedPolicies", RoleName=name)]:
+        iam.detach_role_policy(RoleName=name, PolicyArn=arn)
+        if arn.startswith(f"arn:{partition}:iam::{account}:policy/{name}-p"):
+            for version in iam.list_policy_versions(PolicyArn=arn).get("Versions", []):
+                if not version.get("IsDefaultVersion"):
+                    iam.delete_policy_version(PolicyArn=arn, VersionId=version["VersionId"])
+            iam.delete_policy(PolicyArn=arn)
+    for policy_name in paged(iam, "list_role_policies", "PolicyNames", RoleName=name):
+        iam.delete_role_policy(RoleName=name, PolicyName=policy_name)
+    iam.delete_role(RoleName=name)
+
+
+def _caller_check(aws: Aws, account: str, partition: str) -> None:
+    caller, caller_partition = aws.identity()
+    if caller != account or caller_partition != partition:
+        raise AwsError("the AWS credentials belong to another account or partition than the plan; nothing was changed")
+
+
+def _count(changes: list) -> dict:
+    counts: dict = {}
+    for change in changes:
+        counts[change["kind"]] = counts.get(change["kind"], 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tuple[dict, int]:
+    generated = plan["generatedFrom"]
+    account, partition = generated["account"], generated["partition"]
+    check_plan(plan, account, partition)
+    info = removal_info(plan)
+    if allow_removal and info is None:
+        raise UsageError("--allow-removal needs a removal plan: run `diff OLD NEW --removal-plan FILE` and apply that file")
+    known_pools = tuple(plan.get("knownAudiences") or ())
+    if not known_pools:
+        guard_plan(plan, account, partition, ())  # before any AWS call
+    _caller_check(aws, account, partition)
+    verify = identity_pool_verifier(aws, account)
+    known = tuple(p for p in known_pools if verify(p))
+    if known_pools:
+        guard_plan(plan, account, partition, known)
+    iam = aws.client("iam")
+    desired = desired_roles(plan, account, partition)
+    summary = iam.get_account_summary()["SummaryMap"]
+    lives = {d.name: read_live(iam, d) for d in desired}
+    shortfalls, notes = quota_check(summary, desired, lives)
+    if shortfalls:
+        raise AwsError("quota shortfall, nothing was changed: " + "; ".join(shortfalls))
+
+    planned: list[tuple[Desired | None, Change]] = []
+    for d in desired:
+        for change in compare(d, lives[d.name], verify):
+            planned.append((d, change))
+    names = {d.name for d in desired}
+    prefix = plan["options"].get("namePrefix", "")
+    for name in sorted(set(info["removedRoles"]) - names) if info else []:
+        if not prefix or not name.startswith(prefix) or not ROLE_NAME_RE.fullmatch(name):
+            raise InputError(f"removal plan names a role outside the plan's name prefix: {name!r}")
+        try:
+            iam.get_role(RoleName=name)
+        except Exception as error:
+            if is_missing(error):
+                continue
+            raise
+        planned.append((None, Change(name, "delete-role", "role removed from the plan", removal=True)))
+
+    tags_for_create = [{"Key": k, "Value": v} for k, v in sorted((plan["options"].get("tags") or {}).items())]
+    done: list[dict] = []
+    blocked: list[dict] = []
+    for d, change in planned:
+        if change.removal and not allow_removal:
+            blocked.append(change.as_dict())
+            continue
+        entry = change.as_dict()
+        if write:
+            try:
+                if change.kind == "delete-role":
+                    _delete_role(iam, change.role, account, partition)
+                else:
+                    assert d is not None
+                    execute(iam, d, change, account, partition, verify, tags_for_create)
+            except TrustGuardError:
+                raise
+            except Exception as error:
+                translated = translate(error)
+                detail = translated.message if translated else error.__class__.__name__
+                raise AwsError(f"{detail} while applying {change.kind} on {change.role}; {len(done)} change(s) were applied before it, run `apply` again to continue") from None
+        done.append(entry)
+
+    post = {"rolesChecked": 0, "trustProblems": 0}
+    if write:
+        problems = []
+        for d in desired:
+            live = iam.get_role(RoleName=d.name)["Role"]
+            post["rolesChecked"] += 1
+            problems += [f"{d.name}: {p}" for p in trust_audit(live["AssumeRolePolicyDocument"], account, partition, verify)]
+        post["trustProblems"] = len(problems)
+        if problems:
+            raise TrustGuardError("live audit after apply found trust problem(s): " + "; ".join(problems[:20]))
+    exit_code = EXIT_DRIFT if blocked else EXIT_OK
+    result = {
+        "ok": exit_code == EXIT_OK,
+        "command": "apply",
+        "exitCode": exit_code,
+        "mode": "apply" if write else "dry-run",
+        "account": account,
+        "partition": partition,
+        "roles": len(desired),
+        "changes": done,
+        "counts": _count(done),
+        "blocked": blocked,
+        "notes": notes,
+        "postAudit": post,
+        "knownAudiences": list(known),
+    }
+    return result, exit_code
+
+
+def render_apply(result: dict) -> str:
+    verb = "applied" if result["mode"] == "apply" else "would apply"
+    lines = [f"{result['mode']}: {result['roles']} planned role(s) in account {result['account']} ({result['partition']})"]
+    lines += [f"  {c['role']}: {c['kind']} {c['detail']}" for c in result["changes"]]
+    lines.append(f"{verb} {len(result['changes'])} change(s)" + (f": {result['counts']}" if result["counts"] else ""))
+    for c in result["blocked"]:
+        lines.append(f"  blocked (needs a removal plan and --allow-removal): {c['role']}: {c['kind']} {c['detail']}")
+    lines += [f"note: {n}" for n in result["notes"]]
+    if result["mode"] == "dry-run":
+        lines.append("dry run: nothing was written; pass --apply to write")
+    else:
+        lines.append(f"live audit after the writes: {result['postAudit']['rolesChecked']} role(s), {result['postAudit']['trustProblems']} trust problem(s)")
+    return "\n".join(lines) + "\n"
+
+
+def run_audit(plan: dict, aws: Aws) -> tuple[dict, int]:
+    generated = plan["generatedFrom"]
+    account, partition = generated["account"], generated["partition"]
+    _caller_check(aws, account, partition)
+    verify = identity_pool_verifier(aws, account)
+    iam = aws.client("iam")
+    desired = desired_roles(plan, account, partition)
+    trust_problem_list: list[dict] = []
+    drift: list[dict] = []
+    for d in desired:
+        live = read_live(iam, d)
+        if live is not None:
+            for problem in trust_audit(live.trust, account, partition, verify):
+                trust_problem_list.append({"role": d.name, "problem": problem})
+        for change in compare(d, live, verify):
+            drift.append(change.as_dict())
+    planned = {d.name for d in desired}
+    prefix = plan["options"].get("namePrefix", "")
+    unplanned: list[str] = []
+    if prefix:
+        for role in paged(iam, "list_roles", "Roles"):
+            name = role["RoleName"]
+            if name.startswith(prefix + "-") and name not in planned:
+                unplanned.append(name)
+                for problem in trust_audit(role["AssumeRolePolicyDocument"], account, partition, verify):
+                    trust_problem_list.append({"role": name, "problem": problem})
+                drift.append({"role": name, "kind": "unplanned-role", "detail": "a role with the plan's name prefix that the plan does not hold", "removal": False})
+    exit_code = 5 if trust_problem_list else (EXIT_DRIFT if drift else EXIT_OK)
+    result = {
+        "ok": exit_code == EXIT_OK,
+        "command": "audit",
+        "exitCode": exit_code,
+        "account": account,
+        "partition": partition,
+        "roles": len(desired),
+        "trustProblems": trust_problem_list,
+        "drift": drift,
+        "counts": _count(drift),
+        "unplannedRoles": sorted(unplanned),
+    }
+    return result, exit_code
+
+
+def render_audit(result: dict) -> str:
+    lines = [f"audited {result['roles']} planned role(s) in account {result['account']} ({result['partition']})"]
+    lines += [f"  TRUST PROBLEM {p['role']}: {p['problem']}" for p in result["trustProblems"]]
+    lines += [f"  drift {c['role']}: {c['kind']} {c['detail']}" for c in result["drift"]]
+    lines.append(f"trust problems: {len(result['trustProblems'])}, drift: {len(result['drift'])}")
+    return "\n".join(lines) + "\n"
