@@ -11,7 +11,15 @@
     },
     "AssetIndexerSqsQueue13459530": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/SearchBuilder/AssetIndexerSqsQueue/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/SearchBuilder/AssetIndexerSqsQueue/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_27"
+            }
+          ]
+        }
       },
       "Properties": {
         "QueueName": "vams-example-us-east-1-assetIndexer"

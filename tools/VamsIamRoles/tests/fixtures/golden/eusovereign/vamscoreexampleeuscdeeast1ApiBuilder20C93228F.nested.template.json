@@ -11,25 +11,85 @@
     },
     "importGlobalPipelineWorkflow15C3C6ED": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/importGlobalPipelineWorkflow/Resource"
+        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/importGlobalPipelineWorkflow/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_115"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_116"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_117"
+            }
+          ]
+        }
       },
       "Type": "AWS::Lambda::Function"
     },
     "largeObjectCopy474657F0": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/largeObjectCopy/Resource"
+        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/largeObjectCopy/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_115"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_116"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_117"
+            }
+          ]
+        }
       },
       "Type": "AWS::Lambda::Function"
     },
     "processWorkflowExecutionOutput1652F2D3": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/processWorkflowExecutionOutput/Resource"
+        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/processWorkflowExecutionOutput/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_115"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_116"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_117"
+            }
+          ]
+        }
       },
       "Type": "AWS::Lambda::Function"
     },
     "vamsPipelineWorkflows4284D403": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/vamsPipelineWorkflows/Resource"
+        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/vamsPipelineWorkflows/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_158"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_66"
+            }
+          ]
+        }
       },
       "Properties": {
         "LogGroupName": "/aws/vendedlogs/vamsPipelineWorkflowsb6fad71e24"
@@ -38,7 +98,23 @@
     },
     "workflowServiceAF499A9D": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/Resource"
+        "aws:cdk:path": "vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_115"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_116"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_117"
+            }
+          ]
+        }
       },
       "Type": "AWS::Lambda::Function"
     }

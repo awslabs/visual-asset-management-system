@@ -2,7 +2,23 @@
   "Resources": {
     "RestApiGatewayapiGatewayAuthorizerRest9AB602A3": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/RestApi/RestApiGateway/apiGatewayAuthorizerRest/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/RestApi/RestApiGateway/apiGatewayAuthorizerRest/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_115"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_116"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_117"
+            }
+          ]
+        }
       },
       "Type": "AWS::Lambda::Function"
     }

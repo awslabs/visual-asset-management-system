@@ -3,7 +3,15 @@
   "Resources": {
     "ApiOriginVerifySecret65C3A3BD": {
       "Metadata": {
-        "aws:cdk:path": "vams-origin-verify-example-us-east-1/ApiOriginVerifySecret/Resource"
+        "aws:cdk:path": "vams-origin-verify-example-us-east-1/ApiOriginVerifySecret/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_149"
+            }
+          ]
+        }
       },
       "Type": "AWS::SecretsManager::Secret"
     }

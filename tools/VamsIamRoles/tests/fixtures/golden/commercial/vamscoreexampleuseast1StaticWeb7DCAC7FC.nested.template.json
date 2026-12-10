@@ -2,13 +2,57 @@
   "Resources": {
     "WebAppBucket8F6FA179": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/StaticWeb/WebAppBucket/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/StaticWeb/WebAppBucket/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_18"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_21"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_53"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_54"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_55"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_56"
+            }
+          ]
+        }
       },
       "Type": "AWS::S3::Bucket"
     },
     "WebAppWebAppDistributionCF60F683": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/StaticWeb/WebApp/WebAppDistribution/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/StaticWeb/WebApp/WebAppDistribution/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_174"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_68"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_86"
+            }
+          ]
+        }
       },
       "Type": "AWS::CloudFront::Distribution"
     }

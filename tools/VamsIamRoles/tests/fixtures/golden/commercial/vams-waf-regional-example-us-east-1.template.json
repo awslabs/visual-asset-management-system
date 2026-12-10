@@ -3,7 +3,15 @@
   "Resources": {
     "Wafv2CFwebaclBBD2C715": {
       "Metadata": {
-        "aws:cdk:path": "vams-waf-regional-example-us-east-1/Wafv2CF/webacl"
+        "aws:cdk:path": "vams-waf-regional-example-us-east-1/Wafv2CF/webacl",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_192"
+            }
+          ]
+        }
       },
       "Type": "AWS::WAFv2::WebACL"
     }

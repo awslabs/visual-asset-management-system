@@ -27,6 +27,26 @@ REF_RE = re.compile(r"\(([^()\s\"]+)\.([A-Za-z:]+)\)")
 TOKEN_RE = re.compile(r"\$\{Token\[[^\]]+\]\}")
 MAX_ROLES = 60
 
+# checkov reads every `*.template.json` as a CloudFormation template. The reduced resources here keep only
+# the keys the tool reads, so checkov reports the checks below for them. The suppression sits at each
+# resource (`Metadata.checkov.skip`) with this reason; no check is disabled for any real template and no
+# path is excluded. A new resource type that checkov reports shows up in the next scan: add it here.
+CHECKOV_SKIP_REASON = "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template."
+CHECKOV_SKIP = {
+    "AWS::CloudFront::Distribution": ["CKV_AWS_174", "CKV_AWS_68", "CKV_AWS_86"],
+    "AWS::DynamoDB::Table": ["CKV_AWS_119", "CKV_AWS_28"],
+    "AWS::ECR::Repository": ["CKV_AWS_136", "CKV_AWS_163", "CKV_AWS_51"],
+    "AWS::KMS::Key": ["CKV_AWS_7"],
+    "AWS::Lambda::Function": ["CKV_AWS_115", "CKV_AWS_116", "CKV_AWS_117"],
+    "AWS::Logs::LogGroup": ["CKV_AWS_158", "CKV_AWS_66"],
+    "AWS::OpenSearchService::Domain": ["CKV_AWS_317", "CKV_AWS_84"],
+    "AWS::S3::Bucket": ["CKV_AWS_18", "CKV_AWS_21", "CKV_AWS_53", "CKV_AWS_54", "CKV_AWS_55", "CKV_AWS_56"],
+    "AWS::SNS::Topic": ["CKV_AWS_26"],
+    "AWS::SQS::Queue": ["CKV_AWS_27"],
+    "AWS::SecretsManager::Secret": ["CKV_AWS_149"],
+    "AWS::WAFv2::WebACL": ["CKV_AWS_192"],
+}
+
 
 def _all_templates(source: Path) -> dict:
     out = {}
@@ -114,6 +134,8 @@ def build(source: Path, target: Path, known: Path | None = None) -> None:
         if path not in needed:
             continue
         keep = {"Type": resource["Type"], "Metadata": {"aws:cdk:path": path}}
+        if resource["Type"] in CHECKOV_SKIP:
+            keep["Metadata"]["checkov"] = {"skip": [{"id": check, "comment": CHECKOV_SKIP_REASON} for check in CHECKOV_SKIP[resource["Type"]]]}
         properties = {}
         for name in NAME_PROPERTIES:
             if isinstance(resource.get("Properties", {}).get(name), str):

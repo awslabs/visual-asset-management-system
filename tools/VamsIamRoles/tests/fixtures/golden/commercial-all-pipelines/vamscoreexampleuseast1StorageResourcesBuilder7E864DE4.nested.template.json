@@ -2,19 +2,87 @@
   "Resources": {
     "AssetAuxiliaryBucket81B76230": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_18"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_21"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_53"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_54"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_55"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_56"
+            }
+          ]
+        }
       },
       "Type": "AWS::S3::Bucket"
     },
     "AssetBucket1D025086": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/AssetBucket/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/AssetBucket/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_18"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_21"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_53"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_54"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_55"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_56"
+            }
+          ]
+        }
       },
       "Type": "AWS::S3::Bucket"
     },
     "AssetStorageTable53D33AD8": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/AssetStorageTable/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/AssetStorageTable/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_119"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_28"
+            }
+          ]
+        }
       },
       "Properties": {
         "GlobalSecondaryIndexes": [
@@ -27,7 +95,19 @@
     },
     "MetadataSchemaStorageTableV281360BA1": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/MetadataSchemaStorageTableV2/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/MetadataSchemaStorageTableV2/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_119"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_28"
+            }
+          ]
+        }
       },
       "Properties": {
         "GlobalSecondaryIndexes": [
@@ -49,7 +129,19 @@
     },
     "S3AssetBucketsStorageTable237D6353": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/S3AssetBucketsStorageTable/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/S3AssetBucketsStorageTable/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_119"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_28"
+            }
+          ]
+        }
       },
       "Properties": {
         "GlobalSecondaryIndexes": [
@@ -62,7 +154,15 @@
     },
     "VAMSEncryptionKMSKey04E4F494": {
       "Metadata": {
-        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource"
+        "aws:cdk:path": "vams-core-example-us-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_7"
+            }
+          ]
+        }
       },
       "Type": "AWS::KMS::Key"
     }
