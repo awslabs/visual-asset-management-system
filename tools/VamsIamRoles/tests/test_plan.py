@@ -35,7 +35,7 @@ class GoldenTests(TempDirCase):
     def test_the_plan_body_has_no_timestamp_only_the_side_manifest_has(self):
         out = self.tmp / "plan.json"
         run_cli(*plan_args(GOLDEN / "commercial", out))
-        self.assertNotIn("generatedAt", out.read_text())
+        self.assertNotIn("generatedAt", out.read_text(encoding="utf-8"))
         manifest = load(self.tmp / "plan.manifest.json")
         self.assertIn("generatedAt", manifest)
 
@@ -51,7 +51,7 @@ class GoldenTests(TempDirCase):
 
     def test_no_token_or_construct_reference_is_left(self):
         for cell in CELLS:
-            text = (GOLDEN / cell / "expected" / "plan.json").read_text()
+            text = (GOLDEN / cell / "expected" / "plan.json").read_text(encoding="utf-8")
             self.assertIsNone(TOKEN.search(text), cell)
             self.assertNotIn("(PARTITION)", text)
             self.assertIsNone(re.search(r"\(vams-[^)]*\.(Arn|Ref|StreamArn)\)", text), cell)
@@ -84,7 +84,7 @@ class GoldenTests(TempDirCase):
     def test_scope_match_contains_restores_the_wider_pattern(self):
         out = self.tmp / "plan.json"
         run_cli(*plan_args(GOLDEN / "commercial", out, "--scope-match", "contains"))
-        self.assertIn("table/*vams-core-example-us-east-1*", out.read_text())
+        self.assertIn("table/*vams-core-example-us-east-1*", out.read_text(encoding="utf-8"))
 
     def test_names_derive_from_the_construct_path_and_options(self):
         out = self.tmp / "plan.json"
@@ -400,7 +400,7 @@ class UnresolvedEverywhereTests(TempDirCase):
 
     def test_the_golden_plans_hold_none(self):
         for cell in CELLS:
-            self.assertNotRegex((GOLDEN / cell / "expected" / "plan.json").read_text(), r"\$\{|\[object Object\]")
+            self.assertNotRegex((GOLDEN / cell / "expected" / "plan.json").read_text(encoding="utf-8"), r"\$\{|\[object Object\]")
 
     def test_an_empty_trust_is_refused_with_exit_5(self):
         code, err, out = self.plan([role("vams-core-example-us-east-1/A/R", [], trust=[{"Action": "sts:AssumeRole", "Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}}][:0])])

@@ -39,4 +39,4 @@ cd tools/VamsIamRoles
 python -m unittest discover -s tests -v
 ```
 
-The suite is offline and needs no AWS credentials. CI runs it on Linux (job `vamsiamroles-test`). Every CI job runs on an Ubuntu image, so macOS and Windows are covered by the code rules above, not by a run.
+The suite is offline and needs no AWS credentials. CI runs it on Ubuntu with Python 3.12 (the minimum) and 3.13 (job `vamsiamroles-test`) and on Windows and macOS with 3.13 (job `vamsiamroles-desktop-test`; the setup-python manifest has no 3.12 build for those systems). `infra/test/ci/ciWorkflow.test.ts` allows that one job off Ubuntu and checks its Python release against a recorded list; every other job stays on the Ubuntu list.

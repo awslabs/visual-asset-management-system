@@ -241,7 +241,7 @@ class CliTests(TempDirCase):
 
         stdlib = set(sys.stdlib_module_names)
         for source in (PACKAGE_ROOT / "vams_iam_roles").glob("*.py"):
-            for node in ast.walk(ast.parse(source.read_text())):
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
                 names = []
                 if isinstance(node, ast.Import):
                     names = [a.name.split(".")[0] for a in node.names]
@@ -253,3 +253,31 @@ class CliTests(TempDirCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OsNeutralTests(TempDirCase):
+    """The tool runs on Windows, macOS and Linux: output bytes and path handling must not depend on the system."""
+
+    def test_output_is_written_with_lf_and_utf8_whatever_the_platform_newline(self):
+        out = self.tmp / "nested" / "dir" / "p.json"
+        self.assertEqual(run_cli("plan", str(GOLDEN / "commercial"), "--out", str(out))[0], 0)
+        for name in ("p.json", "p.mapping.json", "p.review.md", "p.manifest.json"):
+            raw = (out.parent / name).read_bytes()
+            self.assertNotIn(b"\r", raw, name)
+            self.assertTrue(raw.endswith(b"\n"), name)
+            raw.decode("utf-8")
+
+    def test_paths_with_spaces_and_a_trailing_separator_work(self):
+        spaced = self.tmp / "a folder with spaces"
+        spaced.mkdir()
+        bundle = self.copy_golden("govcloud", "cdk out")
+        code, out, err = run_cli("plan", str(bundle) + "/", "--out", str(spaced / "plan.json"))
+        self.assertEqual(code, 0, err)
+        self.assertTrue((spaced / "plan.review.md").exists())
+
+    def test_the_plan_holds_no_absolute_or_platform_specific_path(self):
+        text = (self.tmp / "q.json")
+        run_cli("plan", str(GOLDEN / "commercial"), "--out", str(text))
+        body = text.read_text(encoding="utf-8")
+        self.assertNotIn(str(GOLDEN), body)
+        self.assertNotIn("\\\\", body.replace("\\\\n", ""))

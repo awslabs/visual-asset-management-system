@@ -96,7 +96,7 @@ class FailOnWildcardTests(TempDirCase):
 
     def test_the_review_file_lists_every_review_kind(self):
         self.run_plan([stmt("arn:aws:lambda:us-east-1:111111111111:function:*vams*"), stmt("arn:aws:kms:us-east-1:111111111111:key/*", "kms:Decrypt")])
-        review = (self.tmp / "p.review.md").read_text()
+        review = (self.tmp / "p.review.md").read_text(encoding="utf-8")
         self.assertIn("function:*vams*", review)
         self.assertIn("key/*", review)
         self.assertIn("Resource that starts with a wildcard", review)
@@ -104,9 +104,9 @@ class FailOnWildcardTests(TempDirCase):
 
     def test_a_contains_plan_says_so_in_the_review_file(self):
         self.run_plan([stmt(f"arn:aws:s3:::{STACK}-*/*", "s3:GetObject")], "--scope-match", "contains")
-        self.assertIn("--scope-match contains", (self.tmp / "p.review.md").read_text())
+        self.assertIn("--scope-match contains", (self.tmp / "p.review.md").read_text(encoding="utf-8"))
         self.run_plan([stmt(f"arn:aws:s3:::{STACK}-*/*", "s3:GetObject")])
-        self.assertNotIn("--scope-match contains", (self.tmp / "p.review.md").read_text())
+        self.assertNotIn("--scope-match contains", (self.tmp / "p.review.md").read_text(encoding="utf-8"))
 
 
 class GuessingRuleTests(TempDirCase):
