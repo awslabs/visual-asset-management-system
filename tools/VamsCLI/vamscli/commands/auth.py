@@ -273,6 +273,33 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
         output_error(click.BadParameter(error_msg), json_output, error_type="Invalid Parameters")
         raise click.ClickException(error_msg)
 
+    # Check the token-override form before stdin is read, so a refused command leaves the piped
+    # token unread, and name the flag that was passed.
+    if token_override or token_override_stdin:
+        token_flag = '--token-override-stdin' if token_override_stdin else '--token-override'
+        if not user_id:
+            error_msg = f"--user-id is required when using {token_flag}"
+            if username:
+                error_msg += (
+                    f". On 'auth login', -u is --username, the Amazon Cognito sign-in name, which "
+                    f"{token_flag} does not use: pass the user ID as --user-id"
+                )
+            output_error(click.BadParameter(error_msg), json_output, error_type="Invalid Parameters")
+            raise click.ClickException(error_msg)
+        if save_credentials:
+            error_msg = (
+                f"--save-credentials cannot be used with {token_flag} "
+                "(override tokens don't use traditional credentials)"
+            )
+            output_error(click.BadParameter(error_msg), json_output, error_type="Invalid Parameters")
+            raise click.ClickException(error_msg)
+        if username:
+            output_warning(
+                f"-u/--username is ignored with {token_flag}; the token is saved for --user-id "
+                f"'{user_id}'",
+                json_output,
+            )
+
     try:
         if password_stdin and password:
             raise click.BadParameter("--password cannot be used with --password-stdin")
@@ -297,17 +324,6 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
         output_error(e, json_output, error_type="Invalid Parameters")
         raise click.ClickException(e.format_message())
 
-    # Validate input combinations
-    if token_override and not user_id:
-        error_msg = "--user-id is required when using --token-override"
-        output_error(click.BadParameter(error_msg), json_output, error_type="Invalid Parameters")
-        raise click.ClickException(error_msg)
-    
-    if token_override and save_credentials:
-        error_msg = "--save-credentials cannot be used with --token-override (override tokens don't use traditional credentials)"
-        output_error(click.BadParameter(error_msg), json_output, error_type="Invalid Parameters")
-        raise click.ClickException(error_msg)
-    
     if token_override:
         # Token override authentication path
         try:

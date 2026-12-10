@@ -50,6 +50,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Subnet address check follows the enabled features** — `npm run check.quotas` works out the free addresses each imported isolated, private and public subnet needs from the enabled features, with or without `useForAllLambdas`, instead of a fixed 100 for the isolated subnets. It fails below the need and warns below twice the need, and its message names the subnets that are too small and explains the subnet and security group pairs. (issue #2581)
 -   **Users in Roles buttons follow the role** — The Users in Roles page offers Create Users in Role only to a role allowed POST on `/user-roles`, Edit only to one allowed PUT, and Delete Selected only to one allowed DELETE. (issue #2563)
 -   **Recorded profile email kept at sign-in** — Signing in to the web application no longer clears a profile email recorded with `POST /auth/loginProfile/{userId}` when the sign-in token has no email, so subscriptions keep reaching that user. A token email or a request email still replaces it. (issue #2237)
+-   **CLI token-override login names the flag it needs** — `vamscli auth login` with a token override and no `--user-id` is refused before the piped token is read, names the flag that was passed, and with `-u` says that `-u` is `--username` on `auth login` and the user ID goes in `--user-id`; a `-u` beside `--user-id` is reported as ignored. (issue #2608)
 
 **Other changes:**
 
