@@ -1,0 +1,1114 @@
+<!doctype html>
+<html lang="en" dir="ltr" class="docs-wrapper plugin-docs plugin-id-default docs-version-current docs-doc-page docs-doc-id-developer/addon/edh-workstations/user-guide" data-has-hydrated="false">
+<head>
+<meta charset="UTF-8">
+<meta name="generator" content="Docusaurus v3.10.2">
+<title data-rh="true">EDH Workstations User Guide | Visual Asset Management System (VAMS)</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" name="twitter:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" property="og:url" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/user-guide"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="EDH Workstations User Guide | Visual Asset Management System (VAMS)"><meta data-rh="true" name="description" content="The EDH Workstations add-on lets you launch GPU workstations on a connected EDH cluster from VAMS, open them in your browser as Amazon DCV desktops, and, where the deployment enables container jobs, run simulation jobs on the same cluster. EDH itself calls a workstation a virtual desktop; this page says workstation for the VAMS record and desktop for the EDH object it wraps. Administrators register the images users launch, review and reclaim sessions, set the lease policy and, where enabled, build images from AMI recipes."><meta data-rh="true" property="og:description" content="The EDH Workstations add-on lets you launch GPU workstations on a connected EDH cluster from VAMS, open them in your browser as Amazon DCV desktops, and, where the deployment enables container jobs, run simulation jobs on the same cluster. EDH itself calls a workstation a virtual desktop; this page says workstation for the VAMS record and desktop for the EDH object it wraps. Administrators register the images users launch, review and reclaim sessions, set the lease policy and, where enabled, build images from AMI recipes."><link data-rh="true" rel="icon" href="/visual-asset-management-system/release-2.7.0/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/user-guide"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/user-guide" hreflang="en"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/user-guide" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"User Guide","item":"https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/user-guide"}]}</script><link rel="stylesheet" href="/visual-asset-management-system/release-2.7.0/assets/css/styles.e6a99d95.css">
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.840f640d.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/main.b59d2b28.js" defer="defer"></script>
+</head>
+<body>
+<svg style="display: none;"><defs>
+<symbol id="theme-svg-external-link" viewBox="0 0 24 24"><path fill="currentColor" d="M21 13v10h-21v-19h12v2h-10v15h17v-8h2zm3-12h-10.988l4.035 4-6.977 7.07 2.828 2.828 6.977-7.07 4.125 4.172v-11z"/></symbol>
+</defs></svg>
+<script>!function(){var t=function(){try{return new URLSearchParams(window.location.search).get("docusaurus-theme")}catch(t){}}()||function(){try{return window.localStorage.getItem("theme")}catch(t){}}();document.documentElement.setAttribute("data-theme",t||(window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")),document.documentElement.setAttribute("data-theme-choice",t||"system")}(),function(){try{const n=new URLSearchParams(window.location.search).entries();for(var[t,e]of n)if(t.startsWith("docusaurus-data-")){var a=t.replace("docusaurus-data-","data-");document.documentElement.setAttribute(a,e)}}catch(t){}}(),document.documentElement.setAttribute("data-announcement-bar-initially-dismissed",function(){try{return"true"===localStorage.getItem("docusaurus.announcement.dismiss")}catch(t){}return!1}())</script><div id="__docusaurus"><link rel="preload" as="image" href="/visual-asset-management-system/release-2.7.0/img/logo_dark.png"><link rel="preload" as="image" href="/visual-asset-management-system/release-2.7.0/img/logo.png"><div role="region" aria-label="Skip to main content"><a class="skipToContent_fXgn" href="#__docusaurus_skipToContent_fallback">Skip to main content</a></div><div class="theme-announcement-bar announcementBar_mb4j" style="background-color:#232f3e;color:#ffffff" role="banner"><div class="announcementBarPlaceholder_vyr4"></div><div class="content_knG7 announcementBarContent_xLdY">⭐ If you like VAMS, give it a star on <a target="_blank" rel="noopener noreferrer" href="https://github.com/awslabs/visual-asset-management-system">GitHub</a>! ⭐</div><button type="button" aria-label="Close" class="clean-btn close closeButton_CVFx announcementBarClose_gvF7"><svg viewBox="0 0 15 15" width="14" height="14"><g stroke="currentColor" stroke-width="3.1"><path d="M.75.75l13.5 13.5M14.25.75L.75 14.25"></path></g></svg></button></div><nav aria-label="Main" class="theme-layout-navbar navbar navbar--fixed-top"><div class="navbar__inner"><div class="theme-layout-navbar-left navbar__items"><button aria-label="Toggle navigation bar" aria-expanded="false" class="navbar__toggle clean-btn" type="button"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-miterlimit="10" stroke-width="2" d="M4 7h22M4 15h22M4 23h22"></path></svg></button><a class="navbar__brand" href="/visual-asset-management-system/release-2.7.0/"><div class="navbar__logo"><img src="/visual-asset-management-system/release-2.7.0/img/logo_dark.png" alt="VAMS" class="themedComponent_mlkZ themedComponent--light_NVdE"><img src="/visual-asset-management-system/release-2.7.0/img/logo.png" alt="VAMS" class="themedComponent_mlkZ themedComponent--dark_xIcU"></div><b class="navbar__title text--truncate"></b></a><a aria-current="page" class="navbar__item navbar__link navbar__link--active" href="/visual-asset-management-system/release-2.7.0/">Documentation</a></div><div class="theme-layout-navbar-right navbar__items navbar__items--right"><a href="https://github.com/awslabs/visual-asset-management-system" target="_blank" rel="noopener noreferrer" class="navbar__item navbar__link">GitHub<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a><a href="https://aws.amazon.com/solutions/guidance/visual-asset-management-system-on-aws/" target="_blank" rel="noopener noreferrer" class="navbar__item navbar__link">AWS Solutions<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a><div class="toggle_vylO colorModeToggle_DEke"><button class="clean-btn toggleButton_gllP toggleButtonDisabled_aARS" type="button" disabled="" title="system mode" aria-label="Switch between dark and light mode (currently system mode)"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP lightToggleIcon_pyhR"><path fill="currentColor" d="M12,9c1.65,0,3,1.35,3,3s-1.35,3-3,3s-3-1.35-3-3S10.35,9,12,9 M12,7c-2.76,0-5,2.24-5,5s2.24,5,5,5s5-2.24,5-5 S14.76,7,12,7L12,7z M2,13l2,0c0.55,0,1-0.45,1-1s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S1.45,13,2,13z M20,13l2,0c0.55,0,1-0.45,1-1 s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S19.45,13,20,13z M11,2v2c0,0.55,0.45,1,1,1s1-0.45,1-1V2c0-0.55-0.45-1-1-1S11,1.45,11,2z M11,20v2c0,0.55,0.45,1,1,1s1-0.45,1-1v-2c0-0.55-0.45-1-1-1C11.45,19,11,19.45,11,20z M5.99,4.58c-0.39-0.39-1.03-0.39-1.41,0 c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0s0.39-1.03,0-1.41L5.99,4.58z M18.36,16.95 c-0.39-0.39-1.03-0.39-1.41,0c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0c0.39-0.39,0.39-1.03,0-1.41 L18.36,16.95z M19.42,5.99c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06c-0.39,0.39-0.39,1.03,0,1.41 s1.03,0.39,1.41,0L19.42,5.99z M7.05,18.36c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06 c-0.39,0.39-0.39,1.03,0,1.41s1.03,0.39,1.41,0L7.05,18.36z"></path></svg><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP darkToggleIcon_wfgR"><path fill="currentColor" d="M9.37,5.51C9.19,6.15,9.1,6.82,9.1,7.5c0,4.08,3.32,7.4,7.4,7.4c0.68,0,1.35-0.09,1.99-0.27C17.45,17.19,14.93,19,12,19 c-3.86,0-7-3.14-7-7C5,9.07,6.81,6.55,9.37,5.51z M12,3c-4.97,0-9,4.03-9,9s4.03,9,9,9s9-4.03,9-9c0-0.46-0.04-0.92-0.1-1.36 c-0.98,1.37-2.58,2.26-4.4,2.26c-2.98,0-5.4-2.42-5.4-5.4c0-1.81,0.89-3.42,2.26-4.4C12.92,3.04,12.46,3,12,3L12,3z"></path></svg><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP systemToggleIcon_QzmC"><path fill="currentColor" d="m12 21c4.971 0 9-4.029 9-9s-4.029-9-9-9-9 4.029-9 9 4.029 9 9 9zm4.95-13.95c1.313 1.313 2.05 3.093 2.05 4.95s-0.738 3.637-2.05 4.95c-1.313 1.313-3.093 2.05-4.95 2.05v-14c1.857 0 3.637 0.737 4.95 2.05z"></path></svg></button></div><div class="navbarSearchContainer_Bca1"></div></div></div><div role="presentation" class="navbar-sidebar__backdrop"></div></nav><div id="__docusaurus_skipToContent_fallback" class="theme-layout-main main-wrapper mainWrapper_z2l0"><div class="docsWrapper_hBAB"><button aria-label="Scroll back to top" class="clean-btn theme-back-to-top-button backToTopButton_sjWU" type="button"></button><div class="docRoot_UBD9"><aside class="theme-doc-sidebar-container docSidebarContainer_YfHR"><div class="sidebarViewport_aRkj"><div class="sidebar_njMd"><nav aria-label="Docs sidebar" class="menu thin-scrollbar menu_SIkG menuWithAnnouncementBar_GW3s"><ul class="theme-doc-sidebar-menu menu__list"><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item"><a class="menu__link" href="/visual-asset-management-system/release-2.7.0/"><span class="linkLabel_WmDU">Visual Asset Management System (VAMS)</span></a></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="true" href="/visual-asset-management-system/release-2.7.0/overview/solution-overview"><span class="categoryLinkLabel_W154">Overview</span></a></div><ul class="menu__list"><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/overview/solution-overview"><span class="linkLabel_WmDU">Solution Overview</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/overview/benefits"><span class="linkLabel_WmDU">Benefits</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/overview/use-cases"><span class="linkLabel_WmDU">Use Cases</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/overview/features"><span class="linkLabel_WmDU">Features</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/overview/costs"><span class="linkLabel_WmDU">Cost</span></a></li></ul></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" href="/visual-asset-management-system/release-2.7.0/concepts/overview"><span class="categoryLinkLabel_W154">Core Concepts</span></a></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" href="/visual-asset-management-system/release-2.7.0/architecture/overview"><span class="categoryLinkLabel_W154">Architecture</span></a></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" href="/visual-asset-management-system/release-2.7.0/deployment/prerequisites"><span class="categoryLinkLabel_W154">Deployment</span></a></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" href="/visual-asset-management-system/release-2.7.0/user-guide/getting-started"><span class="categoryLinkLabel_W154">User Guide</span></a></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret menu__link--active" role="button" aria-expanded="true" href="/visual-asset-management-system/release-2.7.0/developer/setup"><span class="categoryLinkLabel_W154">Developer Guide</span></a></div><ul class="menu__list"><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/setup"><span class="linkLabel_WmDU">Local Development Environment Setup</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/agentic-development"><span class="linkLabel_WmDU">Agentic Development</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/backend"><span class="linkLabel_WmDU">Backend Development</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/frontend"><span class="linkLabel_WmDU">Frontend Development</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/cdk"><span class="linkLabel_WmDU">CDK Infrastructure Development</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/opensearch"><span class="linkLabel_WmDU">OpenSearch</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/viewer-plugins"><span class="linkLabel_WmDU">Viewer Plugin Development</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/audit-logging"><span class="linkLabel_WmDU">Audit Logging</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/security"><span class="linkLabel_WmDU">Security: Developer Reference</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/permissions"><span class="linkLabel_WmDU">Permissions: Developer Reference</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/customizing-vams"><span class="linkLabel_WmDU">Extending VAMS in a Fork</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/workflow-execution-data-model-handoff"><span class="linkLabel_WmDU">Workflow Execution Data Model</span></a></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/data-syncing/overview"><span class="categoryLinkLabel_W154">Data Syncing</span></a></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret menu__link--active" role="button" aria-expanded="true" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addons-overview"><span class="categoryLinkLabel_W154">Add-ons</span></a></div><ul class="menu__list"><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-3 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addons-overview"><span class="linkLabel_WmDU">Add-ons Overview</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-3 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/garnet-framework"><span class="linkLabel_WmDU">Garnet Framework Integration</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-3 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/physna-integration"><span class="linkLabel_WmDU">Physna Integration</span></a></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret menu__link--active" role="button" aria-expanded="true" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview"><span class="categoryLinkLabel_W154">EDH Workstations</span></a></div><ul class="menu__list"><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview"><span class="linkLabel_WmDU">Overview</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/enable"><span class="linkLabel_WmDU">Enable</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link menu__link--active" aria-current="page" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/user-guide"><span class="linkLabel_WmDU">User Guide</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/resources"><span class="linkLabel_WmDU">Resources</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/uninstall"><span class="linkLabel_WmDU">Uninstall</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/cli-commands"><span class="linkLabel_WmDU">CLI Commands</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/cli-troubleshooting"><span class="linkLabel_WmDU">CLI Troubleshooting</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-4 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/mcp-tools"><span class="linkLabel_WmDU">MCP Tools</span></a></li></ul></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-3 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/addon/miris-spatial-streaming/overview"><span class="categoryLinkLabel_W154">Miris Spatial Streaming</span></a></div></li></ul></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" tabindex="0" href="/visual-asset-management-system/release-2.7.0/pipelines/overview"><span class="categoryLinkLabel_W154">Pipelines</span></a></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" tabindex="0" href="/visual-asset-management-system/release-2.7.0/cli/getting-started"><span class="categoryLinkLabel_W154">CLI Reference</span></a></div></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/mcp/mcp-server"><span class="linkLabel_WmDU">MCP Server</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/visual-asset-management-system/release-2.7.0/mcp/remote-mcp-server"><span class="linkLabel_WmDU">Remote MCP Server</span></a></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" tabindex="0" href="/visual-asset-management-system/release-2.7.0/api/overview"><span class="categoryLinkLabel_W154">API Reference</span></a></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/utilities/overview"><span class="categoryLinkLabel_W154">Utilities</span></a></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" tabindex="0" href="/visual-asset-management-system/release-2.7.0/developer/external-integrations/overview"><span class="categoryLinkLabel_W154">External Tool Integrations</span></a></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-2 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" tabindex="0" href="/visual-asset-management-system/release-2.7.0/troubleshooting/common-issues"><span class="categoryLinkLabel_W154">Troubleshooting</span></a></div></li></ul></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret" role="button" aria-expanded="false" href="/visual-asset-management-system/release-2.7.0/additional/quotas"><span class="categoryLinkLabel_W154">Additional</span></a></div></li></ul></nav><button type="button" title="Collapse sidebar" aria-label="Collapse sidebar" class="button button--secondary button--outline collapseSidebarButton_PEFL"><svg width="20" height="20" aria-hidden="true" class="collapseSidebarButtonIcon_kv0_"><g fill="#7a7a7a"><path d="M9.992 10.023c0 .2-.062.399-.172.547l-4.996 7.492a.982.982 0 01-.828.454H1c-.55 0-1-.453-1-1 0-.2.059-.403.168-.551l4.629-6.942L.168 3.078A.939.939 0 010 2.528c0-.548.45-.997 1-.997h2.996c.352 0 .649.18.828.45L9.82 9.472c.11.148.172.347.172.55zm0 0"></path><path d="M19.98 10.023c0 .2-.058.399-.168.547l-4.996 7.492a.987.987 0 01-.828.454h-3c-.547 0-.996-.453-.996-1 0-.2.059-.403.168-.551l4.625-6.942-4.625-6.945a.939.939 0 01-.168-.55 1 1 0 01.996-.997h3c.348 0 .649.18.828.45l4.996 7.492c.11.148.168.347.168.55zm0 0"></path></g></svg></button></div></div></aside><main class="docMainContainer_TBSr"><div class="container padding-top--md padding-bottom--lg"><div class="row"><div class="col docItemCol_VOVn"><div class="docItemContainer_Djhp"><article><nav class="theme-doc-breadcrumbs breadcrumbsContainer_Z_bl" aria-label="Breadcrumbs"><ul class="breadcrumbs"><li class="breadcrumbs__item"><a aria-label="Home page" class="breadcrumbs__link" href="/visual-asset-management-system/release-2.7.0/"><svg viewBox="0 0 24 24" class="breadcrumbHomeIcon_YNFT"><path d="M10 19v-5h4v5c0 .55.45 1 1 1h3c.55 0 1-.45 1-1v-7h1.7c.46 0 .68-.57.33-.87L12.67 3.6c-.38-.34-.96-.34-1.34 0l-8.36 7.53c-.34.3-.13.87.33.87H5v7c0 .55.45 1 1 1h3c.55 0 1-.45 1-1z" fill="currentColor"></path></svg></a></li><li class="breadcrumbs__item"><span class="breadcrumbs__link">Developer Guide</span></li><li class="breadcrumbs__item"><span class="breadcrumbs__link">Add-ons</span></li><li class="breadcrumbs__item"><span class="breadcrumbs__link">EDH Workstations</span></li><li class="breadcrumbs__item breadcrumbs__item--active"><span class="breadcrumbs__link">User Guide</span></li></ul></nav><div class="tocCollapsible_ETCw theme-doc-toc-mobile tocMobile_ITEo"><button type="button" class="clean-btn tocCollapsibleButton_TO0P">On this page</button></div><div class="theme-doc-markdown markdown"><header><h1>EDH Workstations User Guide</h1></header>
+<p>The EDH Workstations add-on lets you launch GPU workstations on a connected EDH cluster from VAMS, open them in your browser as Amazon DCV desktops, and, where the deployment enables container jobs, run simulation jobs on the same cluster. EDH itself calls a workstation a <em>virtual desktop</em>; this page says <em>workstation</em> for the VAMS record and <em>desktop</em> for the EDH object it wraps. Administrators register the images users launch, review and reclaim sessions, set the lease policy and, where enabled, build images from AMI recipes.</p>
+<div class="theme-admonition theme-admonition-note admonition_xJq3 alert alert--secondary"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M6.3 5.69a.942.942 0 0 1-.28-.7c0-.28.09-.52.28-.7.19-.18.42-.28.7-.28.28 0 .52.09.7.28.18.19.28.42.28.7 0 .28-.09.52-.28.7a1 1 0 0 1-.7.3c-.28 0-.52-.11-.7-.3zM8 7.99c-.02-.25-.11-.48-.31-.69-.2-.19-.42-.3-.69-.31H6c-.27.02-.48.13-.69.31-.2.2-.3.44-.31.69h1v3c.02.27.11.5.31.69.2.2.42.31.69.31h1c.27 0 .48-.11.69-.31.2-.19.3-.42.31-.69H8V7.98v.01zM7 2.3c-3.14 0-5.7 2.54-5.7 5.68 0 3.14 2.56 5.7 5.7 5.7s5.7-2.55 5.7-5.7c0-3.15-2.56-5.69-5.7-5.69v.01zM7 .98c3.86 0 7 3.14 7 7s-3.14 7-7 7-7-3.12-7-7 3.14-7 7-7z"></path></svg></span>note</div><div class="admonitionContent_BuS1"><p>The workstation pages appear only when the deployment enables the EDH Workstations add-on and your role allows them. For how the add-on works internally, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview">EDH Workstations Add-on</a>.</p></div></div>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="before-you-begin">Before you begin<a href="#before-you-begin" class="hash-link" aria-label="Direct link to Before you begin" title="Direct link to Before you begin" translate="no">​</a></h2>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="deployment-features">Deployment features<a href="#deployment-features" class="hash-link" aria-label="Direct link to Deployment features" title="Direct link to Deployment features" translate="no">​</a></h3>
+<p>The add-on and its optional parts are turned on in the deployment configuration. The pages read the enabled features at sign-in, so a section that is not enabled is not shown.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Feature</th><th>Deployment setting</th><th>What it adds</th></tr></thead><tbody><tr><td>EDH Workstations add-on</td><td><code>app.addons.useEdhWorkstations.enabled</code></td><td>The <strong>Virtual Workstations</strong> and <strong>Admin - Workstations</strong> navigation sections</td></tr><tr><td>Container jobs</td><td><code>app.addons.useEdhWorkstations.containers.enabled</code></td><td>The <strong>Simulations</strong> tab of the Workstations page</td></tr><tr><td>Amazon EKS backend for container jobs</td><td><code>app.addons.useEdhWorkstations.containers.eksEnabled</code></td><td>The <strong>Amazon EKS (experimental)</strong> backend on the <strong>Simulations</strong> tab</td></tr><tr><td>AMI builds</td><td><code>app.addons.useEdhWorkstations.amiBuilds.enabled</code></td><td>The <strong>AMI Recipes</strong> tab of the Workstation Admin page and the <strong>VAMS desktops</strong> images of <strong>Launch Workstation</strong></td></tr><tr><td>Leases</td><td>The lease policy on the Workstation Admin <strong>Settings</strong> tab, seeded from <code>app.addons.useEdhWorkstations.vdi.lease</code></td><td>The <strong>Remaining</strong> column, <strong>Expires in (hours)</strong> and <strong>Renew lease</strong></td></tr></tbody></table>
+<p>See <a class="" href="/visual-asset-management-system/release-2.7.0/deployment/configuration-reference#edh-workstations-appaddonsuseedhworkstations">EDH Workstations</a> in the configuration reference for every setting. To deploy an EDH cluster and enable the add-on, an administrator follows <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/enable">Enable the EDH Workstations Add-on</a>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="permissions-you-need">Permissions you need<a href="#permissions-you-need" class="hash-link" aria-label="Direct link to Permissions you need" title="Direct link to Permissions you need" translate="no">​</a></h3>
+<p>Workstation access follows the VAMS <a class="" href="/visual-asset-management-system/release-2.7.0/user-guide/permissions">two-tier permission model</a>: a web route shows a page, an API route allows an action, and a constraint on an EDH object type decides which images, instance types and job definitions that action may use.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>To</th><th>Your role needs</th></tr></thead><tbody><tr><td>See <strong>Virtual Workstations</strong> and the Workstations page</td><td>Web route <code>/edh/workstations</code></td></tr><tr><td>List, launch, connect to, stop, start, renew and delete your own workstations, and show the Windows password of your own Windows workstations</td><td><code>GET</code>, <code>POST</code> and <code>DELETE</code> on <code>/addon/edh/workstations</code>, with <code>edhWorkstation</code> constraints for the same methods</td></tr><tr><td>See image names, the launch catalog, the instance types and the lease policy</td><td><code>GET</code> on <code>/addon/edh/catalog</code>, with <code>edhImage</code> <code>GET</code> constraints for the images you may launch</td></tr><tr><td>Launch into a capacity reservation</td><td><code>GET</code> on <code>/addon/edh/catalog</code>, with <code>edhCapacityReservation</code> <code>GET</code> (see it in the launch wizard) and <code>POST</code> (launch into it) constraints for each reservation; with <code>GET</code> alone the wizard shows it as <code>(view only)</code>, and without them every launch is on-demand</td></tr><tr><td>Use the <strong>Simulations</strong> tab</td><td><code>GET</code>, <code>POST</code> (submit) and <code>DELETE</code> (kill) on <code>/addon/edh/containers</code>, with <code>edhContainer</code> constraints for the job definitions you may use</td></tr><tr><td>See <strong>Admin - Workstations</strong> and the Workstation Admin page</td><td>Web route <code>/edh/admin</code>, and the <code>/addon/edh/admin</code> routes each tab reads and changes, with <code>edhImage</code> and <code>edhWorkstation</code> constraints</td></tr></tbody></table>
+<p>The side navigation checks each link&#x27;s web route. <strong>My Workstations</strong> checks <code>/edh/workstations</code>, and <strong>Simulations</strong> checks the <code>/edh/workstations/simulations</code> route beneath it, so a <code>starts_with</code> constraint on <code>/edh/workstations</code> shows both; <strong>Workstation Admin</strong> checks <code>/edh/admin</code>.</p>
+<p>In a deployment with the add-on, the default <code>basicReadOnly</code> role can also open the <strong>Workstations</strong> page, list and connect to its own workstations, and browse the image catalog, but cannot launch, stop, start, renew or delete a workstation. The default <code>admin</code> role has full access to workstations, images and container jobs. See <a class="" href="/visual-asset-management-system/release-2.7.0/user-guide/permissions#default-roles">Default roles</a>.</p>
+<p>The <strong>EDH User</strong> and <strong>EDH Admin</strong> permission templates (<code>edh-user.json</code> and <code>edh-admin.json</code>) grant the workstation and administration rows and <code>GET</code> on the <code>/auth/routes</code> prefix, which covers the <code>GET /auth/routes/api/allowed</code> call the <strong>Workstations</strong> and <strong>Workstation Admin</strong> pages make to decide which actions to offer; neither grants the container job routes that the <strong>Simulations</strong> tab uses. For the templates, the constraint fields and the roles to create, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#permissions">Permissions</a>.</p>
+<p>On the <strong>Sessions</strong> tab of <strong>Workstation Admin</strong>, <strong>Stop</strong> is offered only for sessions the API would stop. A new launch that EDH lists as <code>pending</code> or <code>placing</code> and has not placed on an instance cannot be stopped (the API answers 409 &quot;This workstation has not been placed yet. Deactivate it instead.&quot;), so its menu offers <strong>Deactivate</strong> alone.</p>
+<div class="theme-admonition theme-admonition-info admonition_xJq3 alert alert--info"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M7 2.3c3.14 0 5.7 2.56 5.7 5.7s-2.56 5.7-5.7 5.7A5.71 5.71 0 0 1 1.3 8c0-3.14 2.56-5.7 5.7-5.7zM7 1C3.14 1 0 4.14 0 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm1 3H6v5h2V4zm0 6H6v2h2v-2z"></path></svg></span>Administrator roles that require MFA</div><div class="admonitionContent_BuS1"><p>The administrator role for the <strong>Workstation Admin</strong> page is created with <strong>Require Multi-Factor Authentication</strong> selected before the <code>edh-admin.json</code> template is imported into it (see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#roles">Roles</a>). Such a role applies only in a session signed in with multi-factor authentication through Amazon Cognito, so <strong>Admin - Workstations</strong> appears only after an MFA sign-in. See <a class="" href="/visual-asset-management-system/release-2.7.0/user-guide/permissions#mfa-required-roles">MFA-required roles</a>.</p></div></div>
+<div class="theme-admonition theme-admonition-tip admonition_xJq3 alert alert--success"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 12 16"><path fill-rule="evenodd" d="M6.5 0C3.48 0 1 2.19 1 5c0 .92.55 2.25 1 3 1.34 2.25 1.78 2.78 2 4v1h5v-1c.22-1.22.66-1.75 2-4 .45-.75 1-2.08 1-3 0-2.81-2.48-5-5.5-5zm3.64 7.48c-.25.44-.47.8-.67 1.11-.86 1.41-1.25 2.06-1.45 3.23-.02.05-.02.11-.02.17H5c0-.06 0-.13-.02-.17-.2-1.17-.59-1.83-1.45-3.23-.2-.31-.42-.67-.67-1.11C2.44 6.78 2 5.65 2 5c0-2.2 2.02-4 4.5-4 1.22 0 2.36.42 3.22 1.19C10.55 2.94 11 3.94 11 5c0 .66-.44 1.78-.86 2.48zM4 14h5c-.23 1.14-1.3 2-2.5 2s-2.27-.86-2.5-2z"></path></svg></span>When a workstation request is refused</div><div class="admonitionContent_BuS1"><ul>
+<li class="">Another user&#x27;s workstation answers <code>404</code> <code>Workstation not found</code> rather than <code>403</code>, because each user reaches only their own workstations.</li>
+<li class="">Launching or starting a workstation requires an interactive sign-in. A session authenticated with a VAMS API key, such as <code>vamscli</code> signed in with a workstation&#x27;s session key, receives <code>403</code>; use the web interface or a CLI session signed in with <code>vamscli auth login</code>.</li>
+<li class="">If the <strong>Workstations</strong> page opens but offers no actions, or every <strong>Workstation Admin</strong> tab reports <code>You do not have access to …</code>, the role lacks <code>GET</code> on <code>/auth/routes/api/allowed</code>, which these pages call to check which actions are allowed; a <code>GET</code> grant on the <code>/auth/routes</code> prefix covers it.</li>
+<li class="">The <strong>Simulations</strong> tab reports <code>You do not have access to container jobs.</code> when the role cannot call <code>GET /addon/edh/containers/jobs</code> (or <code>GET /auth/routes/api/allowed</code>). With the routes but no <code>edhContainer</code> constraint, the tab lists no jobs and offers no job definitions.</li>
+</ul></div></div>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="navigation">Navigation<a href="#navigation" class="hash-link" aria-label="Direct link to Navigation" title="Direct link to Navigation" translate="no">​</a></h2>
+<p>The add-on adds two sections to the side navigation panel: <strong>Virtual Workstations</strong> in the main menu, after <strong>Orchestrate &amp; Automate</strong>, and <strong>Admin - Workstations</strong> with the administration sections, after <strong>Admin - Auth</strong>. They are present when the deployment enables the add-on and appear as soon as you sign in, without a reload. Each link shows only when your role allows its web route (see <a href="#permissions-you-need" class="">Permissions you need</a>).</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="virtual-workstations">Virtual Workstations<a href="#virtual-workstations" class="hash-link" aria-label="Direct link to Virtual Workstations" title="Direct link to Virtual Workstations" translate="no">​</a></h3>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Navigation Item</th><th>Description</th></tr></thead><tbody><tr><td><strong>My Workstations</strong></td><td>Launch, connect to, stop, start, renew and delete your GPU workstations on the connected EDH cluster.</td></tr><tr><td><strong>Simulations</strong></td><td>Submit, follow and kill container jobs on the cluster. This item is only visible when container jobs are enabled for the add-on.</td></tr></tbody></table>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="admin---workstations">Admin - Workstations<a href="#admin---workstations" class="hash-link" aria-label="Direct link to Admin - Workstations" title="Direct link to Admin - Workstations" translate="no">​</a></h3>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Navigation Item</th><th>Description</th></tr></thead><tbody><tr><td><strong>Workstation Admin</strong></td><td>Review and reclaim every workstation session on the cluster, check capacity, register images, manage and duplicate AMI recipes where AMI builds are enabled, and set the workstation lease policy.</td></tr></tbody></table>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="how-workstations-work">How workstations work<a href="#how-workstations-work" class="hash-link" aria-label="Direct link to How workstations work" title="Direct link to How workstations work" translate="no">​</a></h2>
+<p>When you launch a workstation, VAMS asks the connected EDH cluster to create a desktop for you, and the cluster starts it as an Amazon EC2 instance. When you connect, your browser opens the desktop&#x27;s Amazon DCV session directly from the cluster rather than through VAMS, which is why your browser needs a network path to the cluster. The following diagram shows both paths.</p>
+<p><img decoding="async" loading="lazy" alt="EDH Workstations add-on overview" src="/visual-asset-management-system/release-2.7.0/assets/images/addon_edhWorkstations_overview-b3250e9e663ef27b6f5e4322dba412fd.png" width="2749" height="1272" class="img_ev3q"></p>
+<p>A launch is accepted at once and runs in the background, so a new workstation appears in the list straight away and moves through its states as the cluster reports them. A start of a stopped workstation is accepted the same way: the workstation reads <strong>Starting</strong> at once and the list follows it until it is <strong>Active</strong>. Stopping a workstation stops its Amazon EC2 instance and keeps its root disk, and starting it again starts the same instance; deleting it destroys both. A start that AWS cannot carry out, for example for lack of capacity, leaves the workstation stopped with its disk and says why; it never deletes the workstation. VAMS sets each workstation so that the cluster does not start it on its own; once that setting is in place, a stopped workstation stays stopped until it is started again (see <a href="#stopping-and-starting-a-workstation" class="">Stopping and starting a workstation</a>). Where the deployment time-boxes workstations with a lease, an expired workstation is stopped and, after a grace window, removed.</p>
+<!-- -->
+<p><em>Removed</em> is not a status badge: a deleted workstation leaves the list at the next refresh. The status badges are:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Badge</th><th>Meaning</th></tr></thead><tbody><tr><td><strong>Creating</strong></td><td>The launch is recorded and the cluster has not yet created a desktop for it.</td></tr><tr><td><strong>Starting</strong></td><td>The workstation is being started: the last phase of a launch, or a stopped workstation from the moment you choose <strong>Start</strong> until the cluster reports it running.</td></tr><tr><td><strong>Active</strong></td><td>The desktop is running, so <strong>Connect</strong> opens it.</td></tr><tr><td><strong>Stopping</strong></td><td>The cluster is still stopping the desktop, after a stop by you, an administrator, the cluster&#x27;s idle timer or the lease sweep. <strong>Start</strong> is offered once it has stopped.</td></tr><tr><td><strong>Start stalled</strong></td><td>The cluster accepted a start of a stopped workstation and has not reported it running after 30 minutes. Stop it, then start it again (see <a href="#when-a-start-stalls" class="">When a start stalls</a>).</td></tr><tr><td><strong>Launch stalled</strong></td><td>The cluster has not placed a new workstation 3 hours after its launch. Delete it, or wait (see <a href="#when-a-launch-stalls" class="">When a launch stalls</a>).</td></tr><tr><td><strong>Stopped</strong></td><td>Stopped by you, by an administrator, by the cluster&#x27;s idle timer, or by the lease sweep when the lease expired. A workstation whose start was refused also reads <strong>Stopped</strong>, with the reason beneath the badge (see <a href="#when-a-start-fails" class="">When a start fails</a>).</td></tr><tr><td><strong>Orphaned</strong></td><td>The launch was refused or failed. The reason is shown beneath the badge; delete the workstation to clear it.</td></tr></tbody></table>
+<p>Hovering over a badge shows the cluster&#x27;s own state for the desktop (for example <code>running</code>), or the explanation for an orphaned or lease-expired workstation or a refused start. For the full state model, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#session-states">Session states</a>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="why-a-launch-failed">Why a launch failed<a href="#why-a-launch-failed" class="hash-link" aria-label="Direct link to Why a launch failed" title="Direct link to Why a launch failed" translate="no">​</a></h3>
+<p>Beneath an <strong>Orphaned</strong> badge, the first line explains the failure in VAMS&#x27;s words (the sentences are listed under <a href="#troubleshooting" class="">Troubleshooting</a>). Where the cluster&#x27;s own record of the desktop names the AWS error behind the failure, or the setup step the desktop stopped at, a second line shows it:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Second line</th><th>What happened</th></tr></thead><tbody><tr><td><code>AWS: InsufficientInstanceCapacity (CreateCapacityReservation)</code></td><td>AWS had no capacity for the instance type where the cluster tried to place the desktop. The first line reads <strong>EDH found no available AWS capacity for the chosen instance type. Launch again later or choose another instance type.</strong></td></tr><tr><td><code>AWS: VcpuLimitExceeded (RunInstances)</code></td><td>The AWS account&#x27;s vCPU quota for the instance family is used up. The first line reads <strong>EDH refused the launch because a desktop, session or budget quota is used up. Delete a workstation or ask an administrator.</strong></td></tr><tr><td><code>AWS: &lt;error code&gt;</code> or <code>AWS: &lt;error code&gt; (&lt;operation&gt;)</code></td><td>Another AWS error, named by its code and, where the cluster recorded it, the AWS operation that returned it.</td></tr><tr><td><code>Desktop setup failed at &lt;step&gt;</code></td><td>The cluster created the desktop, but its setup stopped at the named step.</td></tr></tbody></table>
+<p>A failed launch without a second line is one for which VAMS read no such detail from the cluster. The <strong>Sessions</strong> tab of the Workstation Admin page shows administrators the same two lines. What to do for each is under <a href="#troubleshooting" class="">Troubleshooting</a>.</p>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-workstations-page">The Workstations page<a href="#the-workstations-page" class="hash-link" aria-label="Direct link to The Workstations page" title="Direct link to The Workstations page" translate="no">​</a></h2>
+<p>The <strong>Workstations</strong> page (<strong>Virtual Workstations</strong> &gt; <strong>My Workstations</strong>, <code>#/edh/workstations</code>) lists the GPU workstations you have launched on the connected EDH cluster, and each one opens in a browser tab as an Amazon DCV desktop. Where container jobs are enabled, the page shows a <strong>Workstations</strong> tab and a <strong>Simulations</strong> tab under one heading; see <a href="#the-simulations-view" class="">The Simulations view</a>.</p>
+<p>In a deployment without the add-on the page does not exist: an address such as <code>#/edh/workstations</code> opened from a bookmark shows <strong>Page not found</strong>. Ask a VAMS administrator whether the add-on is enabled.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-workstation-list">The workstation list<a href="#the-workstation-list" class="hash-link" aria-label="Direct link to The workstation list" title="Direct link to The workstation list" translate="no">​</a></h3>
+<p><strong>Launch Workstation</strong> sits above the list when your role allows launching, beside a search box and a refresh button. The search matches a workstation&#x27;s name, image name and image id, operating system, instance type, state and identifiers. The caption beside the refresh button says when the list was last read, such as <code>Updated 2 minutes ago</code>, and moves on as time passes. The list refreshes every 20 seconds, and every 5 seconds while a workstation is being created, started or stopped, as the refresh button&#x27;s tooltip says; a list left open in a hidden browser tab is not refreshed until you return to it.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Column</th><th>Description</th></tr></thead><tbody><tr><td><strong>Name</strong></td><td>The workstation name.</td></tr><tr><td><strong>Status</strong></td><td>The status badge. An orphaned or lease-expired workstation, and one whose start was refused, shows the reason beneath it.</td></tr><tr><td><strong>Image</strong></td><td>The name of the image the workstation was launched from: for an image built from an AMI recipe, the recipe&#x27;s name and build version, such as <code>Isaac Sim 6.2 v13</code>; else the image name. The image id shows only when neither VAMS nor the image catalog can name the image. A workstation that is active, stopped or being created and whose recipe has a newer build carries a <strong>Newer image: v14</strong> badge beneath the name; see <a href="#newer-image-builds" class="">Newer image builds</a>.</td></tr><tr><td><strong>OS</strong></td><td>Linux or Windows.</td></tr><tr><td><strong>Instance type</strong></td><td>The Amazon EC2 instance type. Beneath it, <strong>Capacity:</strong> names the capacity reservation the workstation was launched into (its label and id, or the id alone once an administrator has unregistered it), reads <strong>Capacity: On-demand (reservation full)</strong> when you chose a reservation that was full and it launched on-demand, or <strong>Capacity: On-demand (reservation &lt;label&gt; ended)</strong> (the id in place of the label once the reservation is unregistered) when the reservation it was launched into had ended and VAMS moved the stopped workstation to on-demand capacity to start it. An on-demand workstation shows no <strong>Capacity</strong> line.</td></tr><tr><td><strong>Created</strong></td><td>When the workstation was launched, in your local time.</td></tr><tr><td><strong>Remaining</strong></td><td>What is left of the workstation&#x27;s lease. Present only while the deployment&#x27;s lease policy is enabled.</td></tr><tr><td><strong>Connect</strong></td><td>Opens the desktop, or shows why it cannot be opened yet.</td></tr><tr><td><strong>Actions</strong></td><td>The <strong>⋮</strong> menu: <strong>Stop</strong>, <strong>Start</strong>, <strong>Renew lease</strong>, <strong>Show desktop sign-in</strong> and <strong>Delete</strong>, limited to the actions your permissions allow. A dash when none apply.</td></tr></tbody></table>
+<p>Select a column header to sort by it; the list shows 10 workstations per page. In a window narrower than 640 pixels, such as a phone&#x27;s, the list shows one card per workstation instead of the table: the name with its actions menu, the status badge, the image, the instance type, the remaining lease when the lease policy is enabled, and <strong>Connect</strong>.</p>
+<p>The actions menu offers <strong>Start</strong> only for a stopped workstation and <strong>Stop</strong> only for an active one, and neither while the workstation is being created, started or stopped; a <a href="#when-a-start-stalls" class="">stalled start</a> is offered <strong>Stop</strong>. <strong>Delete</strong> is always last. An action the menu shows that does not apply yet is shown disabled, with the reason beneath it; <strong>Show desktop sign-in</strong>, for example, says why connecting is unavailable.</p>
+<p>The <strong>Remaining</strong> column counts down the lease — <code>in 2 d 4 h</code>, <code>in 3 h 20 min</code>, <code>in 40 min</code> — and turns orange in the final hour. Once the lease expires it reads, in red, <code>Expired, stopping</code>, then <code>Expired, removed in 20 h</code> while the stopped workstation waits out the grace window, then <code>Expired, removing</code>. Hovering over the value shows the expiry date and time. A workstation launched without an expiry shows a dash.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="newer-image-builds">Newer image builds<a href="#newer-image-builds" class="hash-link" aria-label="Direct link to Newer image builds" title="Direct link to Newer image builds" translate="no">​</a></h3>
+<p>A workstation keeps the image it was launched from. When an administrator builds an AMI recipe again, a workstation launched from an older build keeps showing that build&#x27;s name and version, such as <code>Isaac Sim 6.2 v13</code>, also once the older build is no longer offered in <strong>Launch Workstation</strong>. Stopping and starting the workstation does not move it to the newer build.</p>
+<p>A workstation that is active, stopped or being created shows a <strong>Newer image: v14</strong> badge in its <strong>Image</strong> cell when its recipe has a newer build available. Hovering over the badge shows, and a screen reader reads with it: <code>This workstation runs v13 of Isaac Sim 6.2. v14 is the latest build. A workstation keeps the image it was launched from; launch a new workstation to use the latest build.</code> To use the newer build, launch a new workstation from it and delete the old one once you have moved your work. A workstation on the latest build, one launched from an image not built from a recipe, a deleted workstation and a failed launch show no badge.</p>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="launching-a-workstation">Launching a workstation<a href="#launching-a-workstation" class="hash-link" aria-label="Direct link to Launching a workstation" title="Direct link to Launching a workstation" translate="no">​</a></h2>
+<p><img decoding="async" loading="lazy" alt="The Launch workstation dialog on its Image step, listing the VAMS Isaac Sim Desktop image with the other VAMS desktops, and the standard images below them" src="/visual-asset-management-system/release-2.7.0/assets/images/edh_launch_workstation_image_step_20261112_v2.7-c519efef604f56caf7f7964658bee636.webp" width="820" height="1080" class="img_ev3q"></p>
+<ol>
+<li class="">On the Workstations page, choose <strong>Launch Workstation</strong>. The <strong>Launch workstation</strong> dialog opens on the <strong>Image</strong> step.</li>
+<li class="">Choose an image. The list holds the desktop images your role may launch, in two groups: <strong>VAMS desktops</strong>, the images built from an AMI recipe, and <strong>Standard images</strong>, every other image; a group with no images is not shown. Each group is sorted by name without regard to case, with numbers in numeric order, so <code>Ubuntu 9</code> comes before <code>Ubuntu 22</code>. Each card shows the image name, its operating system, its CPU architecture (such as <code>x86_64</code> or <code>arm64</code>) when the image records one, and its description, and a <strong>VAMS desktops</strong> image also shows the version of the build it comes from, such as <code>v3</code>, unless its name already says it, as <code>Isaac Sim 6.2 v3</code> does. A <strong>VAMS desktops</strong> image&#x27;s description is the one its recipe had when the image was built. Simulation images are never offered here.</li>
+<li class="">Choose <strong>Next</strong>, and complete the <strong>Name and size</strong> step. A field&#x27;s message appears once you leave the field, and <strong>Next</strong> stays disabled until every field on the step is valid.</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Description</th><th>Required</th></tr></thead><tbody><tr><td><strong>Workstation name</strong></td><td>1-256 letters, digits, spaces, hyphens, periods or underscores. Prefilled with the chosen image&#x27;s short name and the next free number, such as <code>isaac-sim-6-2-v13-1</code>: the image name in lower case, each run of characters other than letters and digits replaced by a hyphen, trimmed of hyphens and cut to 40 characters, then the lowest number from 1 that none of your listed workstations uses with that name. The name follows the chosen image until you type one of your own.</td><td>Yes</td></tr><tr><td><strong>Instance type</strong></td><td>The instance types the deployment allows that run the chosen image&#x27;s architecture; an image that records no architecture is offered every allowed type. Each option names the type with its vCPUs, memory and GPUs, such as <code>g5.2xlarge — 8 vCPU, 32 GiB, 1 × NVIDIA A10G (22.35 GiB)</code>, <code>g6f.large — 2 vCPU, 8 GiB, 1/8 × NVIDIA L4 (2.79 GiB)</code> for a type given part of a GPU, or <code>m7i.xlarge — 4 vCPU, 16 GiB</code>; the GPU memory is the figure Amazon EC2 states, in GiB. The types with GPUs come first, under <strong>GPU instance types</strong>, and the others after them, under <strong>Other instance types</strong>, each by family and then by size; when every type is of one kind, the list has no headings. When VAMS cannot read the sizes from Amazon EC2, the options are the type names alone, sorted by name with numbers in numeric order, so <code>g5.2xlarge</code> comes before <code>g5.12xlarge</code>. An image built from an AMI recipe that lists launch instance types is offered only the allowed types on that list: the Isaac Sim image is offered its GPU types only. For such an image, the first type on the recipe&#x27;s list that the image accepts is chosen for you; for any other image the field starts at <strong>Choose an instance type</strong>. Choosing another image clears an instance type the new image does not run or offer, and chooses the new image&#x27;s own type when it has one. Larger types carry more vCPUs and GPU memory and cost more while the workstation runs.</td><td>Yes</td></tr><tr><td><strong>Capacity</strong></td><td>Present when an administrator has registered a capacity reservation for the chosen instance type whose platform suits the image (<code>Linux/UNIX</code> for a Linux image, <code>Windows</code> for a Windows image), and your role grants it. <strong>On-demand</strong> launches an ordinary instance; each reservation reads <code>&lt;label&gt; (&lt;free&gt;/&lt;total&gt; free)</code>. A full reservation reads <code>&lt;label&gt; (full, will launch on-demand)</code> when the administrator set it to fall back, and the launch then runs on-demand; one that does not fall back reads <code>&lt;label&gt; (full)</code> and cannot be chosen. A reservation your role may see but not launch into reads <code>&lt;label&gt; (view only)</code> and cannot be chosen, and the hint beneath the field says so. A reservation in an Availability Zone where the cluster has no private subnet is not listed, since the cluster cannot launch into it. The first reservation with a free slot that you may launch into is chosen for you, else <strong>On-demand</strong>; a view-only reservation is never chosen for you. Choosing another instance type or image lists the reservations that suit it and clears a reservation that no longer does.</td><td>No</td></tr><tr><td><strong>Root disk size (GB)</strong></td><td>A whole number from 10 to 2048. Defaults to the chosen image&#x27;s root size within those bounds, or 100 when the image records none. It cannot be smaller than the root size the image records.</td><td>Yes</td></tr><tr><td><strong>Expires in (hours)</strong></td><td>Present when the lease policy is enabled and an administrator has not forced the lease. A whole number from 1 to the policy&#x27;s lease hours; leave it blank for a workstation with no expiry.</td><td>No</td></tr></tbody></table>
+<ol start="4">
+<li class="">Choose <strong>Next</strong>. The <strong>Review</strong> step lists the name, image, operating system, architecture (<code>-</code> when the image records none), instance type with its vCPUs, memory and GPUs, and root disk, <strong>Capacity</strong> when the field was offered (the reservation&#x27;s label and id, followed by <code>, full, will launch on-demand</code> for a full one, or <strong>On-demand</strong>) and, under a lease policy, <strong>Expires in</strong>: the hours you chose, <code>No expiry</code>, or the administrator&#x27;s value followed by <code>(set by administrator)</code>.</li>
+<li class="">Choose <strong>Launch</strong>. The dialog closes with the notification <strong>Workstation launch requested</strong>, and the workstation appears in the list as <strong>Creating</strong>.</li>
+</ol>
+<p><strong>Cancel</strong>, at the bottom of every step, closes the dialog as its close button does; nothing is launched.</p>
+<p>A launch that the service refuses keeps the dialog open with <strong>Launch failed:</strong> and the reason on the <strong>Review</strong> step. Choosing <strong>Launch</strong> again in the same dialog never creates a second workstation, because the retry carries the same launch key. When the launch request receives no reply, the dialog closes with the notification <strong>Launch outcome unknown</strong>: the workstation may still be starting, so wait for the list to refresh before launching again.</p>
+<p>A reservation that filled up after the wizard listed it, and that does not fall back, refuses the launch with <strong>The capacity reservation has no free capacity and does not allow an on-demand launch. Choose On-demand or another reservation, or try again once a slot is free.</strong> Go <strong>Back</strong>, choose <strong>On-demand</strong> or another reservation, and launch again. A capacity reservation is an administrator&#x27;s EC2 setting that holds instances of one type for the deployment; a workstation launched into one uses a held slot while it runs and gives it back when it stops.</p>
+<p>Where the deployment gives each Linux workstation its own VAMS sign-in for <code>vamscli</code>, a launch or a start that could not place that sign-in raises a <strong>Workstation sign-in not provisioned</strong> warning that stays on screen until you dismiss it. The warning says whether your account holds no roles (ask an administrator to assign one, then stop and start the workstation once it is active) or the sign-in could not be provisioned (the workstation still starts; stop and start it to try again). A lease renewal that could not replace the sign-in raises the same warning, whose text says to renew the lease again; see <a href="#the-workstations-vams-sign-in" class="">The workstation&#x27;s VAMS sign-in</a>. See <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#session-bootstrap">Session bootstrap</a>.</p>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="connecting-to-a-workstation">Connecting to a workstation<a href="#connecting-to-a-workstation" class="hash-link" aria-label="Direct link to Connecting to a workstation" title="Direct link to Connecting to a workstation" translate="no">​</a></h2>
+<p><strong>Connect</strong> is available when the workstation is <strong>Active</strong>. Until then the control is inactive and shows the reason beneath it: <code>Available once the workstation is running.</code>, <code>Start the workstation to connect.</code> or <code>The launch did not complete.</code></p>
+<p>A workstation can also be <strong>Active</strong> and still not connectable, when the desktop is running but its remote display session has ended. <code>The workstation is running but its remote display session has ended. Stop it, then start it again, to reconnect.</code> then appears beneath <strong>Connect</strong>. VAMS notices an ended display session within about five minutes on <strong>My Workstations</strong>, and at once when you read the workstation with <code>vamscli edh workstation get</code> or the MCP <code>get_edh_workstation</code> tool, not only when you choose <strong>Connect</strong>. <strong>Connect</strong> stays available and checks again when chosen, so a session that was only briefly unreachable opens normally; a session that has ended answers with the same sentence in a <strong>Connect failed</strong> notification. Stop the workstation, then start it again: in EDH&#x27;s default high-scale layout the cluster registers a desktop&#x27;s display session with its Amazon DCV broker only while it places or starts the desktop, so rebooting the desktop from inside does not bring the session back.</p>
+<p>A workstation that has run can also show <code>The workstation&#x27;s remote display is not responding; its disk and data are kept. Wait a few minutes, or stop it, then start it again, to reconnect.</code> beneath <strong>Connect</strong>, whatever its state: EDH checks each running desktop&#x27;s Amazon DCV server and marks the desktop in error when the check fails. The workstation keeps its disk and data; the badge keeps its state (<strong>Starting</strong> for a workstation held between a start and running), the row&#x27;s menu offers <strong>Stop</strong> and not <strong>Start</strong>, and, while the workstation reads <strong>Active</strong>, <strong>Connect</strong> stays available and checks again when chosen. Once EDH moves the desktop on, the sentence goes. If it stays, stop the workstation, wait for <strong>Stopped</strong>, then start it again. Do not delete it.</p>
+<p>Choosing <strong>Connect</strong> opens a new browser tab at once, requests the connection address, and loads the Amazon DCV desktop in that tab. The address is requested only when you choose <strong>Connect</strong> and is never kept in the page. If the browser blocks the new tab, a <strong>Connect failed</strong> notification asks you to allow pop-ups for the site and try again.</p>
+<p><img decoding="async" loading="lazy" alt="The desktop of an Isaac Sim workstation: Isaac Sim with a warehouse scene opened from VAMS, and the VAMS Connector window listing the asset&amp;#39;s files with the Open Stage, Add USD Reference and Download Only actions" src="/visual-asset-management-system/release-2.7.0/assets/images/edh_workstation_isaacsim_desktop_20261112_v2.7-231ae1b0e377810869e03e1218225cf6.webp" width="1600" height="875" class="img_ev3q"></p>
+<p>The address is the Amazon DCV connection URL that EDH returns for the desktop. It points at the EDH cluster&#x27;s DCV entry point, which passes the session on to the desktop instance: in EDH&#x27;s default high-scale layout, a Network Load Balancer in front of the Amazon DCV Connection Gateway, which relays the session, or, in its standard layout, the EDH Application Load Balancer. VAMS never proxies, frames or stores the desktop traffic. Your browser therefore needs a network path to that entry point: where the cluster&#x27;s load balancer is internal, connect from the corporate network or over a VPN. Where it is internet-facing, the cluster admits only the address ranges an administrator has put on its client list, so a network that is not on the list cannot open the desktop. See <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#architecture">Architecture</a>.</p>
+<p>In EDH&#x27;s default configuration that entry point presents a self-signed certificate, so the browser warns that the connection is not private before the desktop opens: accept the certificate for that host to continue or, where browser policy does not allow that, ask your administrator (see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/enable#browser-access-to-amazon-dcv">Browser access to Amazon DCV</a>).</p>
+<p>A Linux workstation needs no password and does not lock its screen, whether it is idle or not: Amazon DCV, which signs in the connection <strong>Connect</strong> opens, controls access to it. A Windows workstation opens at the Windows sign-in screen after each start; once you are signed in, one built from the current image does not lock while you are connected and idle. See <a href="#signing-in-to-the-desktop" class="">Signing in to the desktop</a>. A workstation launched from an image built earlier can still lock; see <a href="#troubleshooting" class="">Troubleshooting</a>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="signing-in-to-the-desktop">Signing in to the desktop<a href="#signing-in-to-the-desktop" class="hash-link" aria-label="Direct link to Signing in to the desktop" title="Direct link to Signing in to the desktop" translate="no">​</a></h3>
+<p>In the workstation&#x27;s <strong>⋮</strong> menu, <strong>Show desktop sign-in</strong> shows how to sign in to that workstation&#x27;s desktop. It is offered on Windows and Linux workstations alike, is available while <strong>Connect</strong> is, and otherwise shows the same reason beneath it. The dialog is titled <strong>Windows sign-in</strong> or <strong>Linux sign-in</strong> for the workstation.</p>
+<p><strong>Linux.</strong> No password is needed: Amazon DCV signs the session in, so <strong>Connect</strong> opens your desktop already signed in, and a workstation built from the current recipes does not lock its screen. The <strong>Linux sign-in</strong> dialog shows the <strong>User name</strong> the session runs as and <strong>No password is needed.</strong></p>
+<p><strong>Windows.</strong> After each start the desktop opens at the Windows sign-in screen, and you sign in with the user name and password <strong>Show desktop sign-in</strong> shows, after <strong>Send Ctrl + Alt + Del</strong>. Automatic sign-in at boot is not available yet: it depends on a fix in Engineering Development Hub (<a href="https://github.com/awslabs/engineering-development-hub/issues/164" target="_blank" rel="noopener noreferrer" class="">engineering-development-hub issue 164</a>), and no VAMS recipe turns it on.</p>
+<ol>
+<li class="">In the workstation&#x27;s <strong>⋮</strong> menu, choose <strong>Show desktop sign-in</strong>.</li>
+<li class="">The <strong>Windows sign-in</strong> dialog for the workstation shows the <strong>User name</strong> and the <strong>Password</strong>, masked. Choose <strong>Copy user name</strong> and <strong>Copy password</strong> to copy them, or <strong>Show password</strong> to read the password and <strong>Hide password</strong> to mask it again.</li>
+<li class="">Choose <strong>Close</strong>, then <strong>Connect</strong>. The desktop opens in a new tab at the Windows sign-in screen; choose <strong>Show desktop sign-in</strong> again in the VAMS tab to read the sign-in while you type it.</li>
+<li class="">In the Amazon DCV toolbar, open the menu under the computer name and choose <strong>Send Ctrl + Alt + Del</strong>. If Windows offers another account, as the first sign-in does with <strong>Administrator</strong>, choose your user name in the lower-left corner, then enter the password.</li>
+</ol>
+<p>Once you are signed in, a workstation built from the current image does not lock while idle or when the last connection to it closes, so until you stop it the next <strong>Connect</strong> opens your signed-in desktop. A workstation launched from an image built before the current recipe still locks when the last connection closes; the next <strong>Connect</strong> then opens at the lock screen, and the same password unlocks it. After a stop and start, the desktop opens at the sign-in screen again and the same password signs in; Windows then shows the <strong>Shutdown Event Tracker</strong>, which <strong>Cancel</strong> closes. The password is requested only when you open the dialog and is dropped when you close it; it is never written to the page address or to browser storage. Where the workstation signs in with a directory account, the dialog shows the user name and <strong>Sign in with your directory password.</strong> in place of a password: use your own directory password.</p>
+<p>From the command line, <code>vamscli edh workstation connect SESSION_ID --show-sign-in</code> prints the same sign-in for a Windows or a Linux workstation; see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/cli-commands#edh-workstation-connect">edh workstation connect</a>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="running-isaac-sim-scripts">Running Isaac Sim scripts<a href="#running-isaac-sim-scripts" class="hash-link" aria-label="Direct link to Running Isaac Sim scripts" title="Direct link to Running Isaac Sim scripts" translate="no">​</a></h3>
+<p><img decoding="async" loading="lazy" alt="Isaac Sim&amp;#39;s Script Editor on an Isaac Sim workstation after a Python script ran: the output lines report a scene manifest written, then uploaded with a map to a VAMS asset" src="/visual-asset-management-system/release-2.7.0/assets/images/edh_workstation_isaacsim_script_editor_20261113_v2.7-3783dd611d7bae364dc0e8cac4dd0a1f.webp" width="1027" height="1080" class="img_ev3q"></p>
+<p>On an Isaac Sim workstation, run Isaac Sim&#x27;s standalone Python scripts in a terminal with <code>vams-isaacsim-python</code> in place of NVIDIA&#x27;s <code>./python.sh</code> or <code>/opt/isaacsim/python.sh</code>, for example <code>vams-isaacsim-python my_script.py --episodes 3</code>. It runs Isaac Sim&#x27;s own Python with the script&#x27;s arguments and keeps the files Isaac Sim writes while it runs (its data, cache and logs) in a folder of yours, <code>~/.local/share/ov/isaacsim-portable</code>. A script started with <code>python.sh</code> alone tries to write them inside the Isaac Sim install, which you cannot write to, and logs <code>Permission denied</code> for <code>.../kit/cache</code>; its shader database and Isaac Sim&#x27;s graph nodes then fail to load, so scripts that render or use graph nodes can fail. A script that rejects arguments it does not know stops with <code>unrecognized arguments: --portable-root …</code>; see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#headless-scripts">Headless scripts</a> for the one-line change it needs and for the other details. The Isaac Sim window the desktop opens at sign-in is not affected.</p>
+<p>Python can also run inside that Isaac Sim window from <strong>Window</strong> &gt; <strong>Script Editor</strong>, as the image shows, where scripts can import the VAMS Isaac Sim connector&#x27;s <a class="" href="/visual-asset-management-system/release-2.7.0/developer/external-integrations/isaacsim-connector#scripting-api">scripting API</a>.</p>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="stopping-and-starting-a-workstation">Stopping and starting a workstation<a href="#stopping-and-starting-a-workstation" class="hash-link" aria-label="Direct link to Stopping and starting a workstation" title="Direct link to Stopping and starting a workstation" translate="no">​</a></h2>
+<ol>
+<li class="">In the workstation&#x27;s row, open the <strong>⋮</strong> menu.</li>
+<li class="">Choose <strong>Stop</strong> to stop an <strong>Active</strong> workstation, or <strong>Start</strong> to start a <strong>Stopped</strong> one the cluster has finished stopping.</li>
+<li class="">For <strong>Stop</strong>, a confirmation dialog names the workstation and says that its open applications close and unsaved work in them is lost, and that its disk is kept. Choose <strong>Stop</strong> to stop it, or <strong>Cancel</strong> to leave it running. <strong>Start</strong> does not ask.</li>
+</ol>
+<p><strong>Stop</strong> stops the workstation&#x27;s Amazon EC2 instance and keeps its root disk, and <strong>Start</strong> starts the same instance again. While the stop is being sent, the dialog stays open and its button reads <strong>Stopping...</strong>. After <strong>Stop</strong>, the badge reads <strong>Stopping</strong> while the cluster stops the instance and until it next checks the desktop&#x27;s state, which can take several minutes, then <strong>Stopped</strong>. While the badge reads <strong>Stopping</strong>, <strong>Start</strong> is not offered; once it reads <strong>Stopped</strong>, and until the cluster reports the desktop <code>stopped</code>, <strong>Start</strong> is disabled with the hint <code>The workstation is still &lt;state&gt;; it can be started once it has stopped.</code>, naming the cluster&#x27;s state, for example <code>stopping</code> or <code>interrupted</code>; straight after a stop the hint can name <code>running</code> until the list is next refreshed. <strong>Start</strong> is accepted at once and runs in the background: the badge reads <strong>Starting</strong> straight away, the list refreshes every 5 seconds while it does, and the badge turns <strong>Active</strong> once the cluster reports the desktop running, which can take several minutes. While the badge reads <strong>Starting</strong>, neither <strong>Start</strong> nor <strong>Stop</strong> is offered, and <strong>Delete</strong> is disabled with the hint <code>A start of this workstation is in progress.</code> A start the cluster cannot carry out leaves the workstation <strong>Stopped</strong> with the reason beneath the badge; see <a href="#when-a-start-fails" class="">When a start fails</a>. The cluster can also stop an idle workstation on its own, at any hour: once it has been running for 2 hours, it is stopped when no client is connected to it and it is using little CPU and GPU. Unsaved work in its open applications is lost when it stops, so save before you disconnect. VAMS sets each workstation so that the cluster does not start it on its own, and a stopped workstation then stays stopped until you start it again. A workstation VAMS has not set yet, or one on a cluster that refuses the setting, can still be started by the cluster&#x27;s own schedule. For the exact conditions, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#desktop-schedule">Desktop schedule</a>. Neither action is offered for a launch that never received a desktop. While a stop, start, lease renewal or delete of a workstation is in progress, each of <strong>Stop</strong>, <strong>Start</strong>, <strong>Renew lease</strong> and <strong>Delete</strong> that the menu shows is disabled for it, with the hint <code>A start of this workstation is in progress.</code>, <code>A stop of this workstation is in progress.</code>, <code>A renew of this workstation is in progress.</code> or <code>A delete of this workstation is in progress.</code></p>
+<p>A notification confirms the request (<strong>Workstation stop requested</strong> or <strong>Workstation start requested</strong>). A request that the service refuses shows <strong>Stop failed</strong> or <strong>Start failed</strong> and a red banner above the list naming the workstation and the reason, which you dismiss with <strong>×</strong>. When the cluster does not confirm the request in time, the warning <strong>Stop not confirmed</strong> or <strong>Start not confirmed</strong> shows instead, without a banner, and the list is read again: the request may still be in progress, so wait for the list to show its outcome before trying again. While the cluster still reports the workstation stopped, choosing <strong>Start</strong> shows <strong>Start already in progress</strong> when another start of it is still being processed, for example from a second browser tab, when a start the cluster did not confirm was sent less than 3 minutes earlier, while VAMS is taking back the stopped workstation&#x27;s sign-in key, or while a lease renewal is still replacing that key.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="when-a-start-fails">When a start fails<a href="#when-a-start-fails" class="hash-link" aria-label="Direct link to When a start fails" title="Direct link to When a start fails" translate="no">​</a></h3>
+<p>A start that the cluster cannot carry out leaves the workstation <strong>Stopped</strong>. The workstation is never deleted for it: its instance and its root disk stay as they were, and you can start it again. Beneath the badge, the first line says why, and a second line names the AWS error and the Availability Zone where the cluster reported them, for example <code>AWS: InsufficientInstanceCapacity in us-west-2b</code>, or <code>AWS: Server.InsufficientInstanceCapacity in us-west-2b</code> when AWS accepted the start and then stopped the instance for lack of capacity. Hovering over the badge shows the first line too. Both lines stay until a start of the workstation is accepted; while a new start runs, the badge reads <strong>Starting</strong> and they are hidden.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>First line beneath the <strong>Stopped</strong> badge</th><th>What happened and what to do</th></tr></thead><tbody><tr><td>AWS had no capacity for &lt;instance type&gt; in this workstation&#x27;s Availability Zone (&lt;Availability Zone&gt;) when it was started. A stopped workstation keeps its disk and starts only in that zone, so it stays stopped; start it again later.</td><td>AWS had no free capacity for the instance type in the zone the workstation&#x27;s disk is in, for example <code>g5.16xlarge</code> in <code>us-west-2b</code>. A stopped workstation can start only where its disk is, so it cannot move to another zone or instance type; the cluster first tries to reserve capacity there and then, in its default configuration, an ordinary on-demand start. Choose <strong>Start</strong> again later, when AWS has capacity again. If you need a desktop now, launch a new workstation, which may be placed in another zone, and delete this one only once you no longer need its disk.</td></tr><tr><td>The capacity reservation has no free capacity; the workstation stays stopped. Start it again once a slot is free, or ask an administrator.</td><td>The workstation was launched into a capacity reservation, and every slot of it is in use. Choose <strong>Start</strong> again once a slot is free, or ask an administrator to free one.</td></tr><tr><td>The capacity reservation this workstation was launched into has ended, and VAMS could not move the workstation to on-demand capacity. Ask an administrator.</td><td>The reservation the workstation was launched into has expired or been cancelled, and VAMS could not switch the stopped workstation to on-demand capacity, so it did not start it. The workstation and its disk are kept. Ask an administrator, with the AWS line beneath it.</td></tr><tr><td>The workstation did not start; it is still stopped with its disk. Start it again, or ask an administrator.</td><td>The cluster refused the start for another reason, or the start never took effect. Choose <strong>Start</strong> again; if it fails again, ask an administrator to check the cluster, with the second line where there is one.</td></tr></tbody></table>
+<p>A workstation launched into a capacity reservation gives its slot back while it is stopped, and starts again in the same reservation while the reservation lasts; VAMS does not move it to another reservation, nor to on-demand because the reservation is full. Once the reservation has ended (expired or cancelled in EC2), a start moves the stopped workstation to on-demand capacity and starts it there: the start goes ahead as usual, and the <strong>Capacity</strong> line then reads <strong>Capacity: On-demand (reservation &lt;label&gt; ended)</strong>. The workstation keeps running on-demand from then on, also after later stops and starts.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="when-a-start-stalls">When a start stalls<a href="#when-a-start-stalls" class="hash-link" aria-label="Direct link to When a start stalls" title="Direct link to When a start stalls" translate="no">​</a></h3>
+<p>A start the cluster accepted, but has not reported running 30 minutes later, reads <strong>Start stalled</strong>. The cluster usually reports a started desktop running within minutes; this one stays in the cluster&#x27;s <code>pending</code> state. VAMS does not stop, delete or change the workstation for it, because the cluster may still finish the start: if it does, the badge turns <strong>Active</strong> on its own. Beneath the badge, and when you hover over it, the workstation shows:</p>
+<p><code>EDH has not finished starting this workstation after 30 minutes. Stop it, then start it again; if it stalls again, ask your administrator.</code></p>
+<p>There is no AWS line, because the cluster reported no error. While the badge reads <strong>Start stalled</strong>, <strong>Stop</strong> and <strong>Delete</strong> are offered, <strong>Start</strong> is not, and <strong>Connect</strong> is not available. To recover:</p>
+<ol>
+<li class="">Choose <strong>Stop</strong>. The badge reads <strong>Stopping</strong>, then <strong>Stopped</strong> once the cluster has stopped the desktop.</li>
+<li class="">Choose <strong>Start</strong> again.</li>
+<li class="">If the start stalls again, ask an administrator to check the cluster. The administrator sees the same badge and sentence on the <strong>Sessions</strong> tab.</li>
+</ol>
+<p>The list does not refresh every 5 seconds for a stalled start, because nothing changes until you act or the cluster finishes.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="when-a-launch-stalls">When a launch stalls<a href="#when-a-launch-stalls" class="hash-link" aria-label="Direct link to When a launch stalls" title="Direct link to When a launch stalls" translate="no">​</a></h3>
+<p>A new workstation the cluster has not placed 3 hours after its launch reads <strong>Launch stalled</strong>. A first boot can take well over an hour, for example while it installs a GPU driver, so VAMS waits that long before it says so; this one stays in the cluster&#x27;s <code>pending</code> or <code>placing</code> state. VAMS does not stop, delete or change the workstation for it, because the cluster may still place it: if it does, the badge turns <strong>Starting</strong> or <strong>Active</strong> on its own. Beneath the badge, and when you hover over it, the workstation shows:</p>
+<p><code>EDH has not placed this new workstation 3 hours after its launch. Delete it, or wait: EDH may still place it.</code></p>
+<p>There is no AWS line, because the cluster reported no error. While the badge reads <strong>Launch stalled</strong>, <strong>Delete</strong> is offered, <strong>Stop</strong> and <strong>Start</strong> are not, since the desktop never ran, and <strong>Connect</strong> is not available. To recover, delete the workstation (see <a href="#deleting-a-workstation" class="">Deleting a workstation</a>) and launch a new one; if new launches stall too, ask an administrator to check the cluster. The list does not refresh every 5 seconds for a stalled launch.</p>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="renewing-a-lease">Renewing a lease<a href="#renewing-a-lease" class="hash-link" aria-label="Direct link to Renewing a lease" title="Direct link to Renewing a lease" translate="no">​</a></h2>
+<p><strong>Renew lease</strong> appears in the <strong>⋮</strong> menu when the lease policy is enabled and the workstation carries an expiry. Its hint states the new window, for example <code>Extends the lease to 8 hours from now</code>. The renewal sets the expiry to the policy&#x27;s current lease hours counted from now, whatever length the workstation was launched with, and a notification confirms it with <strong>Workstation lease renewed</strong>.</p>
+<p>A workstation the lease sweep stopped shows &quot;The workstation&#x27;s lease has expired and it was automatically stopped.&quot; beneath its badge. To use it again:</p>
+<ol>
+<li class="">In the workstation&#x27;s row, open the <strong>⋮</strong> menu and choose <strong>Renew lease</strong>.</li>
+<li class="">Open the menu again and choose <strong>Start</strong>.</li>
+</ol>
+<p>Starting it before the renewal fails with &quot;The lease on this workstation has expired; renew it before starting&quot;. A lease-stopped workstation is deleted once the grace window has passed, so renew it before the window runs out. Administrators cannot renew another user&#x27;s lease. For the sweep schedule and the grace window, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#leases">Leases</a>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-workstations-vams-sign-in">The workstation&#x27;s VAMS sign-in<a href="#the-workstations-vams-sign-in" class="hash-link" aria-label="Direct link to The workstation&#x27;s VAMS sign-in" title="Direct link to The workstation&#x27;s VAMS sign-in" translate="no">​</a></h3>
+<p>Where the deployment gives each Linux workstation its own VAMS sign-in for <code>vamscli</code>, that sign-in lasts a fixed time from the workstation&#x27;s launch or its last start: 8 hours, unless the deployment sets another length. A Windows workstation receives none; where <code>vamscli</code> is installed on it, sign it in by hand with <code>vamscli auth login</code> (see <a class="" href="/visual-asset-management-system/release-2.7.0/cli/commands/setup-and-auth">Setup and Authentication</a>). Renewing the lease of an <strong>Active</strong> Linux workstation also gives it a new sign-in, which lasts as long from the renewal, and the sign-in it replaces keeps working until it expires. A Linux workstation whose image was built from a shipped recipe, such as an Amazon Linux 2023 or Isaac Sim desktop, picks the new sign-in up within about a minute. If its image was built from an earlier Isaac Sim recipe, which signs in only when the desktop session starts, run <code>/usr/local/bin/vams-session-bootstrap.sh</code> in a terminal on the workstation after the renewal; an image built from an earlier Amazon Linux 2023 recipe carries no VAMS CLI, so build the recipe again, or ask an administrator to, and launch a new workstation from the new image. A renewal that could not place a new sign-in raises the <strong>Workstation sign-in not provisioned</strong> warning: a sign-in the workstation still holds keeps working until it expires, and renewing the lease again tries once more. A renewal sent from the workstation&#x27;s own <code>vamscli</code>, which is signed in with the workstation&#x27;s sign-in, renews the lease only.</p>
+<p>Once the sign-in has expired, <code>vamscli</code> on the workstation reports <code>Override token has expired</code>, and the Isaac Sim connector&#x27;s status line shows the CLI&#x27;s refusal followed by <code>if this desktop was just started, its VAMS sign-in may not have completed; …</code>. To sign the workstation in again, renew its lease where it carries one. Where it does not — the deployment does not use leases, or the workstation was launched with no expiry — do either of the following:</p>
+<ul>
+<li class="">
+<p><strong>Stop the workstation, then start it.</strong> A start gives it a new sign-in, which it signs in with when its desktop session starts.</p>
+</li>
+<li class="">
+<p><strong>Sign in by hand</strong> in a terminal on the workstation, as yourself:</p>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">vamscli </span><span class="token parameter variable" style="color:#36acaa">--profile</span><span class="token plain"> </span><span class="token string" style="color:#e3116c">&quot;edh-</span><span class="token string variable" style="color:#36acaa">$(</span><span class="token string variable" style="color:#36acaa">/usr/local/bin/vams-instance-id</span><span class="token string variable" style="color:#36acaa">)</span><span class="token string" style="color:#e3116c">&quot;</span><span class="token plain"> auth login </span><span class="token parameter variable" style="color:#36acaa">-u</span><span class="token plain"> </span><span class="token operator" style="color:#393A34">&lt;</span><span class="token plain">user-id</span><span class="token operator" style="color:#393A34">&gt;</span><span class="token plain"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">vamscli </span><span class="token parameter variable" style="color:#36acaa">--profile</span><span class="token plain"> edh auth login </span><span class="token parameter variable" style="color:#36acaa">-u</span><span class="token plain"> </span><span class="token operator" style="color:#393A34">&lt;</span><span class="token plain">user-id</span><span class="token operator" style="color:#393A34">&gt;</span><br></div></code></pre></div></div>
+<p>The first command signs in the workstation&#x27;s own profile, which the Isaac Sim connector uses, and the second the <code>edh</code> profile terminals use. Both prompt for your password; for the other ways to sign in, see <a class="" href="/visual-asset-management-system/release-2.7.0/cli/commands/setup-and-auth">Setup and Authentication</a>. In Isaac Sim, <strong>Authentication</strong> in the connector window signs in the workstation&#x27;s own profile as well. The workstation&#x27;s next start or lease renewal replaces a sign-in made by hand.</p>
+</li>
+</ul>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="deleting-a-workstation">Deleting a workstation<a href="#deleting-a-workstation" class="hash-link" aria-label="Direct link to Deleting a workstation" title="Direct link to Deleting a workstation" translate="no">​</a></h2>
+<ol>
+<li class="">In the workstation&#x27;s row, open the <strong>⋮</strong> menu and choose <strong>Delete</strong>.</li>
+<li class="">In the confirmation dialog, choose <strong>Delete</strong>.</li>
+</ol>
+<p>Deleting a workstation destroys it and its root disk and cannot be undone. For a launch that never received a desktop, such as an <strong>Orphaned</strong> workstation, only the launch record is removed. A notification confirms the deletion with <strong>Workstation deleted</strong>, and the workstation leaves the list at the next refresh. A deletion the cluster does not confirm in time shows the warning <strong>Delete not confirmed</strong>; wait for the list to show its outcome before deleting again.</p>
+<p><strong>Delete</strong> is disabled while a launch or a start is still in progress, and while a stop, start, lease renewal or delete of the workstation you sent is still being answered, with the hint that names it (for example <code>A delete of this workstation is in progress.</code>). A launch that has no desktop yet becomes deletable 15 minutes after its last change, as the item&#x27;s hint says. A workstation whose badge reads <strong>Starting</strong> becomes deletable once it is <strong>Active</strong>, once its start has failed and it reads <strong>Stopped</strong>, or once it reads <strong>Start stalled</strong> or <strong>Launch stalled</strong>; until then <strong>Delete</strong> shows the hint <code>A start of this workstation is in progress.</code></p>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-simulations-view">The Simulations view<a href="#the-simulations-view" class="hash-link" aria-label="Direct link to The Simulations view" title="Direct link to The Simulations view" translate="no">​</a></h2>
+<p>The <strong>Simulations</strong> view runs container jobs on the cluster. It is present when the deployment enables container jobs, as the <strong>Simulations</strong> tab of the Workstations page, and has a route of its own beneath the page&#x27;s, <code>#/edh/workstations/simulations</code>. <strong>Virtual Workstations</strong> &gt; <strong>Simulations</strong> opens it directly, and choosing either tab changes the address, so each tab can be bookmarked. A role that may not list container jobs sees &quot;You do not have access to container jobs.&quot; inside the tab.</p>
+<p>The toolbar holds the <strong>Backend</strong> selector — <strong>AWS Batch</strong> and, where the deployment enables it, <strong>Amazon EKS (experimental)</strong> — a refresh button and <strong>Submit Job</strong>. For Amazon EKS, choose a <strong>Cluster</strong> first; the list stays empty with &quot;Choose a cluster to list its jobs.&quot; until you do. The list shows your jobs with their <strong>Name</strong>, <strong>Job id</strong>, <strong>Definition</strong> and <strong>Status</strong> (<strong>Queued</strong>, <strong>Running</strong>, <strong>Succeeded</strong> or <strong>Failed</strong>), and refreshes every 15 seconds.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="submitting-a-job">Submitting a job<a href="#submitting-a-job" class="hash-link" aria-label="Direct link to Submitting a job" title="Direct link to Submitting a job" translate="no">​</a></h3>
+<ol>
+<li class="">On the <strong>Simulations</strong> tab, choose <strong>Submit Job</strong>. The <strong>Submit container job</strong> dialog opens.</li>
+<li class="">Complete the fields:</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Description</th><th>Required</th></tr></thead><tbody><tr><td><strong>Job definition</strong> or <strong>Image URI</strong></td><td>For AWS Batch, one of the job definitions your role may use. For Amazon EKS, the container image URI.</td><td>Yes</td></tr><tr><td><strong>Job queue</strong> or <strong>EKS cluster</strong></td><td>For AWS Batch, the job queue; for Amazon EKS, the cluster, preset to the one chosen on the toolbar.</td><td>Yes</td></tr><tr><td><strong>Job name</strong></td><td>For AWS Batch, 1-128 letters, digits, hyphens and underscores, starting with a letter or digit. For Amazon EKS, up to 63 lower-case letters, digits and hyphens, starting and ending with a letter or digit.</td><td>Yes</td></tr><tr><td><strong>Command</strong></td><td>The command to run, split on whitespace.</td><td>No</td></tr><tr><td><strong>vCPUs</strong>, <strong>Memory (MiB)</strong>, <strong>GPUs</strong></td><td>Resource overrides as whole numbers: at least 1 vCPU, at least 512 MiB of memory, and 0 or more GPUs. Leave a field blank to keep the default.</td><td>No</td></tr></tbody></table>
+<ol start="3">
+<li class="">Choose <strong>Submit</strong>. The dialog closes with the notification <strong>Job submitted</strong>. A submission the service refuses keeps the dialog open with the reason. A submission the cluster does not confirm, because it did not answer in time or its answer could not be read, closes the dialog with the warning <strong>Submission not confirmed</strong>: the job may be running, so wait for the list to refresh before submitting it again.</li>
+</ol>
+<p>Which job definitions the dialog offers depends on your <code>edhContainer</code> constraints; see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#containers">Containers</a>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="killing-a-job">Killing a job<a href="#killing-a-job" class="hash-link" aria-label="Direct link to Killing a job" title="Direct link to Killing a job" translate="no">​</a></h3>
+<ol>
+<li class="">In the job&#x27;s row, open the <strong>⋮</strong> menu and choose <strong>Kill</strong>. The item is disabled once a job has succeeded or failed.</li>
+<li class="">In the <strong>Kill container job</strong> dialog, choose <strong>Kill</strong>. A killed job stops and cannot be resumed.</li>
+</ol>
+<p>A notification confirms the request with <strong>Job kill requested</strong>; a failure shows <strong>Kill failed</strong> and a red banner above the list, and a kill the cluster does not confirm in time shows the warning <strong>Kill not confirmed</strong> without a banner.</p>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-workstation-admin-page">The Workstation Admin page<a href="#the-workstation-admin-page" class="hash-link" aria-label="Direct link to The Workstation Admin page" title="Direct link to The Workstation Admin page" translate="no">​</a></h2>
+<p>The <strong>Workstation Admin</strong> page (<strong>Admin - Workstations</strong> &gt; <strong>Workstation Admin</strong>, <code>#/edh/admin</code>) gives administrators a view of the whole cluster. It calls each EDH desktop a <em>session</em> and has five tabs — <strong>Sessions</strong>, <strong>Capacity</strong>, <strong>Reservations</strong>, <strong>Images</strong> and <strong>Settings</strong> — plus <strong>AMI Recipes</strong> between <strong>Images</strong> and <strong>Settings</strong> where the deployment enables AMI builds (<code>app.addons.useEdhWorkstations.amiBuilds.enabled</code>). The page opens on the first tab your role may read, or on <strong>Sessions</strong> when it may read none; the selected tab is not kept in the URL.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Tab</th><th>What it shows</th></tr></thead><tbody><tr><td><strong>Sessions</strong></td><td>Every session on the cluster with its VAMS owner, the cluster&#x27;s state and the reason a launch failed, and a <strong>Stale sessions</strong> view of sessions to reclaim, which <strong>Stop</strong> and <strong>Deactivate</strong> act on. See <a href="#reviewing-and-reclaiming-sessions" class="">Reviewing and reclaiming sessions</a>.</td></tr><tr><td><strong>Capacity</strong></td><td>The cluster&#x27;s capacity at a glance: session and owner counts, the registered capacity reservations and how full each is, the running workstations by instance type, and the virtual desktop profiles. See <a href="#checking-capacity" class="">Checking capacity</a>.</td></tr><tr><td><strong>Reservations</strong></td><td>The Amazon EC2 capacity reservations launches may target, which administrators register, edit and unregister. See <a href="#registering-capacity-reservations" class="">Registering capacity reservations</a>.</td></tr><tr><td><strong>Images</strong></td><td>Every VDI (desktop) and simulation image registered on the cluster, which administrators register from an AMI and delete. See <a href="#registering-and-deleting-images" class="">Registering and deleting images</a>.</td></tr><tr><td><strong>AMI Recipes</strong></td><td>The AMI recipes the deployment ships and the ones administrators define, with their builds. See <a href="#managing-ami-recipes" class="">Managing AMI recipes</a>.</td></tr><tr><td><strong>Settings</strong></td><td>The workstation lease policy. See <a href="#setting-the-lease-policy" class="">Setting the lease policy</a>.</td></tr></tbody></table>
+<p>Each tab shows its contents only when your role may read them; otherwise it reads <code>You do not have access to &lt;what&gt;.</code>, for example <code>You do not have access to the lease policy.</code> While your permissions load, the tab reads <code>Loading permissions...</code>.</p>
+<p>Where your role allows the health check, the page header shows whether VAMS can reach the cluster: <code>EDH &lt;cluster id&gt;: reachable (&lt;n&gt; ms)</code>, or a reason in red — <code>unreachable</code>, <code>probe refused by EDH</code>, or <code>credential rejected — re-sync the EDH root key secret</code>, which asks an operator to write the cluster&#x27;s current root key into its secret (see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#root-key-rotation">Root key rotation</a>). With no answer at all, the header reads <code>EDH is unreachable or rejected the configured credential</code>. The check runs when the page opens and when you return to the browser window, unless the last answered check is less than 30 seconds old.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="reviewing-and-reclaiming-sessions">Reviewing and reclaiming sessions<a href="#reviewing-and-reclaiming-sessions" class="hash-link" aria-label="Direct link to Reviewing and reclaiming sessions" title="Direct link to Reviewing and reclaiming sessions" translate="no">​</a></h3>
+<p>The <strong>Sessions</strong> tab lists every session on the cluster, whoever owns it, with the columns <strong>Name</strong>, <strong>Session</strong> (the first eight characters of the EDH session id; hover over it for the whole id, or use its copy button), <strong>Owner</strong> (the VAMS user; the button beside the name copies the EDH user id, and its tooltip shows it), <strong>Status</strong> (the badge, with the cluster&#x27;s own state beneath it as <code>EDH state: &lt;state&gt;</code>), <strong>Instance type</strong> (with the <strong>Capacity:</strong> line beneath it, as on the Workstations page), <strong>Created</strong> and <strong>Actions</strong>. The search box matches whole session and user ids. It refreshes every 20 seconds. In a window narrower than 640 pixels, such as a phone&#x27;s, the tab shows one card per session instead of the table, as the Workstations page does: the name with its actions menu, the status badge with the <code>EDH state:</code> line beneath it, <strong>Owner</strong>, <strong>Instance type</strong> with its <strong>Capacity:</strong> line, <strong>Created</strong>, <strong>Session</strong> and, in the <strong>Stale sessions</strong> view, <strong>Why stale</strong>. The cards show 10 sessions per page, as the table does. The <strong>Status</strong> badge reads <strong>Starting</strong> for a session being started, <strong>Stopping</strong> for one the cluster is still stopping, <strong>Active</strong> as soon as the cluster reports it running, and <strong>Deleted</strong> for a session VAMS has recorded as deleted. A session whose start was refused shows the reason and the AWS detail line beneath its <strong>Stopped</strong> badge, as on the Workstations page (see <a href="#when-a-start-fails" class="">When a start fails</a>), and one whose start the cluster accepted but has not finished after 30 minutes reads <strong>Start stalled</strong>, with the same sentence beneath it (see <a href="#when-a-start-stalls" class="">When a start stalls</a>); <strong>Stop</strong> is offered for it, and the owner can start it again once it has stopped; the <code>EDH state:</code> line keeps the cluster&#x27;s own state. For a failed launch, the <strong>Status</strong> column shows the reason beneath the <strong>Orphaned</strong> badge and, where VAMS read it from the cluster, the AWS error or setup step on the line below, as on the Workstations page (see <a href="#why-a-launch-failed" class="">Why a launch failed</a>); the <strong>Stale sessions</strong> view shows them the same way. A quota error such as <code>AWS: VcpuLimitExceeded (RunInstances)</code> usually means the account&#x27;s Amazon EC2 vCPU quota for the instance family needs raising.</p>
+<p>To find sessions to reclaim, set <strong>View</strong> to <strong>Stale sessions</strong>. The view lists sessions stopped or orphaned for at least the number of minutes in <strong>Stopped for at least (minutes)</strong> (default 120; a new value applies when you leave the field or press Enter), stopped desktops VAMS did not launch, and sessions VAMS recorded that the cluster no longer lists. Its <strong>Why stale</strong> column reads <strong>Stopped in EDH</strong> or <strong>Not listed by EDH</strong>.</p>
+<ol>
+<li class="">In the session&#x27;s row, open the <strong>⋮</strong> menu and choose <strong>Stop</strong> or <strong>Deactivate</strong>.</li>
+<li class="">Confirm in the dialog. <strong>Stop</strong> is confirmed with the blue button, and the owner can start the session again from the Workstations page. <strong>Deactivate</strong> is confirmed with the red button: the cluster deletes the desktop and its root disk, so the owner&#x27;s work on it is lost.</li>
+</ol>
+<p><strong>Stop</strong> is not offered for a session the cluster no longer lists; deactivating such a session records it as deleted without a call to the cluster. A launch that has no desktop yet can be deactivated 15 minutes after its last change. Where each workstation has its own VAMS sign-in, both actions revoke it, and the desktop&#x27;s <code>vamscli</code> stops authorizing within about 45 seconds. A stop or deactivation the cluster does not confirm in time shows the warning <strong>Stop not confirmed</strong> or <strong>Deactivate not confirmed</strong>, and the list is read again. See <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#administration">Administration</a>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="checking-capacity">Checking capacity<a href="#checking-capacity" class="hash-link" aria-label="Direct link to Checking capacity" title="Direct link to Checking capacity" translate="no">​</a></h3>
+<p>The <strong>Capacity</strong> tab brings the cluster&#x27;s capacity together. Each part reads its own route, so a part your role may not read is left out, and a part whose read fails says so in place while the rest still shows.</p>
+<ul>
+<li class=""><strong>Summary cards</strong> — <strong>Total sessions</strong> and <strong>Distinct owners</strong> as the cluster reports them; <strong>Running</strong>, the sessions that are active or starting; <strong>Registered reservations</strong>; and <strong>Reserved slots</strong>, <code>&lt;in use&gt; of &lt;total&gt; in use</code> across the active reservations, where in use is every slot Amazon EC2 counts as taken, whether a VAMS workstation holds it or not.</li>
+<li class=""><strong>Sessions by EDH state</strong> — the number of sessions in each cluster state.</li>
+<li class=""><strong>Capacity reservations</strong> — each registered reservation&#x27;s <strong>Label</strong>, <strong>Instance type</strong>, <strong>Availability Zone</strong>, <strong>State</strong>, <strong>In use / total</strong>, <strong>VAMS workstations</strong> (the running VAMS workstations launched into it), <strong>End date</strong> and <strong>Enabled</strong>. <strong>In use / total</strong> reads — unless the reservation is <code>active</code>: Amazon EC2 keeps the last counts of a reservation that has expired or been cancelled. With none registered it reads &quot;No reservations registered. Launches use on-demand capacity.&quot; <strong>Manage reservations</strong> opens the <strong>Reservations</strong> tab.</li>
+<li class=""><strong>Running workstations by instance type</strong> — how many workstations of each type run, and the active reservations of that type with how full each is, or <strong>No active reservation</strong>.</li>
+<li class=""><strong>Virtual desktop profiles</strong> — each profile&#x27;s <strong>Id</strong>, <strong>Name</strong>, <strong>Allowed instance types</strong>, <strong>Max root size (GB)</strong> and <strong>Subnets</strong>. <strong>Allowed instance types</strong> shows a count per architecture, such as <code>x86_64: 120 types</code>; choose it to list the types by family, the GPU families (<code>g</code>, <code>gr</code> and <code>p</code>) first and each family&#x27;s sizes from smallest to largest. <strong>Subnets</strong> lists one subnet per line. A registered VDI image names one of these profiles by its id.</li>
+</ul>
+<p>The refresh button reads every part again. The tab has no timed refresh of its own: it reads the cluster again when you reopen the tab or return to the browser window more than 30 seconds after the last read; the running counts follow the session list, which refreshes every 20 seconds.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="registering-capacity-reservations">Registering capacity reservations<a href="#registering-capacity-reservations" class="hash-link" aria-label="Direct link to Registering capacity reservations" title="Direct link to Registering capacity reservations" translate="no">​</a></h3>
+<p>The <strong>Reservations</strong> tab lists the Amazon EC2 capacity reservations that workstations may launch into. Its contents show only when your role may read <code>/addon/edh/admin/capacity-reservations</code>, and <strong>Register reservation</strong>, <strong>Edit</strong> and <strong>Unregister</strong> show only when it may register, change or unregister one. The tab opens with: &quot;Register EC2 capacity reservations so users can launch workstations into reserved capacity. A user sees a reservation when their role allows it and the reservation is enabled, active, and in an Availability Zone the cluster can launch into. Launches use on-demand capacity otherwise.&quot; With no reservation registered, it reads &quot;No reservations registered. Launches use on-demand capacity.&quot;, with <strong>Register reservation</strong> beneath when your role may register one, and every launch is an ordinary on-demand launch.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Column</th><th>Description</th></tr></thead><tbody><tr><td><strong>Label</strong></td><td>The name the launch wizard shows.</td></tr><tr><td><strong>Reservation</strong></td><td>The EC2 capacity reservation id.</td></tr><tr><td><strong>Instance type</strong></td><td>The reservation&#x27;s instance type, read from EC2.</td></tr><tr><td><strong>Availability Zone</strong></td><td>Where the reservation holds its instances.</td></tr><tr><td><strong>Platform</strong></td><td>The reservation&#x27;s platform, such as <code>Linux/UNIX</code> or <code>Windows</code>; a Linux image launches only into <code>Linux/UNIX</code>, a Windows image only into <code>Windows</code>.</td></tr><tr><td><strong>State</strong></td><td>EC2&#x27;s state, such as <code>active</code> or <code>expired</code>; <strong>Not found in EC2</strong> when EC2 no longer knows the id, <strong>Unknown (EC2 read failed)</strong> when it could not be read. Beneath it, a warning reads <strong>No EDH subnet in &lt;Availability Zone&gt;</strong> when the cluster has no private subnet in the reservation&#x27;s Availability Zone: the cluster cannot launch into it, so users are not offered it.</td></tr><tr><td><strong>Free / total</strong></td><td>The free and total instance slots of an <code>active</code> reservation; — in any other state, since Amazon EC2 keeps the last counts of a reservation that has ended.</td></tr><tr><td><strong>End date</strong></td><td>When the reservation ends, in your local time, or <strong>No end date</strong>.</td></tr><tr><td><strong>Fallback</strong></td><td><strong>On-demand</strong>: a launch into the full reservation runs on-demand. <strong>Refuse</strong>: it is refused.</td></tr><tr><td><strong>Enabled</strong></td><td>Whether the launch wizard offers the reservation.</td></tr></tbody></table>
+<p>To register a reservation:</p>
+<ol>
+<li class="">Create the capacity reservation in Amazon EC2, in the deployment&#x27;s account and Region, for an instance type the deployment allows and in an Availability Zone where the EDH cluster has a private subnet. See the EDH requirements in <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/enable">Enable the add-on</a>.</li>
+<li class="">Choose <strong>Register reservation</strong>.</li>
+<li class="">Enter the <strong>Capacity reservation ID</strong> (<code>cr-</code> followed by 17 hexadecimal digits) and a <strong>Label</strong> of 1 to 64 letters, digits, spaces, hyphens, periods or underscores.</li>
+<li class="">Leave <strong>Fall back to on-demand when full</strong> selected to let a launch into the full reservation run on-demand, or clear it to refuse such a launch. Leave <strong>Enabled</strong> selected to offer the reservation.</li>
+<li class="">Choose <strong>Register</strong>. A reservation EC2 does not find in the account and Region is refused with <code>Capacity reservation not found in this account and Region</code> in the dialog, which stays open, and one in an Availability Zone where the cluster has no private subnet with <code>The capacity reservation&#x27;s Availability Zone (&lt;Availability Zone&gt;) has no EDH private subnet, so EDH cannot launch into it</code>. When VAMS cannot read the cluster&#x27;s private subnets, the reservation is registered and the check is made again at each launch.</li>
+</ol>
+<p><strong>Edit</strong> changes the label and the two switches; the id cannot change. <strong>Unregister</strong> asks for confirmation, then stops VAMS offering the reservation. Neither changes the reservation in EC2: it is billed until it ends or is cancelled there, whether workstations use it or not, and workstations launched into it keep running. A user sees a registered reservation only when their role grants it with an <code>edhCapacityReservation</code> constraint (the <strong>EDH Admin</strong> template grants every reservation, the <strong>EDH User</strong> template none); see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#permissions">Permissions</a>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="registering-and-deleting-images">Registering and deleting images<a href="#registering-and-deleting-images" class="hash-link" aria-label="Direct link to Registering and deleting images" title="Direct link to Registering and deleting images" translate="no">​</a></h3>
+<p>The <strong>Images</strong> tab lists every desktop (<strong>VDI</strong>) and <strong>Simulation</strong> image registered on the cluster, with the columns <strong>Kind</strong>, <strong>Stack name</strong>, <strong>AMI</strong>, <strong>OS</strong>, <strong>Architecture</strong>, <strong>Root (GB)</strong>, <strong>Profile</strong>, <strong>Description</strong> and <strong>Actions</strong>. The architecture column names the CPU architecture the cluster reports for the image, such as <code>x86_64</code> or <code>arm64</code>, and shows — when the cluster reports none. The toolbar holds a search box; filters by kind (VDI or simulation), OS and architecture, which the search narrows further and which return the list to its first page; a refresh button; the image count, <code>&lt;shown&gt; of &lt;total&gt; images</code> while a filter or the search narrows the list; and <strong>Register VDI image</strong> and <strong>Register simulation image</strong>, each shown when your role allows it. The description column shows the description the cluster stores for the image; VAMS does not change it once the image is registered. Only VDI images are offered in <strong>Launch Workstation</strong>.</p>
+<ol>
+<li class="">Choose <strong>Register VDI image</strong> or <strong>Register simulation image</strong>.</li>
+<li class="">Complete the fields:</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Image kind</th><th>Description</th></tr></thead><tbody><tr><td><strong>AMI ID</strong></td><td>Both</td><td><code>ami-</code> followed by 8 to 17 hexadecimal characters, for example <code>ami-0123456789abcdef0</code>.</td></tr><tr><td><strong>Stack name</strong></td><td>Both</td><td>The name the image is listed under in the EDH catalog; users see a VDI image under this name in <strong>Launch Workstation</strong>.</td></tr><tr><td><strong>Base OS</strong></td><td>VDI</td><td>The operating system EDH supports for a desktop image: Ubuntu, Amazon Linux, Rocky Linux, Red Hat Enterprise Linux or Windows Server releases.</td></tr><tr><td><strong>Root size (GB)</strong></td><td>Both</td><td>A whole number of 1 or more. Defaults to 100.</td></tr><tr><td><strong>Virtual desktop profile</strong> or <strong>Virtual desktop profile ID</strong></td><td>VDI</td><td>The cluster profile the desktop launches under: a list of the cluster&#x27;s profiles when your role can read the <strong>Capacity</strong> tab and the cluster returns profiles, otherwise the profile id shown on that tab.</td></tr><tr><td><strong>Target node profile ID</strong></td><td>Simulation</td><td>The id of an EDH target-node profile, a whole number of 0 or more.</td></tr><tr><td><strong>Launch tenancy</strong></td><td>VDI</td><td><strong>Default (shared hardware)</strong> or <strong>Dedicated instance</strong>.</td></tr><tr><td><strong>User data template ID</strong></td><td>Simulation</td><td>The EDH user-data template the image boots with, a whole number of 1 or more. Defaults to 1.</td></tr><tr><td><strong>User data variables (optional)</strong></td><td>Simulation</td><td><code>key=value</code> pairs separated by commas, for example <code>env=prod,team=sim</code>.</td></tr><tr><td><strong>Description (optional)</strong></td><td>Both</td><td>A description shown with the image.</td></tr></tbody></table>
+<ol start="3">
+<li class="">Choose <strong>Register</strong>. A field&#x27;s message appears beneath it after the first attempt, with a summary above the form asking you to correct the highlighted fields. A registration the cluster refuses, or one the cluster accepted that VAMS could not attach to the deployment&#x27;s default EDH project, shows <strong>Registration failed</strong> and keeps the dialog open; a successful one shows <strong>Image registered</strong>. A registration the cluster does not confirm in time closes the dialog with the warning <strong>Registration not confirmed</strong>, since the image may be registered; check the list before registering it again. The cluster refuses a second image under a stack name it already holds, so an image left unattached is attached to the project in EDH, or deleted on the <strong>Images</strong> tab and registered again.</li>
+</ol>
+<p>The registered image is attached to the deployment&#x27;s default EDH project, which is how users see it. To delete an image, open its <strong>⋮</strong> menu, choose <strong>Delete</strong>, and confirm; sessions already launched from it are not affected. A deletion the cluster does not confirm in time shows the warning <strong>Delete not confirmed</strong>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="managing-ami-recipes">Managing AMI recipes<a href="#managing-ami-recipes" class="hash-link" aria-label="Direct link to Managing AMI recipes" title="Direct link to Managing AMI recipes" translate="no">​</a></h3>
+<p>The <strong>AMI Recipes</strong> tab is present where the deployment enables AMI builds. An AMI recipe describes an image that Amazon EC2 Image Builder builds and VAMS registers in the EDH catalog.</p>
+<p>The list shows each recipe&#x27;s <strong>Kind</strong>, <strong>Recipe</strong> (display name and recipe id), <strong>Source</strong>, <strong>OS</strong>, <strong>Latest build</strong>, <strong>EDH stack</strong> and <strong>Enabled</strong>. A recipe whose <strong>Source</strong> is <strong>Config</strong> comes from the deployment configuration: it can be built, viewed and duplicated, and is changed in the configuration and redeployed, or by duplicating it into a recipe of your own. A recipe whose <strong>Source</strong> is <strong>Admin</strong> was defined on this tab. <strong>Latest build</strong> shows the newest build&#x27;s status and version, or <code>Never built</code>, and <code>Recipe is newer than latest build</code> once the recipe has changed since that build, with <strong>Build now</strong> beside it when your role may start a build, the recipe is enabled and no build of it is queued, building or registering. That <strong>Build now</strong> opens the confirmation the row menu&#x27;s <strong>Build now</strong> does.</p>
+<p>To define a recipe, choose <strong>New recipe</strong>, complete the fields, and choose <strong>Create recipe</strong>:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Description</th><th>Required</th></tr></thead><tbody><tr><td><strong>Recipe id</strong></td><td>2-40 lowercase letters, digits and hyphens, starting with a letter or a digit. Cannot be changed after the recipe is created.</td><td>Yes</td></tr><tr><td><strong>Display name</strong></td><td>The name shown in the list: up to 256 letters, digits, spaces, hyphens, periods, underscores and parentheses.</td><td>Yes</td></tr><tr><td><strong>Kind</strong></td><td><strong>VDI desktop</strong> or <strong>Simulation</strong>.</td><td>Yes</td></tr><tr><td><strong>OS family</strong></td><td>Linux or Windows. Changing it clears <strong>Base OS</strong>.</td><td>Yes</td></tr><tr><td><strong>Base OS</strong></td><td>For a VDI recipe, a base operating system of the chosen family.</td><td>VDI only</td></tr><tr><td><strong>Architecture</strong></td><td><code>x86_64</code> or <code>arm64</code>. A Windows recipe takes <code>x86_64</code> only, and choosing Windows selects it.</td><td>Yes</td></tr><tr><td><strong>Parent image</strong></td><td>An AMI id, an AWS Systems Manager public parameter path starting <code>ssm:/aws/service/</code>, or <code>edhStack:</code> followed by an EDH stack name. An AMI of another architecture family is refused.</td><td>Yes</td></tr><tr><td><strong>Build instance type</strong></td><td>The Amazon EC2 instance type the build runs on, for example <code>m7i.large</code>, which must run the recipe&#x27;s architecture. Up to eight, separated by commas, let EC2 Image Builder choose among them by availability.</td><td>Yes</td></tr><tr><td><strong>Launch instance types</strong></td><td>The instance types a desktop of the recipe&#x27;s image may launch on, up to 64, separated by commas, for example <code>g5.2xlarge, g6e.xlarge</code>; the field&#x27;s value is <code>launchInstanceTypes</code> in the recipe. <strong>Launch Workstation</strong> offers the image only the deployment&#x27;s types on the list. Leave it empty to offer every type the deployment allows. Changing it starts no build.</td><td>No</td></tr><tr><td><strong>Root disk size (GB)</strong></td><td>A whole number from 10 to 2048. Defaults to 100.</td><td>Yes</td></tr><tr><td><strong>Stack name</strong></td><td>The name the built image is registered under in the EDH catalog: up to 200 letters, digits, spaces, hyphens, periods and underscores, and not the stack name of another recipe, whatever its case.</td><td>Yes</td></tr><tr><td><strong>Profile id</strong></td><td>The EDH profile the registered image launches under, a whole number of 0 or more.</td><td>Yes</td></tr><tr><td><strong>Keep versions</strong></td><td>1 to 20. The AMIs of retired and failed builds beyond this many are deregistered, unless a desktop still uses one. Leave it empty for the deployment default.</td><td>No</td></tr><tr><td><strong>Recipe revision</strong></td><td>A whole number of 1 or more. Defaults to 1; raise it to rebuild from an unchanged recipe.</td><td>No</td></tr><tr><td><strong>Description</strong></td><td>Up to 256 characters.</td><td>No</td></tr><tr><td><strong>Components</strong></td><td>1 to 20 Amazon EC2 Image Builder components, each a <strong>Managed component ARN</strong> or an <strong>Inline document</strong> (a name and a YAML document that declares <code>schemaVersion</code>). <strong>Add component</strong> adds one.</td><td>Yes</td></tr></tbody></table>
+<p>A recipe&#x27;s <strong>⋮</strong> menu holds <strong>Build now</strong>, <strong>Builds</strong>, <strong>View</strong> (a configuration recipe) or <strong>Edit</strong> (an administrator&#x27;s recipe), <strong>Duplicate</strong>, and <strong>Delete</strong> (an administrator&#x27;s recipe). <strong>Build now</strong> is disabled for a recipe whose <strong>Enabled</strong> column reads No, and while its request for the recipe is being answered, with the hint <code>A build request for this recipe is in progress.</code> <strong>Build now</strong>, in the menu or beside <code>Recipe is newer than latest build</code>, first asks for confirmation: the dialog names the recipe and says that the build runs on an Amazon EC2 build instance of the recipe&#x27;s <strong>Build instance type</strong>, billed while the build runs, and that a build that succeeds registers the recipe&#x27;s next version and retires its other available builds. <strong>Start build</strong> starts the build and stays disabled until the request is answered; <strong>Cancel</strong> starts nothing. <strong>Start build</strong> reports <strong>Build started</strong>; <strong>Build queued</strong> when a build of other content is in progress, which the new build then waits behind; or <strong>Build already in progress</strong> when the recipe&#x27;s current content is already queued, building or registering, in which case nothing new starts. The list refreshes every 20 seconds while any build is queued, building or registering.</p>
+<p><strong>Builds</strong> lists the recipe&#x27;s builds, newest first, with their <strong>Version</strong>, <strong>Status</strong>, <strong>AMI</strong>, <strong>EDH stack</strong>, <strong>Requested</strong> and <strong>Completed</strong> times. A build that becomes <strong>Available</strong> is registered in the EDH catalog as the recipe&#x27;s stack name followed by its version (for example <code>Desktop v3</code>), appears on the <strong>Images</strong> tab and, for a VDI recipe, in <strong>Launch Workstation</strong>, and retires the recipe&#x27;s other available builds. <strong>Retry registration</strong> retries a build whose status is <strong>Registration failed</strong>, and <strong>Retire</strong> removes an <strong>Available</strong> build&#x27;s stack from the catalog, so no new session can be launched from it. VAMS deregisters the retired build&#x27;s AMI once no desktop uses it, so existing desktops can still be started. Until then the line <code>AMI deregistered once no desktop uses it</code> appears beneath the build&#x27;s status, followed by the ids of the instances that use the AMI when the last check found some. An older build whose AMI VAMS keeps for the same reason shows <code>AMI kept while in use: &lt;instance ids&gt;</code> there. When VAMS could not check which instances use the AMI, the red warning <code>in-use check failed (...)</code> appears beneath the status; a retired build still shows its line, without instance ids unless an earlier check found some.</p>
+<p><strong>Duplicate</strong> opens the recipe form as <strong>Duplicate recipe</strong>, filled in from the recipe: <strong>Recipe id</strong> is empty, <strong>Display name</strong> holds the recipe&#x27;s display name followed by <code> (copy)</code>, <strong>Stack name</strong> its stack name followed by <code> Copy</code>, and every other field is copied. A recipe that installs files bundled from the repository names them above <strong>Components</strong> as <code>Bundled files from &lt;recipe id&gt;: &lt;ids&gt;</code>; the copy keeps those files, and they cannot be changed. Enter a recipe id, change what you need, and choose <strong>Create recipe</strong>. The copy is an administrator&#x27;s recipe, enabled even when the recipe it copies is not, and is not built until you choose <strong>Build now</strong>; the tab reports <strong>Recipe duplicated</strong>. A duplicate the service refuses, for example because another recipe uses the stack name, reports <strong>Duplicate failed</strong> with the reason and keeps the form open, so give a second copy of the same recipe a stack name of its own. <strong>Edit</strong> on a duplicated recipe names its bundled files the same way.</p>
+<p>Deleting an administrator&#x27;s recipe removes the recipe and its build history. A recipe with a build that is queued, building or registering cannot be deleted until that build ends. Nor can a recipe with a build whose AMI VAMS has yet to remove, such as a build that shows <code>AMI deregistered once no desktop uses it</code> or <code>AMI kept while in use</code>: the delete reports <strong>Delete failed</strong> with <code>a build&#x27;s AMI removal is pending</code>. VAMS checks such AMIs every 30 minutes and removes each one once no desktop uses it; delete the recipe again after that. The AMIs it has built and their EDH stacks are left in place. When VAMS could not delete one of the recipe&#x27;s EC2 Image Builder resources (for example a component another image still uses), the recipe is still deleted and <strong>Recipe deleted with warnings</strong> names each resource it left; that notice stays until you close it, so you can remove those resources in EC2 Image Builder. For build states and redeploy behaviour, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#ami-recipes">AMI recipes</a>.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="setting-the-lease-policy">Setting the lease policy<a href="#setting-the-lease-policy" class="hash-link" aria-label="Direct link to Setting the lease policy" title="Direct link to Setting the lease policy" translate="no">​</a></h3>
+<p>The <strong>Settings</strong> tab holds, under <strong>Workstation leases</strong>, the one lease policy that applies to every workstation:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Field</th><th>Description</th></tr></thead><tbody><tr><td><strong>Expire workstations after a lease</strong></td><td>When selected, a workstation is stopped once its lease runs out and deleted after the grace hours. When cleared, no lease.</td></tr><tr><td><strong>Lease hours</strong></td><td>Hours until a workstation lease expires, from 1 to 720. Also the length a renewal grants.</td></tr><tr><td><strong>Force on all launches</strong></td><td>When selected, every launch receives <strong>Lease hours</strong> and users cannot choose their own expiry.</td></tr><tr><td><strong>Grace hours</strong></td><td>Hours a workstation stopped for an expired lease is kept before it is deleted, from 0 to 168.</td></tr></tbody></table>
+<p>Choose <strong>Save</strong> to write all four. A value out of range is reported beneath its field, and beneath <strong>Save</strong> the group shows who last changed the policy and when, or <code>Set at deployment on &lt;date&gt;</code> while the policy is the one the deployment seeded. A role without permission to save sees the values with &quot;You do not have permission to save settings.&quot; A policy change does not move an expiry already set on a workstation, while a change to <strong>Grace hours</strong> applies at the next sweep; see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#the-policy">The policy</a>.</p>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="direct-urls">Direct URLs<a href="#direct-urls" class="hash-link" aria-label="Direct link to Direct URLs" title="Direct link to Direct URLs" translate="no">​</a></h2>
+<p>The add-on&#x27;s pages use the same hash-based URLs as the rest of the web interface (see <a class="" href="/visual-asset-management-system/release-2.7.0/user-guide/web-interface#hash-based-urls-and-deep-linking">Hash-Based URLs and Deep Linking</a>):</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Target</th><th>URL Pattern</th></tr></thead><tbody><tr><td>Workstations</td><td><code>https://&lt;VAMS_WEBSITE&gt;/#/edh/workstations</code></td></tr><tr><td>Simulations</td><td><code>https://&lt;VAMS_WEBSITE&gt;/#/edh/workstations/simulations</code></td></tr><tr><td>Workstation Admin</td><td><code>https://&lt;VAMS_WEBSITE&gt;/#/edh/admin</code></td></tr></tbody></table>
+<hr>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="troubleshooting">Troubleshooting<a href="#troubleshooting" class="hash-link" aria-label="Direct link to Troubleshooting" title="Direct link to Troubleshooting" translate="no">​</a></h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Message</th><th>Where</th><th>What to do</th></tr></thead><tbody><tr><td>No images are available to launch.</td><td><strong>Launch workstation</strong> dialog</td><td>No desktop image is registered, or none that your role may launch. Ask an administrator.</td></tr><tr><td>No instance types are available in this deployment.</td><td><strong>Launch workstation</strong> dialog</td><td>The deployment allows no instance type of the cluster&#x27;s desktop profile. Ask an administrator.</td></tr><tr><td><code>No instance type in this deployment runs this image&#x27;s architecture (&lt;architecture&gt;). Choose another image or ask an administrator.</code></td><td><strong>Launch workstation</strong> dialog</td><td>No instance type the deployment allows runs the chosen image&#x27;s architecture. Choose an image of another architecture, or ask an administrator to allow a matching instance type.</td></tr><tr><td><code>No instance type this deployment allows is offered for this image. Choose another image or ask an administrator.</code></td><td><strong>Launch workstation</strong> dialog</td><td>The chosen image was built from an AMI recipe whose launch instance types name none of the types the deployment allows. Choose another image, or ask an administrator to allow one of the recipe&#x27;s types or to change the recipe&#x27;s <strong>Launch instance types</strong>.</td></tr><tr><td>Your EDH user account has not been provisioned. Ask an administrator to enable it.</td><td>Beneath an <strong>Orphaned</strong> badge</td><td>Ask an administrator to create your EDH account, then delete the workstation and launch again.</td></tr><tr><td>EDH refused the launch because a desktop, session or budget quota is used up. Delete a workstation or ask an administrator.</td><td>Beneath an <strong>Orphaned</strong> badge</td><td>Delete a workstation you no longer need, or ask an administrator to raise the quota, then launch again.</td></tr><tr><td>EDH found no available AWS capacity for the chosen instance type. Launch again later or choose another instance type.</td><td>Beneath an <strong>Orphaned</strong> badge</td><td>Delete the workstation, then launch again later or with another instance type. If it recurs, ask an administrator to add cluster subnets in more Availability Zones.</td></tr><tr><td>The chosen image is no longer available in EDH.</td><td>Beneath an <strong>Orphaned</strong> badge</td><td>Delete the workstation and launch from another image.</td></tr><tr><td>The capacity reservation had no free capacity and does not allow an on-demand launch. Launch again later, choose On-demand, or ask an administrator.</td><td>Beneath an <strong>Orphaned</strong> badge</td><td>The reservation filled between your launch and the cluster&#x27;s placement, and the administrator set it not to fall back. Delete the workstation, then launch again on <strong>On-demand</strong>, into another reservation, or once a slot is free.</td></tr><tr><td>The capacity reservation has no free capacity and does not allow an on-demand launch. Choose On-demand or another reservation, or try again once a slot is free.</td><td><strong>Launch failed:</strong> on the <strong>Review</strong> step</td><td>Choose <strong>Back</strong>, then <strong>On-demand</strong> or another reservation under <strong>Capacity</strong>, and launch again.</td></tr><tr><td>The capacity reservation this workstation was launched into has ended, and VAMS could not move the workstation to on-demand capacity. Ask an administrator.</td><td>Beneath a <strong>Stopped</strong> badge</td><td>The reservation has ended and VAMS could not switch the workstation to on-demand capacity. Ask an administrator, with the AWS line beneath it; see <a href="#when-a-start-fails" class="">When a start fails</a>.</td></tr><tr><td>Your role may view this capacity reservation but not launch into it</td><td><strong>Launch failed:</strong> on the <strong>Review</strong> step</td><td>Your role grants the reservation for viewing only. Choose <strong>Back</strong>, then <strong>On-demand</strong> or a reservation that is not marked <code>(view only)</code>, or ask an administrator to grant your role launching into it (<code>POST</code> on its <code>edhCapacityReservation</code>).</td></tr><tr><td><code>The capacity reservation&#x27;s Availability Zone (&lt;Availability Zone&gt;) has no EDH private subnet; choose another reservation or On-demand</code></td><td><strong>Launch failed:</strong> on the <strong>Review</strong> step</td><td>The cluster has no private subnet in the reservation&#x27;s Availability Zone, so it cannot launch into it. Choose <strong>Back</strong>, then <strong>On-demand</strong> or another reservation; an administrator sees <strong>No EDH subnet in &lt;Availability Zone&gt;</strong> on the <strong>Settings</strong> tab.</td></tr><tr><td>The capacity reservation has no free capacity; the workstation stays stopped. Start it again once a slot is free, or ask an administrator.</td><td>Beneath a <strong>Stopped</strong> badge</td><td>Every slot of the workstation&#x27;s reservation is in use. Choose <strong>Start</strong> again later, or ask an administrator to free a slot.</td></tr><tr><td><code>capacityReservationId is not registered</code> / <code>The capacity reservation is not active</code> / <code>instanceType does not match the capacity reservation</code> / <code>The capacity reservation&#x27;s platform does not match the image</code></td><td><strong>Launch failed:</strong> on the <strong>Review</strong> step</td><td>The reservation changed after the wizard listed it: it was unregistered or disabled, it expired or was cancelled in EC2, or it no longer suits the instance type or image. Close the dialog and launch again; the wizard lists the reservations that apply now.</td></tr><tr><td>The capacity reservation could not be read; try again</td><td><strong>Launch failed:</strong> on the <strong>Review</strong> step</td><td>VAMS could not read the reservation from EC2, so it did not launch. Choose <strong>Launch</strong> again, or choose <strong>On-demand</strong>.</td></tr><tr><td>No <strong>Capacity</strong> field in the <strong>Launch workstation</strong> dialog</td><td><strong>Name and size</strong> step</td><td>No registered, enabled and active reservation your role may see, in an Availability Zone where the cluster has a private subnet, suits the chosen instance type and image, so the launch is on-demand. Ask an administrator for a reservation or an <code>edhCapacityReservation</code> grant.</td></tr><tr><td><code>AWS: InsufficientInstanceCapacity (&lt;operation&gt;)</code>, or another capacity code: <code>InsufficientCapacity</code>, <code>InsufficientHostCapacity</code>, <code>InsufficientReservedInstanceCapacity</code>, <code>Unsupported</code></td><td>Second line beneath an <strong>Orphaned</strong> badge, or in the <strong>Status</strong> column of the <strong>Sessions</strong> tab</td><td>AWS had no capacity for the instance type. Delete the workstation and launch with another instance type; the same type launched again soon usually fails the same way. If it recurs across types, ask an administrator to add cluster subnets in more Availability Zones.</td></tr><tr><td><code>AWS: VcpuLimitExceeded (&lt;operation&gt;)</code>, or another limit code: <code>InstanceLimitExceeded</code>, <code>ReservationCapacityExceeded</code>, <code>MaxSpotInstanceCountExceeded</code></td><td>Second line beneath an <strong>Orphaned</strong> badge, or in the <strong>Status</strong> column of the <strong>Sessions</strong> tab</td><td>The AWS account&#x27;s quota for the instance family is used up. Stop or delete a workstation of the same family, or ask an administrator to raise the Amazon EC2 vCPU quota in Service Quotas, in the cluster&#x27;s account and Region (for G instance types, <strong>Running On-Demand G and VT instances</strong>), then delete the workstation and launch again.</td></tr><tr><td><code>Desktop setup failed at &lt;step&gt;</code></td><td>Second line beneath an <strong>Orphaned</strong> badge, or in the <strong>Status</strong> column of the <strong>Sessions</strong> tab</td><td>The cluster created the desktop but its setup stopped at the named step. Delete the workstation and launch again; if it recurs, give the step name to an administrator to check the cluster.</td></tr><tr><td>EDH refused the launch request. Try another image or instance type, or ask an administrator.</td><td>Beneath an <strong>Orphaned</strong> badge</td><td>Delete the workstation and launch with another image or instance type.</td></tr><tr><td>EDH reported an error while starting the workstation. / The launch did not complete in time. / The launch did not complete.</td><td>Beneath an <strong>Orphaned</strong> badge</td><td>Delete the workstation and launch again. If it recurs, ask an administrator to check the cluster.</td></tr><tr><td>The workstation&#x27;s lease has expired and it was automatically stopped.</td><td>Beneath a <strong>Stopped</strong> badge</td><td>Choose <strong>Renew lease</strong>, then <strong>Start</strong>.</td></tr><tr><td>The lease on this workstation has expired; renew it before starting</td><td><strong>Start failed</strong> banner</td><td>Choose <strong>Renew lease</strong>, then <strong>Start</strong>.</td></tr><tr><td><code>The workstation is still &lt;state&gt; in EDH; start it again once it has stopped.</code></td><td><strong>Start failed</strong> banner</td><td>The cluster has not finished stopping the workstation. Wait a few minutes, until hovering over the <strong>Stopped</strong> badge shows <code>stopped</code>, then choose <strong>Start</strong> again.</td></tr><tr><td>AWS had no capacity for &lt;instance type&gt; in this workstation&#x27;s Availability Zone (&lt;Availability Zone&gt;) when it was started. A stopped workstation keeps its disk and starts only in that zone, so it stays stopped; start it again later.</td><td>Beneath a <strong>Stopped</strong> badge, with <code>AWS: &lt;capacity error code&gt; in &lt;Availability Zone&gt;</code> on the line just beneath</td><td>AWS had no capacity for the instance type in the zone the workstation&#x27;s disk is in. The workstation and its disk are kept. Choose <strong>Start</strong> again later; see <a href="#when-a-start-fails" class="">When a start fails</a>.</td></tr><tr><td>The workstation did not start; it is still stopped with its disk. Start it again, or ask an administrator.</td><td>Beneath a <strong>Stopped</strong> badge</td><td>The cluster refused the start for another reason, or the start never took effect. Choose <strong>Start</strong> again; if it recurs, ask an administrator to check the cluster.</td></tr><tr><td>Launch outcome unknown</td><td>Notification after <strong>Launch</strong></td><td>Wait for the list to refresh. The workstation may have been created.</td></tr><tr><td>Stop not confirmed / Start not confirmed / Delete not confirmed</td><td>Notification after <strong>Stop</strong>, <strong>Start</strong> or <strong>Delete</strong></td><td>Wait for the list to refresh. The cluster may still be carrying out the request; send it again only once the list shows it was not carried out.</td></tr><tr><td>Start already in progress</td><td>Notification after <strong>Start</strong></td><td>Wait for the list to show the workstation starting. Another start of it is being processed, one the cluster did not confirm was sent less than 3 minutes ago, VAMS is taking back the workstation&#x27;s sign-in key, or a lease renewal is replacing it; a start is sent to the cluster again once 3 minutes have passed, or 5 minutes after a renewal or a take-back cut short.</td></tr><tr><td>Submission not confirmed / Kill not confirmed / Registration not confirmed / Delete not confirmed / Stop not confirmed / Deactivate not confirmed</td><td><strong>Simulations</strong> tab or Workstation Admin page</td><td>Wait for the list to refresh before sending the request again; the cluster may have carried it out.</td></tr><tr><td>Workstation sign-in not provisioned</td><td>Notification after <strong>Launch</strong>, <strong>Start</strong> or <strong>Renew lease</strong></td><td>Follow the message: ask for a role, stop and start the workstation once it is active, or, after a renewal, renew the lease again.</td></tr><tr><td><code>Override token has expired</code> / <code>if this desktop was just started, …</code></td><td><code>vamscli</code> or the Isaac Sim connector on the workstation</td><td>The workstation&#x27;s VAMS sign-in has expired. Renew the lease, stop and start the workstation, or sign in by hand; see <a href="#the-workstations-vams-sign-in" class="">The workstation&#x27;s VAMS sign-in</a>.</td></tr><tr><td><code>&lt;name&gt;: the browser blocked the new tab. Allow pop-ups for this site and try again.</code></td><td><strong>Connect failed</strong> notification</td><td>Allow pop-ups for the VAMS site in the browser and choose <strong>Connect</strong> again.</td></tr><tr><td>The desktop tab stays blank or shows the browser&#x27;s own cannot-reach error (no VAMS message)</td><td>The tab opened by <strong>Connect</strong></td><td>The browser cannot reach the EDH cluster&#x27;s DCV entry point. Where the cluster&#x27;s load balancer is internal, connect from the corporate network or over a VPN, then choose <strong>Connect</strong> again. Where it is internet-facing, ask an administrator to add your network&#x27;s range to its client list (<a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/enable#browser-access-to-amazon-dcv">Browser access to Amazon DCV</a>).</td></tr><tr><td>The workstation is running but its remote display session has ended. Stop it, then start it again, to reconnect.</td><td>Beneath <strong>Connect</strong>, or a <strong>Connect failed</strong> notification</td><td>The desktop runs but the cluster&#x27;s Amazon DCV broker no longer holds its display session. Choose <strong>Stop</strong>, then <strong>Start</strong> once it is <strong>Stopped</strong>. Rebooting the desktop does not help in EDH&#x27;s default high-scale layout, which registers the session with the broker only while it places or starts a desktop.</td></tr><tr><td>The workstation&#x27;s remote display is not responding; its disk and data are kept. Wait a few minutes, or stop it, then start it again, to reconnect.</td><td>Beneath <strong>Connect</strong>, or a <strong>Connect failed</strong> or <strong>Start failed</strong> notification</td><td>EDH marked the desktop in error because its Amazon DCV check failed. Wait a few minutes; if it stays, choose <strong>Stop</strong>, wait for <strong>Stopped</strong>, then <strong>Start</strong>. The disk is kept.</td></tr><tr><td>Amazon DCV shows <code>Error 10: Failed to communicate with server</code></td><td>The tab opened by <strong>Connect</strong></td><td>The desktop&#x27;s remote display session has ended. Stop the workstation, then start it again, and choose <strong>Connect</strong>; a reboot does not help in EDH&#x27;s default high-scale layout, for the reason above. <strong>My Workstations</strong> shows the sentence above beneath <strong>Connect</strong> within about five minutes, without a <strong>Connect</strong> first.</td></tr><tr><td>Desktop sign-in unavailable / Windows password is not available yet</td><td>Notification and the <strong>Windows sign-in</strong> dialog after <strong>Show desktop sign-in</strong></td><td>The workstation is running, but the cluster has not published its Windows password yet. Close the dialog, wait a few minutes and choose <strong>Show desktop sign-in</strong> again.</td></tr><tr><td>The desktop tab shows the Windows lock screen (<code>Press Ctrl+Alt+Delete to unlock</code>)</td><td>The tab opened by <strong>Connect</strong></td><td>Windows does not sign in on its own after a start, and a workstation from an image built before the current recipe locks when the last connection closes. Choose <strong>Send Ctrl + Alt + Del</strong> in the Amazon DCV toolbar, your user name, and the password from <strong>Show desktop sign-in</strong>; see <a href="#signing-in-to-the-desktop" class="">Signing in to the desktop</a>.</td></tr><tr><td>A Linux desktop shows the GNOME lock screen and asks for a password</td><td>The tab opened by <strong>Connect</strong></td><td>The workstation&#x27;s image was built before Linux desktops stopped locking. Run <code>sudo loginctl unlock-sessions</code> in AWS Systems Manager Session Manager, or ask an administrator to, then turn <strong>Automatic Screen Lock</strong> off under <strong>Settings</strong> &gt; <strong>Privacy &amp; Security</strong> &gt; <strong>Screen Lock</strong>; or launch a new workstation from an image built from the current recipe.</td></tr><tr><td><code>Root disk size must be a whole number between &lt;n&gt; and 2048 GB for this image.</code></td><td><strong>Name and size</strong> step of <strong>Launch workstation</strong></td><td>The chosen image records a root size larger than the size entered, and a workstation cannot launch with less. Enter at least the size the message names.</td></tr><tr><td>Available once the launch has been creating for 15 minutes.</td><td>Hint on a disabled <strong>Delete</strong></td><td>Wait for the launch to finish, or for 15 minutes after its last change.</td></tr><tr><td><code>A start of this workstation is in progress.</code> / <code>A stop of this workstation is in progress.</code> / <code>A renew of this workstation is in progress.</code> / <code>A delete of this workstation is in progress.</code></td><td>Hint on a disabled <strong>Stop</strong>, <strong>Start</strong>, <strong>Renew lease</strong> or <strong>Delete</strong></td><td>Wait for the request to be answered; the actions are available again once it has. A workstation whose badge reads <strong>Starting</strong> keeps <strong>Start</strong>, <strong>Stop</strong> and <strong>Delete</strong> disabled with the first hint until it is <strong>Active</strong>, its start has failed, or it reads <strong>Start stalled</strong>.</td></tr><tr><td><code>The workstation is still &lt;state&gt;; it can be started once it has stopped.</code></td><td>Hint on a disabled <strong>Start</strong></td><td>The cluster has not finished stopping the workstation, which can take several minutes after a stop. <strong>Start</strong> is enabled once the cluster reports the workstation <code>stopped</code> and the list refreshes.</td></tr><tr><td><code>A build request for this recipe is in progress.</code></td><td>Hint on a disabled <strong>Build now</strong></td><td>Wait for the notification that reports the build.</td></tr><tr><td><code>stackName is already used by another recipe</code></td><td><strong>Duplicate failed</strong>, <strong>Create failed</strong> or <strong>Update failed</strong> notification on the <strong>AMI Recipes</strong> tab</td><td>Another recipe registers its images under that stack name, whatever its case. Choose a stack name no other recipe uses.</td></tr><tr><td>An image built from an AMI recipe is listed under <strong>Standard images</strong></td><td><strong>Launch workstation</strong> dialog</td><td>The recipe&#x27;s build that registered the image is no longer available, or VAMS could not read the recipe builds. An administrator checks the recipe&#x27;s builds on the <strong>AMI Recipes</strong> tab.</td></tr><tr><td>You do not have access to container jobs.</td><td><strong>Simulations</strong> tab</td><td>Ask an administrator for the container routes and an <code>edhContainer</code> constraint.</td></tr><tr><td><code>You do not have access to &lt;what&gt;.</code></td><td>A Workstation Admin tab</td><td>Ask an administrator for <code>GET</code> on that tab&#x27;s <code>/addon/edh/admin</code> route. If every tab reads this, the role may lack <code>GET</code> on <code>/auth/routes</code>.</td></tr><tr><td><code>EDH &lt;cluster id&gt;: credential rejected — re-sync the EDH root key secret</code></td><td>Workstation Admin page header</td><td>An operator writes the cluster&#x27;s current root key into its secret; see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#root-key-rotation">Root key rotation</a>.</td></tr></tbody></table>
+<p>For the launch failure codes behind the orphaned messages, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview#failure-codes">Failure codes</a>. For command-line error messages, see <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/cli-troubleshooting">EDH Workstations CLI Troubleshooting</a>.</p>
+<div class="theme-admonition theme-admonition-tip admonition_xJq3 alert alert--success"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 12 16"><path fill-rule="evenodd" d="M6.5 0C3.48 0 1 2.19 1 5c0 .92.55 2.25 1 3 1.34 2.25 1.78 2.78 2 4v1h5v-1c.22-1.22.66-1.75 2-4 .45-.75 1-2.08 1-3 0-2.81-2.48-5-5.5-5zm3.64 7.48c-.25.44-.47.8-.67 1.11-.86 1.41-1.25 2.06-1.45 3.23-.02.05-.02.11-.02.17H5c0-.06 0-.13-.02-.17-.2-1.17-.59-1.83-1.45-3.23-.2-.31-.42-.67-.67-1.11C2.44 6.78 2 5.65 2 5c0-2.2 2.02-4 4.5-4 1.22 0 2.36.42 3.22 1.19C10.55 2.94 11 3.94 11 5c0 .66-.44 1.78-.86 2.48zM4 14h5c-.23 1.14-1.3 2-2.5 2s-2.27-.86-2.5-2z"></path></svg></span>CLI alternative</div><div class="admonitionContent_BuS1"><p>Workstation, container job and administration operations can also be performed from the command line. See <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/cli-commands">EDH Workstations CLI Commands</a>.</p></div></div>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="related-topics">Related topics<a href="#related-topics" class="hash-link" aria-label="Direct link to Related topics" title="Direct link to Related topics" translate="no">​</a></h2>
+<ul>
+<li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/overview">EDH Workstations Add-on</a> -- Configuration, architecture, permissions, leases and AMI recipes</li>
+<li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/enable">Enable the EDH Workstations Add-on</a> -- Deploying an EDH cluster for VAMS and enabling the add-on</li>
+<li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/user-guide/permissions">Permissions</a> -- How roles and constraints determine what you can reach</li>
+<li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/api/addon#edh-workstations-add-on">EDH Workstations add-on API</a> -- The routes behind these pages</li>
+</ul></div></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/enable"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Enable</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/visual-asset-management-system/release-2.7.0/developer/addon/edh-workstations/resources"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Resources</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#before-you-begin" class="table-of-contents__link toc-highlight">Before you begin</a><ul><li><a href="#deployment-features" class="table-of-contents__link toc-highlight">Deployment features</a></li><li><a href="#permissions-you-need" class="table-of-contents__link toc-highlight">Permissions you need</a></li></ul></li><li><a href="#navigation" class="table-of-contents__link toc-highlight">Navigation</a><ul><li><a href="#virtual-workstations" class="table-of-contents__link toc-highlight">Virtual Workstations</a></li><li><a href="#admin---workstations" class="table-of-contents__link toc-highlight">Admin - Workstations</a></li></ul></li><li><a href="#how-workstations-work" class="table-of-contents__link toc-highlight">How workstations work</a><ul><li><a href="#why-a-launch-failed" class="table-of-contents__link toc-highlight">Why a launch failed</a></li></ul></li><li><a href="#the-workstations-page" class="table-of-contents__link toc-highlight">The Workstations page</a><ul><li><a href="#the-workstation-list" class="table-of-contents__link toc-highlight">The workstation list</a></li><li><a href="#newer-image-builds" class="table-of-contents__link toc-highlight">Newer image builds</a></li></ul></li><li><a href="#launching-a-workstation" class="table-of-contents__link toc-highlight">Launching a workstation</a></li><li><a href="#connecting-to-a-workstation" class="table-of-contents__link toc-highlight">Connecting to a workstation</a><ul><li><a href="#signing-in-to-the-desktop" class="table-of-contents__link toc-highlight">Signing in to the desktop</a></li><li><a href="#running-isaac-sim-scripts" class="table-of-contents__link toc-highlight">Running Isaac Sim scripts</a></li></ul></li><li><a href="#stopping-and-starting-a-workstation" class="table-of-contents__link toc-highlight">Stopping and starting a workstation</a><ul><li><a href="#when-a-start-fails" class="table-of-contents__link toc-highlight">When a start fails</a></li><li><a href="#when-a-start-stalls" class="table-of-contents__link toc-highlight">When a start stalls</a></li><li><a href="#when-a-launch-stalls" class="table-of-contents__link toc-highlight">When a launch stalls</a></li></ul></li><li><a href="#renewing-a-lease" class="table-of-contents__link toc-highlight">Renewing a lease</a><ul><li><a href="#the-workstations-vams-sign-in" class="table-of-contents__link toc-highlight">The workstation&#39;s VAMS sign-in</a></li></ul></li><li><a href="#deleting-a-workstation" class="table-of-contents__link toc-highlight">Deleting a workstation</a></li><li><a href="#the-simulations-view" class="table-of-contents__link toc-highlight">The Simulations view</a><ul><li><a href="#submitting-a-job" class="table-of-contents__link toc-highlight">Submitting a job</a></li><li><a href="#killing-a-job" class="table-of-contents__link toc-highlight">Killing a job</a></li></ul></li><li><a href="#the-workstation-admin-page" class="table-of-contents__link toc-highlight">The Workstation Admin page</a><ul><li><a href="#reviewing-and-reclaiming-sessions" class="table-of-contents__link toc-highlight">Reviewing and reclaiming sessions</a></li><li><a href="#checking-capacity" class="table-of-contents__link toc-highlight">Checking capacity</a></li><li><a href="#registering-capacity-reservations" class="table-of-contents__link toc-highlight">Registering capacity reservations</a></li><li><a href="#registering-and-deleting-images" class="table-of-contents__link toc-highlight">Registering and deleting images</a></li><li><a href="#managing-ami-recipes" class="table-of-contents__link toc-highlight">Managing AMI recipes</a></li><li><a href="#setting-the-lease-policy" class="table-of-contents__link toc-highlight">Setting the lease policy</a></li></ul></li><li><a href="#direct-urls" class="table-of-contents__link toc-highlight">Direct URLs</a></li><li><a href="#troubleshooting" class="table-of-contents__link toc-highlight">Troubleshooting</a></li><li><a href="#related-topics" class="table-of-contents__link toc-highlight">Related topics</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Documentation</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/user-guide/getting-started">Getting Started</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/deployment/deploy-the-solution">Deployment Guide</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/api/overview">API Reference</a></li><li class="footer__item"><a class="footer__link-item" href="/visual-asset-management-system/release-2.7.0/cli/getting-started">CLI Reference</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Resources</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://github.com/awslabs/visual-asset-management-system" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub Repository<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/solutions/guidance/visual-asset-management-system-on-aws/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Solutions Guidance<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/" target="_blank" rel="noopener noreferrer" class="footer__link-item">AWS Physical AI Blog<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Blog Posts</div><ul class="footer__items clean-list"><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/gpu-accelerated-robotic-simulation-training-with-nvidia-isaac-lab-in-vams/" target="_blank" rel="noopener noreferrer" class="footer__link-item">GPU-Accelerated Robotic Simulation with Isaac Lab<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://aws.amazon.com/blogs/physical-ai/building-production-ready-3d-pipelines-with-aws-visual-asset-management-system-vams-and-4d-pipeline/" target="_blank" rel="noopener noreferrer" class="footer__link-item">Production-Ready 3D Pipelines<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.</div></div></div></footer></div>
+</body>
+</html>

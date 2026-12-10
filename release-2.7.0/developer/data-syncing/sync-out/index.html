@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Syncing Data Out | Visual Asset Management System (VAMS)</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" name="twitter:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" property="og:url" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/data-syncing/sync-out"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Syncing Data Out | Visual Asset Management System (VAMS)"><meta data-rh="true" name="description" content="Sync-out moves data from VAMS to an external system as it changes in VAMS. There are"><meta data-rh="true" property="og:description" content="Sync-out moves data from VAMS to an external system as it changes in VAMS. There are"><link data-rh="true" rel="icon" href="/visual-asset-management-system/release-2.7.0/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/data-syncing/sync-out"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/data-syncing/sync-out" hreflang="en"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/data-syncing/sync-out" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Syncing Data Out","item":"https://awslabs.github.io/visual-asset-management-system/release-2.7.0/developer/data-syncing/sync-out"}]}</script><link rel="stylesheet" href="/visual-asset-management-system/release-2.7.0/assets/css/styles.e6a99d95.css">
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.c88ffb31.js" defer="defer"></script>
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/main.681f8bac.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.840f640d.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/main.b59d2b28.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -18,8 +18,8 @@ two supported approaches:</p>
 <li class=""><strong>Event-driven integration</strong> — a backend add-on that subscribes to the VAMS change
 feed and pushes every relevant change to an external system in near real-time. This
 is the most reliable approach because every create, update, and delete flows through
-the same event backbone. The <a class="" href="/visual-asset-management-system/release-2.7.0/developer/garnet-framework">Garnet Framework</a> and
-<a class="" href="/visual-asset-management-system/release-2.7.0/developer/physna-integration">Physna</a> add-ons are built this way.</li>
+the same event backbone. The <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/garnet-framework">Garnet Framework</a> and
+<a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/physna-integration">Physna</a> add-ons are built this way.</li>
 <li class=""><strong>Pipeline-based export</strong> — a <a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/custom-pipelines">processing pipeline</a>
 that reads asset files and pushes them outward, triggered on file upload or run
 manually/on demand.</li>
@@ -114,7 +114,7 @@ queue.</p><p>The Garnet indexer queues follow the same convention. Each of the t
 dead-letter queue, which receives a message after three delivery attempts and retains it for
 14 days, and each event source reports partial batch failures. The Garnet stack&#x27;s
 <code>AwsSolutions-SQS3</code> suppression rests on the same ground: the dead-letter queues terminate the
-redrive chain. See <a class="" href="/visual-asset-management-system/release-2.7.0/developer/garnet-framework#failure-handling">Failure Handling</a>.</p><p>Give each source queue your add-on consumes a dead-letter queue of its own, so a message the
+redrive chain. See <a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/garnet-framework#failure-handling">Failure Handling</a>.</p><p>Give each source queue your add-on consumes a dead-letter queue of its own, so a message the
 target system rejected stays inspectable and can be redriven. A replay is a narrower recovery
 path: the <a class="" href="/visual-asset-management-system/release-2.7.0/developer/utilities/reindex">reindex utility</a> re-publishes asset and file records only,
 so it does not regenerate a database, database metadata, or asset-link change.</p></div></div>
@@ -303,8 +303,8 @@ conventions.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="related-pages">Related Pages<a href="#related-pages" class="hash-link" aria-label="Direct link to Related Pages" title="Direct link to Related Pages" translate="no">​</a></h2>
 <ul>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/developer/data-syncing/overview">Data Syncing Overview</a> — directions and approach selection</li>
-<li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/developer/garnet-framework">Garnet Framework Integration</a> — idempotent re-push reference</li>
-<li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/developer/physna-integration">Physna Integration</a> — version-marker change-detection reference</li>
+<li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/garnet-framework">Garnet Framework Integration</a> — idempotent re-push reference</li>
+<li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/developer/addon/physna-integration">Physna Integration</a> — version-marker change-detection reference</li>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/pipelines/custom-pipelines">Custom Pipelines</a> — building a pipeline for export</li>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/developer/utilities/reindex">Reindex Utility</a> — back-fill downstream indexers for existing data</li>
 <li class=""><a class="" href="/visual-asset-management-system/release-2.7.0/deployment/configuration-reference">Configuration Reference</a> — <code>app.addons</code> options</li>
