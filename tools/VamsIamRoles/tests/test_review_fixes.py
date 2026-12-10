@@ -164,5 +164,53 @@ class D3PlanIntegrity(AwsCase):
             self.assertEqual(world.iam.calls, [], statement)
 
 
+class D4Quotas(AwsCase):
+    def long_trust_plan(self, count: int):
+        plan_path, plan = self.make_plan()
+        role = plan["roles"][-1]  # the last role, so earlier roles would already exist when it fails
+        arns = [f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:vams-core-example-us-east-1-{n:04d}-function-name-*" for n in range(count)]
+        role["trust"]["Statement"][0].setdefault("Condition", {})["ArnLike"] = {"aws:SourceArn": arns}
+        self.write_plan(plan_path, plan)
+        return plan_path, plan, role
+
+    def test_a_trust_document_over_the_account_limit_fails_before_the_first_write(self):
+        plan_path, _plan, role = self.long_trust_plan(40)  # about 3,500 characters
+        world = World()
+        code, out, _err = self.apply_all(world, plan_path)
+        self.assertEqual(code, 6)
+        self.assertIn("trust document", json.loads(out)["error"]["message"])
+        self.assertEqual(world.iam.written(), [])
+        self.assertEqual(world.iam.roles, {})
+
+    def test_the_limit_is_the_one_the_account_reports(self):
+        plan_path, _plan, role = self.long_trust_plan(40)
+        world = World()
+        world.iam.trust_quota = 4096  # an account whose quota was raised
+        self.assertEqual(self.apply_all(world, plan_path)[0], 0)
+        world = World()
+        world.iam.trust_quota = 1024
+        code, _out, _err = self.apply_all(world, plan_path)
+        self.assertEqual((code, world.iam.roles), (6, {}))
+        plan_path, _plan, _role = self.long_trust_plan(80)  # more than 4,096 characters: over even a raised quota
+        world = World()
+        world.iam.trust_quota = 4096
+        self.assertEqual(self.apply_all(world, plan_path)[0], 6)
+
+    def test_a_missing_summary_key_falls_back_to_the_documented_limit_and_says_so(self):
+        plan_path, _plan, _role = self.long_trust_plan(40)
+        world = World()
+        original = world.iam.get_account_summary
+
+        def without_trust_quota():
+            summary = original()
+            del summary["SummaryMap"]["AssumeRolePolicySizeQuota"]
+            return summary
+
+        world.iam.get_account_summary = without_trust_quota
+        code, out, _err = self.apply_all(world, plan_path)
+        self.assertEqual(code, 6)
+        self.assertIn("2048", json.loads(out)["error"]["message"])
+
+
 if __name__ == "__main__":
     unittest.main()

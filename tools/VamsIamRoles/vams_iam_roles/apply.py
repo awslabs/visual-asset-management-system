@@ -21,9 +21,19 @@ from .live import Change, Desired, compare, desired_roles, execute, read_live, t
 from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
 from .trust import trust_problems
 
-DEFAULT_TRUST_LIMIT = 2_048
-RAISED_TRUST_LIMIT = 4_096
-DEFAULT_ROLE_QUOTA = 1_000
+# Documented IAM limits, used only when the account summary does not report one (IAM GetAccountSummary does for each key):
+# https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html
+# A trust document is limited to 2,048 characters unless the account's quota was raised (up to 4,096); the summary
+# key AssumeRolePolicySizeQuota carries the account's value, and when it is missing 2,048 is the limit.
+DEFAULT_QUOTAS = {
+    "RolesQuota": 1_000,
+    "PoliciesQuota": 1_500,
+    "AttachedPoliciesPerRoleQuota": MANAGED_POLICIES_PER_ROLE,
+    "AssumeRolePolicySizeQuota": 2_048,
+    "RolePolicySizeQuota": INLINE_LIMIT,
+    "PolicySizeQuota": MANAGED_LIMIT,
+    "VersionsPerPolicyQuota": 5,
+}
 
 
 def check_plan(plan: dict, account: str, partition: str) -> None:
@@ -75,34 +85,35 @@ def guard_plan(plan: dict, account: str, partition: str, known: tuple) -> None:
 
 
 def quota_check(summary: dict, desired: list[Desired], lives: dict) -> tuple[list[str], list[str]]:
-    """(shortfalls, notes): what the account limits would refuse, and what is close."""
+    """(shortfalls, notes): what the account limits would refuse, checked for every role before the first write."""
+    limit = {key: summary.get(key, default) for key, default in DEFAULT_QUOTAS.items()}
     short: list[str] = []
     notes: list[str] = []
+    for key in DEFAULT_QUOTAS:
+        if key not in summary:
+            notes.append(f"the account summary does not report {key}; the documented default {DEFAULT_QUOTAS[key]} is used")
     new_roles = sum(1 for d in desired if lives[d.name] is None)
-    roles, quota = summary.get("Roles"), summary.get("RolesQuota", DEFAULT_ROLE_QUOTA)
-    if roles is not None and roles + new_roles > quota:
-        short.append(f"IAM roles: {roles} used of {quota}, the plan creates {new_roles}")
-    per_role = summary.get("AttachedPoliciesPerRoleQuota", MANAGED_POLICIES_PER_ROLE)
+    roles = summary.get("Roles")
+    if roles is not None and roles + new_roles > limit["RolesQuota"]:
+        short.append(f"IAM roles: {roles} used of {limit['RolesQuota']}, the plan creates {new_roles}")
     new_policies = 0
     for d in desired:
-        if len(d.attached) > per_role:
-            short.append(f"{d.name}: {len(d.attached)} attached policies exceed the quota of {per_role} per role")
-        inline = [doc for doc in d.inline.values()]
-        if inline and compact_size([s for doc in inline for s in doc["Statement"]]) > INLINE_LIMIT:
-            short.append(f"{d.name}: inline policies exceed {INLINE_LIMIT} characters")
+        if len(d.attached) > limit["AttachedPoliciesPerRoleQuota"]:
+            short.append(f"{d.name}: {len(d.attached)} attached policies exceed the quota of {limit['AttachedPoliciesPerRoleQuota']} per role")
+        statements = [s for doc in d.inline.values() for s in doc["Statement"]]
+        if statements and compact_size(statements) > limit["RolePolicySizeQuota"]:
+            short.append(f"{d.name}: inline policies exceed {limit['RolePolicySizeQuota']} characters")
         for policy_name, doc in d.customer.items():
-            if compact_size(doc["Statement"]) > MANAGED_LIMIT:
-                short.append(f"{d.name}: customer-managed policy {policy_name} exceeds {MANAGED_LIMIT} characters")
+            if compact_size(doc["Statement"]) > limit["PolicySizeQuota"]:
+                short.append(f"{d.name}: customer-managed policy {policy_name} exceeds {limit['PolicySizeQuota']} characters")
             if lives[d.name] is None or policy_name not in lives[d.name].customer:
                 new_policies += 1
         size = len(compact_json(d.trust))
-        if size > RAISED_TRUST_LIMIT:
-            short.append(f"{d.name}: the trust document has {size} characters, above the maximum of {RAISED_TRUST_LIMIT}")
-        elif size > DEFAULT_TRUST_LIMIT:
-            notes.append(f"{d.name}: the trust document has {size} characters; the default quota is {DEFAULT_TRUST_LIMIT} (adjustable to {RAISED_TRUST_LIMIT})")
-    policies, policy_quota = summary.get("Policies"), summary.get("PoliciesQuota")
-    if policies is not None and policy_quota is not None and policies + new_policies > policy_quota:
-        short.append(f"customer-managed policies: {policies} used of {policy_quota}, the plan creates {new_policies}")
+        if size > limit["AssumeRolePolicySizeQuota"]:
+            short.append(f"{d.name}: the trust document has {size} characters, above the account limit of {limit['AssumeRolePolicySizeQuota']}")
+    policies = summary.get("Policies")
+    if policies is not None and policies + new_policies > limit["PoliciesQuota"]:
+        short.append(f"customer-managed policies: {policies} used of {limit['PoliciesQuota']}, the plan creates {new_policies}")
     return short, notes
 
 
@@ -157,7 +168,7 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
 
     planned: list[tuple[Desired | None, Change]] = []
     for d in desired:
-        for change in compare(d, lives[d.name], verify):
+        for change in compare(d, lives[d.name], verify, int(summary.get("VersionsPerPolicyQuota", DEFAULT_QUOTAS["VersionsPerPolicyQuota"]))):
             planned.append((d, change))
     names = {d.name for d in desired}
     prefix = plan["options"].get("namePrefix", "")

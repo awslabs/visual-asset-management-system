@@ -187,7 +187,7 @@ def read_live(iam: Any, desired: Desired) -> Live | None:
     )
 
 
-def compare(desired: Desired, live: Live | None, verify: Callable[[str], bool] | None = None) -> list[Change]:
+def compare(desired: Desired, live: Live | None, verify: Callable[[str], bool] | None = None, max_versions: int = MAX_POLICY_VERSIONS) -> list[Change]:
     name = desired.name
     changes: list[Change] = []
     if live is None:
@@ -213,7 +213,7 @@ def compare(desired: Desired, live: Live | None, verify: Callable[[str], bool] |
         if have is None:
             changes.append(Change(name, "create-policy", policy_name, data=(policy_name, arn)))
         else:
-            changes += _policy_changes(name, "update-policy", policy_name, have[0], document, (policy_name, arn), have[1] >= MAX_POLICY_VERSIONS)
+            changes += _policy_changes(name, "update-policy", policy_name, have[0], document, (policy_name, arn), have[1] >= max_versions)
     for arn in sorted(desired.attached - live.attached):
         changes.append(Change(name, "attach", arn, data=arn))
     for arn in sorted(live.attached - desired.attached):
@@ -264,7 +264,7 @@ def execute(iam: Any, desired: Desired, change: Change, account: str, partition:
     elif kind == "update-policy":
         policy_name, arn = change.data
         versions = iam.list_policy_versions(PolicyArn=arn).get("Versions", [])
-        if len(versions) >= MAX_POLICY_VERSIONS:
+        if len(versions) >= MAX_POLICY_VERSIONS:  # the service limit is five; pruning is a removal change
             oldest = sorted((v for v in versions if not v.get("IsDefaultVersion")), key=lambda v: v["CreateDate"])[0]
             iam.delete_policy_version(PolicyArn=arn, VersionId=oldest["VersionId"])
         iam.create_policy_version(PolicyArn=arn, PolicyDocument=compact_json(change.doc or desired.customer[policy_name]), SetAsDefault=True)

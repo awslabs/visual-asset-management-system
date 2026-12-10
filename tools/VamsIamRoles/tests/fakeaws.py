@@ -57,6 +57,7 @@ class FakeIam:
         self.sent_trust: list = []
         self.guard_trust = guard_trust
         self.role_quota = 1000
+        self.trust_quota = 2048
         self.extra_roles = 0
         self.clock = 0
 
@@ -84,7 +85,7 @@ class FakeIam:
     # ---- reads ----
     def get_account_summary(self):
         self._log("get_account_summary")
-        return {"SummaryMap": {"Roles": len(self.roles) + self.extra_roles, "RolesQuota": self.role_quota, "AttachedPoliciesPerRoleQuota": 10, "Policies": len(self.policies), "PoliciesQuota": 1500}}
+        return {"SummaryMap": {"Roles": len(self.roles) + self.extra_roles, "RolesQuota": self.role_quota, "AttachedPoliciesPerRoleQuota": 10, "Policies": len(self.policies), "PoliciesQuota": 1500, "AssumeRolePolicySizeQuota": self.trust_quota, "RolePolicySizeQuota": 10240, "PolicySizeQuota": 6144, "VersionsPerPolicyQuota": 5}}
 
     def get_role(self, RoleName):
         self._log("get_role", RoleName=RoleName)
