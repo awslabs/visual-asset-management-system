@@ -33,10 +33,13 @@ configurations, dependency files) still needs a human read for an install by nam
     an option such as `-e`, `-r`, `-c`, `--target`, `--find-links`, uv's `--keyring-provider`,
     `--link-mode` and `--python-preference`, or conda's `-n` / `--name` (options are read per tool:
     pipenv's and pdm's `-d`, pipx's `-f`, poetry's `-n` and `--optional`, and uv's `-n` take no
-    value); and nothing in a `pip` or `uv pip` command with `--no-index` (it then reads only
-    `--find-links`). A command ends at the end of its line, at `;`, `&`, `|` or a backtick, at a `#`
-    after whitespace (so `git+https://...#subdirectory=...` is one word), at the next installer
-    command on the same line, and at a word that opens a parenthetical (`(offline: ...`);
+    value); and nothing in a `pip` or `uv pip` command with `--no-index` as an option word
+    (`--no-index?` or `--no-index!` in a sentence is not one; it then reads only `--find-links`). A
+    command ends at the end of its line, at `;`, `&`, `|` or a backtick, at a `#` after whitespace,
+    a quote or a closing bracket (so `git+https://...#subdirectory=...` is one word), and at the
+    next installer command on the same line that starts a word (not one inside a path or URL such
+    as `build/uvx/lib`); a parenthetical (`(offline: ...)`, `(x86)`, `(Join-Path ...)`) is one
+    placeholder word, so an option before it keeps its value;
   * the command may be continued over lines with a shell `\\` (comment-only lines between included)
     or a PowerShell backtick after a space, and the name may carry quoting, Markdown or punctuation
     around it: `os.system("pip install vamscli")`, `"pip install vamscli",` in JSON,
@@ -45,7 +48,9 @@ configurations, dependency files) still needs a human read for an install by nam
   * the same commands written as a list or tuple of strings, where any other item reads as a
     placeholder and an inner list is read in place (`["pip", "install", "vams-mcp[remote]"]`,
     `(sys.executable, "-m", "pip", "install", "--target", str(t), "vamscli")`,
-    `execFileSync("uvx", ["vams-mcp"])`), with `#` and `//` comments between the items skipped, a
+    `execFileSync("uvx", ["vams-mcp"])`), with `#` and `//` comments between the items skipped (a
+    comment opens only after the line start, a `,`, an opening bracket or a quote, so `t // 1000`
+    is not one), a
     template literal with no `${...}` read as a string, and the argument list of an in-process pip
     call read as a pip command (`pip.main([...])`, `pip._internal.cli.main.main([...])`, or a `main`
     imported from pip under any name);
@@ -54,7 +59,8 @@ configurations, dependency files) still needs a human read for an install by nam
     in either order and other values between them (`"autoApprove": []`, an `env` object), and YAML
     with `args:` before or after `command:`, inline (`[run, vams-mcp]`) or as `- item` lines at the
     same indent as `args:` or deeper, comments after an item included; `#` and `//` comments
-    (apostrophes included) between and inside the keys, and a quoted `command` path holding a space;
+    (apostrophes included) between and inside the keys, opening as in a list (so `this.#env` and
+    `https://...` are not comments), and a quoted `command` path holding a space;
     also a configuration held in an escaped JSON string (`"{\\"command\\": ...}"`) and the `config`
     value of an install link (VS Code's %-encoded JSON, Cursor's base64 JSON);
   * a requirements file (a `requirements*.txt` / `.in` name, any `.txt` / `.in` at any depth under a
@@ -187,8 +193,9 @@ def _options_before(subcommand):
 
 
 # An installer verb; the text after it up to the end of the command is read word by word. A quoted
-# installer path (`"./.venv/bin/pip" install`) counts, and a `#` ends the command only after
-# whitespace, so `git+https://...#subdirectory=...` stays one word.
+# installer path (`"./.venv/bin/pip" install`) counts. A `#` continues a word only after a character
+# that is not whitespace, a quote or a closing bracket, so `git+https://...#subdirectory=...` stays one
+# word and `"pip install vamscli")#comment` ends at the `#`.
 INSTALL_COMMAND = re.compile(
     r"(?:"
     rf"(?:\b|(?<=-m)){PIP}[\"']?(?=\s){PIP_OPTIONS}\s+(?:install|download|wheel)"
@@ -199,12 +206,15 @@ INSTALL_COMMAND = re.compile(
     rf"|\b(?:poetry|pdm){_options_before('add')}\s+add"
     r"|\beasy_install"
     r"|\b(?:conda|mamba|micromamba)\s+(?:install|create)"
-    r")\b((?:[^`;&|\n#]|(?<=\S)#)*)",
+    r")\b((?:[^`;&|\n#]|(?<=[^\s\"'“”‘’)\]}])#)*)",
     re.IGNORECASE,
 )
-# A word that opens a parenthetical (`(offline:`) ends the command: the prose after it is not
-# part of it (a PEP 508 `(>=2.7)` is not one).
+# A word that opens a parenthetical (`(offline:`, `(x86)`, `(Join-Path`): the words up to the one
+# holding its `)` are one placeholder word, so an option before it keeps its value (a PEP 508
+# `(>=2.7)` is not one).
 PARENTHETICAL = re.compile(r"^\([A-Za-z]")
+# The characters after which an installer verb starts a new command on the same line.
+COMMAND_START = " \t\"'(&"
 # Options whose value is a requirement the installer resolves (`-w` is uv's short `--with`).
 REQUIREMENT_OPTIONS = {"--from", "--spec", "--with"}
 # Options whose next word is a value (a path, a URL, an index, a version, an environment name).
@@ -286,33 +296,26 @@ MAX_SPAN = 4000
 # An MCP host configuration: a `command` and an `args` list in one object (JSON, TOML or inline YAML),
 # in either order, with quoted strings, lists and one level of nested object between them.
 _QUOTED = r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'"
-# A `#` (TOML) or `//` (JSONC) comment to the end of its line, apostrophes included. The other
-# alternatives never start with `#` or `//`, so each character has one reading and a failed match
-# does not backtrack through every way of splitting a line.
-_COMMENT = r"(?:#|//)[^\n]*+"
-_SLASH = r"/(?!/)"
-_LIST = r"\[(?:" + _QUOTED + "|" + _COMMENT + "|" + _SLASH + r"|[^\[\]\"'#/])*\]"
-_OBJECT = r"\{(?:" + _QUOTED + "|" + _COMMENT + "|" + _SLASH + r"|[^{}\"'#/])*\}"
-_BETWEEN = r"(?:" + "|".join([_QUOTED, _COMMENT, _SLASH, _LIST, _OBJECT]) + r"|[^{}\[\]\"'#/])*?"
+# Comments are blanked before these patterns run (`_blank_comments`), so a `#` or `/` here is text.
+_LIST = r"\[(?:" + _QUOTED + r"|[^\[\]\"'])*\]"
+_OBJECT = r"\{(?:" + _QUOTED + r"|[^{}\"'])*\}"
+_BETWEEN = r"(?:" + "|".join([_QUOTED, _LIST, _OBJECT]) + r"|[^{}\[\]\"'])*?"
 # The command, a quoted one holding a space included (`"C:\\Users\\Jane Doe\\...\\uvx.exe"`).
 _COMMAND = (
     r"(?<![\w-])[\"']?(?:command|cmd)[\"']?\s*[:=]\s*[\"']?"
     r"(?P<command>(?<=[\"'])[^\"'\n,{}\[\]]+|[^\s\"',{}\[\]]+)[\"']?"
 )
-_ARGS = (
-    r"(?<![\w-])[\"']?args[\"']?\s*[:=]\s*\[(?P<args>(?:"
-    + _QUOTED
-    + "|"
-    + _COMMENT
-    + "|"
-    + _SLASH
-    + r"|[^\[\]\"'#/])*)\]"
-)
+_ARGS = r"(?<![\w-])[\"']?args[\"']?\s*[:=]\s*\[(?P<args>(?:" + _QUOTED + r"|[^\[\]\"'])*)\]"
 HOST_CONFIGS = (
     re.compile(_COMMAND + _BETWEEN + _ARGS),
     re.compile(_ARGS + _BETWEEN + _COMMAND),
 )
-QUOTED_ITEM = re.compile(r"\"((?:[^\"\\\n]|\\.)*)\"|'([^'\n]*)'|" + _COMMENT)
+QUOTED_ITEM = re.compile(r"\"((?:[^\"\\\n]|\\.)*)\"|'([^'\n]*)'")
+# A `#` (TOML, YAML, Python) or `//` (JSONC, JavaScript) comment opens only where the character before
+# it, past spaces and tabs, is the line start, a `,`, an opening bracket or a quote: not after a word
+# character, `.`, `:`, `$`, `)` or `]` (`t // 1000`, `this.#env`, `https://...`).
+COMMENT_CONTEXT = "\n,[({\"'"
+QUOTE_OR_COMMENT = re.compile(r"[\"'#]|//")
 # The `config` value of an MCP install link: VS Code's is %-encoded JSON, Cursor's base64 JSON.
 LINK_CONFIG = re.compile(r"[?&]config=([^&)\s\"'\]]+)")
 # Calls that run pip in-process with a list of arguments (`pip.main([...])`).
@@ -365,6 +368,21 @@ def _clean_token(token):
     return token
 
 
+def _option_word(token):
+    """One word as an option: without the ASCII quotes, backticks, `**` and the `)`, `,`, `.`, `:`,
+    `;`, `]` or `}` around it. Prose punctuation (`?`, `!`) and typographic quotes stay, so
+    `--no-index?` in a sentence is not the option."""
+    token = token.split("](", 1)[0]
+    previous = None
+    while token != previous:
+        previous = token
+        token = token.strip("\"'`*\\").lstrip("[(").rstrip(".,:;)]}")
+        for escape in ("\\n", "\\r", "\\t"):
+            if token.endswith(escape):
+                token = token[: -len(escape)]
+    return token
+
+
 def _bare_name(token):
     """Whether one word is a bare requirement on vamscli or vams-mcp (a `name@version` included)."""
     token = _clean_token(token)
@@ -405,9 +423,9 @@ def _requirements(verb, words):
     )
     family = next((name for name in FLAG_OPTIONS if tool.startswith(name)), "uv" if uv else None)
     flags = FLAG_OPTIONS.get(family, set())
-    words = _with_direct_references([w for w in (_clean_token(w) for w in words) if w])
-    if pip and "--no-index" in words:
+    if pip and "--no-index" in (_option_word(w) for w in words):
         return [], set()
+    words = _with_direct_references([w for w in (_clean_token(w) for w in words) if w])
     takes_requirement = REQUIREMENT_OPTIONS | ({"-w"} if uv else set())
     named, positional, groups, from_given = [], [], set(), False
     i = 0
@@ -449,6 +467,24 @@ def _joined(text):
     return re.sub(r"(?<=[ \t])`\r?\n", " ", text)
 
 
+def _without_parentheticals(words):
+    """`words` with each parenthetical, from the word that opens it to the word holding its `)`,
+    replaced by the one placeholder word `_`; one that does not close ends the words."""
+    kept = []
+    i = 0
+    while i < len(words):
+        if not PARENTHETICAL.match(words[i]):
+            kept.append(words[i])
+            i += 1
+            continue
+        close = next((j for j in range(i, len(words)) if ")" in words[j]), None)
+        if close is None:
+            break
+        kept.append("_")
+        i = close + 1
+    return kept
+
+
 def by_name_installs(text, groups=None):
     """The install commands in `text` that name vamscli or vams-mcp as a bare requirement, or read a
     dependency group that does (`groups`: the group names; by default, the repository's)."""
@@ -456,18 +492,25 @@ def by_name_installs(text, groups=None):
     text = _joined(text)
     position = 0
     while match := INSTALL_COMMAND.search(text, position):
-        # The command ends where the next installer verb on its line starts.
-        following = INSTALL_COMMAND.search(text, match.start(1), match.end(1))
+        # The command ends where the next installer verb on its line starts a word (not inside a
+        # path or URL such as `build/uvx/lib`).
+        following = next(
+            (
+                found
+                for found in INSTALL_COMMAND.finditer(text, match.start(1), match.end(1))
+                if text[found.start() - 1] in COMMAND_START
+            ),
+            None,
+        )
         end = following.start() if following else match.end(1)
         position = end if following else match.end()
-        words = text[match.start(1) : end].split()
-        cut = next((n for n, word in enumerate(words) if PARENTHETICAL.match(word)), len(words))
+        words = _without_parentheticals(text[match.start(1) : end].split())
         verb = text[match.start() : match.start(1)]
-        requirements, read_groups = _requirements(verb, words[:cut])
+        requirements, read_groups = _requirements(verb, words)
         if read_groups and groups is None:
             groups = _groups_naming_the_packages()
         if any(_bare_name(r) for r in requirements) or read_groups & set(groups or ()):
-            hits.append(" ".join([verb.strip(), *words[:cut]]))
+            hits.append(" ".join([verb.strip(), *words]))
     return hits
 
 
@@ -498,13 +541,45 @@ def _object_end(text, i, end):
     return None
 
 
+def _opens_comment(text, i):
+    """Whether a `#` or `//` comment opens at `text[i]` (see COMMENT_CONTEXT)."""
+    if not (text[i] == "#" or text.startswith("//", i)):
+        return False
+    j = i - 1
+    while j >= 0 and text[j] in " \t":
+        j -= 1
+    return j < 0 or text[j] in COMMENT_CONTEXT
+
+
 def _comment_end(text, i, end):
-    """The index of the newline that ends a `#` or `//` comment opening at `text[i]` after
-    whitespace, `,`, `[` or `(`; None when no comment opens there."""
-    if not (text[i] == "#" or text.startswith("//", i)) or text[i - 1] not in " \t\n,[(":
+    """The index of the newline that ends a `#` or `//` comment opening at `text[i]`; None when no
+    comment opens there."""
+    if text[i] not in "#/" or not _opens_comment(text, i):
         return None
     newline = text.find("\n", i, end)
     return end if newline == -1 else newline
+
+
+def _blank_comments(text):
+    """`text` with each comment outside a string replaced by spaces, so offsets do not move. A quote
+    that does not close on its line (an apostrophe in prose) is text."""
+    pieces = []
+    done = 0
+    position = 0
+    while found := QUOTE_OR_COMMENT.search(text, position):
+        i = found.start()
+        if text[i] in "\"'":
+            after = _string_end(text, i, len(text))
+            position = after if after is not None else i + 1
+            continue
+        if not _opens_comment(text, i):
+            position = i + 1
+            continue
+        newline = text.find("\n", i)
+        end = len(text) if newline == -1 else newline
+        pieces += [text[done:i], " " * (end - i)]
+        done = position = end
+    return "".join(pieces) + text[done:]
 
 
 def _sequence(text, start, depth=0):
@@ -675,6 +750,7 @@ def host_config_installs(text, groups=None):
     texts = [text, *_link_configs(text)]
     if '\\"' in text:
         texts.append(text.replace('\\"', '"'))
+    texts = [_blank_comments(source) for source in texts if "args" in source]
     for pattern in HOST_CONFIGS:
         for source in texts:
             for match in pattern.finditer(source):
@@ -1485,6 +1561,30 @@ BY_NAME_FORMS = [
     {
         "docs/script.md": (
             '```python\n# /// script\n# dependencies = ["vamscli>=2.7"]\n# ///\nimport vamscli\n```\n'
+        )
+    },
+    # A `#` right after a quote or a bracket ends the command.
+    {"tools/x/hash.py": 'os.system("pip install vamscli")#install the CLI\n'},
+    # An installer name inside a path or URL does not end the command.
+    {"docs/uvx-path.md": "pip install --target build/uvx/lib vamscli\n"},
+    {"docs/uvx-url.md": "pip install --index-url https://pkgs.example.com/uvx/simple vams-mcp\n"},
+    # A parenthetical before the name is one word; the option before it keeps its value.
+    {"docs/x86.md": 'pip install --target "C:\\Program Files (x86)\\VAMS\\lib" vamscli\n'},
+    {"docs/join-path.md": "pip install --target (Join-Path $env:LOCALAPPDATA VAMS) vamscli\n"},
+    # `--no-index` followed by prose punctuation is not the option.
+    {"docs/no-index-q.md": "Did you run pip install vamscli without --no-index?\n"},
+    {"docs/no-index-x.md": "Just pip install vamscli, no --no-index!\n"},
+    {"docs/no-index-quoted.md": "Run pip install vamscli, not \u201c--no-index\u201d.\n"},
+    # A `//` or `#` that is not a comment: floor division, a private field, an unquoted URL.
+    {
+        "tools/x/floor.py": (
+            'subprocess.run(["pip", "install", "--timeout", str(t // 1000), "vamscli"])\n'
+        )
+    },
+    {"tools/x/private.ts": '{ command: "uvx", env: this.#env, args: ["vams-mcp"] }\n'},
+    {
+        "tools/x/url.toml": (
+            'servers = [{command: uvx, homepage: https://example.com/vams, args: ["vams-mcp"]}]\n'
         )
     },
 ]
