@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Workflows** The v2.6 to v2.7 `workflowStateMachineLogging` step keeps the service's message with a `failed` workflow (`errorMessage` beside `error`, and on the console line). When Step Functions cannot assume the state machine's role, as for a workflow saved before an update that changed `environments.aws.IamRoleNamePrefix`, the line also carries `reason: stateMachineRoleNotAssumable`, the `roleArn` and the repair (save the workflow again with its pipeline list). ([#2606](https://github.com/awslabs/visual-asset-management-system/issues/2606))
+
 ### Chores
 
 ### Known Outstanding Issues
@@ -1155,7 +1157,6 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** The asset-link metadata editor in an asset's links panel offers Add Row only to a role allowed POST on the asset-link metadata route, Edit, Clear and Bulk Edit only to one allowed PUT, and row delete only to one allowed DELETE, and is read-only for a role allowed none of them, where it offered every control and the API refused the save. ([#2510](https://github.com/awslabs/visual-asset-management-system/issues/2510))
 -   **Add-on** The Physna Sync add-on's `apiBaseEndpoint` and `authTokenEndpoint` share the Miris API base URL's host check: configuration validation and the ConfigBuilder remove trailing dots from the host name and also refuse names with no dot, `.localdomain` names and unspecified (`0.0.0.0/8`, `::`), shared (`100.64.0.0/10`), IPv6 link-local, IPv4-mapped, IPv4-compatible (`::/96`) and NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`) addresses. ([#2498](https://github.com/awslabs/visual-asset-management-system/pull/2498))
 -   **Web** The Potree viewer no longer makes the browser log a Content Security Policy refusal for an inline `oncontextmenu` handler: the VAMS Potree patch blocks the context menu on annotation labels with an event listener instead. ([#2556](https://github.com/awslabs/visual-asset-management-system/issues/2556))
--   **Workflows** The v2.6 to v2.7 `workflowStateMachineLogging` step keeps the service's message with a `failed` workflow (`errorMessage` beside `error`, and on the console line). When Step Functions cannot assume the state machine's role, as for a workflow saved before an update that changed `environments.aws.IamRoleNamePrefix`, the line also carries `reason: stateMachineRoleNotAssumable`, the `roleArn` and the repair (save the workflow again with its pipeline list). ([#2606](https://github.com/awslabs/visual-asset-management-system/issues/2606))
 
 ### Chores
 
