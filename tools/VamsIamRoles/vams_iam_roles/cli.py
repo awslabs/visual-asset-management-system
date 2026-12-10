@@ -40,6 +40,7 @@ from .plan import (
     write_text,
 )
 from .manifest import approve, verify_plan_file
+from .permissions import add_allowed_managed
 from .removal import make_removal_plan
 from .finalize import render_finalize, render_narrow, run_finalize, run_narrow
 from .review import render_review
@@ -109,6 +110,13 @@ def build_parser() -> argparse.ArgumentParser:
     validate = sub.add_parser("validate", parents=[common, aws_common], help="offline checks and IAM Access Analyzer validation of a plan")
     validate.add_argument("plan", help="plan file")
     validate.add_argument("--approve", action="store_true", help="when every check passes, record this plan file's hash in its manifest so `apply` accepts it")
+    validate.add_argument(
+        "--allow-managed-policy",
+        action="append",
+        default=[],
+        metavar="ARN",
+        help="with --approve: accept this AWS-managed policy ARN that a role of the plan attaches and the tool does not list; recorded in the plan (covered by its hash) and in the manifest. Administrator-equivalent policies are never accepted",
+    )
     validate.add_argument("--offline", action="store_true", help="skip Access Analyzer (no AWS call)")
     validate.add_argument("--require-access-analyzer", action="store_true", help="exit 6 when Access Analyzer cannot be used")
     validate.add_argument("--fail-on", default="error", choices=sorted(FAIL_LEVELS), help="lowest Access Analyzer finding type that exits 4 (default error)")
@@ -294,11 +302,19 @@ def _write_plan_files(plan: dict, out: str, review: bool = True) -> dict:
 
 def cmd_validate(args: argparse.Namespace) -> int:
     plan = read_plan(args.plan)
+    if args.allow_managed_policy:
+        if not args.approve:
+            raise UsageError("--allow-managed-policy records an exception, so it needs --approve")
+        add_allowed_managed(plan, args.allow_managed_policy)
     aws = None if args.offline else _aws(args, plan)
     result, code = run_validate(plan, aws, offline=args.offline, fail_on=args.fail_on, require_aa=args.require_access_analyzer)
     if args.approve and code == EXIT_OK:
-        approve(args.plan, __version__)
+        if args.allow_managed_policy:
+            write_text(Path(args.plan), dumps(plan))
+        approve(args.plan, __version__, plan.get("allowedManagedPolicies"))
         result["approved"] = True
+        if plan.get("allowedManagedPolicies"):
+            result["notes"].append("accepted AWS-managed policies recorded in the plan: " + ", ".join(sorted(plan["allowedManagedPolicies"])))
     _emit(args, result, render_validate(result))
     return code
 

@@ -51,6 +51,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   **Configurable subnet sizes for the VAMS-created VPC** — `app.useGlobalVpc.isolatedSubnetCidrMask`, `privateSubnetCidrMask` and `publicSubnetCidrMask` (defaults /23, /26, /26, so an upgrade changes nothing) size the subnets of a VPC that VAMS creates, for pipelines that outgrow the default private subnets. `getConfig()` rejects a mask outside /16 to /28, subnets that do not fit `vpcCidrRange` (naming the smallest range that fits), a non-default mask with an imported VPC, and a public mask longer than /27 with the ALB in the public subnets. Changing the mask of a deployed subnet group replaces its subnets; set the masks before enabling the first private-subnet pipeline. (issue #2581)
 -   **Subnet address check follows the enabled features** — `npm run check.quotas` works out the free addresses each imported isolated, private and public subnet needs from the enabled features, with or without `useForAllLambdas`, instead of a fixed 100 for the isolated subnets. It fails below the need and warns below twice the need, and its message names the subnets that are too small and explains the subnet and security group pairs. (issue #2581)
+-   **Users in Roles buttons follow the role** — The Users in Roles page offers Create Users in Role only to a role allowed POST on `/user-roles`, Edit only to one allowed PUT, and Delete Selected only to one allowed DELETE. (issue #2563)
 
 **Other changes:**
 

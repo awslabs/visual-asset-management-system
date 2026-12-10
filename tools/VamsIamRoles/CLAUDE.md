@@ -50,7 +50,8 @@ tools/VamsIamRoles/
     aws.py                  # the only boto3 import: per-partition clients, error translation, pool lookup
     live.py                 # desired vs live role state, `compare`, `execute` (trust guard on every trust write)
     apply.py                # apply (dry run default, additive, removal plans), audit, the quota pre-check
-    permissions.py          # allow rule for managed policies and refused statements (checked before apply writes)
+    permissions.py          # allow rule for managed policies (service-role/, ALLOWED_AWS_MANAGED, plan's allowedManagedPolicies) and refused statements (checked before apply writes)
+    iamsyntax.py            # offline IAM document syntax check (ARN shape per partition, names, nameless role ARN) before the first write
     manifest.py             # plan file hash vs its manifest (`--plan-sha256`, `validate --approve`)
     removal.py              # removal plans: the removals `diff` lists, bound to the plan body by a hash
     validate.py             # offline checks and IAM Access Analyzer ValidatePolicy
@@ -115,7 +116,9 @@ tools/VamsIamRoles/
 12. **The plan is re-checked before the first write**: file hash against the manifest (`manifest.py`), trust (rule 10)
     and permissions (`permissions.py`: managed policies need the allow rule, wildcard and privilege-changing statements are
     refused; a wildcard action on `Resource: "*"` needs its hash in the plan's `reviewedAllow`, `iam:PassRole` on `*` is
-    always refused). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`).
+    always refused; documents are syntax-checked offline by `iamsyntax.py`, so IAM never rejects a document midway). A nameless
+    passed-role ARN of a discovery report is completed from the `vams-iam-role-bundle.json` sidecar or set aside in the role's
+    `pending` (`needs-mapped-report`), never written. `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`).
     The additive union of a gain-and-loss policy is sized before the first write (`apply.check_unions`).
 13. **Quotas come from the account.** `apply.quota_check` reads `GetAccountSummary`; the documented limits in
     `DEFAULT_QUOTAS` are only the fallback for a missing key. Every document is checked before the first write.

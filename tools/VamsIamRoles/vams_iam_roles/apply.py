@@ -16,7 +16,8 @@ from .aws import Aws, AwsError, identity_pool_verifier, is_missing, paged, trans
 from .canon import compact_json
 from .errors import EXIT_DRIFT, EXIT_OK, InputError, PolicyError, TrustGuardError, UsageError
 from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, compact_size
-from .permissions import reviewed_allow, role_permission_problems
+from .iamsyntax import plan_syntax_problems
+from .permissions import allowed_managed, reviewed_allow, role_permission_problems
 from .removal import is_listed, read_removal
 from .live import Change, Desired, compare, desired_roles, execute, read_live, trust_audit, verified_audiences
 from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
@@ -71,7 +72,12 @@ def check_plan(plan: dict, account: str, partition: str) -> None:
         for doc in list((role.get("inline") or {}).values()) + list((role.get("customerPolicies") or {}).values()):
             if not isinstance(doc, dict) or not doc.get("Statement"):
                 raise InputError(f"{name}: a policy document has no statement")
-    problems = [p for role in plan["roles"] for p in role_permission_problems(role, account, partition, reviewed_allow(plan))]
+    syntax = plan_syntax_problems(plan)
+    if syntax:
+        raise PolicyError(
+            f"{len(syntax)} IAM document syntax problem(s) in the plan; nothing was changed: " + "; ".join(f"{role}: {text}" for role, text in syntax[:20])
+        )
+    problems = [p for role in plan["roles"] for p in role_permission_problems(role, account, partition, reviewed_allow(plan), allowed_managed(plan))]
     if problems:
         raise PolicyError(f"{len(problems)} permission problem(s) in the plan; nothing was changed: " + "; ".join(problems[:20]))
 
@@ -206,6 +212,9 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
     summary = iam.get_account_summary()["SummaryMap"]
     lives = {d.name: read_live(iam, d) for d in desired}
     shortfalls, notes = quota_check(summary, desired, lives)
+    pending = [p for r in plan["roles"] for p in r.get("pending", [])]
+    if pending:
+        notes.append(f"{len(pending)} statement(s) pass a role that has no name yet and are not written; apply the plan made from the mapped report to add them")
     if shortfalls:
         raise AwsError("quota shortfall, nothing was changed: " + "; ".join(shortfalls))
 
@@ -250,7 +259,7 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
             except Exception as error:
                 translated = translate(error)
                 detail = translated.message if translated else error.__class__.__name__
-                raise AwsError(f"{detail} while applying {change.kind} on {change.role}; {len(done)} change(s) were applied before it, run `apply` again to continue") from None
+                raise AwsError(f"{detail} while applying {change.kind} on {change.role}; {len(done)} change(s) were applied before it and stay in place. Nothing is half-written within a change and `apply` only adds what is missing, so fix the cause and run the same command again: it resumes at this change") from None
         done.append(entry)
 
     post = {"rolesChecked": 0, "trustProblems": 0}

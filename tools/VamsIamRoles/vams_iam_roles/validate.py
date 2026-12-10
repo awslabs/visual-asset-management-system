@@ -16,7 +16,8 @@ from .aws import Aws, AwsError, paged, translate
 from .canon import compact_json
 from .errors import EXIT_AWS, EXIT_OK, EXIT_POLICY
 from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, compact_size
-from .permissions import reviewed_allow, role_permission_problems
+from .iamsyntax import plan_syntax_problems
+from .permissions import allowed_managed, reviewed_allow, role_permission_problems
 from .trust import trust_problems
 
 # The service or its endpoint does not exist in this partition or Region; any other error is a real failure.
@@ -50,12 +51,27 @@ def offline_checks(plan: dict, known_audiences: tuple = ()) -> list[dict]:
                 problems.append({"role": name, "check": "size", "problem": f"customer-managed policy {policy_name} exceeds {MANAGED_LIMIT} characters"})
         if len(role["managedPolicyArns"]) + len(customer) > MANAGED_POLICIES_PER_ROLE:
             problems.append({"role": name, "check": "quota", "problem": f"more than {MANAGED_POLICIES_PER_ROLE} attached policies (the default quota)"})
-        for text in role_permission_problems(role, account, partition, reviewed_allow(plan)):
+        for role_name, text in plan_syntax_problems({"generatedFrom": generated, "roles": [role]}):
+            problems.append({"role": role_name, "check": "syntax", "problem": text})
+        for text in role_permission_problems(role, account, partition, reviewed_allow(plan), allowed_managed(plan)):
             problems.append({"role": name, "check": "permissions", "problem": text.split(": ", 1)[1]})
         for finding in role.get("findings", []):
             if finding.get("severity") == "error":
                 problems.append({"role": name, "check": "plan-finding", "problem": f"{finding.get('kind')}"})
     return problems
+
+
+def pending_statements(plan: dict) -> list[dict]:
+    """The statements set aside until the mapped report exists: a warning, never an error (the rest of the plan is approved)."""
+    return [{"role": r["name"], "index": p["index"], "reason": p["reason"]} for r in plan["roles"] for p in r.get("pending", [])]
+
+
+def pending_note(pending: list[dict]) -> str:
+    roles = len({p["role"] for p in pending})
+    return (
+        f"{len(pending)} statement(s) of {roles} role(s) pass a role that has no name yet and are not in the policies checked here. "
+        "They are written by the plan made from the mapped report: synthesize with the mapping, run `plan --mapped-report`, then validate and apply that plan"
+    )
 
 
 def _documents(plan: dict) -> list[tuple[str, str, str, Any]]:
@@ -108,6 +124,9 @@ def run_validate(plan: dict, aws: Aws | None, *, offline: bool, fail_on: str, re
     if known:
         notes.append(f"{len(known)} identity pool id(s) in the plan are not looked up by `validate`; `apply` and `audit` verify them in the account")
     problems = offline_checks(plan, known)
+    pending = pending_statements(plan)
+    if pending:
+        notes.append(pending_note(pending))
     if offline or aws is None:
         analyzer = {"status": "skipped", "reason": "offline", "checked": 0, "findings": []}
         notes.append("IAM Access Analyzer was not called (--offline)")
@@ -133,6 +152,7 @@ def run_validate(plan: dict, aws: Aws | None, *, offline: bool, fail_on: str, re
         "offlineProblems": problems,
         "accessAnalyzer": {"status": analyzer["status"], "reason": analyzer.get("reason"), "documentsChecked": analyzer["checked"], "counts": dict(sorted(counts.items())), "findings": analyzer["findings"]},
         "failOn": fail_on,
+        "pendingStatements": pending,
         "notes": notes,
     }
     return result, exit_code

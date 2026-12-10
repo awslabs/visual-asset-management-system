@@ -21,15 +21,15 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 3: arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:*vams*:* on: logs:FilterLogEvents
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-us-gov:states:us-gov-west-1:111111111111:execution:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
-- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 8: arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
-- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 8: arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
+- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 7: arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
+- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 7: arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
 - `vams-core-example-us-gov-west-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 0: arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/*/* on: es:*
 - `vams-core-example-us-gov-west-1/SearchBuilder/assetIndexer/ServiceRole` statement 1: arn:aws-us-gov:ssm:us-gov-west-1:111111111111:parameter/*vams* on: ssm:GetParameter
 
-### Role ARN without a role name (discovery report) (2)
+### Statement that passes a role with no name yet (written by the plan made from the mapped report) (2)
 
-- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 0: role ARN without a role name (discovery report)
-- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 0: role ARN without a role name (discovery report)
+- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
+- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
 
 ### SNS resource scoped by rule to the AssetTopic* topics (2)
 
@@ -52,8 +52,8 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws-us-gov:sagemaker:us-gov-west-1:111111111111:training-job/* on: sagemaker:DescribePipelineExecution, sagemaker:DescribeTrainingJob
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-us-gov:states:us-gov-west-1:111111111111:execution:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
-- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 7: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
-- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 5: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 6: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 4: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
 - `vams-core-example-us-gov-west-1/ApiBuilder2/zipDownloadService/ServiceRole` statement 6: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
 - `vams-core-example-us-gov-west-1/ApiBuilder3/auditLogService/ServiceRole` statement 5: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
 - `vams-core-example-us-gov-west-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 0: arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/* on: es:*
@@ -146,10 +146,10 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | `vams-pcr-0ec9faede072` | 3991 | inline |
 | `vams-pcr-f662edb5457c` | 3906 | inline |
 | `vams-pcr-15f708b0971f` | 3814 | inline |
-| `vams-pcr-0e9f127f88aa` | 3544 | inline |
-| `vams-pcr-ed710f34863a` | 3302 | inline |
+| `vams-pcr-0e9f127f88aa` | 3450 | inline |
 | `vams-pcr-186fe7dd2567` | 3269 | inline |
 | `vams-pcr-476fa9f8c31e` | 3217 | inline |
+| `vams-pcr-ed710f34863a` | 3132 | inline |
 | `vams-pcr-70d61d0babf7` | 2934 | inline |
 | `vams-pcr-0c873fa2b177` | 2931 | inline |
 | `vams-pcr-9049f6776333` | 2901 | inline |
