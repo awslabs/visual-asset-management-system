@@ -7,14 +7,68 @@
 - Roles without any policy statement: 2
 - Placeholders to replace after the first deploy: 1
 
-## Resource * (REVIEW)
+## Broad scopes and guesses (REVIEW)
 
-Statements whose actions support resource-level permissions but are scoped to `*`.
+Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while any is left. `finalize` narrows type-wide scopes after the first deploy.
 
-- `vams-core-example-eusc-de-east-1/ApiBuilder2/LargeObjectCopyPartsStateMachine/Role` statement 1: Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
-- `vams-core-example-eusc-de-east-1/ApiBuilder2/LargeObjectCopyStateMachine/Role` statement 3: Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
+
+### Resource that starts with a wildcard (matches other deployments in the account and Region) (11)
+
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 0: arn:aws-eusc:events:eusc-de-east-1:111111111111:event-bus/*vams* on: events:PutEvents
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 1: arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:*vams* on: lambda:InvokeFunction
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 2: arn:aws-eusc:sqs:eusc-de-east-1:111111111111:*vams* on: sqs:SendMessage
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 3: arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:*vams* on: logs:FilterLogEvents
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 3: arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:*vams*:* on: logs:FilterLogEvents
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-eusc:states:eusc-de-east-1:111111111111:execution:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 8: arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole` statement 8: arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
+- `vams-core-example-eusc-de-east-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 0: arn:aws-eusc:es:eusc-de-east-1:111111111111:domain/*/* on: es:*
+- `vams-core-example-eusc-de-east-1/SearchBuilder/assetIndexer/ServiceRole` statement 1: arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/*vams* on: ssm:GetParameter
+
+### Role ARN without a role name (discovery report) (2)
+
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 0: role ARN without a role name (discovery report)
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole` statement 0: role ARN without a role name (discovery report)
+
+### SNS resource scoped by rule to the AssetTopic* topics (2)
+
+- `vams-core-example-eusc-de-east-1/ApiBuilder/assetService/ServiceRole`: an sns resource that is a CDK token was scoped to the AssetTopic* topics of this account and Region: check that the role publishes to nothing else
+- `vams-core-example-eusc-de-east-1/StorageResourcesBuilder/sqsBucketSync-created-0/ServiceRole`: an sns resource that is a CDK token was scoped to the AssetTopic* topics of this account and Region: check that the role publishes to nothing else
+
+### Every resource of a type in the account and Region (25)
+
+- `vams-core-example-eusc-de-east-1/ApiBuilder/MetadataSchemaDefaultCustomResourceRole` statement 2: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder/addComment/ServiceRole` statement 3: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder/assetExportService/ServiceRole` statement 5: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder/assetService/ServiceRole` statement 8: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder/cognitoUserService/ServiceRole` statement 1: arn:aws-eusc:cognito-idp:eusc-de-east-1:111111111111:userpool/eusc-de-east-1_* on: cognito-idp:AdminCreateUser, cognito-idp:AdminDeleteUser, cognito-idp:AdminGetUser, cognito-idp:AdminResetUserPassword, cognito-idp:AdminSetUserPassword, cognito-idp:AdminUpdateUserAttributes, cognito-idp:ListUsers
+- `vams-core-example-eusc-de-east-1/ApiBuilder/cognitoUserService/ServiceRole` statement 4: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder/databaseService/ServiceRole` statement 5: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 4: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/complianceAuditService/ServiceRole` statement 5: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 9: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws-eusc:sagemaker:eusc-de-east-1:111111111111:pipeline/*/execution/* on: sagemaker:DescribePipelineExecution, sagemaker:DescribeTrainingJob
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws-eusc:sagemaker:eusc-de-east-1:111111111111:training-job/* on: sagemaker:DescribePipelineExecution, sagemaker:DescribeTrainingJob
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-eusc:states:eusc-de-east-1:111111111111:execution:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 7: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole` statement 5: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/zipDownloadService/ServiceRole` statement 6: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 0: arn:aws-eusc:es:eusc-de-east-1:111111111111:domain/* on: es:*
+- `vams-core-example-eusc-de-east-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 1: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/SearchBuilder/VamsAwsCustomResourceRole` statement 0: arn:aws-eusc:es:eusc-de-east-1:111111111111:domain/* on: es:UpdateDomainConfig
+- `vams-core-example-eusc-de-east-1/SearchBuilder/VamsAwsCustomResourceRole` statement 3: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Describe*, kms:List*
+- `vams-core-example-eusc-de-east-1/SearchBuilder/assetIndexer/ServiceRole` statement 5: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole` statement 4: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/StorageResourcesBuilder/assetIndexerSnsQueuing/ServiceRole` statement 6: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/StorageResourcesBuilder/sqsBucketSync-created-0/ServiceRole` statement 6: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+
+### Resource * on actions that support resource-level permissions (3)
+
 - `vams-core-example-eusc-de-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 3: Resource * on: cloudwatch:PutMetricData, logs:CreateLogDelivery, logs:CreateLogGroup, logs:CreateLogStream, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeLogStreams, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutLogEvents, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
 - `vams-core-example-eusc-de-east-1/AuthBuilder/Cognito/UserPool/smsRole` statement 0: Resource * on: sns:Publish
+- `vams-core-example-eusc-de-east-1/SearchBuilder/VamsAwsCustomResourceRole` statement 2: Resource * on: iam:CreateServiceLinkedRole, logs:DeleteResourcePolicy
 
 ## Patterns
 
@@ -22,7 +76,6 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 
 - `arn:aws-eusc:cloudformation:eusc-de-east-1:111111111111:stack/vams-core-example-eusc-de-east-1-*/*`
 - `arn:aws-eusc:cloudformation:eusc-de-east-1:111111111111:stack/vams-core-example-eusc-de-east-1/*`
-- `arn:aws-eusc:cognito-idp:eusc-de-east-1:111111111111:userpool/eusc-de-east-1_*`
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*`
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/index/*`
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/index/AssetIndex`
@@ -32,16 +85,9 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/index/WorkflowExecutionIdIndex`
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/index/WorkflowExecutionLocksByHolderGSI`
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/stream/*`
-- `arn:aws-eusc:es:eusc-de-east-1:111111111111:domain/*`
-- `arn:aws-eusc:es:eusc-de-east-1:111111111111:domain/*/*`
-- `arn:aws-eusc:events:eusc-de-east-1:111111111111:event-bus/*vams*`
-- `arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*`
-- `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:*vams*`
 - `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-*`
 - `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*`
 - `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*`
-- `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:*vams*`
-- `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:*vams*:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-5ad6d99cbe:*:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-e5849987e3:*:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthOther-de819cacde:*:*`
@@ -59,23 +105,15 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*`
 - `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.assetExports/*`
 - `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.preparedDownloads/*`
-- `arn:aws-eusc:sagemaker:eusc-de-east-1:111111111111:pipeline/*/execution/*`
-- `arn:aws-eusc:sagemaker:eusc-de-east-1:111111111111:training-job/*`
 - `arn:aws-eusc:secretsmanager:eusc-de-east-1:111111111111:secret:PagingTokenSecret*`
 - `arn:aws-eusc:sns:eusc-de-east-1:111111111111:AssetTopic*`
 - `arn:aws-eusc:sns:eusc-de-east-1:111111111111:vams-core-example-eusc-de-east-1-*`
-- `arn:aws-eusc:sqs:eusc-de-east-1:111111111111:*vams*`
 - `arn:aws-eusc:sqs:eusc-de-east-1:111111111111:vams-core-example-eusc-de-east-1-*`
-- `arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/*vams*`
 - `arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/vams-example-eusc-de-east-1/resourceNames/*`
 - `arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/vams-example-eusc-de-east-1/resourceNamesChunks/*`
-- `arn:aws-eusc:states:eusc-de-east-1:111111111111:execution:*`
-- `arn:aws-eusc:states:eusc-de-east-1:111111111111:execution:*vams*`
 - `arn:aws-eusc:states:eusc-de-east-1:111111111111:execution:LargeObjectCopy-vams-core-example-eusc-de-east-1:*`
 - `arn:aws-eusc:states:eusc-de-east-1:111111111111:execution:LargeObjectCopyParts-vams-core-example-eusc-de-east-1*`
 - `arn:aws-eusc:states:eusc-de-east-1:111111111111:execution:vams-*`
-- `arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:*`
-- `arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:*vams*`
 - `arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:vams-*`
 
 ## Placeholders
@@ -84,8 +122,7 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 
 ## Other findings
 
-- REVIEW `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole`: nameless-role-arn: role ARN without a role name (discovery report)
-- REVIEW `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole`: nameless-role-arn: role ARN without a role name (discovery report)
+None.
 
 ## Sizes
 

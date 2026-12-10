@@ -69,24 +69,11 @@ tools/VamsIamRoles/
     new branch in `Resolver._token_resource` with a test; an unknown token is never guessed.
 4.  **The trust guard is not optional** and has no bypass flag. Any change to `trust.py` needs a test for the case
     it adds and keeps every case in `test_trust.py` passing. A failed guard writes no file (exit 5).
-5.  **Wildcards are visible**: `Resource: "*"` is allowed without a finding only for the actions in
-    `NO_RESOURCE_LEVEL_ACTIONS`; every other one is a REVIEW finding that `--fail-on-wildcard` turns into exit 4.
-6.  **Messages carry no secret**: no CDK token text, no policy body, no credential at any log level. `plan.py`
-    refuses to write a plan, mapping or review file that looks like it holds a credential.
-7.  **Supported formats are an explicit list** (`SUPPORTED_ASSEMBLY`, `SUPPORTED_CDK_LIB_MAJOR` in `bundle.py`). A
-    format outside it is exit 2. Adding one is an entry plus a golden bundle.
-8.  **Golden bundles are reduced real synths.** `tests/fixtures/build_golden.py <real cdk.out> <golden dir>` reduces a
-    synth of `tests/fixtures/example-config.json` (account `111111111111`, base stack name `example`, commercial
-    template) to the roles, template resources and keys the tool reads. The GovCloud and EU Sovereign cells are the same
-    values on `config.template.govcloud.json` and `config.template.eusovereign.json` with each `<...>` placeholder
-    replaced (the certificate id by an all-zero UUID); the all-pipelines cell enables the pipelines that need no external
-    credential. After an intended output change run `python tests/fixtures/regenerate_expected.py` and review the diff of
-    `expected/`.
-9.  **Docs and steering move with the tool**: a new or changed command, option, exit code or output file updates
-    `README.md`, the docs-site user guide `documentation/docusaurus-site/docs/deployment/precreated-iam-roles-tool.md`,
-    this file, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.
-10. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer
-    and Casbin are unaffected.
+5.  **Wildcards are visible**: an Allow on `Resource: "*"` is no finding only for the actions in
+    `NO_RESOURCE_LEVEL_ACTIONS` (each one checked against the AWS Service Authorization Reference; an action that takes
+    resource types is never on it); every other one, every leading wildcard (`*vams*`), every type-wide scope, every
+    token replaced by position, object placeholder and nameless role ARN is a REVIEW finding, and `--fail-on-wildcard`
+    turns any of them into exit 4. A Deny on `*` is no finding.
 
 ---
 

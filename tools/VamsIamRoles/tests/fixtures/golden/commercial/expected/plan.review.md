@@ -7,28 +7,65 @@
 - Roles without any policy statement: 3
 - Placeholders to replace after the first deploy: 1
 
-## Resource * (REVIEW)
+## Broad scopes and guesses (REVIEW)
 
-Statements whose actions support resource-level permissions but are scoped to `*`.
+Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while any is left. `finalize` narrows type-wide scopes after the first deploy.
 
-- `vams-core-example-us-east-1/ApiBuilder2/LargeObjectCopyPartsStateMachine/Role` statement 1: Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
-- `vams-core-example-us-east-1/ApiBuilder2/LargeObjectCopyStateMachine/Role` statement 3: Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
+
+### Resource that starts with a wildcard (matches other deployments in the account and Region) (11)
+
+- `vams-core-example-us-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 0: arn:aws:events:us-east-1:111111111111:event-bus/*vams* on: events:PutEvents
+- `vams-core-example-us-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 1: arn:aws:lambda:us-east-1:111111111111:function:*vams* on: lambda:InvokeFunction
+- `vams-core-example-us-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 2: arn:aws:sqs:us-east-1:111111111111:*vams* on: sqs:SendMessage
+- `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 3: arn:aws:logs:us-east-1:111111111111:log-group:*vams* on: logs:FilterLogEvents
+- `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 3: arn:aws:logs:us-east-1:111111111111:log-group:*vams*:* on: logs:FilterLogEvents
+- `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:execution:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
+- `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
+- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 6: arn:aws:lambda:us-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
+- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole` statement 6: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
+- `vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiAssetSummary/SystemGenAiAssetSummarySummarizeAsset/ServiceRole` statement 1: arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0 on: bedrock:InvokeModel
+- `vams-core-example-us-east-1/SearchBuilder/assetIndexer/ServiceRole` statement 2: arn:aws:ssm:us-east-1:111111111111:parameter/*vams* on: ssm:GetParameter
+
+### Role ARN without a role name (discovery report) (2)
+
+- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 0: role ARN without a role name (discovery report)
+- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole` statement 0: role ARN without a role name (discovery report)
+
+### Value the report prints as an object (1)
+
+- `vams-core-example-us-east-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole`: a nested stack id that the report prints as an object was scoped to the stacks of this deployment
+
+### SNS resource scoped by rule to the AssetTopic* topics (2)
+
+- `vams-core-example-us-east-1/ApiBuilder/assetService/ServiceRole`: an sns resource that is a CDK token was scoped to the AssetTopic* topics of this account and Region: check that the role publishes to nothing else
+- `vams-core-example-us-east-1/StorageResourcesBuilder/sqsBucketSync-created-0/ServiceRole`: an sns resource that is a CDK token was scoped to the AssetTopic* topics of this account and Region: check that the role publishes to nothing else
+
+### Every resource of a type in the account and Region (11)
+
+- `vams-core-example-us-east-1/ApiBuilder/cognitoUserService/ServiceRole` statement 1: arn:aws:cognito-idp:us-east-1:111111111111:userpool/us-east-1_* on: cognito-idp:AdminCreateUser, cognito-idp:AdminDeleteUser, cognito-idp:AdminGetUser, cognito-idp:AdminResetUserPassword, cognito-idp:AdminSetUserPassword, cognito-idp:AdminUpdateUserAttributes, cognito-idp:ListUsers
+- `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 9: arn:aws:sagemaker:us-east-1:111111111111:pipeline/*/execution/* on: sagemaker:DescribePipelineExecution, sagemaker:DescribeTrainingJob
+- `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 9: arn:aws:sagemaker:us-east-1:111111111111:training-job/* on: sagemaker:DescribePipelineExecution, sagemaker:DescribeTrainingJob
+- `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:execution:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
+- `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:stateMachine:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
+- `vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiAssetSummary/SystemGenAiAssetSummarySummarizeAsset/ServiceRole` statement 0: arn:aws:bedrock:us-east-1:111111111111:guardrail/* on: bedrock:ApplyGuardrail
+- `vams-core-example-us-east-1/SearchBuilder/AOSS/OpensearchServerlessDeploySchema/ServiceRole` statement 0: arn:aws:aoss:us-east-1:111111111111:collection/* on: aoss:*
+- `vams-core-example-us-east-1/SearchBuilder/assetIndexer/ServiceRole` statement 0: arn:aws:aoss:us-east-1:111111111111:collection/* on: aoss:*
+- `vams-core-example-us-east-1/StaticWeb/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C5308MiB4096MiB/ServiceRole` statement 2: arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/* on: s3:GetBucket*, s3:GetObject*, s3:List*
+- `vams-core-example-us-east-1/StaticWeb/apiOriginVerifyRotation/ServiceRole` statement 3: arn:aws:cloudfront::111111111111:distribution/* on: cloudfront:GetDistribution, cloudfront:GetDistributionConfig, cloudfront:UpdateDistribution
+- `vams-core-example-us-east-1/StaticWeb/apiOriginVerifyRotation/ServiceRole` statement 8: arn:aws:wafv2:us-east-1:111111111111:*/webacl/* on: wafv2:GetWebACL, wafv2:UpdateWebACL
+
+### Resource * on actions that support resource-level permissions (3)
+
 - `vams-core-example-us-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 3: Resource * on: cloudwatch:PutMetricData, logs:CreateLogDelivery, logs:CreateLogGroup, logs:CreateLogStream, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeLogStreams, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutLogEvents, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
 - `vams-core-example-us-east-1/AuthBuilder/Cognito/UserPool/smsRole` statement 0: Resource * on: sns:Publish
-- `vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiMetadataPipeline/SystemGenAiMetadataProcessing-StateMachine/Role` statement 1: Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
 - `vams-core-example-us-east-1/StaticWeb/Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C5308MiB4096MiB/ServiceRole` statement 0: Resource * on: cloudfront:CreateInvalidation, cloudfront:GetInvalidation
 
 ## Patterns
 
 Resources that end in a wildcard because the name is generated at deploy time. `finalize` narrows them.
 
-- `arn:aws:aoss:us-east-1:111111111111:collection/*`
-- `arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0`
-- `arn:aws:bedrock:us-east-1:111111111111:guardrail/*`
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*`
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*`
-- `arn:aws:cloudfront::111111111111:distribution/*`
-- `arn:aws:cognito-idp:us-east-1:111111111111:userpool/us-east-1_*`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/AssetIndex`
@@ -39,13 +76,9 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/WorkflowExecutionIdIndex`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/WorkflowExecutionLocksByHolderGSI`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/stream/*`
-- `arn:aws:events:us-east-1:111111111111:event-bus/*vams*`
-- `arn:aws:lambda:us-east-1:111111111111:function:*vams*`
 - `arn:aws:lambda:us-east-1:111111111111:function:vams-*`
 - `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*`
 - `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*`
-- `arn:aws:logs:us-east-1:111111111111:log-group:*vams*`
-- `arn:aws:logs:us-east-1:111111111111:log-group:*vams*:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-13b98d4960:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-13b98d4960:*:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-727da50712:*`
@@ -67,32 +100,22 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudTrailLogs767d657f8c:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows9c5478359d:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows9c5478359d:*:*`
-- `arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/*`
 - `arn:aws:s3:::vams-core-example-us-east-1-*`
 - `arn:aws:s3:::vams-core-example-us-east-1-*/*`
 - `arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*`
 - `arn:aws:s3:::vams-core-example-us-east-1-*/vams.assetExports/*`
 - `arn:aws:s3:::vams-core-example-us-east-1-*/vams.preparedDownloads/*`
-- `arn:aws:sagemaker:us-east-1:111111111111:pipeline/*/execution/*`
-- `arn:aws:sagemaker:us-east-1:111111111111:training-job/*`
 - `arn:aws:secretsmanager:us-east-1:111111111111:secret:ApiOriginVerifySecret*`
 - `arn:aws:secretsmanager:us-east-1:111111111111:secret:PagingTokenSecret*`
 - `arn:aws:sns:us-east-1:111111111111:AssetTopic*`
 - `arn:aws:sns:us-east-1:111111111111:vams-core-example-us-east-1-*`
-- `arn:aws:sqs:us-east-1:111111111111:*vams*`
 - `arn:aws:sqs:us-east-1:111111111111:vams-core-example-us-east-1-*`
-- `arn:aws:ssm:us-east-1:111111111111:parameter/*vams*`
 - `arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*`
 - `arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*`
-- `arn:aws:states:us-east-1:111111111111:execution:*`
-- `arn:aws:states:us-east-1:111111111111:execution:*vams*`
 - `arn:aws:states:us-east-1:111111111111:execution:LargeObjectCopy-vams-core-example-us-east-1:*`
 - `arn:aws:states:us-east-1:111111111111:execution:LargeObjectCopyParts-vams-core-example-us-east-1*`
 - `arn:aws:states:us-east-1:111111111111:execution:vams-*`
-- `arn:aws:states:us-east-1:111111111111:stateMachine:*`
-- `arn:aws:states:us-east-1:111111111111:stateMachine:*vams*`
 - `arn:aws:states:us-east-1:111111111111:stateMachine:vams-*`
-- `arn:aws:wafv2:us-east-1:111111111111:*/webacl/*`
 - `arn:aws:wafv2:us-east-1:111111111111:regional/managedruleset/*/*`
 
 ## Placeholders
@@ -101,9 +124,7 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 
 ## Other findings
 
-- REVIEW `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole`: nameless-role-arn: role ARN without a role name (discovery report)
-- REVIEW `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole`: nameless-role-arn: role ARN without a role name (discovery report)
-- REVIEW `vams-core-example-us-east-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole`: object-placeholder: a nested stack id that the report prints as an object was scoped to the stacks of this deployment
+None.
 
 ## Sizes
 

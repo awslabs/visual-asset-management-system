@@ -31,26 +31,26 @@ UNRESOLVED_RE = re.compile(r"\$\{Token\[|\((?:PARTITION|ACCOUNT|REGION)\)|\([^()
 PSEUDO = ("AWS::Partition", "AWS::Region", "AWS::AccountId")
 MAX_REPORTED_ERRORS = 20
 
-# Actions that have no resource-level permissions: `Resource: "*"` is the only valid form, so it is not
-# a finding. Any other statement with `Resource: "*"` is listed as REVIEW in the review file.
+# Actions that have no resource-level permissions: `Resource: "*"` is the only valid form, so an Allow
+# on them is not a finding. Any other Allow with `Resource: "*"` is listed as REVIEW in the review file.
+# The `logs:` entries were checked against the AWS Service Authorization Reference (CloudWatch Logs);
+# the rest are listed there without resource types as well. Actions that take resource types are NOT
+# on the list even when VAMS grants them on `*` (for example the `ec2:*NetworkInterface` and
+# `ec2:*PrivateIpAddresses` actions, `iam:CreateServiceLinkedRole`, `logs:CreateLogStream`).
 NO_RESOURCE_LEVEL_ACTIONS = frozenset(
     action.lower()
     for action in (
         "batch:DescribeJobs",
         "cloudwatch:PutMetricData",
         "dynamodb:ListStreams",
-        "ec2:AssignPrivateIpAddresses",
-        "ec2:CreateNetworkInterface",
-        "ec2:DeleteNetworkInterface",
         "ec2:DescribeNetworkInterfaces",
         "ec2:DescribeSecurityGroups",
         "ec2:DescribeSubnets",
         "ec2:DescribeVpcs",
-        "ec2:UnassignPrivateIpAddresses",
-        "iam:CreateServiceLinkedRole",
         "logs:CreateLogDelivery",
         "logs:DeleteLogDelivery",
         "logs:DeleteResourcePolicy",
+        "logs:DescribeLogGroups",
         "logs:DescribeQueries",
         "logs:DescribeResourcePolicies",
         "logs:GetLogDelivery",
@@ -150,8 +150,14 @@ REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str]] = {
     ("AWS::CodeBuild::Project", "Arn"): lambda c: _arn(c, "codebuild", "project/*"),
     ("AWS::Batch::JobQueue", "Ref"): lambda c: _arn(c, "batch", "job-queue/*"),
     ("AWS::Batch::JobQueue", "JobQueueArn"): lambda c: _arn(c, "batch", "job-queue/*"),
-    ("AWS::CloudFront::Distribution", "Ref"): lambda c: "*",
+    ("AWS::CloudFront::Distribution", "Ref"): lambda c: "*",  # an id inside a larger string; see WHOLE_VALUE_REF
 }
+
+# A reference that is the whole value stands for the resource itself, not a part of an ARN.
+WHOLE_VALUE_REF: dict[tuple[str, str], Callable[[_Ctx], str]] = {
+    ("AWS::CloudFront::Distribution", "Ref"): lambda c: f"arn:{c.partition}:cloudfront::{c.account}:distribution/*",
+}
+
 
 class Resolver:
     def __init__(self, bundle: Bundle, partition: str, scope_match: str = "prefix"):
@@ -214,6 +220,11 @@ class Resolver:
         )
 
         def sub(match: re.Match) -> str:
+            if match.group(0) == value:
+                found = self._resource(match.group(1))
+                whole = WHOLE_VALUE_REF.get((found.type, match.group(2))) if found else None
+                if whole is not None:
+                    return whole(self._ctx(match.group(1)))
             resolved = self.resolve_ref(match.group(1), match.group(2), where)
             return resolved if resolved is not None else match.group(0)
 
@@ -264,6 +275,7 @@ class Resolver:
         # 2. SNS publish to the asset topics: an ARN built from a token
         if TOKEN_RE.fullmatch(value) and all(a.startswith("sns:") for a in lowered):
             stack = self.bundle.stack_for(role_path)
+            self.notes.append((role_path, -1, "sns-asset-topic", "an sns resource that is a CDK token was scoped to the AssetTopic* topics of this account and Region: check that the role publishes to nothing else"))
             return f"arn:{self.partition}:sns:{stack.region}:{stack.account}:AssetTopic*"
         # 3. Step Functions .sync child: execution:<child state machine name>*
         if ":states:" in value and ":execution:" in value and all(a.startswith("states:") for a in lowered):
@@ -286,10 +298,43 @@ class Resolver:
         # of that type in this account and Region until `finalize` reads the real name from CloudFormation.
         positional = re.fullmatch(r"(arn:[\w-]+:([\w-]+):[\w-]*:\d*:([\w-]+)/)(\$\{Token\[[^\]]+\]\})(\*?)", value)
         if positional and (positional.group(2), positional.group(3)) in POSITIONAL_TOKEN_TYPES:
+            named = self._batch_literal_name(role_path, positional.group(3))
+            if named is not None:
+                return positional.group(1) + named + positional.group(5)
             self.notes.append((role_path, -1, "token-by-position", f"{positional.group(2)} {positional.group(3)} name is a CDK token: scoped to every {positional.group(3)} of the account and Region"))
             return positional.group(1) + "*"
         self._errors.append(f"{where}: unresolved CDK token in a resource of {actions[0] if actions else '?'}")
         return None
+
+    def _batch_literal_name(self, role_path: str, kind: str) -> str | None:
+        """The literal name of the one Batch job definition or queue built next to this role, else None.
+
+        The token stands for a resource of the same pipeline construct as the role. The closest resource of
+        the type (longest shared construct path, at least three segments) is used only when it is the only one
+        at that depth and the template gives it a literal name.
+        """
+        cfn_type, name_property = {
+            "job-definition": ("AWS::Batch::JobDefinition", "JobDefinitionName"),
+            "job-queue": ("AWS::Batch::JobQueue", "JobQueueName"),
+        }[kind]
+        mine = role_path.split("/")
+        best, found = 0, []
+        for path, resource in self.bundle.resources.items():
+            if resource.type != cfn_type:
+                continue
+            shared = 0
+            for a, b in zip(mine, path.split("/")):
+                if a != b:
+                    break
+                shared += 1
+            if shared > best:
+                best, found = shared, [resource]
+            elif shared == best:
+                found.append(resource)
+        if best < 3 or len(found) != 1:
+            return None
+        name = found[0].properties.get(name_property)
+        return name if isinstance(name, str) and name and not TOKEN_RE.search(name) else None
 
     # ---- statements ----------------------------------------------------------------------------------
 
@@ -459,9 +504,17 @@ def merge_statements(statements: list[dict]) -> list[dict]:
     return sorted(out, key=lambda s: json.dumps(s, sort_keys=True))
 
 
+_RESOURCE_PART = re.compile(r"^arn:[^:]*:[^:]*:[^:]*:[^:]*:(.*)$")
+# The part of an ARN after the account that covers every resource of a type: `collection/*`, `*`,
+# `*/webacl/*`, `userpool/<region>_*`, `subnet/subnet-*`, `pipeline/*/execution/*`.
+_TYPE_WIDE = re.compile(r"^(?:[\w.-]+[:/]\*|\*|\*/[\w-]+/\*|userpool/[a-z0-9-]+_\*|subnet/subnet-\*|[\w-]+/\*/[\w-]+/\*)$")
+
+
 def statement_findings(statements: list[dict]) -> list[Finding]:
     findings: list[Finding] = []
     for index, stmt in enumerate(statements):
+        if stmt.get("Effect") == "Deny":
+            continue  # a Deny on a wide resource narrows nothing and grants nothing
         actions = [a for a in _as_list(stmt.get("Action", [])) if isinstance(a, str)]
         resources = [r for r in _as_list(stmt.get("Resource", [])) if isinstance(r, str)]
         for value in resources:
@@ -471,7 +524,17 @@ def statement_findings(statements: list[dict]) -> list[Finding]:
                 else:
                     findings.append(Finding("wildcard-resource-review", "review", "Resource * on: " + ", ".join(actions), index))
             elif "*" in value or "?" in value:
-                findings.append(Finding("pattern", "info", value, index))
+                part = _RESOURCE_PART.match(value)
+                tail = part.group(1) if part else value
+                fixed_fields = value.split(":")[3:5] if value.startswith("arn:") else []
+                if any("*" in field or "?" in field for field in fixed_fields) or (
+                    not _TYPE_WIDE.match(tail) and re.match(r"^(?:[\w.-]+[:/])?\*", tail)
+                ):
+                    findings.append(Finding("leading-wildcard", "review", value + " on: " + ", ".join(actions), index))
+                elif _TYPE_WIDE.match(tail):
+                    findings.append(Finding("type-wide", "review", value + " on: " + ", ".join(actions), index))
+                else:
+                    findings.append(Finding("pattern", "info", value, index))
         if "NotAction" in stmt or "NotResource" in stmt:
             findings.append(Finding("not-element", "review", "NotAction or NotResource statement", index))
         for value in resources:

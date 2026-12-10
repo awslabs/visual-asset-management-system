@@ -18,13 +18,35 @@ def render_review(plan: dict) -> str:
         f"- Roles without any policy statement: {sum(1 for r in roles if not r['statements'])}",
         f"- Placeholders to replace after the first deploy: {len(plan['placeholders'])}",
         "",
-        "## Resource * (REVIEW)",
+        "## Broad scopes and guesses (REVIEW)",
         "",
-        "Statements whose actions support resource-level permissions but are scoped to `*`.",
+        "Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while any is left. `finalize` narrows type-wide scopes after the first deploy.",
         "",
     ]
-    review = [(r["path"], f) for r in roles for f in r["findings"] if f["kind"] == "wildcard-resource-review"]
-    lines += [f"- `{path}` statement {f['statement']}: {f['detail']}" for path, f in review] or ["None."]
+    if plan["options"]["scopeMatch"] == "contains":
+        lines[8:8] = ["- **Warning:** this plan was made with `--scope-match contains`: generated names are matched as `*<stack name>*`, which also matches other deployments in the account and Region.", ""]
+    titles = {
+        "wildcard-resource-review": "Resource * on actions that support resource-level permissions",
+        "leading-wildcard": "Resource that starts with a wildcard (matches other deployments in the account and Region)",
+        "type-wide": "Every resource of a type in the account and Region",
+        "token-by-position": "CDK token replaced by a wildcard name (Batch queue or definition)",
+        "sns-asset-topic": "SNS resource scoped by rule to the AssetTopic* topics",
+        "object-placeholder": "Value the report prints as an object",
+        "nameless-role-arn": "Role ARN without a role name (discovery report)",
+        "not-element": "NotAction or NotResource statement",
+    }
+    review = {}
+    for r in roles:
+        for f in r["findings"]:
+            if f["severity"] == "review":
+                review.setdefault(f["kind"], []).append((r["path"], f))
+    if not review:
+        lines.append("None.")
+    for kind in sorted(review):
+        lines += ["", f"### {titles.get(kind, kind)} ({len(review[kind])})", ""]
+        for path, f in sorted(review[kind], key=lambda item: (item[0], item[1].get("statement", -1), item[1]["detail"])):
+            where = f" statement {f['statement']}" if "statement" in f else ""
+            lines.append(f"- `{path}`{where}: {f['detail']}")
     lines += ["", "## Patterns", "", "Resources that end in a wildcard because the name is generated at deploy time. `finalize` narrows them.", ""]
     patterns = sorted({(f["detail"]) for r in roles for f in r["findings"] if f["kind"] == "pattern"})
     lines += [f"- `{value}`" for value in patterns] or ["None."]
@@ -38,7 +60,7 @@ def render_review(plan: dict) -> str:
         (r["path"], f)
         for r in roles
         for f in r["findings"]
-        if f["kind"] not in ("wildcard-resource-review", "pattern", "wildcard-resource-allowed", "trust-placeholder")
+        if f["severity"] != "review" and f["kind"] not in ("pattern", "wildcard-resource-allowed", "trust-placeholder")
     ]
     lines += [f"- {f['severity'].upper()} `{path}`: {f['kind']}: {f['detail']}" for path, f in other] or ["None."]
     lines += [

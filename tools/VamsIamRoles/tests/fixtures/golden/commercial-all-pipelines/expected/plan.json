@@ -40,14 +40,7 @@
     {
       "compactSize": 299,
       "customerPolicies": {},
-      "findings": [
-        {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 0
-        }
-      ],
+      "findings": [],
       "inline": {
         "vams-pcr-inline": {
           "Statement": [
@@ -120,15 +113,9 @@
           "statement": 0
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 1
-        },
-        {
-          "detail": "arn:aws:kms:us-east-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 2
         }
       ],
@@ -236,16 +223,10 @@
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:codebuild:us-east-1:111111111111:project/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:codebuild:us-east-1:111111111111:project/* on: codebuild:StartBuild",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
-        },
-        {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 1
         }
       ],
       "inline": {
@@ -336,9 +317,9 @@
           "statement": 1
         },
         {
-          "detail": "arn:aws:ecr:us-east-1:111111111111:repository/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:ecr:us-east-1:111111111111:repository/* on: ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:CompleteLayerUpload, ecr:GetDownloadUrlForLayer, ecr:InitiateLayerUpload, ecr:PutImage, ecr:UploadLayerPart",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 2
         },
         {
@@ -354,9 +335,9 @@
           "statement": 3
         },
         {
-          "detail": "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/* on: s3:GetBucket*, s3:GetObject*, s3:List*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 4
         }
       ],
@@ -505,9 +486,9 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws:ecr:us-east-1:111111111111:repository/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:ecr:us-east-1:111111111111:repository/* on: ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:GetDownloadUrlForLayer",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         },
         {
@@ -604,21 +585,21 @@
           "severity": "review"
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
@@ -628,27 +609,21 @@
           "statement": 2
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:DescribeJobs, batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 3
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:DescribeJobs, batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 3
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 4
-        },
-        {
-          "detail": "arn:aws:kms:us-east-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 5
         },
         {
@@ -866,9 +841,9 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TerminateJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         },
         {
@@ -878,15 +853,9 @@
           "statement": 2
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 3
-        },
-        {
-          "detail": "arn:aws:kms:us-east-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 4
         },
         {
@@ -908,9 +877,9 @@
           "statement": 6
         },
         {
-          "detail": "arn:aws:states:us-east-1:111111111111:*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:states:us-east-1:111111111111:* on: states:SendTaskFailure, states:SendTaskSuccess",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 7
         }
       ],
@@ -1102,39 +1071,39 @@
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TerminateJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 2
         },
         {
@@ -1150,9 +1119,9 @@
           "statement": 3
         },
         {
-          "detail": "Resource * on: batch:DescribeJobs, logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments",
-          "kind": "wildcard-resource-review",
-          "severity": "review",
+          "detail": "Resource * on actions without resource-level permissions",
+          "kind": "wildcard-resource-allowed",
+          "severity": "info",
           "statement": 4
         }
       ],
@@ -1335,9 +1304,9 @@
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:ec2:us-east-1:111111111111:network-interface/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:ec2:us-east-1:111111111111:network-interface/* on: ec2:CreateNetworkInterfacePermission",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
@@ -1353,9 +1322,9 @@
           "statement": 2
         },
         {
-          "detail": "arn:aws:ecr:us-east-1:111111111111:repository/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:ecr:us-east-1:111111111111:repository/* on: ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:CompleteLayerUpload, ecr:GetDownloadUrlForLayer, ecr:InitiateLayerUpload, ecr:PutImage, ecr:UploadLayerPart",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 3
         },
         {
@@ -1371,9 +1340,9 @@
           "statement": 4
         },
         {
-          "detail": "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/* on: s3:GetBucket*, s3:GetObject*, s3:List*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 5
         }
       ],
@@ -1585,33 +1554,33 @@
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         },
         {
-          "detail": "arn:aws:batch:us-east-1:111111111111:job/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         },
         {
@@ -1810,15 +1779,15 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5 on: bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 1
         },
         {
-          "detail": "arn:aws:kms:us-east-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 2
         },
         {
@@ -1846,9 +1815,9 @@
           "statement": 5
         },
         {
-          "detail": "arn:aws:states:us-east-1:111111111111:*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:states:us-east-1:111111111111:* on: states:SendTaskFailure, states:SendTaskSuccess",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 6
         },
         {
@@ -2085,15 +2054,9 @@
           "statement": 2
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 3
-        },
-        {
-          "detail": "arn:aws:kms:us-east-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 4
         },
         {

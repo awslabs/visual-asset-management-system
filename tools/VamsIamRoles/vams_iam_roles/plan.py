@@ -139,7 +139,7 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         findings = statement_findings(statements)
         findings += [Finding(kind, "review", detail) for path, _index, kind, detail in resolver.notes if path == report_role.path]
         for placeholder in own_placeholders:
-            findings.append(Finding("trust-placeholder", "review", f"{placeholder['key']} holds a placeholder until finalize"))
+            findings.append(Finding("trust-placeholder", "info", f"{placeholder['key']} holds a placeholder until finalize"))
             placeholders.append(dict(placeholder, role=report_role.path, roleName=name))
         if options.mapped_report:
             findings = [Finding(f.kind, "error", f.detail, f.statement) if f.kind == "nameless-role-arn" else f for f in findings]
@@ -195,13 +195,13 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
     exit_code = 0
     messages: list[str] = []
     errors = [(r["path"], f) for r in roles for f in r["findings"] if f["severity"] == "error"]
-    reviews = [(r["path"], f) for r in roles for f in r["findings"] if f["kind"] == "wildcard-resource-review"]
+    reviews = [(r["path"], f) for r in roles for f in r["findings"] if f["severity"] == "review"]
     if errors:
         exit_code = EXIT_POLICY
         messages.append(f"{len(errors)} finding(s) of severity error (first: {errors[0][0]}: {errors[0][1]['kind']})")
     if options.fail_on_wildcard and reviews:
         exit_code = EXIT_POLICY
-        messages.append(f"{len(reviews)} Resource * statement(s) need review (--fail-on-wildcard)")
+        messages.append(f"{len(reviews)} finding(s) of severity review: broad scope, token by position or placeholder (--fail-on-wildcard)")
     return PlanResult(plan, exit_code, messages)
 
 

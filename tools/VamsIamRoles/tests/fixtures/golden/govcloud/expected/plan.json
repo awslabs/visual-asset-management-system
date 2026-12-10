@@ -41,14 +41,7 @@
     {
       "compactSize": 299,
       "customerPolicies": {},
-      "findings": [
-        {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 0
-        }
-      ],
+      "findings": [],
       "inline": {
         "vams-pcr-inline": {
           "Statement": [
@@ -121,15 +114,9 @@
           "statement": 0
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 1
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 2
         }
       ],
@@ -255,15 +242,9 @@
           "statement": 1
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 2
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 3
         },
         {
@@ -569,15 +550,9 @@
           "statement": 3
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 4
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 5
         },
         {
@@ -923,6 +898,11 @@
       "customerPolicies": {},
       "findings": [
         {
+          "detail": "an sns resource that is a CDK token was scoped to the AssetTopic* topics of this account and Region: check that the role publishes to nothing else",
+          "kind": "sns-asset-topic",
+          "severity": "review"
+        },
+        {
           "detail": "arn:aws-us-gov:dynamodb:us-gov-west-1:111111111111:table/vams-core-example-us-gov-west-1-*/index/AssetIndex",
           "kind": "pattern",
           "severity": "info",
@@ -977,15 +957,9 @@
           "statement": 6
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 7
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 8
         },
         {
@@ -1373,9 +1347,9 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:cognito-idp:us-gov-west-1:111111111111:userpool/us-gov-west-1_*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:cognito-idp:us-gov-west-1:111111111111:userpool/us-gov-west-1_* on: cognito-idp:AdminCreateUser, cognito-idp:AdminDeleteUser, cognito-idp:AdminGetUser, cognito-idp:AdminResetUserPassword, cognito-idp:AdminSetUserPassword, cognito-idp:AdminUpdateUserAttributes, cognito-idp:ListUsers",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         },
         {
@@ -1391,15 +1365,9 @@
           "statement": 2
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 3
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 4
         },
         {
@@ -1717,15 +1685,9 @@
           "statement": 3
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 4
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 5
         },
         {
@@ -2065,9 +2027,9 @@
           "statement": 0
         },
         {
-          "detail": "Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments",
-          "kind": "wildcard-resource-review",
-          "severity": "review",
+          "detail": "Resource * on actions without resource-level permissions",
+          "kind": "wildcard-resource-allowed",
+          "severity": "info",
           "statement": 1
         }
       ],
@@ -2174,9 +2136,9 @@
           "statement": 0
         },
         {
-          "detail": "Resource * on: logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments",
-          "kind": "wildcard-resource-review",
-          "severity": "review",
+          "detail": "Resource * on actions without resource-level permissions",
+          "kind": "wildcard-resource-allowed",
+          "severity": "info",
           "statement": 3
         },
         {
@@ -2321,15 +2283,15 @@
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-us-gov:events:us-gov-west-1:111111111111:event-bus/*vams*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:events:us-gov-west-1:111111111111:event-bus/*vams* on: events:PutEvents",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams* on: lambda:InvokeFunction",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 1
         },
         {
@@ -2345,9 +2307,9 @@
           "statement": 1
         },
         {
-          "detail": "arn:aws-us-gov:sqs:us-gov-west-1:111111111111:*vams*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:sqs:us-gov-west-1:111111111111:*vams* on: sqs:SendMessage",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 2
         },
         {
@@ -2357,9 +2319,9 @@
           "statement": 3
         },
         {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 4
         },
         {
@@ -2578,15 +2540,9 @@
           "statement": 3
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 4
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 5
         },
         {
@@ -2918,15 +2874,15 @@
           "statement": 1
         },
         {
-          "detail": "arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:*vams*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:*vams* on: logs:FilterLogEvents",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 3
         },
         {
-          "detail": "arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:*vams*:*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:*vams*:* on: logs:FilterLogEvents",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 3
         },
         {
@@ -2972,15 +2928,9 @@
           "statement": 7
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 8
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 9
         },
         {
@@ -3038,15 +2988,15 @@
           "statement": 10
         },
         {
-          "detail": "arn:aws-us-gov:sagemaker:us-gov-west-1:111111111111:pipeline/*/execution/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:sagemaker:us-gov-west-1:111111111111:pipeline/*/execution/* on: sagemaker:DescribePipelineExecution, sagemaker:DescribeTrainingJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 11
         },
         {
-          "detail": "arn:aws-us-gov:sagemaker:us-gov-west-1:111111111111:training-job/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:sagemaker:us-gov-west-1:111111111111:training-job/* on: sagemaker:DescribePipelineExecution, sagemaker:DescribeTrainingJob",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 11
         },
         {
@@ -3056,15 +3006,15 @@
           "statement": 12
         },
         {
-          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:execution:*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:execution:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 13
         },
         {
-          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:execution:*vams*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 13
         },
         {
@@ -3074,21 +3024,21 @@
           "statement": 13
         },
         {
-          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*",
-          "kind": "pattern",
-          "severity": "info",
-          "statement": 13
-        },
-        {
-          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams*",
-          "kind": "pattern",
-          "severity": "info",
-          "statement": 13
-        },
-        {
           "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:vams-*",
           "kind": "pattern",
           "severity": "info",
+          "statement": 13
+        },
+        {
+          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:execution:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 13
+        },
+        {
+          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 13
         }
       ],
@@ -3475,24 +3425,18 @@
           "detail": "Resource * on actions without resource-level permissions",
           "kind": "wildcard-resource-allowed",
           "severity": "info",
-          "statement": 5
-        },
-        {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
           "statement": 6
         },
         {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 7
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 8
         },
         {
@@ -3904,15 +3848,9 @@
           "statement": 3
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 4
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 5
         },
         {
@@ -3976,9 +3914,9 @@
           "statement": 7
         },
         {
-          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 8
         },
         {
@@ -4302,15 +4240,9 @@
           "statement": 4
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 5
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 6
         },
         {
@@ -4808,15 +4740,9 @@
           "statement": 3
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 4
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 5
         },
         {
@@ -5160,7 +5086,7 @@
         {
           "detail": "cognito-identity-us-gov.amazonaws.com:aud holds a placeholder until finalize",
           "kind": "trust-placeholder",
-          "severity": "review"
+          "severity": "info"
         }
       ],
       "inline": {},
@@ -5316,12 +5242,6 @@
           "kind": "pattern",
           "severity": "info",
           "statement": 1
-        },
-        {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 2
         }
       ],
       "inline": {
@@ -5505,21 +5425,21 @@
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/*/* on: es:*",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/*/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/* on: es:*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 1
         }
       ],
@@ -5627,27 +5547,21 @@
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/* on: es:UpdateDomainConfig",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 0
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 1
-        },
-        {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
+          "detail": "Resource * on: iam:CreateServiceLinkedRole, logs:DeleteResourcePolicy",
+          "kind": "wildcard-resource-review",
+          "severity": "review",
           "statement": 2
         },
         {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Describe*, kms:List*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 3
         }
       ],
@@ -5767,9 +5681,9 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:ssm:us-gov-west-1:111111111111:parameter/*vams*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:ssm:us-gov-west-1:111111111111:parameter/*vams* on: ssm:GetParameter",
+          "kind": "leading-wildcard",
+          "severity": "review",
           "statement": 1
         },
         {
@@ -5797,9 +5711,9 @@
           "statement": 4
         },
         {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 5
         },
         {
@@ -6093,12 +6007,6 @@
           "kind": "wildcard-resource-allowed",
           "severity": "info",
           "statement": 0
-        },
-        {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 1
         }
       ],
       "inline": {
@@ -6207,15 +6115,9 @@
           "statement": 2
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 3
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 4
         },
         {
@@ -6433,15 +6335,9 @@
           "statement": 4
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 5
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 6
         },
         {
@@ -6741,6 +6637,11 @@
       "customerPolicies": {},
       "findings": [
         {
+          "detail": "an sns resource that is a CDK token was scoped to the AssetTopic* topics of this account and Region: check that the role publishes to nothing else",
+          "kind": "sns-asset-topic",
+          "severity": "review"
+        },
+        {
           "detail": "arn:aws-us-gov:sns:us-gov-west-1:111111111111:AssetTopic*",
           "kind": "pattern",
           "severity": "info",
@@ -6771,15 +6672,9 @@
           "statement": 4
         },
         {
-          "detail": "Resource * on actions without resource-level permissions",
-          "kind": "wildcard-resource-allowed",
-          "severity": "info",
-          "statement": 5
-        },
-        {
-          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
-          "kind": "pattern",
-          "severity": "info",
+          "detail": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
           "statement": 6
         },
         {

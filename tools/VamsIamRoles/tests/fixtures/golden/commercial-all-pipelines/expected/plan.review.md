@@ -7,14 +7,59 @@
 - Roles without any policy statement: 1
 - Placeholders to replace after the first deploy: 0
 
-## Resource * (REVIEW)
+## Broad scopes and guesses (REVIEW)
 
-Statements whose actions support resource-level permissions but are scoped to `*`.
+Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while any is left. `finalize` narrows type-wide scopes after the first deploy.
+
+
+### Resource that starts with a wildcard (matches other deployments in the account and Region) (1)
+
+- `vams-core-example-us-east-1/PipelineBuilder/VideoSopBomBuilderNestedStack/VideoSopBomPipeline/VideoSopBomContainerJobRole` statement 1: arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5 on: bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream
+
+### CDK token replaced by a wildcard name (Batch queue or definition) (2)
+
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole`: batch job-definition name is a CDK token: scoped to every job-definition of the account and Region
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole`: batch job-queue name is a CDK token: scoped to every job-queue of the account and Region
+
+### Every resource of a type in the account and Region (31)
+
+- `vams-core-example-us-east-1/ApiBuilder/MetadataSchemaDefaultCustomResourceRole` statement 2: arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/BuildTrigger-CogConvert/ServiceRole` statement 0: arn:aws:codebuild:us-east-1:111111111111:project/* on: codebuild:StartBuild
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/CodeBuild-CogConvert/Role` statement 2: arn:aws:ecr:us-east-1:111111111111:repository/* on: ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:CompleteLayerUpload, ecr:GetDownloadUrlForLayer, ecr:InitiateLayerUpload, ecr:PutImage, ecr:UploadLayerPart
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/CodeBuild-CogConvert/Role` statement 4: arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/* on: s3:GetBucket*, s3:GetObject*, s3:List*
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertContainerExecutionRole` statement 1: arn:aws:ecr:us-east-1:111111111111:repository/* on: ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:GetDownloadUrlForLayer
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole` statement 0: arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:TagResource
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole` statement 0: arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:TagResource
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole` statement 0: arn:aws:batch:us-east-1:111111111111:job/* on: batch:TagResource
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole` statement 3: arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:DescribeJobs, batch:SubmitJob
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole` statement 3: arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:DescribeJobs, batch:SubmitJob
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole` statement 5: arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/pipelineEnd/ServiceRole` statement 1: arn:aws:batch:us-east-1:111111111111:job/* on: batch:TerminateJob
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/pipelineEnd/ServiceRole` statement 4: arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/pipelineEnd/ServiceRole` statement 7: arn:aws:states:us-east-1:111111111111:* on: states:SendTaskFailure, states:SendTaskSuccess
+- `vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/PcPotreeViewerProcessing-StateMachine/Role` statement 0: arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:SubmitJob
+- `vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/PcPotreeViewerProcessing-StateMachine/Role` statement 0: arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:SubmitJob
+- `vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/PcPotreeViewerProcessing-StateMachine/Role` statement 1: arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:TagResource
+- `vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/PcPotreeViewerProcessing-StateMachine/Role` statement 1: arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:TagResource
+- `vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/PcPotreeViewerProcessing-StateMachine/Role` statement 1: arn:aws:batch:us-east-1:111111111111:job/* on: batch:TagResource
+- `vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/PcPotreeViewerProcessing-StateMachine/Role` statement 2: arn:aws:batch:us-east-1:111111111111:job/* on: batch:TerminateJob
+- `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/CodeBuild-splat-toolbox/Role` statement 0: arn:aws:ec2:us-east-1:111111111111:network-interface/* on: ec2:CreateNetworkInterfacePermission
+- `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/CodeBuild-splat-toolbox/Role` statement 3: arn:aws:ecr:us-east-1:111111111111:repository/* on: ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:CompleteLayerUpload, ecr:GetDownloadUrlForLayer, ecr:InitiateLayerUpload, ecr:PutImage, ecr:UploadLayerPart
+- `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/CodeBuild-splat-toolbox/Role` statement 5: arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/* on: s3:GetBucket*, s3:GetObject*, s3:List*
+- `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/SplatToolboxProcessing-StateMachine/Role` statement 0: arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:SubmitJob
+- `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/SplatToolboxProcessing-StateMachine/Role` statement 0: arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:SubmitJob
+- `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/SplatToolboxProcessing-StateMachine/Role` statement 1: arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:TagResource
+- `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/SplatToolboxProcessing-StateMachine/Role` statement 1: arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:TagResource
+- `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/SplatToolboxProcessing-StateMachine/Role` statement 1: arn:aws:batch:us-east-1:111111111111:job/* on: batch:TagResource
+- `vams-core-example-us-east-1/PipelineBuilder/VideoSopBomBuilderNestedStack/VideoSopBomPipeline/VideoSopBomContainerJobRole` statement 2: arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-us-east-1/PipelineBuilder/VideoSopBomBuilderNestedStack/VideoSopBomPipeline/VideoSopBomContainerJobRole` statement 6: arn:aws:states:us-east-1:111111111111:* on: states:SendTaskFailure, states:SendTaskSuccess
+- `vams-core-example-us-east-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole` statement 4: arn:aws:kms:us-east-1:111111111111:key/* on: kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ReEncrypt*
+
+### Resource * on actions that support resource-level permissions (6)
 
 - `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/CodeBuild-CogConvert/Role` statement 0: Resource * on: ecr:GetAuthorizationToken
 - `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertContainerExecutionRole` statement 0: Resource * on: ecr:GetAuthorizationToken
 - `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/pipelineEnd/ServiceRole` statement 0: Resource * on: batch:ListJobs
-- `vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/PcPotreeViewerProcessing-StateMachine/Role` statement 4: Resource * on: batch:DescribeJobs, logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
 - `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/CodeBuild-splat-toolbox/Role` statement 2: Resource * on: ec2:CreateNetworkInterface, ec2:DeleteNetworkInterface, ec2:DescribeDhcpOptions, ec2:DescribeNetworkInterfaces, ec2:DescribeSecurityGroups, ec2:DescribeSubnets, ec2:DescribeVpcs, ecr:GetAuthorizationToken
 - `vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/SplatToolboxProcessing-StateMachine/Role` statement 3: Resource * on: batch:DescribeJobs, batch:TerminateJob, logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments
 - `vams-core-example-us-east-1/PipelineBuilder/VideoSopBomBuilderNestedStack/VideoSopBomPipeline/VideoSopBomContainerJobRole` statement 0: Resource * on: transcribe:StartTranscriptionJob
@@ -23,33 +68,23 @@ Statements whose actions support resource-level permissions but are scoped to `*
 
 Resources that end in a wildcard because the name is generated at deploy time. `finalize` narrows them.
 
-- `arn:aws:batch:us-east-1:111111111111:job-definition/*`
-- `arn:aws:batch:us-east-1:111111111111:job-queue/*`
-- `arn:aws:batch:us-east-1:111111111111:job/*`
-- `arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5`
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*`
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*`
-- `arn:aws:codebuild:us-east-1:111111111111:project/*`
 - `arn:aws:codebuild:us-east-1:111111111111:report-group/arn:aws:codebuild:us-east-1:111111111111:project/*-*`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/BucketIdGSI`
-- `arn:aws:ec2:us-east-1:111111111111:network-interface/*`
-- `arn:aws:ecr:us-east-1:111111111111:repository/*`
-- `arn:aws:kms:us-east-1:111111111111:key/*`
 - `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*`
 - `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/Pipelines/CogConvert6045de516e:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudWatchVPCLogsbec8e4d07e:*`
-- `arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/*`
 - `arn:aws:s3:::vams-core-example-us-east-1-*`
 - `arn:aws:s3:::vams-core-example-us-east-1-*/*`
 - `arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*`
 - `arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*`
 - `arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*`
-- `arn:aws:states:us-east-1:111111111111:*`
 - `arn:aws:transcribe:us-east-1:111111111111:transcription-job/vams-video-sop-bom-*`
 
 ## Placeholders
@@ -58,8 +93,7 @@ None.
 
 ## Other findings
 
-- REVIEW `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole`: token-by-position: batch job-definition name is a CDK token: scoped to every job-definition of the account and Region
-- REVIEW `vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole`: token-by-position: batch job-queue name is a CDK token: scoped to every job-queue of the account and Region
+None.
 
 ## Sizes
 

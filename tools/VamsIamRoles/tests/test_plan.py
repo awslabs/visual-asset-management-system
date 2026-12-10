@@ -65,6 +65,8 @@ class GoldenTests(TempDirCase):
                 for index, stmt in enumerate(entry["statements"]):
                     resources = stmt.get("Resource", [])
                     for value in resources if isinstance(resources, list) else [resources]:
+                        if value == "*" and stmt.get("Effect") == "Deny":
+                            continue  # a Deny on * grants nothing and is no finding
                         if value == "*":
                             labelled = {f["statement"] for f in entry["findings"] if f["kind"] in ("wildcard-resource-allowed", "wildcard-resource-review")}
                             self.assertIn(index, labelled, f"{entry['path']} statement {index}")

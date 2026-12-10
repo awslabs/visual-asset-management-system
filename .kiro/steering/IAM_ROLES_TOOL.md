@@ -25,7 +25,7 @@ fileMatchPattern: ["tools/VamsIamRoles/**"]
 2.  Deterministic output: sorted keys, no timestamp or absolute path in the plan body, no CDK token number. A test compares two runs byte for byte.
 3.  Every reference resolves from `REF_TABLE` in `resolver.py` or is an error (exit 3). No `*<name>*` fallback. A new CloudFormation type or attribute is one table entry plus a test; a new CDK token kind is a new branch in `Resolver._token_resource` with a test.
 4.  The trust guard (`trust.py`) has no bypass flag. A change to it needs a test for the case it adds and keeps every case in `tests/test_trust.py` passing. A failed guard writes no file.
-5.  `Resource: "*"` is allowed without a finding only for `NO_RESOURCE_LEVEL_ACTIONS`; every other one is a REVIEW finding.
+5.  An Allow on `Resource: "*"` is no finding only for `NO_RESOURCE_LEVEL_ACTIONS` (an action that takes resource types is never on it); every other one, every leading wildcard, type-wide scope, token replaced by position, object placeholder and nameless role ARN is a REVIEW finding that `--fail-on-wildcard` turns into exit 4. A Deny on `*` is no finding.
 6.  Messages carry no secret: no CDK token text, no policy body, no credential at any log level.
 7.  Supported formats are an explicit list in `bundle.py`; a format outside it is exit 2. Adding one is an entry plus a golden bundle.
 8.  Golden bundles in `tests/fixtures/golden/<cell>/` are reduced real synths (`tests/fixtures/build_golden.py`); after an intended output change run `tests/fixtures/regenerate_expected.py` and review the diff of `expected/`.
