@@ -115,7 +115,7 @@ Changing the lists:
 -   Allowing a capability checks that it is available and that the database's default bucket suits it. Moving the database to another bucket checks every allowed capability against the new bucket.
 -   Removing a capability from the allowed list never removes it from assets that already have it; those assets keep it and can remove it. If the capability is also a default, send the default list in the same request.
 -   Defaults apply when an asset is created through the API, the ingest routes or bucket sync without a capability list. Changing them never changes an existing asset.
--   The lists use the same permissions as the rest of the database record (create and update on the database). They add no permission of their own.
+-   Allowing a capability uses the permissions of the rest of the database record (create and update on the database). Making a capability a default also needs the route that capability names, as turning it on for one asset does, because a default switches it on for every new asset; a caller without that route is refused and nothing changes. Removing a default or leaving the list as it is needs no extra permission.
 
 ## The GLOBAL database concept
 
