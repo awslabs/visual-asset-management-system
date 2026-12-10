@@ -6,8 +6,9 @@ other route answers, and the denial is audited with the ingest request.
 
 createAsset probes the governing routes after it validates the list (so a caller without the route gets a 400 for
 an unknown, retired, unavailable, not-allowed or ineligible id, never a 403) and before it writes. The forwarded
-call is internal and leaves no authorization denial record, so when it answers 403 ingest repeats the probe with its
-own event, which audits the denial, and answers the standard 403.
+call carries the end user's authorizer and an internal-call marker, so createAsset's own probe writes the one
+authorization denial record (user, route, crossCall, the ingest request id). Ingest answers the standard 403 and
+does not probe again, so a refused ingest leaves exactly one record.
 """
 
 import json
@@ -67,6 +68,8 @@ class _Lambda:
         self.calls = []
         self.status = 200
         self.body = {}
+        self.payloads = []
+        self.probe = False
 
 
 @pytest.fixture
@@ -86,6 +89,11 @@ def handler(monkeypatch):
     def invoke(function_name, payload, invocation_type="RequestResponse"):
         state.calls.append(function_name)
         if function_name == ia.create_asset_lambda:
+            state.payloads.append(payload)
+            if state.probe:
+                # createAsset's own probe, with the forwarded event as the audit event
+                denied = ia.denied_governing_route(_Enforcer(None), [ALPHA], DB, ASSET, payload)
+                state.status = 403 if denied is not None else 200
             return {"statusCode": state.status, "body": json.dumps(state.body)}
         return {"statusCode": 200, "body": json.dumps({"uploadId": "u1", "files": []})}
 
@@ -111,12 +119,20 @@ class TestGoverningRouteDenial:
         assert _created(handler)
         assert handler.file_upload_lambda not in handler.lambda_state.calls
 
-    def test_the_denial_is_audited_with_the_ingest_event(self, handler, complete):
+    def test_a_refused_ingest_writes_exactly_one_denial_record(self, handler, complete):
         event = _event(complete)
-        handler.lambda_state.status = 403
+        handler.lambda_state.probe = True
         _Enforcer.denied = {ALPHA_ROUTE.format(databaseId=DB, assetId=ASSET)}
-        handler.lambda_handler(event, None)
-        assert _Enforcer.probes == [("POST", ALPHA_ROUTE.format(databaseId=DB, assetId=ASSET), event)]
+        assert handler.lambda_handler(event, None)["statusCode"] == 403
+        audited = [probe for probe in _Enforcer.probes if probe[2] is not None]
+        assert len(audited) == 1
+        method, path, audit_event = audited[0]
+        assert (method, path) == ("POST", ALPHA_ROUTE.format(databaseId=DB, assetId=ASSET))
+        # the record is made from the forwarded call: the end user's authorizer, marked internal
+        assert audit_event is handler.lambda_state.payloads[0]
+        assert audit_event["requestContext"]["authorizer"] == event["requestContext"]["authorizer"]
+        assert handler.AUDIT_INTERNAL_CALL_KEY in audit_event
+
 
     def test_a_refused_id_is_a_400_and_is_not_probed_by_ingest(self, handler, complete):
         handler.lambda_state.status = 400
