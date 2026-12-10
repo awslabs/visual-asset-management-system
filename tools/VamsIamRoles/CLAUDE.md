@@ -49,7 +49,10 @@ tools/VamsIamRoles/
     canon.py                # canonical form and content hash of policy and trust documents
     aws.py                  # the only boto3 import: per-partition clients, error translation, pool lookup
     live.py                 # desired vs live role state, `compare`, `execute` (trust guard on every trust write)
-    apply.py                # apply (dry run default, additive, removal plans) and audit
+    apply.py                # apply (dry run default, additive, removal plans), audit, the quota pre-check
+    permissions.py          # allow rule for managed policies and refused statements (checked before apply writes)
+    manifest.py             # plan file hash vs its manifest (`--plan-sha256`, `validate --approve`)
+    removal.py              # removal plans: the removals `diff` lists, bound to the plan body by a hash
     validate.py             # offline checks and IAM Access Analyzer ValidatePolicy
     finalize.py             # finalize (exact ARNs from CloudFormation) and narrow (real identity pool id)
     cli.py                  # argparse commands: inspect, plan, diff, validate, apply, audit, finalize, narrow
@@ -109,7 +112,15 @@ tools/VamsIamRoles/
 11. **The AWS commands are tested against `tests/fakeaws.py`**, never against AWS. The fake runs the trust guard on every
     trust document it receives, so a test fails when a wide or foreign trust is sent at any point. A new IAM call used
     by the tool needs a method on the fake and a test.
-12. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer
+12. **The plan is re-checked before the first write**: file hash against the manifest (`manifest.py`), trust (rule 10)
+    and permissions (`permissions.py`: managed policies need the allow rule, wildcard and privilege-changing statements are
+    refused). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`).
+13. **Quotas come from the account.** `apply.quota_check` reads `GetAccountSummary`; the documented limits in
+    `DEFAULT_QUOTAS` are only the fallback for a missing key. Every document is checked before the first write.
+14. **The `aws` extra has a floor and a lock.** `boto3>=1.37.30` is the first release with the EU Sovereign endpoints
+    (`aws.check_endpoint` refuses an older one). After a change run `uv lock`; CI runs the suite with and without boto3
+    (`VAMS_IAM_ROLES_EXPECT_BOTO3` says which).
+15. **The tool changes no VAMS authorization decision.** It touches IAM role creation outside VAMS only; the authorizer
     and Casbin are unaffected.
 
 ---

@@ -103,9 +103,20 @@ review when synthesis succeeds but the permissions changed.
 -   **Additive.** `apply` creates roles, attaches policies, writes inline and customer-managed policies, adds tags and
     sets a missing boundary. A change that would remove something is reported as blocked (exit 7): a detach, a deleted
     inline policy, a policy document that loses a permission, a trust statement that disappears, a different boundary,
-    a policy version that would have to be pruned. A removal needs both `--allow-removal` and a plan written by
-    `diff OLD NEW --removal-plan FILE`; the roles that file lists as removed must carry the plan's name prefix. Tags
-    that are not in the plan are left alone.
+    a policy version that would have to be pruned. A policy that both gains and loses a statement is applied in two
+    steps: the additive pass writes the live statements plus the new ones, and the removal pass writes the planned
+    document. A removal needs both `--allow-removal` and a plan written by `diff OLD NEW --removal-plan FILE`. That
+    file lists each removal (role, kind, name) and carries a hash of the plan body; `apply` runs only the listed
+    removals, refuses a body edited after `diff`, and keeps every other removal (for example a policy a person
+    attached to a planned role) blocked. A removed role must carry the plan's name prefix followed by `-`. Tags that
+    are not in the plan are left alone.
+-   **The plan file is checked before any write.** `plan`, `finalize`, `narrow` and `diff --removal-plan` write the
+    SHA-256 of the plan file into `<plan>.manifest.json`. `apply` refuses a plan whose bytes differ from it (exit 4), or
+    from `--plan-sha256`. After a deliberate edit run `validate <plan> --approve`: it repeats the checks and, when they
+    pass, records the new hash. `apply` also refuses the permissions it will not write: an AWS-managed policy outside
+    `service-role/` (so no AdministratorAccess or ReadOnlyAccess), any policy named `...FullAccess` or
+    `PowerUserAccess`, an Allow with Action `*`, `*:*`, `iam:*`, `sts:*` or NotAction, and an Allow of the IAM actions that
+    change who can do what (attach or put a policy, set a policy version, update a trust, create credentials).
 -   **Trust guard on three levels.** Before the first call, on every trust document of the plan. On the exact document
     of each trust write. And after the last write, on the live trust document of every role (exit 5). A role is never
     created or updated with a wildcard or foreign trust, not even for a moment. A value that is not known before the
@@ -114,11 +125,22 @@ review when synthesis succeeds but the permissions changed.
     content hash, ignoring order) are compared with the live role; a second `apply` writes nothing.
 -   **Same account and partition.** The credentials must belong to the plan's account and partition. IAM endpoints are
     chosen per partition (`aws`, `aws-us-gov`, `aws-eusc`). Account quotas (roles, attached policies per role,
-    customer-managed policies, policy and trust sizes) are checked before the first write (exit 6).
+    customer-managed policies, trust, inline and managed policy sizes) are read from IAM `GetAccountSummary` and every
+    document is checked against them before the first write (exit 6), so a long trust document fails before the first
+    role is created. A key the summary does not report falls back to the documented limit: a trust document is 2,048
+    characters (4,096 when the account's quota was raised), an inline policy aggregate 10,240, a managed policy 6,144
+    ([IAM quotas](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)).
 -   **Identity pools are looked up.** A pool id that a plan lists under `knownAudiences` or a live trust document holds is
     accepted only when `cognito-identity:DescribeIdentityPool` finds it in the account.
 -   **Access Analyzer may be missing.** `validate` says so when IAM Access Analyzer is not available in a partition or
-    Region and still runs the offline checks; `--require-access-analyzer` makes that exit 6.
+    Region and still runs the offline checks; `--require-access-analyzer` makes that exit 6. A call that Access Analyzer
+    refuses (`AccessDeniedException`) is exit 6, not a notice. `validate` runs the permission rules above too.
+-   **boto3 1.37.30 or later.** It is the first release that resolves the IAM and STS endpoints of `eusc-de-east-1`. The
+    tool refuses an older one that resolves a wrong endpoint for GovCloud or EU Sovereign.
+-   **Partition validation needed (GovCloud, EU Sovereign).** The commands are unit-tested against an in-memory IAM and the
+    endpoint names are checked, but they have not run against a GovCloud or EU Sovereign account: the IAM and STS
+    endpoints, the availability of Access Analyzer, the Cognito federated host and `DescribeIdentityPool`, and the
+    `AWS::Cognito::IdentityPool` physical ids still need a run in those partitions.
 
 ### After the first deploy
 
@@ -156,6 +178,7 @@ python -m unittest discover -s tests -v
 ```
 
 The AWS commands are tested against an in-memory stand-in for IAM (`tests/fakeaws.py`); no test calls AWS. Tests that
-need boto3 are skipped when it is not installed.
+need boto3 are skipped when it is not installed. CI runs the suite without boto3 (to prove the offline commands) and
+with boto3 from `uv.lock` (`uv sync --frozen --extra aws`).
 
 See `CLAUDE.md` for the layout, the golden bundles and how to regenerate them.
