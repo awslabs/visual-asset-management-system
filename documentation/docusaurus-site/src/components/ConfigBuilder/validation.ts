@@ -2956,6 +2956,90 @@ const CORE_RULES: Rule[] = [
             "app.useAlb.certificateArn must be the ARN of an ACM certificate in the deployment's partition and Region. Replace any <...> placeholder from the configuration template with real values.",
     },
 
+    // ----- VPC subnet masks (config.ts: validateSubnetSizing, #2581) -----
+    // Mirrors the range, imported-VPC and ALB rules. The "subnets fit vpcCidrRange" rule is not
+    // mirrored: getConfig() computes the layout from the enabled features and the zone count.
+    {
+        id: "vpc-subnet-mask-range",
+        severity: "error",
+        fieldPaths: [
+            "app.useGlobalVpc.isolatedSubnetCidrMask",
+            "app.useGlobalVpc.privateSubnetCidrMask",
+            "app.useGlobalVpc.publicSubnetCidrMask",
+        ],
+        appliesWhen: (c) =>
+            [
+                "app.useGlobalVpc.isolatedSubnetCidrMask",
+                "app.useGlobalVpc.privateSubnetCidrMask",
+                "app.useGlobalVpc.publicSubnetCidrMask",
+            ].some((path) => {
+                const v = g(c, path);
+                return (
+                    v !== undefined &&
+                    v !== null &&
+                    (typeof v !== "number" || !Number.isInteger(v) || v < 16 || v > 28)
+                );
+            }),
+        message:
+            "Each subnet mask (isolatedSubnetCidrMask, privateSubnetCidrMask, publicSubnetCidrMask) must be a whole number from 16 to 28.",
+    },
+    {
+        id: "vpc-subnet-mask-external-vpc",
+        severity: "error",
+        fieldPaths: [
+            "app.useGlobalVpc.isolatedSubnetCidrMask",
+            "app.useGlobalVpc.privateSubnetCidrMask",
+            "app.useGlobalVpc.publicSubnetCidrMask",
+        ],
+        appliesWhen: (c) =>
+            hasExternalVpc(c) &&
+            [
+                ["app.useGlobalVpc.isolatedSubnetCidrMask", 23],
+                ["app.useGlobalVpc.privateSubnetCidrMask", 26],
+                ["app.useGlobalVpc.publicSubnetCidrMask", 26],
+            ].some(([path, dflt]) => {
+                const v = g(c, path as string);
+                return v !== undefined && v !== null && v !== dflt;
+            }),
+        message:
+            "The subnet masks size the subnets of a VPC that VAMS creates and cannot be combined with an imported VPC (optionalExternalVpcId). Set them back to 23, 26 and 26, or size the subnets in the VPC you import.",
+    },
+    {
+        id: "vpc-public-subnet-mask-alb",
+        severity: "error",
+        fieldPaths: ["app.useGlobalVpc.publicSubnetCidrMask"],
+        appliesWhen: (c) => {
+            const v = g(c, "app.useGlobalVpc.publicSubnetCidrMask");
+            return (
+                !!g(c, "app.useGlobalVpc.enabled") &&
+                !!g(c, "app.useAlb.enabled") &&
+                !!g(c, "app.useAlb.usePublicSubnet") &&
+                typeof v === "number" &&
+                v > 27
+            );
+        },
+        message:
+            "An Application Load Balancer in the public subnets needs subnets of /27 or larger. Use a publicSubnetCidrMask of 27 or lower.",
+    },
+
+    {
+        id: "vpc-isolated-subnet-mask-alb",
+        severity: "error",
+        fieldPaths: ["app.useGlobalVpc.isolatedSubnetCidrMask"],
+        appliesWhen: (c) => {
+            const v = g(c, "app.useGlobalVpc.isolatedSubnetCidrMask");
+            return (
+                !!g(c, "app.useGlobalVpc.enabled") &&
+                !!g(c, "app.useAlb.enabled") &&
+                !g(c, "app.useAlb.usePublicSubnet") &&
+                typeof v === "number" &&
+                v > 27
+            );
+        },
+        message:
+            "An internal Application Load Balancer (usePublicSubnet false) is placed in the isolated subnets and needs subnets of /27 or larger. Use an isolatedSubnetCidrMask of 27 or lower.",
+    },
+
     // ----- Stack name (config.ts: "app.baseStackName is required") -----
     // The builder has no CDK context or STACK_NAME environment to fall back to, so the field itself
     // must carry the value.

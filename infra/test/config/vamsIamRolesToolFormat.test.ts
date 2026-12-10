@@ -12,7 +12,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { App } from "aws-cdk-lib";
+import { newTestApp } from "../support/testApp";
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const BUNDLE_PY = fs.readFileSync(
@@ -25,7 +25,7 @@ describe("vams-iam-roles supported report format", () => {
         const dict = /^SUPPORTED_ASSEMBLY = \{([^}]*)\}/m.exec(BUNDLE_PY);
         expect(dict).not.toBeNull();
         const supported = [...(dict as RegExpExecArray)[1].matchAll(/"(\d+)":/g)].map((m) => m[1]);
-        const written = new App().synth().version.split(".")[0];
+        const written = newTestApp().synth().version.split(".")[0];
         expect({ assemblyMajor: written, supported }).toEqual({
             assemblyMajor: written,
             supported: expect.arrayContaining([written]),
