@@ -16,6 +16,7 @@ import types
 from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.handlers.osSemanticSearch.bulkWriteShim import route_bulk_to_single_document_calls
 
 os.environ.setdefault("ASSET_STORAGE_TABLE_NAME", "test-asset-table")
 os.environ.setdefault("ASSET_FILE_METADATA_STORAGE_TABLE_NAME", "test-file-metadata-table")
@@ -101,7 +102,7 @@ class TestAssetIndexerReExport:
 
     def test_index_path_uses_the_shared_id_for_an_archived_document(self, assetIndexer):
         """Drive index_asset_document with a stubbed OpenSearch manager and read the id it sent."""
-        client = MagicMock()
+        client = route_bulk_to_single_document_calls(MagicMock())
         # index_asset_document returns ``response.get('result') in ['created', 'updated']``; an
         # unconfigured MagicMock answers a MagicMock there, and the membership test is False.
         client.index.return_value = {"result": "created"}
