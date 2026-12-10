@@ -468,5 +468,51 @@ class D10UnionSize(AwsCase):
         self.assertTrue(any(c["kind"] == "put-inline" for c in json.loads(out)["changes"]))
 
 
+class D11WildcardOnEverything(AwsCase):
+    def with_statement(self, statement, reviewed=None):
+        plan_path, plan = self.make_plan()
+        role = next(r for r in plan["roles"] if r["inline"])
+        name = next(iter(role["inline"]))
+        role["inline"][name]["Statement"].append(statement)
+        role["statements"].append(statement)
+        if reviewed is not None:
+            plan["reviewedAllow"] = reviewed
+        self.write_plan(plan_path, plan)
+        return plan_path
+
+    def test_a_service_wildcard_on_every_resource_is_refused_until_a_person_lists_its_hash(self):
+        from vams_iam_roles.permissions import statement_hash
+
+        statement = {"Effect": "Allow", "Action": ["s3:*", "iam:PassRole"], "Resource": "*"}
+        world = World()
+        for action in (["s3:*"], "s3:Get*"):
+            statement = {"Effect": "Allow", "Action": action, "Resource": "*"}
+            plan_path = self.with_statement(statement)
+            code, out, err = self.apply_all(world, plan_path)
+            self.assertEqual(code, 4, action)
+            self.assertEqual(world.iam.calls, [], action)
+            self.assertIn(statement_hash(statement), err)
+            self.assertEqual(run_cli("validate", str(plan_path), "--offline", "--json")[0], 4)
+            reviewed = self.with_statement(statement, [statement_hash(statement)])
+            self.assertEqual(run_cli("validate", str(reviewed), "--offline", "--json")[0], 0)
+            self.assertEqual(self.apply_all(World(), reviewed)[0], 0)
+
+    def test_pass_role_on_every_resource_is_always_refused(self):
+        from vams_iam_roles.permissions import statement_hash
+
+        for action in ("iam:PassRole", ["s3:GetObject", "iam:PassRole"]):
+            statement = {"Effect": "Allow", "Action": action, "Resource": "*"}
+            plan_path = self.with_statement(statement, [statement_hash(statement)])  # even a listed hash does not allow it
+            world = World()
+            self.assertEqual(self.apply_all(world, plan_path)[0], 4, action)
+            self.assertEqual(world.iam.calls, [])
+
+    def test_a_wildcard_action_on_a_scoped_resource_is_not_a_finding(self):
+        statement = {"Effect": "Allow", "Action": "aoss:*", "Resource": f"arn:aws:aoss:us-east-1:{ACCOUNT}:collection/*"}
+        plan_path = self.with_statement(statement)
+        self.assertEqual(run_cli("validate", str(plan_path), "--offline", "--json")[0], 0)
+        self.assertEqual(self.apply_all(World(), plan_path)[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ from .aws import Aws, AwsError, paged, translate
 from .canon import compact_json
 from .errors import EXIT_AWS, EXIT_OK, EXIT_POLICY
 from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, compact_size
-from .permissions import role_permission_problems
+from .permissions import reviewed_allow, role_permission_problems
 from .trust import trust_problems
 
 # The service or its endpoint does not exist in this partition or Region; any other error is a real failure.
@@ -45,7 +45,7 @@ def offline_checks(plan: dict, known_audiences: tuple = ()) -> list[dict]:
                 problems.append({"role": name, "check": "size", "problem": f"customer-managed policy {policy_name} exceeds {MANAGED_LIMIT} characters"})
         if len(role["managedPolicyArns"]) + len(customer) > MANAGED_POLICIES_PER_ROLE:
             problems.append({"role": name, "check": "quota", "problem": f"more than {MANAGED_POLICIES_PER_ROLE} attached policies (the default quota)"})
-        for text in role_permission_problems(role, account, partition):
+        for text in role_permission_problems(role, account, partition, reviewed_allow(plan)):
             problems.append({"role": name, "check": "permissions", "problem": text.split(": ", 1)[1]})
         for finding in role.get("findings", []):
             if finding.get("severity") == "error":
