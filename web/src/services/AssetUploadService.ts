@@ -13,6 +13,7 @@ export interface CreateAssetRequest {
     description: string;
     isDistributable: boolean;
     tags?: string[];
+    assetCapabilities?: string[];
 }
 
 export interface CreateAssetLinkRequest {

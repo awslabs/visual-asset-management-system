@@ -111,3 +111,52 @@ describe("the Databases list's compliance link", () => {
         expect(withCompliance.wrapLines).toBe(true);
     });
 });
+
+describe("DatabaseListDefinition allowed capabilities column", () => {
+    const registry = [
+        { id: "probeA", label: "Label probeA" },
+        { id: "probeB", label: "Label probeB" },
+    ];
+    const cell = (definition: any, item: any) => {
+        const column = definition.columnDefinitions.find(
+            (c: any) => c.id === "allowedAssetCapabilities"
+        );
+        const Cell = column.CellWrapper;
+        return render(<Cell item={item} />);
+    };
+
+    it("is offered with a registry but starts hidden, so the seven default columns still fit", () => {
+        const definition: any = createDatabaseListDefinition({ capabilityRegistry: registry });
+        expect(definition.hiddenColumns).toEqual(["baseAssetsPrefix", "allowedAssetCapabilities"]);
+        expect(createDatabaseListDefinition().hiddenColumns).toEqual(["baseAssetsPrefix"]);
+    });
+
+    it("is shown only when the registry holds an entry", () => {
+        expect(createDatabaseListDefinition().visibleColumns).not.toContain(
+            "allowedAssetCapabilities"
+        );
+        expect(
+            createDatabaseListDefinition({ capabilityRegistry: registry }).visibleColumns
+        ).toContain("allowedAssetCapabilities");
+    });
+
+    it("shows labels, marks defaults, and declares no sortingField", () => {
+        const definition: any = createDatabaseListDefinition({ capabilityRegistry: registry });
+        const column = definition.columnDefinitions.find(
+            (c: any) => c.id === "allowedAssetCapabilities"
+        );
+        expect(column.sortingField).toBeUndefined();
+        cell(definition, {
+            allowedAssetCapabilities: ["probeA", "probeB", "unlisted"],
+            defaultAssetCapabilities: ["probeA"],
+        });
+        expect(
+            screen.getByText("Label probeA (default), Label probeB, unlisted")
+        ).toBeInTheDocument();
+    });
+
+    it("reads a record with no lists as None", () => {
+        cell(createDatabaseListDefinition({ capabilityRegistry: registry }), {});
+        expect(screen.getByText("None")).toBeInTheDocument();
+    });
+});

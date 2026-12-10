@@ -69,12 +69,12 @@ function completeResponse(fileName: string, overrides: Record<string, unknown> =
 }
 
 /** Render the page, choose `file`, enter the asset JSON and press Upload. */
-function submit(file: File) {
+function submit(file: File, body: string = JSON_BODY) {
     const { container } = render(<AssetIngestion />);
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [file] } });
     fireEvent.change(container.querySelector("textarea") as HTMLTextAreaElement, {
-        target: { value: JSON_BODY },
+        target: { value: body },
     });
     fireEvent.click(screen.getByRole("button", { name: /Upload Asset/ }));
 }
@@ -128,6 +128,33 @@ describe("AssetIngestion", () => {
             "aria-disabled",
             "true"
         );
+    });
+
+    it("carries assetCapabilities from the JSON into both bodies, once", async () => {
+        ingestAsset
+            .mockResolvedValueOnce([true, initializeResponse("model.glb", 1)])
+            .mockResolvedValueOnce([true, completeResponse("model.glb")]);
+        AssetUploadService.uploadPart.mockResolvedValueOnce("etag-1");
+        submit(
+            new File(["x"], "model.glb"),
+            JSON.stringify({ ...JSON.parse(JSON_BODY), assetCapabilities: ["probeCap"] })
+        );
+        await screen.findByText("Asset uploaded successfully");
+        for (const call of ingestAsset.mock.calls) {
+            expect(call[0].assetCapabilities).toEqual(["probeCap"]);
+        }
+    });
+
+    it("sends no assetCapabilities when the JSON has none", async () => {
+        ingestAsset
+            .mockResolvedValueOnce([true, initializeResponse("model.glb", 1)])
+            .mockResolvedValueOnce([true, completeResponse("model.glb")]);
+        AssetUploadService.uploadPart.mockResolvedValueOnce("etag-1");
+        submit(new File(["x"], "model.glb"));
+        await screen.findByText("Asset uploaded successfully");
+        for (const call of ingestAsset.mock.calls) {
+            expect(call[0]).not.toHaveProperty("assetCapabilities");
+        }
     });
 
     // What /ingest-asset does with the relativeKey the page sends: the server's own answer

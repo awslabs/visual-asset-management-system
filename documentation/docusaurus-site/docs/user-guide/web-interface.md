@@ -44,15 +44,15 @@ The **Databases** page displays all databases you have access to in a searchable
 
 ### Key Features
 
-| Feature             | Description                                                                                                                                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Create Database** | Opens a modal dialog to create a new database with a name, description, default bucket, and optional restrictions.                                              |
-| **Edit Database**   | Modify an existing database's description, bucket assignment, metadata schema restrictions, and file extension restrictions.                                    |
-| **Metadata modal**  | Select a database to view and edit its metadata in a dedicated modal.                                                                                           |
-| **Map thumbnails**  | When Amazon Location Service is enabled, toggle the **Show map thumbnails** option to display geographic previews for databases that contain geospatial assets. |
-| **Text filtering**  | Use the search box to filter databases by name or other visible fields.                                                                                         |
-| **Column sorting**  | Select any column header to sort the table in ascending or descending order.                                                                                    |
-| **Pagination**      | Navigate through large database lists using pagination controls.                                                                                                |
+| Feature             | Description                                                                                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Create Database** | Opens a modal dialog to create a new database with a name, description, default bucket, and optional restrictions, and, when your deployment offers capabilities, the allowed capabilities and the ones on by default for new assets. |
+| **Edit Database**   | Modify an existing database's description, bucket assignment, metadata schema restrictions, and file extension restrictions, and the allowed and default capabilities.                                                                |
+| **Metadata modal**  | Select a database to view and edit its metadata in a dedicated modal.                                                                                                                                                                 |
+| **Map thumbnails**  | When Amazon Location Service is enabled, toggle the **Show map thumbnails** option to display geographic previews for databases that contain geospatial assets.                                                                       |
+| **Text filtering**  | Use the search box to filter databases by name or other visible fields.                                                                                                                                                               |
+| **Column sorting**  | Select any column header to sort the table in ascending or descending order.                                                                                                                                                          |
+| **Pagination**      | Navigate through large database lists using pagination controls.                                                                                                                                                                      |
 
 **Create Database** is disabled, with the reason shown on hover or focus, unless the user's role may call `POST /database`. **Edit** and **Delete Selected** appear only to users whose role may call `PUT /database/{databaseId}` and `DELETE /database/{databaseId}`. A role that may only list databases, such as one built from the Compliance Admin template, sees the list with its **Compliance** links. The editor reads the bucket list (`GET /buckets`, an administrator route) only when it opens. A database name opens the database's assets page when the role may call the route that page lists from (`POST /search`, or `GET /database/{databaseId}/assets` in a deployment without OpenSearch); otherwise it opens the database's compliance page, or is not a link when that page is not allowed either. The **Metadata** link appears only when the role may call `GET /database/{databaseId}/metadata`. On the compliance pages the same rule applies: the database name in the database compliance page's breadcrumb opens the database's assets page only when the role may call the route that page lists from, and an asset name on the database compliance, Quarantine and Audit Log pages opens the asset's page only when the role may call `GET /database/{databaseId}/assets/{assetId}`; otherwise each is plain text.
 
@@ -62,11 +62,12 @@ The **Default Bucket and Prefix** field lists the buckets the API returns for th
 
 Each database record displays the following information:
 
-| Column                | Description                                                                    |
-| --------------------- | ------------------------------------------------------------------------------ |
-| **Database Name**     | The unique identifier for the database.                                        |
-| **Description**       | A human-readable description of the database's purpose.                        |
-| **Total Asset Count** | The number of active assets in the database, including assets you cannot open. |
+| Column                   | Description                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Database Name**        | The unique identifier for the database.                                                                                                                                                                                                                                                                                                                         |
+| **Description**          | A human-readable description of the database's purpose.                                                                                                                                                                                                                                                                                                         |
+| **Total Asset Count**    | The number of active assets in the database, including assets you cannot open.                                                                                                                                                                                                                                                                                  |
+| **Allowed Capabilities** | The capabilities the database's assets may use, with the defaults marked. Hidden until you choose it in the table preferences; offered only when your deployment offers capabilities. The create and edit forms set the allowed list and the list that is on by default for new assets; removing an allowed capability does not remove it from existing assets. |
 
 ---
 
@@ -131,9 +132,10 @@ The details pane displays the asset's core properties and provides action button
 | **Description**                   | The asset's description text.                                                                                                               |
 | **Type / Distributable**          | The asset type (file extension or "folder" for multi-file assets) and whether downloads are enabled. An info tooltip explains these fields. |
 | **Tags**                          | Any tags applied to the asset.                                                                                                              |
+| **Capabilities**                  | The capabilities the asset has, without controls. Shown only when the asset has one.                                                        |
 | **Version selector**              | A dropdown to switch between asset versions. The current (latest) version is selected by default.                                           |
 | **Delete button**                 | Opens the asset deletion dialog (archive or permanent delete).                                                                              |
-| **Edit button**                   | Opens the update asset modal to modify name, description, type, distributable status, and tags.                                             |
+| **Edit button**                   | Opens the update asset modal to modify name, description, type, distributable status, tags, and capabilities.                               |
 | **Subscribe / Subscribed button** | Toggle notification subscription for this asset's version change events.                                                                    |
 
 ### Tabbed Container
