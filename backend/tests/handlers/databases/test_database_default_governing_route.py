@@ -33,7 +33,7 @@ from backend.tests.handlers.databases.test_database_capabilities import (  # noq
     _post,
     create_world,
 )
-from tests.assetCapabilityProbes import ALPHA, ALPHA_ROUTE, BETA, eligibility, install, probe
+from tests.assetCapabilityProbes import ALPHA, ALPHA_ROUTE, BETA, DELTA, GAMMA, eligibility, install, probe
 
 REGISTRY_ROUTE = {"method": "POST", "pathTemplate": ALPHA_ROUTE}
 PROBED_PATH = ALPHA_ROUTE.replace("{databaseId}", DATABASE_ID).replace("{assetId}", "vams:any")
@@ -46,6 +46,8 @@ def governed(monkeypatch):
     registry = [
         probe(ALPHA, eligibility=eligibility(), governingRoute=REGISTRY_ROUTE),
         probe(BETA, eligibility=eligibility()),
+        probe(GAMMA, retired=True, eligibility=eligibility(), governingRoute=REGISTRY_ROUTE),
+        probe(DELTA, eligibility=eligibility(), governingRoute=REGISTRY_ROUTE),
     ]
     logger = None
     for fn in (svc.validate_database_capabilities, create_handler.resolve_new_database_capabilities,
@@ -156,6 +158,41 @@ class TestUpdate:
                              defaultAssetCapabilities=[ALPHA, BETA])
         run()
         assert table.updated_attributes == [{"defaultAssetCapabilities": [ALPHA, BETA]}]
+
+
+@pytest.mark.unit
+class TestAvailabilityAnswersBeforeTheProbe:
+    """A caller without the route cannot tell a retired or switched-off id from an unknown one: all three
+    answer the generic 400, and the probe is not reached."""
+
+    @pytest.mark.parametrize("capability_id", ["unknownCap", GAMMA, DELTA])
+    def test_update_answers_400_not_403(self, wire, allow_all, governed, capability_id):  # noqa: F811
+        _holder(allow_all, set())
+        table, run = _update(wire, allow_all, {"allowedAssetCapabilities": [capability_id]},
+                             defaultAssetCapabilities=[capability_id])
+        with pytest.raises(svc.CapabilityNotAvailableError) as caught:
+            run()
+        assert caught.value.error_code == "CAPABILITY_NOT_AVAILABLE"
+        allow_all.return_value.enforceAPIPath.assert_not_called()
+        assert table.update_item_calls == []
+
+    def test_update_default_not_allowed_answers_400_before_the_probe(self, wire, allow_all, governed):  # noqa: F811
+        _holder(allow_all, set())
+        _, run = _update(wire, allow_all, {}, defaultAssetCapabilities=[ALPHA])
+        with pytest.raises(svc.CapabilityNotAvailableError) as caught:
+            run()
+        assert caught.value.error_code == "CAPABILITY_DEFAULT_NOT_ALLOWED"
+        allow_all.return_value.enforceAPIPath.assert_not_called()
+
+    @pytest.mark.parametrize("capability_id", ["unknownCap", GAMMA, DELTA])
+    def test_create_answers_400_not_403(self, governed, create_world, capability_id):  # noqa: F811
+        create_handler.CasbinEnforcer.return_value.enforceAPIPath.side_effect = lambda *a, **k: False
+        response = _post({"databaseId": "new-db", "description": "new database", "defaultBucketId": BUCKET_OK,
+                          "allowedAssetCapabilities": [capability_id], "defaultAssetCapabilities": [capability_id]})
+        assert response["statusCode"] == 400
+        assert json.loads(response["body"])["code"] == "CAPABILITY_NOT_AVAILABLE"
+        create_handler.CasbinEnforcer.return_value.enforceAPIPath.assert_not_called()
+        create_world.put_item.assert_not_called()
 
 
 @pytest.mark.unit
