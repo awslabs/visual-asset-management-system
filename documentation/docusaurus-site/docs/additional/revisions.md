@@ -57,6 +57,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Other changes:**
 
+-   **Dependency security update: css-what** — `css-what` 8.1.0, forced with an npm `overrides` entry, resolves three security advisories (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff) in the documentation site and the VNTANA viewer install bundle build in `web/customInstalls/vntana`. The documentation site requires Node.js 22.12 or later. (issue #2631)
+
 **Known issues:**
 
 ### 2.7.0
