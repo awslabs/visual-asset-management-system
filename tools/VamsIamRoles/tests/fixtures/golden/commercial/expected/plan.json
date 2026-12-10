@@ -344,17 +344,17 @@
       }
     },
     {
-      "compactSize": 2528,
+      "compactSize": 2513,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -438,19 +438,19 @@
           "statement": 4
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 5
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 5
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/vams.assetExports/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/vams.assetExports/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 6
@@ -469,8 +469,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
               ]
             },
             {
@@ -526,8 +526,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:s3:::vams-core-example-us-east-1-*",
-                "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/*"
               ]
             },
             {
@@ -536,7 +536,7 @@
                 "s3:PutObject"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*/vams.assetExports/*"
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*/vams.assetExports/*"
             },
             {
               "Action": [
@@ -565,8 +565,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
           ]
         },
         {
@@ -622,8 +622,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:s3:::vams-core-example-us-east-1-*",
-            "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/*"
           ]
         },
         {
@@ -632,7 +632,7 @@
             "s3:PutObject"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*/vams.assetExports/*"
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*/vams.assetExports/*"
         },
         {
           "Action": [
@@ -661,7 +661,7 @@
       }
     },
     {
-      "compactSize": 3043,
+      "compactSize": 3031,
       "customerPolicies": {},
       "findings": [
         {
@@ -676,13 +676,13 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -778,13 +778,13 @@
           "statement": 7
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
@@ -808,8 +808,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
               ]
             },
             {
@@ -889,8 +889,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:s3:::vams-core-example-us-east-1-*",
-                "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/*"
               ]
             },
             {
@@ -925,8 +925,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
           ]
         },
         {
@@ -1006,8 +1006,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:s3:::vams-core-example-us-east-1-*",
-            "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/*"
           ]
         },
         {
@@ -1583,17 +1583,17 @@
       }
     },
     {
-      "compactSize": 613,
+      "compactSize": 607,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -1612,8 +1612,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
               ]
             },
             {
@@ -1647,8 +1647,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
           ]
         },
         {
@@ -1692,17 +1692,17 @@
       }
     },
     {
-      "compactSize": 1166,
+      "compactSize": 1160,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -1727,8 +1727,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
               ]
             },
             {
@@ -1784,8 +1784,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
           ]
         },
         {
@@ -1851,7 +1851,7 @@
       }
     },
     {
-      "compactSize": 1219,
+      "compactSize": 1210,
       "customerPolicies": {},
       "findings": [
         {
@@ -1873,7 +1873,7 @@
           "statement": 1
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -1891,13 +1891,13 @@
           "statement": 3
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 4
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 4
@@ -1920,7 +1920,7 @@
               "Resource": [
                 "arn:aws:lambda:us-east-1:111111111111:function:*vams*",
                 "arn:aws:lambda:us-east-1:111111111111:function:vams-*",
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*"
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*"
               ]
             },
             {
@@ -1959,8 +1959,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:s3:::vams-core-example-us-east-1-*",
-                "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/*"
               ]
             }
           ],
@@ -1986,7 +1986,7 @@
           "Resource": [
             "arn:aws:lambda:us-east-1:111111111111:function:*vams*",
             "arn:aws:lambda:us-east-1:111111111111:function:vams-*",
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*"
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*"
           ]
         },
         {
@@ -2025,8 +2025,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:s3:::vams-core-example-us-east-1-*",
-            "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/*"
           ]
         }
       ],
@@ -2786,7 +2786,7 @@
       }
     },
     {
-      "compactSize": 2713,
+      "compactSize": 2704,
       "customerPolicies": {},
       "findings": [
         {
@@ -2795,7 +2795,7 @@
           "severity": "review"
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -2897,13 +2897,13 @@
           "statement": 6
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 7
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 7
@@ -2921,7 +2921,7 @@
             {
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
-              "Resource": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*"
+              "Resource": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*"
             },
             {
               "Action": "secretsmanager:GetSecretValue",
@@ -3000,8 +3000,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:s3:::vams-core-example-us-east-1-*",
-                "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/*"
               ]
             },
             {
@@ -3043,7 +3043,7 @@
         {
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
-          "Resource": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*"
+          "Resource": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*"
         },
         {
           "Action": "secretsmanager:GetSecretValue",
@@ -3122,8 +3122,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:s3:::vams-core-example-us-east-1-*",
-            "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/*"
           ]
         },
         {
@@ -3457,7 +3457,7 @@
       }
     },
     {
-      "compactSize": 3124,
+      "compactSize": 3109,
       "customerPolicies": {},
       "findings": [
         {
@@ -3467,7 +3467,7 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -3563,25 +3563,25 @@
           "statement": 5
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/vams.preparedDownloads/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/vams.preparedDownloads/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 6
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 7
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 7
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
@@ -3604,7 +3604,7 @@
             {
               "Action": "s3:ListBucketMultipartUploads",
               "Effect": "Allow",
-              "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*"
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*"
             },
             {
               "Action": "ssm:GetParameters",
@@ -3671,7 +3671,7 @@
                 "s3:PutObject"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*/vams.preparedDownloads/*"
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*/vams.preparedDownloads/*"
             },
             {
               "Action": [
@@ -3681,8 +3681,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:s3:::vams-core-example-us-east-1-*",
-                "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/*"
               ]
             },
             {
@@ -3698,7 +3698,7 @@
                 }
               },
               "Effect": "Allow",
-              "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*"
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*"
             },
             {
               "Action": [
@@ -3731,7 +3731,7 @@
         {
           "Action": "s3:ListBucketMultipartUploads",
           "Effect": "Allow",
-          "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*"
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*"
         },
         {
           "Action": "ssm:GetParameters",
@@ -3798,7 +3798,7 @@
             "s3:PutObject"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*/vams.preparedDownloads/*"
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*/vams.preparedDownloads/*"
         },
         {
           "Action": [
@@ -3808,8 +3808,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:s3:::vams-core-example-us-east-1-*",
-            "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/*"
           ]
         },
         {
@@ -3825,7 +3825,7 @@
             }
           },
           "Effect": "Allow",
-          "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*"
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*"
         },
         {
           "Action": [
@@ -4357,23 +4357,23 @@
       }
     },
     {
-      "compactSize": 402,
+      "compactSize": 393,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -4385,14 +4385,14 @@
             {
               "Action": "lambda:GetFunction",
               "Effect": "Allow",
-              "Resource": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*"
+              "Resource": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*"
             },
             {
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
               ]
             }
           ],
@@ -4409,14 +4409,14 @@
         {
           "Action": "lambda:GetFunction",
           "Effect": "Allow",
-          "Resource": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*"
+          "Resource": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*"
         },
         {
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
           ]
         }
       ],
@@ -4434,7 +4434,7 @@
       }
     },
     {
-      "compactSize": 1245,
+      "compactSize": 1236,
       "customerPolicies": {},
       "findings": [
         {
@@ -4456,19 +4456,19 @@
           "statement": 2
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/pipelines/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 3
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 4
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/pipelines/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 4
@@ -4511,7 +4511,7 @@
                 "s3:PutObjectVersionTagging"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*"
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*/pipelines/*"
             },
             {
               "Action": [
@@ -4521,8 +4521,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:s3:::vams-core-example-us-east-1-*",
-                "arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*"
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/pipelines/*"
               ]
             },
             {
@@ -4576,7 +4576,7 @@
             "s3:PutObjectVersionTagging"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*"
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*/pipelines/*"
         },
         {
           "Action": [
@@ -4586,8 +4586,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:s3:::vams-core-example-us-east-1-*",
-            "arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*"
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/pipelines/*"
           ]
         },
         {
@@ -4617,17 +4617,17 @@
       }
     },
     {
-      "compactSize": 787,
+      "compactSize": 778,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -4639,7 +4639,7 @@
           "statement": 1
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 2
@@ -4652,8 +4652,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
               ]
             },
             {
@@ -4682,7 +4682,7 @@
                 "s3:PutObject"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*/*"
             }
           ],
           "Version": "2012-10-17"
@@ -4697,8 +4697,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
           ]
         },
         {
@@ -4727,7 +4727,7 @@
             "s3:PutObject"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*/*"
         }
       ],
       "trust": {
@@ -4777,17 +4777,17 @@
       }
     },
     {
-      "compactSize": 263,
+      "compactSize": 257,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*",
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -4800,8 +4800,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
               ]
             }
           ],
@@ -4817,8 +4817,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*",
-            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*"
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
           ]
         }
       ],
@@ -5225,7 +5225,7 @@
       }
     },
     {
-      "compactSize": 673,
+      "compactSize": 667,
       "customerPolicies": {},
       "findings": [
         {
@@ -5235,13 +5235,13 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -5279,8 +5279,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:s3:::vams-core-example-us-east-1-*",
-                "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/*"
               ]
             },
             {
@@ -5329,8 +5329,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:s3:::vams-core-example-us-east-1-*",
-            "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/*"
           ]
         },
         {
@@ -5679,7 +5679,7 @@
       }
     },
     {
-      "compactSize": 1045,
+      "compactSize": 1042,
       "customerPolicies": {},
       "findings": [
         {
@@ -5718,7 +5718,7 @@
           "statement": 2
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 3
@@ -5767,7 +5767,7 @@
                 "s3:ListBucketVersions"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*"
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*"
             }
           ],
           "Version": "2012-10-17"
@@ -5820,7 +5820,7 @@
             "s3:ListBucketVersions"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws:s3:::vams-core-example-us-east-1-*"
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*"
         }
       ],
       "trust": {
@@ -6108,7 +6108,7 @@
       }
     },
     {
-      "compactSize": 3262,
+      "compactSize": 3256,
       "customerPolicies": {},
       "findings": [
         {
@@ -6201,13 +6201,13 @@
           "statement": 5
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
           "kind": "pattern",
           "severity": "info",
           "statement": 6
         },
         {
-          "detail": "arn:aws:s3:::vams-core-example-us-east-1-*/*",
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 6
@@ -6308,8 +6308,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws:s3:::vams-core-example-us-east-1-*",
-                "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/*"
               ]
             },
             {
@@ -6438,8 +6438,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws:s3:::vams-core-example-us-east-1-*",
-            "arn:aws:s3:::vams-core-example-us-east-1-*/*"
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/*"
           ]
         },
         {

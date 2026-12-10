@@ -510,17 +510,17 @@
       }
     },
     {
-      "compactSize": 3269,
+      "compactSize": 3234,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -610,19 +610,19 @@
           "statement": 6
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 7
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 7
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.assetExports/*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.assetExports/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
@@ -641,8 +641,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
               ]
             },
             {
@@ -728,8 +728,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
               ]
             },
             {
@@ -738,7 +738,7 @@
                 "s3:PutObject"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.assetExports/*"
+              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.assetExports/*"
             },
             {
               "Action": [
@@ -768,8 +768,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
           ]
         },
         {
@@ -855,8 +855,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
           ]
         },
         {
@@ -865,7 +865,7 @@
             "s3:PutObject"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.assetExports/*"
+          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.assetExports/*"
         },
         {
           "Action": [
@@ -894,7 +894,7 @@
       }
     },
     {
-      "compactSize": 3814,
+      "compactSize": 3786,
       "customerPolicies": {},
       "findings": [
         {
@@ -909,13 +909,13 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -1017,13 +1017,13 @@
           "statement": 9
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 10
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 10
@@ -1047,8 +1047,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
               ]
             },
             {
@@ -1158,8 +1158,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
               ]
             },
             {
@@ -1195,8 +1195,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
           ]
         },
         {
@@ -1306,8 +1306,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
           ]
         },
         {
@@ -2011,17 +2011,17 @@
       }
     },
     {
-      "compactSize": 643,
+      "compactSize": 629,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -2040,8 +2040,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
               ]
             },
             {
@@ -2075,8 +2075,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
           ]
         },
         {
@@ -2120,17 +2120,17 @@
       }
     },
     {
-      "compactSize": 1237,
+      "compactSize": 1223,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -2155,8 +2155,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
               ]
             },
             {
@@ -2212,8 +2212,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
           ]
         },
         {
@@ -2279,7 +2279,7 @@
       }
     },
     {
-      "compactSize": 1543,
+      "compactSize": 1522,
       "customerPolicies": {},
       "findings": [
         {
@@ -2301,7 +2301,7 @@
           "statement": 1
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -2325,13 +2325,13 @@
           "statement": 4
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 5
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 5
@@ -2354,7 +2354,7 @@
               "Resource": [
                 "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams*",
                 "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-*",
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*"
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*"
               ]
             },
             {
@@ -2407,8 +2407,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
               ]
             }
           ],
@@ -2434,7 +2434,7 @@
           "Resource": [
             "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams*",
             "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-*",
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*"
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*"
           ]
         },
         {
@@ -2487,8 +2487,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
           ]
         }
       ],
@@ -3382,7 +3382,7 @@
       }
     },
     {
-      "compactSize": 3450,
+      "compactSize": 3429,
       "customerPolicies": {},
       "findings": [
         {
@@ -3391,7 +3391,7 @@
           "severity": "review"
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -3499,13 +3499,13 @@
           "statement": 8
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 9
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 9
@@ -3523,7 +3523,7 @@
             {
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
-              "Resource": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*"
+              "Resource": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*"
             },
             {
               "Action": "secretsmanager:GetSecretValue",
@@ -3632,8 +3632,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
               ]
             },
             {
@@ -3676,7 +3676,7 @@
         {
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
-          "Resource": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*"
+          "Resource": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*"
         },
         {
           "Action": "secretsmanager:GetSecretValue",
@@ -3785,8 +3785,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
           ]
         },
         {
@@ -4187,7 +4187,7 @@
       }
     },
     {
-      "compactSize": 3906,
+      "compactSize": 3871,
       "customerPolicies": {},
       "findings": [
         {
@@ -4197,7 +4197,7 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -4299,25 +4299,25 @@
           "statement": 7
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.preparedDownloads/*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.preparedDownloads/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 9
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 9
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 10
@@ -4340,7 +4340,7 @@
             {
               "Action": "s3:ListBucketMultipartUploads",
               "Effect": "Allow",
-              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*"
+              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*"
             },
             {
               "Action": "ssm:GetParameters",
@@ -4437,7 +4437,7 @@
                 "s3:PutObject"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.preparedDownloads/*"
+              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.preparedDownloads/*"
             },
             {
               "Action": [
@@ -4447,8 +4447,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
               ]
             },
             {
@@ -4464,7 +4464,7 @@
                 }
               },
               "Effect": "Allow",
-              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*"
+              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*"
             },
             {
               "Action": [
@@ -4498,7 +4498,7 @@
         {
           "Action": "s3:ListBucketMultipartUploads",
           "Effect": "Allow",
-          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*"
+          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*"
         },
         {
           "Action": "ssm:GetParameters",
@@ -4595,7 +4595,7 @@
             "s3:PutObject"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.preparedDownloads/*"
+          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.preparedDownloads/*"
         },
         {
           "Action": [
@@ -4605,8 +4605,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
           ]
         },
         {
@@ -4622,7 +4622,7 @@
             }
           },
           "Effect": "Allow",
-          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*"
+          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*"
         },
         {
           "Action": [
@@ -5221,23 +5221,23 @@
       }
     },
     {
-      "compactSize": 708,
+      "compactSize": 687,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -5249,14 +5249,14 @@
             {
               "Action": "lambda:GetFunction",
               "Effect": "Allow",
-              "Resource": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*"
+              "Resource": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*"
             },
             {
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
               ]
             },
             {
@@ -5290,14 +5290,14 @@
         {
           "Action": "lambda:GetFunction",
           "Effect": "Allow",
-          "Resource": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*"
+          "Resource": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*"
         },
         {
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
           ]
         },
         {
@@ -5356,17 +5356,17 @@
       }
     },
     {
-      "compactSize": 293,
+      "compactSize": 279,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*",
+          "detail": "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -5379,8 +5379,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+                "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
               ]
             }
           ],
@@ -5396,8 +5396,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*"
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*",
+            "arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*"
           ]
         }
       ],
@@ -6080,7 +6080,7 @@
       }
     },
     {
-      "compactSize": 1573,
+      "compactSize": 1566,
       "customerPolicies": {},
       "findings": [
         {
@@ -6120,7 +6120,7 @@
           "statement": 4
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 5
@@ -6196,7 +6196,7 @@
                 "s3:ListBucketVersions"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*"
+              "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*"
             }
           ],
           "Version": "2012-10-17"
@@ -6277,7 +6277,7 @@
             "s3:ListBucketVersions"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*"
+          "Resource": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*"
         }
       ],
       "trust": {
@@ -6632,7 +6632,7 @@
       }
     },
     {
-      "compactSize": 4041,
+      "compactSize": 4027,
       "customerPolicies": {},
       "findings": [
         {
@@ -6731,13 +6731,13 @@
           "statement": 7
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
         },
         {
-          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*",
+          "detail": "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
@@ -6868,8 +6868,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-                "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+                "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
               ]
             },
             {
@@ -7029,8 +7029,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*",
-            "arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*"
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*",
+            "arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*"
           ]
         },
         {
