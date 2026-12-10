@@ -47,7 +47,7 @@ class TestDockerfile:
             assert "${" not in line
 
     def test_the_runtime_stage_is_a_slim_base_that_receives_only_the_gdal_environment(self):
-        # The first review found 7 Critical findings under /opt/conda: the runtime stage was the whole miniforge
+        # The first review found Critical findings under /opt/conda: the runtime stage was the whole miniforge
         # base. The runtime stage is a Debian slim and copies /opt/cog from the build stage and nothing else.
         instructions = _instructions()
         froms = [i for i in instructions if i.startswith("FROM ")]

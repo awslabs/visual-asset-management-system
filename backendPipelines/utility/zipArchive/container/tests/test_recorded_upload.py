@@ -3,7 +3,7 @@
 
 """#1125 in-dev D16, round 2: the job row records the archive's multipart upload id.
 
-The demo21 recheck of the #1123 D5 rule showed that an abort's immediate answer is not final (an
+The test-deployment recheck of the #1123 D5 rule showed that an abort's immediate answer is not final (an
 upload whose abort answered, and whose ListParts then answered NoSuchUpload, was listed again minutes
 later). The backend's delayed sweep (common/zipDownloads.sweep_recorded_uploads) therefore aborts the
 archive uploads the job row recorded, about 5 and 15 minutes after the stop, and nothing else. So the

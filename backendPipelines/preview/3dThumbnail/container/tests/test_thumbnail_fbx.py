@@ -10,7 +10,7 @@
   uncoloured (the renderer's default colour), as before.
 * Assimp expands every model placement and copies instanced geometry before it returns, so the scene is
   counted from the file first (``fbx_scene.scene_size``) and refused over the ``SceneLimit`` bounds
-  (ARCC BSC1).
+  (input validation).
 
 The FBX files are generated here, as ASCII 7.4 and as binary 7.4 (raw and zlib-deflated arrays). Tests
 that load geometry need the real Open3D and PyVista (pipeline image).

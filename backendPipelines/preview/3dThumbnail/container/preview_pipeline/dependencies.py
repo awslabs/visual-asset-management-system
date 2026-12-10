@@ -9,13 +9,13 @@ XGRIDS ``.lcc`` scene's data files and the chunk files of one ``.lcc2`` level of
 input's own asset, so the loader opens the input against them.
 
 Every reference is untrusted input. The container's job role can read every asset bucket, so a
-reference must not pull another asset's content into this run (ARCC BSC1, input validation by
+reference must not pull another asset's content into this run (input validation by
 allowlist). A reference is accepted only when it is a relative path that, normalised against the
 referring file's directory, stays inside the input's asset root; absolute paths, ``..`` escapes,
 URI schemes (``s3:``, ``http(s):``, ``file:``, ``anon:``, a Windows drive), control characters and
-over-long values are rejected before any Amazon S3 call, and nothing is ever fetched over HTTP (ARCC
-BSC12, SSRF). References into linked assets are not followed. A COLLADA document is read with an expat
-parser that refuses DTDs and entities (ARCC BSC12, secure XML parsing).
+over-long values are rejected before any Amazon S3 call, and nothing is ever fetched over HTTP (SSRF
+prevention). References into linked assets are not followed. A COLLADA document is read with an expat
+parser that refuses DTDs and entities (secure XML parsing).
 
 The walk is breadth first from the input, with a visited set keyed on the normalised root-relative
 path, so a file referenced twice (a diamond) is fetched once and a reference cycle ends the walk; the
@@ -24,7 +24,7 @@ references (USD layers and packages, glTF, OBJ, MTL, FBX, COLLADA; a GLB's JSON 
 ranged GET) and sizes every other file with HeadObject, pinning the version each HeadObject returned;
 the fetch then downloads those files at those versions. Between the two, a caller can compare the
 predicted bytes with what its disk can take and send the run elsewhere. Every bound stops the walk
-rather than failing it (ARCC BSC8): a file count, a lookup count, a byte total checked before each
+rather than failing it (resource limits): a file count, a lookup count, a byte total checked before each
 download and against free disk, a recursion depth, the references read from one file, and a deadline.
 A reference that is rejected, missing or over a bound is reported and skipped; it never fails the run.
 A thumbnail run that skipped any is reported as an incomplete preview (``IncompletePreview``): one

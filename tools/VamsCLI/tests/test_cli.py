@@ -137,7 +137,7 @@ class TestSetupCommand:
             }
             mocks['api_client'].get_amplify_config.return_value = {
                 'region': 'us-west-2',
-                'api': 'https://2jf1k4c5lj.execute-api.us-west-2.amazonaws.com/',
+                'api': 'https://example.execute-api.us-west-2.amazonaws.com/',
                 'cognitoUserPoolId': 'us-west-2_test',
                 'cognitoAppClientId': 'test-client-id'
             }
@@ -173,7 +173,7 @@ class TestSetupCommand:
             }
             mocks['api_client'].get_amplify_config.return_value = {
                 'region': 'us-west-2',
-                'api': 'https://2jf1k4c5lj.execute-api.us-west-2.amazonaws.com/',
+                'api': 'https://example.execute-api.us-west-2.amazonaws.com/',
                 'cognitoUserPoolId': 'us-west-2_test',
                 'cognitoAppClientId': 'test-client-id'
             }
@@ -228,7 +228,7 @@ class TestSetupCommand:
             }
             mocks['api_client'].get_amplify_config.return_value = {
                 'region': 'us-west-2',
-                'api': 'https://2jf1k4c5lj.execute-api.us-west-2.amazonaws.com/',
+                'api': 'https://example.execute-api.us-west-2.amazonaws.com/',
                 'cognitoUserPoolId': 'us-west-2_test',
                 'cognitoAppClientId': 'test-client-id'
             }
@@ -263,7 +263,7 @@ class TestSetupCommand:
             }
             mocks['api_client'].get_amplify_config.return_value = {
                 'region': 'us-west-2',
-                'api': 'https://2jf1k4c5lj.execute-api.us-west-2.amazonaws.com/',
+                'api': 'https://example.execute-api.us-west-2.amazonaws.com/',
                 'cognitoUserPoolId': 'us-west-2_test',
                 'cognitoAppClientId': 'test-client-id'
             }
@@ -318,7 +318,7 @@ class TestSetupCommand:
             }
             mocks['api_client'].get_amplify_config.return_value = {
                 'region': 'us-west-2',
-                'api': 'https://2jf1k4c5lj.execute-api.us-west-2.amazonaws.com/',
+                'api': 'https://example.execute-api.us-west-2.amazonaws.com/',
                 'cognitoUserPoolId': 'us-west-2_test',
                 'cognitoAppClientId': 'test-client-id'
             }
@@ -418,7 +418,7 @@ class TestSetupCommand:
             }
             mocks['api_client'].get_amplify_config.return_value = {
                 'region': 'us-west-2',
-                'api': 'https://2jf1k4c5lj.execute-api.us-west-2.amazonaws.com/',
+                'api': 'https://example.execute-api.us-west-2.amazonaws.com/',
                 'cognitoUserPoolId': 'us-west-2_test',
                 'cognitoAppClientId': 'test-client-id'
             }
@@ -448,7 +448,7 @@ class TestSetupCommand:
             saved_config = mocks['profile_manager'].save_config.call_args[0][0]
             assert saved_config['base_url'] == 'https://vams.mycompany.com'
             assert saved_config['api_gateway_url'] == (
-                'https://2jf1k4c5lj.execute-api.us-west-2.amazonaws.com/api'
+                'https://example.execute-api.us-west-2.amazonaws.com/api'
             )
             # The change is reported rather than applied silently, so an operator can see which URL
             # the CLI will actually use.
@@ -475,7 +475,7 @@ class TestSetupCommand:
             }
             mocks['api_client'].get_amplify_config.return_value = {
                 'region': 'us-west-2',
-                'api': 'https://1ecvpmvrj8.execute-api.us-west-2.amazonaws.com/api/',
+                'api': 'https://example-api.execute-api.us-west-2.amazonaws.com/api/',
                 'cognitoUserPoolId': 'us-west-2_test',
                 'cognitoAppClientId': 'test-client-id'
             }
@@ -488,7 +488,7 @@ class TestSetupCommand:
             saved_config = mocks['profile_manager'].save_config.call_args[0][0]
             # Only the trailing slash is removed; the stage is already correct and is left alone.
             assert saved_config['api_gateway_url'] == (
-                'https://1ecvpmvrj8.execute-api.us-west-2.amazonaws.com/api'
+                'https://example-api.execute-api.us-west-2.amazonaws.com/api'
             )
             # And no substitution is reported, because none was needed. Without this the test would
             # pass even if the normalizer had appended a second '/api'.
