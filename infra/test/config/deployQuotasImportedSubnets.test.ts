@@ -27,6 +27,7 @@ const config = (vpc: object = {}) => ({
         baseStackName: "demo",
         useGlobalVpc: {
             enabled: true,
+            addVpcEndpoints: true,
             useForAllLambdas: true,
             optionalExternalVpcId: "vpc-0abc",
             optionalExternalIsolatedSubnetIds: "subnet-a,subnet-b",

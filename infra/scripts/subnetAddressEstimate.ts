@@ -108,9 +108,10 @@ function buildOptions(config: any): Option[] {
     };
 
     const allLambdas = vpc.useForAllLambdas === true;
-    // Interface endpoints exist only when VAMS creates them; with addVpcEndpoints=false the operator's own
+    // Interface endpoints exist only when VAMS creates them (getConfig sets no default, so an absent key creates
+    // none, like the VPC builder); with addVpcEndpoints=false the operator's own
     // endpoints take the addresses and are not in the configuration.
-    const endpoints = vpc.addVpcEndpoints !== false;
+    const endpoints = vpc.addVpcEndpoints === true;
     const endpoint = (group: SubnetGroup, n = 1) => endpoints && add(group, n);
 
     const provisioned = on(app.openSearch?.useProvisioned);

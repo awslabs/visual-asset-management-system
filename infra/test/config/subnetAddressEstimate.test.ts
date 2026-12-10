@@ -152,6 +152,12 @@ describe("estimateSubnetAddresses: single options and switches", () => {
         expect(estimateSubnetAddresses(c).isolated.low).toBe(87);
     });
 
+    it("counts no interface endpoint when addVpcEndpoints is absent (no default, as in the VPC builder)", () => {
+        const c = config({ useForAllLambdas: true });
+        delete c.app.useGlobalVpc.addVpcEndpoints;
+        expect(estimateSubnetAddresses(c).isolated.low).toBe(87);
+    });
+
     it("counts the AWS KMS endpoint, and two with FIPS", () => {
         const kms = { useKmsCmkEncryption: E };
         expect(estimateSubnetAddresses(config({}, kms)).isolated.low).toBe(10);
