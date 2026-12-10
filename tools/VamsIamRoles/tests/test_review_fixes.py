@@ -212,5 +212,18 @@ class D4Quotas(AwsCase):
         self.assertIn("2048", json.loads(out)["error"]["message"])
 
 
+class D5Boto3InCi(unittest.TestCase):
+    """CI sets VAMS_IAM_ROLES_EXPECT_BOTO3: 1 where the boto3 tests must run, 0 where the offline claim is proved."""
+
+    def test_boto3_is_present_or_absent_as_the_job_expects(self):
+        import importlib.util
+        import os
+
+        expected = os.environ.get("VAMS_IAM_ROLES_EXPECT_BOTO3")
+        if expected is None:
+            self.skipTest("not a CI job that pins boto3")
+        self.assertEqual(importlib.util.find_spec("boto3") is not None, expected == "1")
+
+
 if __name__ == "__main__":
     unittest.main()
