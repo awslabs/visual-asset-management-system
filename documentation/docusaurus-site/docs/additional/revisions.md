@@ -46,6 +46,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
+-   **CLI token-override login names the flag it needs** — `vamscli auth login` with a token override and no `--user-id` is refused before the piped token is read, names the flag that was passed, and with `-u` says that `-u` is `--username` on `auth login` and the user ID goes in `--user-id`; a `-u` beside `--user-id` is reported as ignored. (issue #2608)
+
 **Other changes:**
 
 **Known issues:**
@@ -875,7 +877,6 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Asset link metadata follows the role's grants** — The asset-link metadata editor offers Add Row only to a role allowed POST on its route, Edit, Clear and Bulk Edit only to one allowed PUT, and row delete only to one allowed DELETE, and is read-only for a role allowed none of them, instead of offering a save the API refuses. (issue #2510)
 -   **Physna Sync endpoint host check** — The Physna Sync `apiBaseEndpoint` and `authTokenEndpoint` share the Miris API base URL's host check: trailing dots are removed from the host name, and names with no dot, `.localdomain` names and unspecified, shared, IPv6 link-local, IPv4-mapped, IPv4-compatible and NAT64 addresses are refused as well. The EDH Workstations API endpoint check uses the same host name normalization and still accepts private addresses. It also refuses unspecified and IPv6 link-local addresses, host names that start `0.`, loopback, link-local and unspecified addresses written as IPv4-mapped, IPv4-translated, IPv4-compatible or NAT64 (`64:ff9b::/96`, and that layout in `64:ff9b:1::/48`) IPv6 addresses, and the loopback names of a default hosts file: `localhost4`, `localhost6`, `ip6-localhost`, `ip6-loopback`, and each of these or `localhost` followed by `.localdomain`, `.localdomain4` or `.localdomain6`. (PR #2498)
 -   **No CSP refusal on the Potree viewer page** — The Potree viewer no longer makes the browser log a Content Security Policy refusal for an inline `oncontextmenu` handler: the VAMS Potree patch blocks the context menu on annotation labels with an event listener instead. (issue #2556)
--   **CLI token-override login names the flag it needs** — `vamscli auth login` with a token override and no `--user-id` is refused before the piped token is read, names the flag that was passed, and with `-u` says that `-u` is `--username` on `auth login` and the user ID goes in `--user-id`; a `-u` beside `--user-id` is reported as ignored. (issue #2608)
 
 **Documentation:**
 
