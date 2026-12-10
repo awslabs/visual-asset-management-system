@@ -344,28 +344,53 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
         // caller and is of no use to the application.
         listener.setAttribute("routing.http.response.server.enabled", "false");
 
-        //Setup listener rule to rewrite path to forward to API Gateway for backend API calls
-        const applicationListenerRuleBackendAPI = new elbv2.ApplicationListenerRule(
-            this,
-            "WebAppnListenerRuleBackendAPI",
-            {
-                listener: listener,
-                priority: 1,
-                action: elbv2.ListenerAction.redirect({
-                    host: `${props.apiUrl}`,
-                    port: "443",
-                    protocol: "HTTPS",
-                    path: `/${props.apiStageName}/#{path}`,
-                    // Must be a temporary (302) redirect: the target is the API Gateway hostname, which
-                    // is regenerated whenever the API is replaced. Browsers cache 301s indefinitely (no
-                    // Cache-Control is set here), so a permanent redirect leaves returning users pointing
-                    // at the previous deployment's hostname, which no longer resolves — the app then fails
-                    // at startup with "Failed to fetch" and only a manual cache clear recovers it.
-                    permanent: false,
-                }),
-                conditions: [elbv2.ListenerCondition.pathPatterns(["/api*"])],
-            }
-        );
+        // Rule priorities. ELB refuses a priority another rule of the listener holds (PriorityInUse),
+        // and CloudFormation creates a rule under a new construct id before it deletes the rule it
+        // replaces. So a priority changes only to a number no rule holds, in an update or its
+        // rollback, and a new rule takes a priority and a construct id no rule has had: never 1 to 6,
+        // never `WebAppnListenerRuleBackendAPI`.
+
+        // The web URL's /api/* paths map onto the REST API stage the way the CloudFront behaviors do
+        // (addBehaviorToCloudFrontDistribution): the routes registered under the stage's own /api/
+        // path keep the prefix, `<alb>/api/version` -> `<api>/api/api/version`, and every other path
+        // goes without it, `<alb>/api/{route}` -> `<api>/api/{route}`. Both rules come before every
+        // forward rule, so a path with a dot under /api/ is not served from S3.
+        // shortcut: ELB allows five values per path-pattern condition; split the rule if
+        // API_STAGE_PREFIXED_ROUTE_PATHS outgrows that.
+        new elbv2.ApplicationListenerRule(this, "WebAppListenerRuleApiStagePrefixedRoutes", {
+            listener: listener,
+            priority: 10,
+            action: elbv2.ListenerAction.redirect({
+                host: `${props.apiUrl}`,
+                port: "443",
+                protocol: "HTTPS",
+                path: `/${props.apiStageName}/#{path}`,
+                // Must be a temporary (302) redirect: the target is the API Gateway hostname, which
+                // is regenerated whenever the API is replaced. Browsers cache 301s indefinitely (no
+                // Cache-Control is set here), so a permanent redirect leaves returning users pointing
+                // at the previous deployment's hostname, which no longer resolves — the app then fails
+                // at startup with "Failed to fetch" and only a manual cache clear recovers it.
+                permanent: false,
+            }),
+            conditions: [
+                elbv2.ListenerCondition.pathPatterns([...Config.API_STAGE_PREFIXED_ROUTE_PATHS]),
+            ],
+        });
+
+        new elbv2.ApplicationListenerRule(this, "WebAppListenerRuleApiRoutes", {
+            listener: listener,
+            priority: 20,
+            action: elbv2.ListenerAction.redirect({
+                host: `${props.apiUrl}`,
+                port: "443",
+                protocol: "HTTPS",
+                // `#{path}` is the request path without its leading slash, so this keeps `/api/...`.
+                path: "/#{path}",
+                // Temporary (302) for the same reason as the stage-prefixed rule above.
+                permanent: false,
+            }),
+            conditions: [elbv2.ListenerCondition.pathPatterns(["/api/*"])],
+        });
 
         //Setup listener rule to rewrite path to forward to API Gateway for backend API calls
         const applicationListenerRuleBackendSecureConfig = new elbv2.ApplicationListenerRule(
@@ -379,7 +404,7 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
                     port: "443",
                     protocol: "HTTPS",
                     path: `/${props.apiStageName}/#{path}`,
-                    // Temporary (302) for the same reason as the /api* rule above.
+                    // Temporary (302) for the same reason as the /api rules above.
                     permanent: false,
                 }),
                 conditions: [elbv2.ListenerCondition.pathPatterns(["/secure-config*"])],
@@ -404,7 +429,7 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             "WebAppnListenerRuleBackendIndividualFile",
             {
                 listener: listener,
-                priority: 4,
+                priority: 30,
                 targetGroups: [targetGroup1],
                 conditions: [elbv2.ListenerCondition.pathPatterns(["*/*.*"])],
             }
@@ -416,7 +441,7 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             "WebAppnListenerRuleBaseRoute",
             {
                 listener: listener,
-                priority: 5,
+                priority: 40,
                 action: elbv2.ListenerAction.redirect({
                     path: "/#{path}index.html",
                     permanent: false,
@@ -431,7 +456,7 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             "WebAppnListenerRuleOtherRoute",
             {
                 listener: listener,
-                priority: 6,
+                priority: 50,
                 action: elbv2.ListenerAction.redirect({
                     path: "/index.html",
                     permanent: false,
@@ -439,6 +464,13 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
                 conditions: [elbv2.ListenerCondition.pathPatterns(["/*"])],
             }
         );
+
+        // CloudFormation changes these three priorities one at a time, widest rule first, so the
+        // three keep their relative order at every step of an update and of its rollback.
+        applicationListenerRuleBackendIndividualFile.node.addDependency(
+            applicationListenerRuleBaseRoute
+        );
+        applicationListenerRuleBaseRoute.node.addDependency(applicationListenerRuleOtherRoute);
 
         // Enable a ALB redirect from port 80 to 443
         alb.addRedirect();
