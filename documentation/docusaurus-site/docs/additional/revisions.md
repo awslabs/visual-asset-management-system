@@ -58,6 +58,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Other changes:**
 
+-   **Dependency security update: css-what** — `css-what` 8.1.0, forced with an npm `overrides` entry, resolves three security advisories (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff) in the documentation site and the VNTANA viewer install bundle build in `web/customInstalls/vntana`. The documentation site requires Node.js 22.12 or later. (issue #2631)
+
 **Known issues:**
 
 ### 2.7.0
@@ -991,6 +993,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   Staged upload copies that earlier releases left under `temp-uploads/` in the asset buckets are not removed; a lifecycle rule on that prefix that expires noncurrent versions reclaims the storage.
 -   Build- and test-time dependencies that a package update alone does not fix: `braces`, `micromatch` and `postcss-selector-parser` 6.x through `tailwindcss` 3 (`web/`) and `cssnano` 6 in `@docusaurus/core` 3.10.2 (documentation site); and `sprintf-js` 1.0.3 through `babel-jest` (`web/` tests) and `elliptic` through `vite-plugin-node-polyfills` (`web/`), which have no patched release. (issue #486)
 -   The documentation site lockfile keeps `braces` 3.0.3, whose advisory has no patched release. It is build-time only. (issue #405)
+-   The Image to 3D Blender agent, SAM 3D, Step1X-3D and TripoSR images install `orjson` 3.13.0 (SAM 3D: 3.10.0, upstream's pin), which has advisories with no fixed release (GHSA-8w9h-qcf8-jg86, GHSA-gxwc-9pfr-x84p, GHSA-xx49-6mph-j9xm, GHSA-x24x-6cph-g679). No VAMS code imports the package, and these models are off by default; each image moves to a fixed `orjson` release once one is published. (issues #1864, #1873, #1893, #1909)
 
 ### 2.6.8
 
