@@ -936,7 +936,7 @@ describe("system GenAI metadata pipeline validation", () => {
     });
 
     test("an Anthropic model id warns about the one-time use-case form", () => {
-        // The shipped commercial template names Claude Haiku 4.5, so this warning is printed by every
+        // The shipped commercial template names Claude Haiku 5.5, so this warning is printed by every
         // commercial synth until the form is submitted; it never fails the synth.
         expect(resolve(() => undefined)).not.toThrow();
         expect(warnings()).toContain("Anthropic requires a one-time use-case form");

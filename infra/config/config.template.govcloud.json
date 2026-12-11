@@ -145,14 +145,14 @@
                 "useFargateRenderer": false,
                 "useGenAiAnalysis": true,
                 "bedrockModels": {
-                    "analysisModelId": "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                    "analysisModelId": "us-gov.anthropic.claude-haiku-5-5",
                     "textModelId": "",
                     "analysisModelSupportsImages": true,
                     "embeddingModelId": "amazon.titan-embed-text-v2:0",
                     "embeddingDimensions": 1024,
                     "inference": {
                         "maxTokens": 2048,
-                        "temperature": 0.2
+                        "temperature": null
                     }
                 },
                 "lambdaLimits": {
@@ -187,7 +187,7 @@
                 "useCodeBuild": true,
                 "autoRegisterWithVAMS": true,
                 "autoRegisterAutoTriggerOnFileUpload": false,
-                "bedrockModelId": "",
+                "bedrockModelId": "us-gov.anthropic.claude-opus-5-5",
                 "openAi": {
                     "modelId": "",
                     "apiKeySecretArn": ""
