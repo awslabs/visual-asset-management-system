@@ -10,7 +10,6 @@ import * as path from "path";
 import { Duration, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
-import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -237,15 +236,13 @@ export function grantAssetDataCatalogGlue(
             ],
         })
     );
-    if (Construct.isConstruct(grantee)) {
-        addIamNagSuppressions(grantee as Construct, [
-            {
-                id: "AwsSolutions-IAM5",
-                reason: DATA_CATALOG_GLUE_TABLE_NAG_REASON,
-                appliesTo: [{ regex: DATA_CATALOG_GLUE_TABLE_APPLIES_TO(databaseName) }],
-            },
-        ]);
-    }
+    addIamNagSuppressions(grantee as Construct, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: DATA_CATALOG_GLUE_TABLE_NAG_REASON,
+            appliesTo: [{ regex: DATA_CATALOG_GLUE_TABLE_APPLIES_TO(databaseName) }],
+        },
+    ]);
 }
 
 const dynamoStatement = (actions: string[], resources: string[]) =>
@@ -332,11 +329,14 @@ export function reconcileSweepDynamoStatements(
     ];
 }
 
-/** What `grantAssetDataCatalogFunctions` needs: the stack's resources and the five functions. */
+/**
+ * What `grantAssetDataCatalogFunctions` needs: the stack's resources and the five functions. Every function
+ * already holds the core shared-key statement (`kmsKeyLambdaPermissionAddToResourcePolicy`), so no KMS grant
+ * is added here.
+ */
 export interface AssetDataCatalogGrantProps {
     config: Config.Config;
     storageResources: storageResources;
-    kmsKey?: kms.IKey;
     glueDatabaseName: string;
     workGroupName: string;
     resultsBucket: s3.IBucket;
@@ -508,12 +508,4 @@ export function grantAssetDataCatalogFunctions(
         ],
     });
     (fns.assetDataCatalogReconcileSweep.role as iam.IRole).attachInlinePolicy(selfInvoke);
-
-    // KMS, only with the shared key.
-    if (props.kmsKey) {
-        props.kmsKey.grant(fns.dataCatalogQueryService, "kms:Decrypt", "kms:GenerateDataKey");
-        props.kmsKey.grant(fns.assetDataCatalogAssetSync, "kms:Decrypt", "kms:GenerateDataKey");
-        props.kmsKey.grant(fns.assetDataCatalogService, "kms:Decrypt");
-        props.kmsKey.grant(fns.assetDataCatalogFileSync, "kms:Decrypt");
-    }
 }

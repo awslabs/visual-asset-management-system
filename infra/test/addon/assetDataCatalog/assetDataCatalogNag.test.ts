@@ -19,6 +19,9 @@ import { buildTemplateConfig } from "../../support/templateSynth";
 
 jest.setTimeout(900_000);
 
+// The add-on suppresses the generic grant shapes (`suppressCdkNagErrorsByGrantReadWrite`: any `s3:` action,
+// any table `index/*`), so cdk-nag cannot catch an accidental wildcard on these roles. `assetDataCatalogIam.test.ts`
+// is the guard for the exact scopes.
 const IN_ADDON_STACK = /AssetDataCatalogBuilderNestedStack/;
 
 const CELLS: [string, TemplateName, boolean][] = [

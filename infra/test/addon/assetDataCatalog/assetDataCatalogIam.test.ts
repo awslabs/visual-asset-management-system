@@ -471,7 +471,7 @@ describe("KMS grants", () => {
     const kmsStatements = (s: SynthResult, name: FunctionName) =>
         statementsOf(s, name).filter((st) => st.actions.some((a) => a.startsWith("kms:")));
 
-    test("appear only with the shared CMK", () => {
+    test("appear only with the shared CMK, as the core statement on every function", () => {
         const on = assetDataCatalogSynth("govcloud", {
             mutate: (c: any) => (c.app.useKmsCmkEncryption.enabled = true),
             mutateKey: "kmsOn",
@@ -480,21 +480,20 @@ describe("KMS grants", () => {
             mutate: (c: any) => (c.app.useKmsCmkEncryption.enabled = false),
             mutateKey: "kmsOff",
         });
-        const decrypt = (s: SynthResult, name: FunctionName) =>
-            kmsStatements(s, name).some((st) => st.actions.includes("kms:Decrypt"));
-        const generate = (s: SynthResult, name: FunctionName) =>
-            kmsStatements(s, name).some((st) =>
-                st.actions.some((a) => a.startsWith("kms:GenerateDataKey"))
-            );
         for (const name of FUNCTIONS) {
             expect([name, kmsStatements(off, name)]).toEqual([name, []]);
+            // The add-on adds no narrower grant: each function holds the core shared-key statement, which
+            // includes Encrypt, GenerateDataKey* and CreateGrant (so service and file sync hold them too).
+            const actions = kmsStatements(on, name).flatMap((st) => st.actions);
+            for (const action of [
+                "kms:Decrypt",
+                "kms:Encrypt",
+                "kms:GenerateDataKey*",
+                "kms:CreateGrant",
+            ]) {
+                expect([name, action, actions.includes(action)]).toEqual([name, action, true]);
+            }
         }
-        expect(decrypt(on, "dataCatalogQueryService")).toBe(true);
-        expect(generate(on, "dataCatalogQueryService")).toBe(true);
-        expect(decrypt(on, "assetDataCatalogAssetSync")).toBe(true);
-        expect(generate(on, "assetDataCatalogAssetSync")).toBe(true);
-        expect(decrypt(on, "assetDataCatalogService")).toBe(true);
-        expect(decrypt(on, "assetDataCatalogFileSync")).toBe(true);
     });
 });
 
@@ -594,6 +593,18 @@ const SIZE_CELLS: [string, TemplateName, (c: any) => void][] = [
                 bucketArn: `arn:aws-us-gov:s3:::external-assets-${n}`,
                 baseAssetsPrefix: "/",
                 defaultSyncDatabaseId: `external${n}`,
+            }));
+        },
+    ],
+    [
+        "govcloud-10-buckets",
+        "govcloud",
+        (c: any) => {
+            c.app.useKmsCmkEncryption.enabled = true;
+            c.app.assetBuckets.externalAssetBuckets = Array.from({ length: 10 }, (_, i) => ({
+                bucketArn: `arn:aws-us-gov:s3:::external-assets-${i + 1}`,
+                baseAssetsPrefix: "/",
+                defaultSyncDatabaseId: `external${i + 1}`,
             }));
         },
     ],

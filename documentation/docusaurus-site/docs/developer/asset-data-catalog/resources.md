@@ -45,14 +45,14 @@ The query results bucket is auto-named, encrypted (the customer managed key when
 
 The add-on stack's `VamsAwsCustomResourceRole` runs the deploy-time partition index call. Its only statement allows `glue:CreatePartitionIndex` and `glue:UpdateTable` (the action AWS lists as a dependency of `CreatePartitionIndex`) on the Glue catalog, the database and the `file_index` table of this deployment.
 
-Each of the five functions has its own role, with the actions its handler calls and no more:
+Each of the five functions has its own role, with the actions the design assigns it:
 
 -   The query function reads the Glue catalog, database and tables of this deployment, runs Athena queries on the add-on's own workgroup, reads and writes the results bucket, reads the current objects of the same-Region asset buckets, reads and writes the query table, and reads the catalog-state and asset tables.
 -   The service function reads one table in Glue, reads the catalog-state and asset tables and updates one catalog-state field (the reprocess marker).
 -   The file and asset subscribers and the reconcile sweep read the asset buckets, write the catalog-state table, and send to the launcher queue. Asset sync also registers and deregisters Glue tables and partitions, and may invoke the execution service to abort a run. The sweep may invoke the execution details function and itself.
 -   No function writes the asset, bucket or workflow input tables, and none writes to an asset bucket (the catalog pipeline of a later release does that, inside each asset's `catalog/` folder).
 
-Glue grants name the catalog, the add-on's own database and `table/<database>/*`; the table names are created at runtime. With the shared encryption key on, the query and asset sync roles also hold `kms:Decrypt` and `kms:GenerateDataKey` on it, and the service and file sync roles `kms:Decrypt`.
+Glue grants name the catalog, the add-on's own database and `table/<database>/*`; the table names are created at runtime. With the shared encryption key on, every function role holds the same core statement on that key that every VAMS Lambda role holds: `kms:Decrypt`, `kms:DescribeKey`, `kms:Encrypt`, `kms:GenerateDataKey*`, `kms:ReEncrypt*`, `kms:CreateGrant`, `kms:ListKeys` and `kms:ListAliases`. The add-on adds no narrower KMS grant, so the service and file sync roles can also encrypt, generate data keys and create grants on the shared key through that baseline. Keys of external asset buckets are granted separately, to the roles that read those buckets.
 
 ## Security
 
@@ -106,6 +106,10 @@ The add-on registers nine routes under `/addon/data-catalog/` (ten route and met
 ### Objects in the asset buckets
 
 Each catalogued asset's `catalog/` folder stays in its asset bucket and goes with that bucket.
+
+## Role policy size
+
+The role policies name every same-Region asset bucket, about 200 characters per bucket and access mode. The largest inline policy (the reconcile sweep's) measures about 5,900 characters with the default asset buckets, 6,300 with three external buckets and 6,350 with ten, against the IAM limit of 10,240 per role. CDK moves the statements that do not fit into an overflow policy; each add-on role holds at most one today, and a guard allows two. A deployment with about 20 external asset buckets reaches the 500-resource limit of the storage stack (each bucket adds notification and queue resources) before it reaches an IAM limit, and later releases add statements to the same roles.
 
 ## Cost at idle
 

@@ -367,7 +367,6 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         grantAssetDataCatalogFunctions(this, {
             config,
             storageResources: storage,
-            kmsKey: this.kmsKey,
             glueDatabaseName: this.glueDatabaseName,
             workGroupName: this.workGroupName,
             resultsBucket: this.resultsBucket,
