@@ -627,9 +627,11 @@ Reads treat a row whose `expiresAt` has passed as absent, since DynamoDB removes
 | Table                 | Partition Key | Sort Key                                    |
 | --------------------- | ------------- | ------------------------------------------- |
 | RolesStorageTable     | `roleName`    | --                                          |
-| UserRolesStorageTable | `userId`      | `roleName`                                  |
+| UserRolesStorageTable | `userId`      | `roleName` (GSI: `UserRolesByCreatedOnGSI`) |
 | UserStorageTable      | `userId`      | --                                          |
 | ApiKeyStorageTable    | `apiKeyId`    | -- (GSIs: `apiKeyHashIndex`, `userIdIndex`) |
+
+`UserRolesByCreatedOnGSI` (partition key `allListPartition`, sort key `userListKey`, all attributes projected) serves `GET /user-roles` as one paged query. Every user-role row carries the constant `allListPartition` = `userRole` and a `userListKey` of the form `<createdOn>#<userId>`, the same on all of a user's rows, so the rows of one user are adjacent and users come back in `createdOn`, `userId` order. A row written without these attributes is left out of the index; the listing adds them to such rows (see the user-role listing in the [API reference](../api/auth.md)).
 
 ### Classification Tables
 

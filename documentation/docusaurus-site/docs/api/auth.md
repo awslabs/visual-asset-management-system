@@ -618,7 +618,7 @@ GET /user-roles
 
 #### Response
 
-`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
+`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. A page is read from an index, so its cost follows `maxItems` and not the number of users; a page can hold fewer than `maxItems` users, or none, while `NextToken` is present when the caller may not read many of the rows that were checked, so keep following `NextToken`. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
 
 ```json
 {
