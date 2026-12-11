@@ -252,19 +252,6 @@ export const BEDROCK_MODELS_WITHOUT_TEMPERATURE: readonly string[] = [
     "anthropic.claude-sonnet-5-5",
 ];
 
-/**
- * Whether a model id or system-defined inference-profile id names a model in
- * BEDROCK_MODELS_WITHOUT_TEMPERATURE: its profile prefix removed, the id equals a listed model or adds
- * only `:version` parts to it.
- */
-export function bedrockModelRejectsTemperature(modelId: unknown): boolean {
-    if (typeof modelId !== "string") return false;
-    const model = modelId.trim().replace(BEDROCK_INFERENCE_PROFILE_PREFIX, "");
-    return BEDROCK_MODELS_WITHOUT_TEMPERATURE.some(
-        (listed) => model === listed || model.startsWith(`${listed}:`)
-    );
-}
-
 // CloudWatch log-group name patterns the executionLogs Lambda (the execution logs view) may read
 // registered sub-process logs from when app.pipelines.executionLogReadPrefixes is absent. Each entry is
 // used verbatim as an IAM log-group resource name (a trailing `*` is a prefix match; none is an exact
@@ -888,6 +875,19 @@ export function validateBedrockProfilePrefix(
                 "inference profile offered there."
         );
     }
+}
+
+/**
+ * Whether a model id or system-defined inference-profile id names a model in
+ * BEDROCK_MODELS_WITHOUT_TEMPERATURE: its profile prefix removed, the id equals a listed model or adds
+ * only `:version` parts to it.
+ */
+export function bedrockModelRejectsTemperature(modelId: unknown): boolean {
+    if (typeof modelId !== "string") return false;
+    const model = modelId.trim().replace(BEDROCK_INFERENCE_PROFILE_PREFIX, "");
+    return BEDROCK_MODELS_WITHOUT_TEMPERATURE.some(
+        (listed) => model === listed || model.startsWith(`${listed}:`)
+    );
 }
 
 // The DynamoDB vector index is named from the embedding model and width that produced its vectors, so
