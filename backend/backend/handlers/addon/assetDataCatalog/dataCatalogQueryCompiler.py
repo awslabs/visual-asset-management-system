@@ -1,0 +1,812 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The Asset Data Catalog query compiler (spec 8.2 to 8.6): a validated DSL request becomes Athena SQL text plus
+``ExecutionParameters``.
+
+Pure apart from ``resolve_table``'s one Glue call. This module is the main injection defence of the add-on, so the
+rules below are the contract and each has a test:
+
+* The SQL text is built only from fixed keywords, identifiers taken from the allow-list read from Glue (or
+  generated: ``c0``..``c63`` and ``h0``..``h2``), numbers the compiler computes (``LIMIT``) and the scope keys,
+  which are checked against ``^[0-9a-f]{32}$`` first. No request text is ever put in the SQL text.
+* Every value the caller typed (a literal, a ``mapKey``) becomes one positional ``?`` whose ``ExecutionParameters``
+  entry is one rendered SQL literal. The S0b spike (2026-12-11) showed that Athena substitutes the parameter text
+  into the statement and parses it, instead of binding it, so each rendered literal is quoted and escaped here
+  and the tokenizer of ``verify_compiled`` re-reads each one as exactly one literal token of the expected kind.
+* ``verify_compiled`` (C13) re-reads the compiled text with a hand-written tokenizer and compares it with the
+  token sequence ``expected_chunk_tokens`` derives from the request and the scope alone, which calls no renderer.
+  Any difference fails closed with ``DataCatalogCompilerSelfCheckError`` (500, logged by ``sqlSha256``).
+"""
+
+import hashlib
+import math
+import re
+import time
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+
+from models.addon.assetDataCatalog import (
+    DataCatalogAggregateProjectionModel, DataCatalogArrayContainsPredicateModel, DataCatalogBetweenPredicateModel,
+    DataCatalogBoolPredicateModel, DataCatalogCmpPredicateModel, DataCatalogColumnProjectionModel,
+    DataCatalogColumnRefModel, DataCatalogDateLiteralModel, DataCatalogDecimalLiteralModel,
+    DataCatalogInPredicateModel, DataCatalogNotPredicateModel, DataCatalogNullPredicateModel,
+    DataCatalogQueryBodyError, DataCatalogQueryRequestModel, DataCatalogTextPredicateModel,
+    DataCatalogTimeRangePredicateModel, DataCatalogTimestampLiteralModel)
+
+from .dataCatalogGlueTypes import HiveType, HiveTypeError, parse_hive_type
+
+# --------------------------------------------------------------------------------------------------------------
+# Constants
+# --------------------------------------------------------------------------------------------------------------
+
+DATA_CATALOG_MAX_KEYS_PER_STATEMENT = 5000
+MAX_CHUNKS_PER_QUERY = 5
+MAX_STATEMENT_BYTES = 250_000
+MAX_PARAMETER_CHARS = 1024
+MAX_CELL_CHARS = 2048
+MAX_WIDE_PROJECTIONS = 16
+CMP_OPS = {"eq": "=", "ne": "<>", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
+# ``$`` also matches before a final newline, so both patterns are only ever applied with ``fullmatch``.
+HEX32 = re.compile(r"^[0-9a-f]{32}$")
+IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,127}$")
+FILE_INDEX_TABLE = "file_index"
+ATHENA_CATALOG = "AwsDataCatalog"
+TABLE_CACHE_SECONDS = 60
+
+# Function allow-list (C8) and the fixed keywords a compiled statement may hold.
+ALLOWED_FUNCTIONS = ("count", "sum", "min", "max", "avg", "approx_distinct", "contains", "element_at", "strpos",
+                     "substr", "length", "json_format", "CAST", "TRY_CAST", "to_iso8601")
+ALLOWED_KEYWORDS = frozenset((
+    "SELECT", "DISTINCT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL", "BETWEEN", "LIKE", "ESCAPE",
+    "GROUP", "BY", "ORDER", "ASC", "DESC", "NULLS", "FIRST", "LAST", "LIMIT", "AS", "TRUE", "CAST", "TRY_CAST",
+    "JSON", "BIGINT", "DOUBLE"))
+_ALLOWED_WORDS = ALLOWED_KEYWORDS | frozenset(ALLOWED_FUNCTIONS)
+
+_INTEGER_RANGES = {
+    "tinyint": (-(2 ** 7), 2 ** 7 - 1),
+    "smallint": (-(2 ** 15), 2 ** 15 - 1),
+    "int": (-(2 ** 31), 2 ** 31 - 1),
+    "bigint": (-(2 ** 63), 2 ** 63 - 1),
+}
+_NUMERIC_KINDS = tuple(_INTEGER_RANGES) + ("float", "double", "decimal")
+_ORDERED_KINDS = _NUMERIC_KINDS + ("string", "date", "timestamp")
+_WIDE_KINDS = ("array", "map", "struct", "binary")
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Exceptions
+# --------------------------------------------------------------------------------------------------------------
+
+class DataCatalogQueryInvalid(DataCatalogQueryBodyError):
+    """The request cannot be compiled (400 ``DATA_CATALOG_QUERY_INVALID``). The text never echoes a caller value
+    or a column name outside the allow-list."""
+
+
+class DataCatalogScopeTooLarge(Exception):
+    """The statement or the key set is above the compiler's limits (400 ``DATA_CATALOG_SCOPE_TOO_LARGE``)."""
+
+
+class DataCatalogCompilerError(Exception):
+    """A defect, not a bad request (500). Logged by ``sqlSha256``."""
+
+
+class DataCatalogCompilerSelfCheckError(DataCatalogCompilerError):
+    """The C13 re-read of the compiled text found a token the request does not explain."""
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Data classes
+# --------------------------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ColumnInfo:
+    path: str
+    hive: HiveType
+    wide: bool
+
+
+@dataclass(frozen=True)
+class ResolvedTable:
+    logical_name: str
+    glue_database: str
+    glue_table: str
+    source: str
+    columns: Mapping[str, ColumnInfo]
+    time_columns: FrozenSet[str]
+    has_identity: bool
+
+
+@dataclass(frozen=True)
+class CompileScope:
+    kind: str
+    db_key: str
+    asset_key: Optional[str] = None
+    asset_keys: Optional[Tuple[str, ...]] = None
+    generation: Optional[int] = None
+
+    def __post_init__(self):
+        if self.kind not in ("asset", "database"):
+            raise ValueError("scope kind must be asset or database")
+        keys = [self.db_key]
+        if self.kind == "asset":
+            if self.asset_key is None or self.asset_keys is not None:
+                raise ValueError("an asset scope needs asset_key and no asset_keys")
+            keys.append(self.asset_key)
+        else:
+            if self.asset_key is not None:
+                raise ValueError("a database scope takes asset_keys, not asset_key")
+            keys.extend(self.asset_keys or ())
+        for key in keys:
+            if not isinstance(key, str) or HEX32.fullmatch(key) is None:
+                raise ValueError("scope keys must be 32 lower-case hex characters")
+        if self.generation is not None and (isinstance(self.generation, bool) or not isinstance(self.generation, int)
+                                             or self.generation < 0):
+            raise ValueError("generation must be a non-negative integer")
+
+
+@dataclass(frozen=True)
+class CompiledChunk:
+    index: int
+    query_string: str
+    parameters: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CompiledQuery:
+    chunks: Tuple[CompiledChunk, ...]
+    columns: Tuple[Dict[str, str], ...]
+    hidden: Mapping[str, str]
+    aliases: Tuple[str, ...]
+    warnings: Tuple[str, ...]
+    reuse_eligible: bool
+    sql_sha256: str
+    limit: int
+    mode: str
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Glue table resolution (C1, C2)
+# --------------------------------------------------------------------------------------------------------------
+
+def _is_wide(hive: HiveType) -> bool:
+    return hive.kind in _WIDE_KINDS
+
+
+def _add_paths(path: str, hive: HiveType, allow_list: Dict[str, ColumnInfo]) -> None:
+    allow_list[path] = ColumnInfo(path, hive, _is_wide(hive))
+    if hive.kind == "struct":
+        for name, child in zip(hive.field_names, hive.children):
+            _add_paths(f"{path}.{name}", child, allow_list)
+
+
+def allow_list_from_glue_table(glue_table: Dict[str, Any]) -> Dict[str, ColumnInfo]:
+    """The column allow-list of a Glue table. It reads ``StorageDescriptor.Columns`` only, so partition keys never
+    enter it, and drops ``db_key``, ``asset_key``, any name that starts with ``$`` or fails the identifier
+    pattern, and any column whose type does not parse or nests deeper than the limit. A struct's fields join as
+    dotted paths."""
+    allow_list: Dict[str, ColumnInfo] = {}
+    for column in (glue_table.get("StorageDescriptor") or {}).get("Columns") or []:
+        name = column.get("Name")
+        if not isinstance(name, str) or name in ("db_key", "asset_key") or name.startswith("$") \
+                or IDENT.fullmatch(name) is None:
+            continue
+        try:
+            hive = parse_hive_type(column.get("Type"))
+        except HiveTypeError:
+            continue
+        _add_paths(name, hive, allow_list)
+    return allow_list
+
+
+_TABLE_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+
+def resolve_table(glue_client, glue_database: str, logical_name: str, glue_table_name: str, source: str, *,
+                  time_columns: FrozenSet[str] = frozenset(), expected_glue_table: Optional[str] = None,
+                  cache: Optional[Dict[Tuple[str, str], Dict[str, Any]]] = None,
+                  now=time.monotonic) -> ResolvedTable:
+    """Read the table from Glue and build its allow-list. The read is cached for 60 seconds per database and
+    table, and a re-read that finds the same ``VersionId`` keeps the parsed allow-list."""
+    if expected_glue_table is not None and expected_glue_table != glue_table_name:
+        raise DataCatalogCompilerError("the Glue table is not the expected one")
+    store = _TABLE_CACHE if cache is None else cache
+    key = (glue_database, glue_table_name)
+    entry = store.get(key)
+    current = now()
+    if entry is None or current - entry["fetchedAt"] >= TABLE_CACHE_SECONDS:
+        table = glue_client.get_table(DatabaseName=glue_database, Name=glue_table_name)["Table"]
+        version_id = table.get("VersionId")
+        if entry is not None and version_id is not None and entry["versionId"] == version_id:
+            entry = {**entry, "fetchedAt": current}
+        else:
+            entry = {"fetchedAt": current, "versionId": version_id, "columns": allow_list_from_glue_table(table)}
+        store[key] = entry
+    columns = entry["columns"]
+    return ResolvedTable(logical_name, glue_database, glue_table_name, source, columns, frozenset(time_columns),
+                         "relative_key" in columns and "version_id" in columns)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Literal renderers (C4, C5, spec 8.2 and 8.4)
+# --------------------------------------------------------------------------------------------------------------
+
+def _invalid(message: str) -> DataCatalogQueryInvalid:
+    return DataCatalogQueryInvalid(message)
+
+
+def _render_string(value: str) -> str:
+    """``'...'`` with each single quote doubled. No backslash handling: Athena reads a backslash literally."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _escape_like(value: str) -> str:
+    """``\\`` first, then ``%`` and ``_``, each with a backslash, so the value matches only itself."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _render_like(op: str, value: str) -> str:
+    escaped = _escape_like(value)
+    pattern = {"startsWith": escaped + "%", "endsWith": "%" + escaped}[op]
+    return _render_string(pattern)
+
+
+def _render_int(value: int, kind: str) -> str:
+    low, high = _INTEGER_RANGES[kind]
+    if not low <= value <= high:
+        raise _invalid("integer literal is out of range for the column type")
+    return str(value)
+
+
+def _render_double(value: Any) -> str:
+    try:
+        number = float(value)
+    except OverflowError:
+        raise _invalid("number literal is out of range") from None
+    if not math.isfinite(number):
+        raise _invalid("number literal is out of range")
+    return f"DOUBLE '{number!r}'"
+
+
+def _render_decimal(value: Any) -> str:
+    text = value.value if isinstance(value, DataCatalogDecimalLiteralModel) else str(int(value))
+    return f"DECIMAL '{text}'"
+
+
+def _render_bool(value: bool) -> str:
+    return "TRUE" if value else "FALSE"
+
+
+def _render_date(value: DataCatalogDateLiteralModel) -> str:
+    return f"DATE '{date.fromisoformat(value.value).isoformat()}'"
+
+
+def _render_timestamp(value: DataCatalogTimestampLiteralModel) -> str:
+    instant = datetime.fromisoformat(value.value)
+    if instant.tzinfo is None:  # the model refuses a timestamp without an offset
+        raise _invalid("timestamp literal needs an offset")
+    utc = instant.astimezone(timezone.utc)
+    return f"TIMESTAMP '{utc.strftime('%Y-%m-%d %H:%M:%S')}.{utc.microsecond // 1000:03d}'"
+
+
+def _render_cmp(value_sql: str, op: str) -> str:
+    """The one seam of the comparison text. The wiring test of the C13 check replaces it."""
+    return f"{value_sql} {CMP_OPS[op]} ?"
+
+
+def _is_plain_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def render_literal(value: Any, hive: HiveType) -> str:
+    """One literal as one SQL literal for a column of type ``hive``. Raises ``DataCatalogQueryInvalid`` when the
+    literal kind does not fit the type, or the rendering is over ``MAX_PARAMETER_CHARS``."""
+    kind = hive.kind
+    if kind in _INTEGER_RANGES:
+        if not _is_plain_int(value):
+            raise _invalid("literal does not match the column type")
+        rendered = _render_int(value, kind)
+    elif kind in ("float", "double"):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise _invalid("literal does not match the column type")
+        rendered = _render_double(value)
+    elif kind == "decimal":
+        if not (isinstance(value, DataCatalogDecimalLiteralModel) or _is_plain_int(value)):
+            raise _invalid("literal does not match the column type")
+        rendered = _render_decimal(value)
+    elif kind == "string":
+        if not isinstance(value, str):
+            raise _invalid("literal does not match the column type")
+        rendered = _render_string(value)
+    elif kind == "boolean":
+        if not isinstance(value, bool):
+            raise _invalid("literal does not match the column type")
+        rendered = _render_bool(value)
+    elif kind == "date":
+        if not isinstance(value, DataCatalogDateLiteralModel):
+            raise _invalid("literal does not match the column type")
+        rendered = _render_date(value)
+    elif kind == "timestamp":
+        if not isinstance(value, DataCatalogTimestampLiteralModel):
+            raise _invalid("literal does not match the column type")
+        rendered = _render_timestamp(value)
+    else:
+        raise _invalid("literal does not match the column type")
+    if len(rendered) > MAX_PARAMETER_CHARS:
+        raise _invalid(f"a rendered literal must be at most {MAX_PARAMETER_CHARS} characters")
+    return rendered
+
+
+def _parameter_kind(rendered: str) -> str:
+    """The token kind a rendered parameter must tokenise to."""
+    if rendered in ("TRUE", "FALSE"):
+        return "WORD"
+    if rendered.startswith("'"):
+        return "STRING"
+    if rendered.startswith(("DOUBLE ", "DECIMAL ", "DATE ", "TIMESTAMP ")):
+        return "TYPED"
+    return "NUMBER"
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Reference resolution and the operator matrix (C4)
+# --------------------------------------------------------------------------------------------------------------
+
+def _q(name: str) -> str:
+    """A quoted identifier. A name holding a double quote is refused, never escaped."""
+    if '"' in name:
+        raise DataCatalogCompilerError("an identifier holds a double quote")
+    return f'"{name}"'
+
+
+@dataclass(frozen=True)
+class _Ref:
+    path: str                      # the allow-list path (the column and its struct fields)
+    sql: str                       # the expression text, with one ``?`` when the reference has a mapKey
+    key_parameter: Optional[str]   # the rendered mapKey, when there is one
+    hive: HiveType                 # the effective type: the map value type for a mapKey reference
+    column_hive: HiveType          # the type of the column or struct field itself
+    map_value_is_string: bool      # a map<string,string> element, whose numeric comparisons use TRY_CAST
+
+
+def _resolve_ref(table: ResolvedTable, ref: DataCatalogColumnRefModel, where: str) -> _Ref:
+    path = ref.path()
+    info = table.columns.get(path)
+    if info is None:
+        raise _invalid(f"{where}: unknown column")
+    expression = ".".join(_q(segment) for segment in path.split("."))
+    if ref.mapKey is None:
+        return _Ref(path, expression, None, info.hive, info.hive, False)
+    if info.hive.kind != "map" or info.hive.children[0].kind != "string":
+        raise _invalid(f"{where}: mapKey needs a map with string keys")
+    key = _render_string(ref.mapKey)
+    if len(key) > MAX_PARAMETER_CHARS:
+        raise _invalid(f"{where}: mapKey is too long")
+    value_hive = info.hive.children[1]
+    return _Ref(path, f"element_at({expression}, ?)", key, value_hive, info.hive, value_hive.kind == "string")
+
+
+def _ref_parameters(resolved: _Ref) -> List[str]:
+    return [resolved.key_parameter] if resolved.key_parameter is not None else []
+
+
+def _allowed_predicates(table: ResolvedTable, resolved: _Ref) -> FrozenSet[str]:
+    kind = resolved.hive.kind
+    if kind in _INTEGER_RANGES:
+        allowed = {"cmp", "in", "between", "null"}
+        if resolved.key_parameter is None and resolved.path in table.time_columns:
+            allowed.add("timeRange")
+        return frozenset(allowed)
+    if kind in ("float", "double", "decimal"):
+        return frozenset(("cmp", "in", "between", "null"))
+    if kind == "string":
+        return frozenset(("cmp", "in", "between", "null", "text"))
+    if kind == "boolean":
+        return frozenset(("cmp", "null"))
+    if kind in ("date", "timestamp"):
+        return frozenset(("cmp", "in", "between", "null", "timeRange"))
+    if kind == "array":
+        return frozenset(("arrayContains", "null"))
+    return frozenset(("null",))
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The compiler
+# --------------------------------------------------------------------------------------------------------------
+
+class _Emitter:
+    """Collects the parameters, and their expected token kinds, in the order their ``?`` appears in the text."""
+
+    def __init__(self):
+        self.parameters: List[str] = []
+        self.kinds: List[str] = []
+
+    def add(self, rendered: str) -> None:
+        if len(rendered) > MAX_PARAMETER_CHARS:
+            raise _invalid(f"a rendered literal must be at most {MAX_PARAMETER_CHARS} characters")
+        self.parameters.append(rendered)
+        self.kinds.append(_parameter_kind(rendered))
+
+
+def _wrap_projection(sql: str, hive: HiveType) -> Tuple[str, str]:
+    """C9: the projected expression and the type name the response reports."""
+    if hive.kind in ("string", "binary"):
+        return f"substr({sql}, 1, {MAX_CELL_CHARS})", "string" if hive.kind == "string" else "binary"
+    if hive.kind in ("array", "map", "struct"):
+        return f"substr(json_format(CAST({sql} AS JSON)), 1, {MAX_CELL_CHARS})", "string"
+    return sql, _type_text(hive)
+
+
+def _type_text(hive: HiveType) -> str:
+    if hive.kind == "decimal":
+        return f"decimal({hive.params[0]},{hive.params[1]})"
+    return hive.kind
+
+
+def _numeric_literals_cast(literals: Sequence[Any]) -> Optional[str]:
+    """For a map<string,string> element: ``None`` when every literal is a string, ``BIGINT`` or ``DOUBLE`` when
+    the literals are numbers. A mix of strings and numbers, or any other literal kind, is refused."""
+    if all(isinstance(value, str) for value in literals):
+        return None
+    if all(_is_plain_int(value) for value in literals):
+        return "BIGINT"
+    if all(_is_plain_int(value) or (isinstance(value, float) and not isinstance(value, bool))
+           for value in literals):
+        return "DOUBLE"
+    raise _invalid("literals must all be strings or all be numbers for a map value")
+
+
+class _Compiler:
+    def __init__(self, request: DataCatalogQueryRequestModel, table: ResolvedTable, scope: CompileScope):
+        self.request = request
+        self.table = table
+        self.scope = scope
+        self.emitter = _Emitter()
+        self.warnings: List[str] = []
+        self.columns: List[Dict[str, str]] = []
+        self.visible_aliases: List[str] = []
+        self.alias_of: Dict[str, str] = {}
+        self.hidden: Dict[str, str] = {}
+        self.hidden_aliases: List[str] = []
+
+    # -- helpers -----------------------------------------------------------------------------------------
+
+    def _param(self, rendered: str) -> None:
+        self.emitter.add(rendered)
+
+    def _expr(self, resolved: _Ref) -> str:
+        for rendered in _ref_parameters(resolved):
+            self._param(rendered)
+        return resolved.sql
+
+    # -- predicates --------------------------------------------------------------------------------------
+
+    def _predicate(self, node: Any, top: bool, where: str) -> str:
+        if isinstance(node, DataCatalogBoolPredicateModel):
+            joiner = f" {node.kind.upper()} "
+            text = joiner.join(self._predicate(child, False, f"{where}.args.{i}") for i, child in enumerate(node.args))
+            return text if top else f"({text})"
+        if isinstance(node, DataCatalogNotPredicateModel):
+            return f"NOT ({self._predicate(node.arg, True, where + '.arg')})"
+        resolved = _resolve_ref(self.table, node.ref, where + ".ref")
+        if node.kind not in _allowed_predicates(self.table, resolved):
+            raise _invalid(f"{where}: this predicate is not allowed on the column type")
+        if isinstance(node, DataCatalogNullPredicateModel):
+            return f"{self._expr(resolved)} IS {'NOT ' if node.negate else ''}NULL"
+        if isinstance(node, DataCatalogTextPredicateModel):
+            return self._text(node, resolved)
+        if isinstance(node, DataCatalogArrayContainsPredicateModel):
+            return self._array_contains(node, resolved, where)
+        if isinstance(node, DataCatalogTimeRangePredicateModel):
+            return self._time_range(node, resolved, where)
+        return self._comparison(node, resolved, where)
+
+    def _comparison(self, node: Any, resolved: _Ref, where: str) -> str:
+        if isinstance(node, DataCatalogCmpPredicateModel):
+            literals = [node.literal]
+        else:
+            literals = list(node.literals)
+        value_hive = resolved.hive
+        value_sql = resolved.sql
+        if resolved.map_value_is_string:
+            cast = _numeric_literals_cast(literals)
+            if cast is not None:
+                value_sql = f"TRY_CAST({value_sql} AS {cast})"
+                value_hive = parse_hive_type("bigint" if cast == "BIGINT" else "double")
+        if isinstance(node, DataCatalogCmpPredicateModel):
+            if value_hive.kind == "boolean" and node.op not in ("eq", "ne"):
+                raise _invalid(f"{where}: a boolean supports eq and ne only")
+        for rendered in _ref_parameters(resolved):
+            self._param(rendered)
+        rendered_literals = [render_literal(value, value_hive) for value in literals]
+        for rendered in rendered_literals:
+            self._param(rendered)
+        if isinstance(node, DataCatalogCmpPredicateModel):
+            return _render_cmp(value_sql, node.op)
+        if isinstance(node, DataCatalogInPredicateModel):
+            marks = ", ".join("?" for _ in rendered_literals)
+            return f"{value_sql} {'NOT ' if node.negate else ''}IN ({marks})"
+        return f"({value_sql} BETWEEN ? AND ?)"
+
+    def _text(self, node: DataCatalogTextPredicateModel, resolved: _Ref) -> str:
+        for rendered in _ref_parameters(resolved):
+            self._param(rendered)
+        if node.op == "contains":
+            self._param(_render_string(node.literal))
+            return f"strpos({resolved.sql}, ?) > 0"
+        self._param(_render_like(node.op, node.literal))
+        return f"{resolved.sql} LIKE ? ESCAPE '\\'"
+
+    def _array_contains(self, node: DataCatalogArrayContainsPredicateModel, resolved: _Ref, where: str) -> str:
+        element = resolved.hive.children[0]
+        if element.kind in _WIDE_KINDS:
+            raise _invalid(f"{where}: arrayContains needs an array of a scalar type")
+        for rendered in _ref_parameters(resolved):
+            self._param(rendered)
+        self._param(render_literal(node.literal, element))
+        return f"contains({resolved.sql}, ?)"
+
+    def _time_range(self, node: DataCatalogTimeRangePredicateModel, resolved: _Ref, where: str) -> str:
+        for rendered in _ref_parameters(resolved):
+            self._param(rendered)
+        self._param(render_literal(node.from_, resolved.hive))
+        for rendered in _ref_parameters(resolved):
+            self._param(rendered)
+        self._param(render_literal(node.to, resolved.hive))
+        return f"({resolved.sql} >= ? AND {resolved.sql} < ?)"
+
+    # -- projections -------------------------------------------------------------------------------------
+
+    def _projections(self) -> List[str]:
+        request = self.request
+        if request.mode == "files":
+            return self._files_projections()
+        parts: List[str] = []
+        wide = 0
+        for index, item in enumerate(request.select or []):
+            alias = f"c{index}"
+            where = f"select.{index}"
+            if isinstance(item, DataCatalogColumnProjectionModel):
+                resolved = _resolve_ref(self.table, item.ref, where + ".ref")
+                if _is_wide(resolved.hive):
+                    wide += 1
+                sql, type_text = _wrap_projection(self._expr(resolved), resolved.hive)
+                name = item.as_ or _logical_name(item.ref)
+            else:
+                sql, type_text = self._aggregate(item, where)
+                name = item.as_
+            if name in self.alias_of:
+                raise _invalid(f"{where}: duplicate output name")
+            self.alias_of[name] = alias
+            self.visible_aliases.append(alias)
+            self.columns.append({"name": name, "type": type_text})
+            parts.append(f"{sql} AS {_q(alias)}")
+        if wide and len(request.select or []) > MAX_WIDE_PROJECTIONS:
+            raise _invalid(f"at most {MAX_WIDE_PROJECTIONS} projections are allowed with a wide column")
+        return parts
+
+    def _aggregate(self, item: DataCatalogAggregateProjectionModel, where: str) -> Tuple[str, str]:
+        if item.ref is None:
+            return "count(*)", "bigint"
+        resolved = _resolve_ref(self.table, item.ref, where + ".ref")
+        kind = resolved.hive.kind
+        fn = item.fn
+        if fn == "count":
+            return f"count({self._expr(resolved)})", "bigint"
+        if fn == "countDistinct":
+            if _is_wide(resolved.hive):
+                raise _invalid(f"{where}: countDistinct needs a scalar column")
+            self.warnings.append("approximate:countDistinct")
+            return f"approx_distinct({self._expr(resolved)})", "bigint"
+        if fn in ("sum", "avg"):
+            if kind not in _NUMERIC_KINDS:
+                raise _invalid(f"{where}: {fn} needs a numeric column")
+            expression = self._expr(resolved)
+            if fn == "avg":
+                return f"avg({expression})", "double" if kind != "decimal" else _type_text(resolved.hive)
+            if kind in _INTEGER_RANGES:
+                return f"sum({expression})", "bigint"
+            if kind == "decimal":
+                return f"sum({expression})", f"decimal(38,{resolved.hive.params[1]})"
+            return f"sum({expression})", "double"
+        if kind not in _ORDERED_KINDS:
+            raise _invalid(f"{where}: {fn} needs an ordered column")
+        sql, type_text = _wrap_projection(f"{fn}({self._expr(resolved)})", resolved.hive)
+        return sql, type_text
+
+    def _files_projections(self) -> List[str]:
+        table = self.table
+        if table.source == "extract" and table.logical_name != FILE_INDEX_TABLE:
+            if not table.has_identity:
+                raise _invalid("this table has no file identity columns")
+            identity = [("relative_key", "c2"), ("version_id", "c3")]
+        elif table.logical_name == FILE_INDEX_TABLE:
+            identity = [("database_id", "c0"), ("asset_id", "c1"), ("relative_key", "c2"), ("version_id", "c3")]
+        else:
+            self.hidden["path"] = "h2"
+            self.hidden_aliases.append("h2")
+            return [f'"$path" AS {_q("h2")}']
+        parts = []
+        for column, alias in identity:
+            if column not in table.columns:
+                raise _invalid("this table has no file identity columns")
+            parts.append(f"{_q(column)} AS {_q(alias)}")
+            self.visible_aliases.append(alias)
+            self.alias_of[column] = alias
+            self.columns.append({"name": column, "type": "string"})
+        return parts
+
+    def _hidden_projections(self) -> List[str]:
+        scope = self.scope
+        if scope.kind != "database" or self.request.mode == "aggregate":
+            return []
+        for column in ("database_id", "asset_id"):
+            if column not in self.table.columns:
+                raise _invalid("this table cannot be queried across assets")
+        self.hidden["databaseId"] = "h0"
+        self.hidden["assetId"] = "h1"
+        self.hidden_aliases.extend(("h0", "h1"))
+        return [f'{_q("database_id")} AS {_q("h0")}', f'{_q("asset_id")} AS {_q("h1")}']
+
+    # -- the statement -----------------------------------------------------------------------------------
+
+    def _scope_text(self, keys: Optional[Tuple[str, ...]], reuse_eligible: bool) -> str:
+        scope = self.scope
+        if self.table.logical_name == FILE_INDEX_TABLE or scope.kind == "database":
+            parts = [f'{_q("db_key")} = \'{scope.db_key}\'']
+            if scope.kind == "asset":
+                parts.append(f'{_q("asset_key")} = \'{scope.asset_key}\'')
+            elif keys is not None:
+                parts.append(f'{_q("asset_key")} IN ({", ".join(chr(39) + key + chr(39) for key in keys)})')
+        else:
+            parts = ["TRUE"]
+        if reuse_eligible:
+            parts.append(f"'{scope.generation}' <> ''")
+        return " AND ".join(parts)
+
+    def _group_by(self) -> str:
+        parts = []
+        for index, ref in enumerate(self.request.groupBy or []):
+            resolved = _resolve_ref(self.table, ref, f"groupBy.{index}")
+            if _is_wide(resolved.hive):
+                raise _invalid(f"groupBy.{index}: a grouping column must be a scalar type")
+            parts.append(self._expr(resolved))
+        return ", ".join(parts)
+
+    def _order_by(self) -> str:
+        request = self.request
+        if not request.orderBy:
+            return ""
+        parts: List[str] = []
+        ordered_aliases = set()
+        grouped = {(r.column, tuple(r.field or ()), r.mapKey) for r in request.groupBy or []}
+        for index, key in enumerate(request.orderBy):
+            where = f"orderBy.{index}"
+            if key.alias is not None:
+                alias = self.alias_of.get(key.alias)
+                if alias is None:
+                    raise _invalid(f"{where}: unknown alias")
+                target = _q(alias)
+                ordered_aliases.add(alias)
+            else:
+                resolved = _resolve_ref(self.table, key.ref, where + ".ref")
+                if _is_wide(resolved.hive):
+                    raise _invalid(f"{where}: an ordering column must be a scalar type")
+                if request.mode == "aggregate" and (key.ref.column, tuple(key.ref.field or ()),
+                                                    key.ref.mapKey) not in grouped:
+                    raise _invalid(f"{where}: an aggregate query orders by a grouped column or an alias")
+                if request.mode == "files":
+                    alias = self.alias_of.get(resolved.path)
+                    if alias is None or key.ref.mapKey is not None:
+                        raise _invalid(f"{where}: a files query orders by an identity column")
+                    target = _q(alias)
+                    ordered_aliases.add(alias)
+                else:
+                    target = self._expr(resolved)
+            piece = f"{target} {key.direction.upper()}"
+            if key.nulls is not None:
+                piece += f" NULLS {key.nulls.upper()}"
+            parts.append(piece)
+        if request.mode == "rows" and self.table.has_identity:
+            parts.extend((_q("relative_key"), _q("version_id")))
+        else:
+            parts.extend(_q(alias) for alias in self.visible_aliases + self.hidden_aliases
+                         if alias not in ordered_aliases)
+        return ", ".join(parts)
+
+
+def _logical_name(ref: DataCatalogColumnRefModel) -> str:
+    return ref.path() if ref.mapKey is None else f"{ref.path()}['{ref.mapKey}']"
+
+
+def _chunk_keys(scope: CompileScope) -> List[Optional[Tuple[str, ...]]]:
+    if scope.kind == "asset" or scope.asset_keys is None:
+        return [None]
+    keys = tuple(sorted(set(scope.asset_keys)))
+    if not keys:
+        raise _invalid("the query scope holds no assets")
+    size = DATA_CATALOG_MAX_KEYS_PER_STATEMENT
+    chunks = [keys[start:start + size] for start in range(0, len(keys), size)]
+    if len(chunks) > MAX_CHUNKS_PER_QUERY:
+        raise DataCatalogScopeTooLarge("the query scope exceeds the maximum number of assets")
+    return chunks
+
+
+def compile_query(request: DataCatalogQueryRequestModel, table: ResolvedTable, scope: CompileScope, *,
+                  reuse_max_age_minutes: int) -> CompiledQuery:
+    """Compile a validated request for one resolved table and one scope. Deterministic (C11)."""
+    if request.table != table.logical_name:
+        raise DataCatalogCompilerError("the request names another table than the resolved one")
+    if table.logical_name == FILE_INDEX_TABLE:
+        if table.glue_table != FILE_INDEX_TABLE:
+            raise DataCatalogCompilerError("the file index is not the expected Glue table")
+    else:
+        if scope.kind != "asset":
+            raise _invalid("this table can only be queried for one asset")
+        if table.glue_table != f"a_{scope.asset_key}_{table.logical_name}":
+            raise DataCatalogCompilerError("the Glue table is not the asset's table")
+    chunk_keys = _chunk_keys(scope)
+    if request.mode == "aggregate" and len(chunk_keys) > 1:
+        raise DataCatalogScopeTooLarge("the query scope exceeds the maximum number of assets")
+
+    compiler = _Compiler(request, table, scope)
+    # The text is built in SQL order: the projections, then the predicate, then GROUP BY, then ORDER BY, so
+    # the parameters collect in the order their markers appear.
+    projections = compiler._projections()
+    projections.extend(compiler._hidden_projections())
+    predicate = compiler._predicate(request.where, True, "where") if request.where is not None else "TRUE"
+    group_by = compiler._group_by()
+    order_by = compiler._order_by()
+
+    reuse_eligible = bool(scope.kind == "asset" and not compiler.emitter.parameters and reuse_max_age_minutes > 0
+                          and scope.generation is not None)
+    verb = "SELECT DISTINCT" if request.mode == "files" else "SELECT"
+    tail = ""
+    if group_by:
+        tail += f" GROUP BY {group_by}"
+    if order_by:
+        tail += f" ORDER BY {order_by}"
+    chunks: List[CompiledChunk] = []
+    for index, keys in enumerate(chunk_keys):
+        text = (f'{verb} {", ".join(projections)} FROM {_q(table.glue_database)}.{_q(table.glue_table)} '
+                f'WHERE ({compiler._scope_text(keys, reuse_eligible)}) AND ({predicate}){tail} '
+                f'LIMIT {request.limit}')
+        if len(text.encode("utf-8")) > MAX_STATEMENT_BYTES:
+            raise DataCatalogScopeTooLarge("the compiled statement is too large")
+        chunks.append(CompiledChunk(index, text, tuple(compiler.emitter.parameters)))
+
+    warnings = list(dict.fromkeys(compiler.warnings))
+    if len(chunks) > 1 and request.orderBy:
+        warnings.append("order:perChunk")
+    sql_sha256 = hashlib.sha256("\n".join(chunk.query_string for chunk in chunks).encode("utf-8")).hexdigest()
+    compiled = CompiledQuery(
+        chunks=tuple(chunks), columns=tuple(compiler.columns), hidden=dict(compiler.hidden),
+        aliases=tuple(compiler.visible_aliases + compiler.hidden_aliases), warnings=tuple(warnings),
+        reuse_eligible=reuse_eligible, sql_sha256=sql_sha256, limit=request.limit, mode=request.mode)
+    return compiled
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The Athena call (C14)
+# --------------------------------------------------------------------------------------------------------------
+
+def start_query_execution_kwargs(compiled: CompiledQuery, chunk: CompiledChunk, *, query_id: str, workgroup: str,
+                                 glue_database: str, reuse_max_age_minutes: int) -> Dict[str, Any]:
+    """The ``StartQueryExecution`` arguments of one chunk. No ``ResultConfiguration`` (the workgroup enforces it),
+    one ``ClientRequestToken`` per chunk and ``ResultReuseConfiguration`` only for an eligible query."""
+    token = f"{query_id}-{chunk.index}"
+    if not 32 <= len(token) <= 128:
+        raise DataCatalogCompilerError("the client request token is outside 32 to 128 characters")
+    kwargs: Dict[str, Any] = {
+        "QueryString": chunk.query_string,
+        "WorkGroup": workgroup,
+        "QueryExecutionContext": {"Catalog": ATHENA_CATALOG, "Database": glue_database},
+        "ClientRequestToken": token,
+    }
+    if chunk.parameters:
+        kwargs["ExecutionParameters"] = list(chunk.parameters)
+    if compiled.reuse_eligible:
+        kwargs["ResultReuseConfiguration"] = {
+            "ResultReuseByAgeConfiguration": {"Enabled": True, "MaxAgeInMinutes": reuse_max_age_minutes}}
+    return kwargs

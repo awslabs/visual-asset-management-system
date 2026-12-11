@@ -952,7 +952,7 @@ def parse_query_body(raw_body: Optional[str], is_base64_encoded: bool = False
     warnings: List[str] = []
     for key in document:
         if key not in DataCatalogQueryRequestModel.__fields__:
-            warning = f"ignoredField:{key}" if _WARNING_NAME.match(key) else "ignoredField"
+            warning = f"ignoredField:{key}" if _WARNING_NAME.fullmatch(key) else "ignoredField"
             if warning not in warnings and len(warnings) < MAX_WARNINGS:
                 warnings.append(warning)
     try:
