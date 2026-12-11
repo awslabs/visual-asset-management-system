@@ -81,6 +81,25 @@ def _holds_non_finite_float(node: Any) -> bool:
     return False
 
 
+def _holds_unencodable_text(node: Any) -> bool:
+    """A lone surrogate (JSON ``"\\ud800"``) in a key or a value loads and matches the glob pattern but is not
+    UTF-8 text, and would crash the hash."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            try:
+                current.encode("utf-8")
+            except UnicodeEncodeError:
+                return True
+        elif isinstance(current, dict):
+            stack.extend(current.keys())
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return False
+
+
 def _fails_full_match(table: Dict[str, Any]) -> bool:
     checks: List[Tuple[str, Optional[str]]] = [("tableName", table.get("name")), ("location", table.get("location")),
                                                 ("ident", table.get("timeColumn"))]
@@ -119,10 +138,14 @@ def _code_rule(document: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     for table in tables:
         if any(segment in (".", "..") for segment in _segments(table["location"])):
             return "locationOutsideRoot", "a table location must stay inside the asset root"
-    registered = [table["location"] for table in tables if table["source"] in ("inPlace", "catalog")]
-    for index, first in enumerate(registered):
-        for second in registered[index + 1:]:
-            if first.startswith(second) or second.startswith(first):
+    # A table whose source is inPlace or catalog registers its location as an Athena Location (read recursively),
+    # so it overlaps no other table's location. Two extract tables only name the folder their source files are
+    # read from and may share one (MCAP inference writes one extract table per topic over the same files).
+    for index, first in enumerate(tables):
+        for second in tables[index + 1:]:
+            if first["source"] == "extract" and second["source"] == "extract":
+                continue
+            if first["location"].startswith(second["location"]) or second["location"].startswith(first["location"]):
                 return "locationOverlap", "table locations must not overlap"
     for table in tables:
         if table["source"] == "inPlace" and "catalog" in _segments(table["location"]):
@@ -177,6 +200,8 @@ def parse_catalog_schema(raw: bytes) -> Dict[str, Any]:
         raise CatalogSchemaInvalid("notJson", "schema.json is not valid JSON") from None
     if _holds_non_finite_float(document):
         raise CatalogSchemaInvalid("nonFiniteNumber", "schema.json must not hold NaN or Infinity")
+    if _holds_unencodable_text(document):
+        raise CatalogSchemaInvalid("notUtf8", "schema.json must be UTF-8 text")
     if next(iter(_VALIDATOR.iter_errors(document)), None) is not None:
         raise CatalogSchemaInvalid("jsonSchema", "schema.json does not match the catalog schema")
     if any(_fails_full_match(table) for table in document["tables"]):

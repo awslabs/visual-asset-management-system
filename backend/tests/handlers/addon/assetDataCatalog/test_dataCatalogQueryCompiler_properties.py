@@ -198,7 +198,7 @@ def test_p8_any_insertion_is_rejected(case, insertion, data):
     offset = data.draw(st.sampled_from(offsets))
     text = chunk.query_string[:offset] + f" {insertion} " + chunk.query_string[offset:]
     mutated = dataclasses.replace(compiled, chunks=(dataclasses.replace(chunk, query_string=text),) + compiled.chunks[1:])
-    kinds = [cq._parameter_kind(parameter) for parameter in chunk.parameters]
+    kinds = list(cq.expected_parameters(request, table, scope))
     expected = [cq.expected_chunk_tokens(request, table, scope, keys, reuse_eligible=compiled.reuse_eligible)
                 for keys in cq._chunk_keys(scope)]
     cq.verify_compiled(compiled, table, scope, expected, kinds)

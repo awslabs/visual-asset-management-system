@@ -32,13 +32,13 @@ def expected_for(case, compiled):
     return [cq.expected_chunk_tokens(parsed(case), case.table, case.scope, None, reuse_eligible=reuse)]
 
 
-def kinds_for(compiled):
-    return [cq._parameter_kind(parameter) for parameter in compiled.chunks[0].parameters]
+def kinds_for(compiled, case=None):
+    return list(cq.expected_parameters(parsed(case), case.table, case.scope))
 
 
 def verify(compiled, case, chunk=None):
     candidate = compiled if chunk is None else dataclasses.replace(compiled, chunks=(chunk,))
-    cq.verify_compiled(candidate, case.table, case.scope, expected_for(case, compiled), kinds_for(compiled))
+    cq.verify_compiled(candidate, case.table, case.scope, expected_for(case, compiled), kinds_for(compiled, case))
 
 
 @pytest.mark.parametrize("case", GOLDEN_CASES, ids=[case.id for case in GOLDEN_CASES])

@@ -5490,6 +5490,180 @@
   "rule": "jsonSchema"
  },
  {
+  "id": "overlap-inplace-and-extract-nested",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "*.csv"
+     ]
+    },
+    {
+     "name": "b",
+     "source": "extract",
+     "format": "mcap",
+     "location": "data/sub/",
+     "match": [
+      "*.mcap"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "locationOverlap"
+ },
+ {
+  "id": "overlap-extract-and-inplace-same-folder",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "data/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "b",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "locationOverlap"
+ },
+ {
+  "id": "overlap-extract-parent-of-inplace",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "data/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "b",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/sub/",
+     "match": [
+      "*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "locationOverlap"
+ },
+ {
+  "id": "valid-extract-folders-nest",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "data/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "b",
+     "source": "extract",
+     "format": "mcap",
+     "location": "data/sub/",
+     "match": [
+      "*.mcap"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-inplace-sibling-folders",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "*.csv"
+     ]
+    },
+    {
+     "name": "b",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data2/",
+     "match": [
+      "*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "lone-surrogate-in-match",
+  "raw": "{\"schemaVersion\": 1, \"tables\": [{\"name\": \"a\", \"source\": \"inPlace\", \"format\": \"csv\", \"location\": \"d/\", \"match\": [\"\\ud800.csv\"]}]}",
+  "valid": false,
+  "rule": "notUtf8"
+ },
+ {
+  "id": "lone-surrogate-in-description",
+  "raw": "{\"schemaVersion\": 1, \"tables\": [], \"description\": \"\\udfff\"}",
+  "valid": false,
+  "rule": "notUtf8"
+ },
+ {
+  "id": "lone-surrogate-in-topics",
+  "raw": "{\"schemaVersion\": 1, \"tables\": [{\"name\": \"a\", \"source\": \"extract\", \"format\": \"mcap\", \"location\": \"d/\", \"match\": [\"*.mcap\"], \"topics\": [\"\\ud800\"]}]}",
+  "valid": false,
+  "rule": "notUtf8"
+ },
+ {
+  "id": "lone-surrogate-in-a-key",
+  "raw": "{\"schemaVersion\": 1, \"tables\": [], \"\\ud800\": 1}",
+  "valid": false,
+  "rule": "notUtf8"
+ },
+ {
+  "id": "paired-surrogates-are-text",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [],
+   "description": "😀 ok"
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
   "id": "not-json",
   "raw": "{",
   "valid": false,

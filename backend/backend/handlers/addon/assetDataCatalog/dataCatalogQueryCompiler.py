@@ -11,9 +11,10 @@ rules below are the contract and each has a test:
   generated: ``c0``..``c63`` and ``h0``..``h2``), numbers the compiler computes (``LIMIT``) and the scope keys,
   which are checked against ``^[0-9a-f]{32}$`` first. No request text is ever put in the SQL text.
 * Every value the caller typed (a literal, a ``mapKey``) becomes one positional ``?`` whose ``ExecutionParameters``
-  entry is one rendered SQL literal. The S0b spike (2026-12-11) showed that Athena substitutes the parameter text
-  into the statement and parses it, instead of binding it, so each rendered literal is quoted and escaped here
-  and the tokenizer of ``verify_compiled`` re-reads each one as exactly one literal token of the expected kind.
+  entry is one rendered SQL literal. The S0b spike (2026-12-11, probes P-EP2 and P-EP3) showed that Athena parses
+  a parameter as an expression, so the compiler never relies on binding: each rendered literal is quoted and
+  escaped here, and ``verify_compiled`` re-reads each one as exactly one literal token whose kind and value the
+  request and the column type explain (not the renderer).
 * ``verify_compiled`` (C13) re-reads the compiled text with a hand-written tokenizer and compares it with the
   token sequence ``expected_chunk_tokens`` derives from the request and the scope alone, which calls no renderer.
   Any difference fails closed with ``DataCatalogCompilerSelfCheckError`` (500, logged by ``sqlSha256``).
@@ -120,24 +121,38 @@ class ResolvedTable:
 
 @dataclass(frozen=True)
 class CompileScope:
+    """The scope of one query. It fails closed: an asset scope names one asset, and a database scope names the
+    assets it may read (``asset_keys``, a non-empty tuple). The one scope that reads every asset of a database
+    must be asked for by name with ``all_assets_in_database=True`` (and no ``asset_keys``), so a caller that
+    forgets or loses the authorised key list gets an error and never a wider query."""
+
     kind: str
     db_key: str
     asset_key: Optional[str] = None
     asset_keys: Optional[Tuple[str, ...]] = None
     generation: Optional[int] = None
+    all_assets_in_database: bool = False
 
     def __post_init__(self):
         if self.kind not in ("asset", "database"):
             raise ValueError("scope kind must be asset or database")
+        if not isinstance(self.all_assets_in_database, bool):
+            raise ValueError("all_assets_in_database must be a boolean")
         keys = [self.db_key]
         if self.kind == "asset":
-            if self.asset_key is None or self.asset_keys is not None:
-                raise ValueError("an asset scope needs asset_key and no asset_keys")
+            if self.asset_key is None or self.asset_keys is not None or self.all_assets_in_database:
+                raise ValueError("an asset scope needs asset_key, no asset_keys and no all_assets_in_database")
             keys.append(self.asset_key)
         else:
             if self.asset_key is not None:
                 raise ValueError("a database scope takes asset_keys, not asset_key")
-            keys.extend(self.asset_keys or ())
+            if self.all_assets_in_database:
+                if self.asset_keys is not None:
+                    raise ValueError("all_assets_in_database takes no asset_keys")
+            else:
+                if not isinstance(self.asset_keys, tuple) or not self.asset_keys:
+                    raise ValueError("a database scope needs a non-empty tuple of asset_keys")
+                keys.extend(self.asset_keys)
         for key in keys:
             if not isinstance(key, str) or HEX32.fullmatch(key) is None:
                 raise ValueError("scope keys must be 32 lower-case hex characters")
@@ -236,8 +251,17 @@ def _invalid(message: str) -> DataCatalogQueryInvalid:
     return DataCatalogQueryInvalid(message)
 
 
+def _require_encodable(text: str) -> None:
+    """A lone surrogate cannot be encoded as UTF-8, so it could not travel in a request to Athena."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _invalid("text must be valid Unicode") from None
+
+
 def _render_string(value: str) -> str:
     """``'...'`` with each single quote doubled. No backslash handling: Athena reads a backslash literally."""
+    _require_encodable(value)
     return "'" + value.replace("'", "''") + "'"
 
 
@@ -271,6 +295,8 @@ def _render_double(value: Any) -> str:
 
 def _render_decimal(value: Any) -> str:
     text = value.value if isinstance(value, DataCatalogDecimalLiteralModel) else str(int(value))
+    if sum(character.isdigit() for character in text) > 38:
+        raise _invalid("a decimal literal has at most 38 digits")
     return f"DECIMAL '{text}'"
 
 
@@ -286,8 +312,13 @@ def _render_timestamp(value: DataCatalogTimestampLiteralModel) -> str:
     instant = datetime.fromisoformat(value.value)
     if instant.tzinfo is None:  # the model refuses a timestamp without an offset
         raise _invalid("timestamp literal needs an offset")
-    utc = instant.astimezone(timezone.utc)
-    return f"TIMESTAMP '{utc.strftime('%Y-%m-%d %H:%M:%S')}.{utc.microsecond // 1000:03d}'"
+    try:
+        utc = instant.astimezone(timezone.utc)
+    except (OverflowError, ValueError):  # 0001-01-01T00:00:00+05:00 and 9999-12-31T23:59:59-05:00 leave the calendar
+        raise _invalid("timestamp literal is out of range") from None
+    # strftime("%Y") gives "1" for year 1 on Linux, so every field is padded here
+    return (f"TIMESTAMP '{utc.year:04d}-{utc.month:02d}-{utc.day:02d} {utc.hour:02d}:{utc.minute:02d}:"
+            f"{utc.second:02d}.{utc.microsecond // 1000:03d}'")
 
 
 def _render_cmp(value_sql: str, op: str) -> str:
@@ -301,8 +332,21 @@ def _is_plain_int(value: Any) -> bool:
 
 def render_literal(value: Any, hive: HiveType) -> str:
     """One literal as one SQL literal for a column of type ``hive``. Raises ``DataCatalogQueryInvalid`` when the
-    literal kind does not fit the type, or the rendering is over ``MAX_PARAMETER_CHARS``."""
+    literal kind does not fit the type, or the rendering is over ``MAX_PARAMETER_CHARS``. Every other failure of a
+    renderer on a value the model let through (a calendar overflow, a number that does not convert, text that does
+    not encode) is also a ``DataCatalogQueryInvalid``, never an unhandled exception."""
+    try:
+        return _render_literal(value, hive)
+    except DataCatalogQueryInvalid:
+        raise
+    except (ArithmeticError, ValueError, TypeError, UnicodeError, AttributeError, KeyError, IndexError):
+        raise _invalid("literal cannot be rendered for the column type") from None
+
+
+def _render_literal(value: Any, hive: HiveType) -> str:
     kind = hive.kind
+    if isinstance(value, str):
+        _require_encodable(value)
     if kind in _INTEGER_RANGES:
         if not _is_plain_int(value):
             raise _invalid("literal does not match the column type")
@@ -336,17 +380,6 @@ def render_literal(value: Any, hive: HiveType) -> str:
     if len(rendered) > MAX_PARAMETER_CHARS:
         raise _invalid(f"a rendered literal must be at most {MAX_PARAMETER_CHARS} characters")
     return rendered
-
-
-def _parameter_kind(rendered: str) -> str:
-    """The token kind a rendered parameter must tokenise to."""
-    if rendered in ("TRUE", "FALSE"):
-        return "WORD"
-    if rendered.startswith("'"):
-        return "STRING"
-    if rendered.startswith(("DOUBLE ", "DECIMAL ", "DATE ", "TIMESTAMP ")):
-        return "TYPED"
-    return "NUMBER"
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -416,17 +449,15 @@ def _allowed_predicates(table: ResolvedTable, resolved: _Ref) -> FrozenSet[str]:
 # --------------------------------------------------------------------------------------------------------------
 
 class _Emitter:
-    """Collects the parameters, and their expected token kinds, in the order their ``?`` appears in the text."""
+    """Collects the parameters in the order their ``?`` appears in the text."""
 
     def __init__(self):
         self.parameters: List[str] = []
-        self.kinds: List[str] = []
 
     def add(self, rendered: str) -> None:
         if len(rendered) > MAX_PARAMETER_CHARS:
             raise _invalid(f"a rendered literal must be at most {MAX_PARAMETER_CHARS} characters")
         self.parameters.append(rendered)
-        self.kinds.append(_parameter_kind(rendered))
 
 
 def _wrap_projection(sql: str, hive: HiveType) -> Tuple[str, str]:
@@ -721,11 +752,11 @@ def _logical_name(ref: DataCatalogColumnRefModel) -> str:
 
 
 def _chunk_keys(scope: CompileScope) -> List[Optional[Tuple[str, ...]]]:
-    if scope.kind == "asset" or scope.asset_keys is None:
+    if scope.kind == "asset" or scope.all_assets_in_database:
         return [None]
     keys = tuple(sorted(set(scope.asset_keys)))
     if not keys:
-        raise _invalid("the query scope holds no assets")
+        raise DataCatalogCompilerError("a database scope holds no assets")
     size = DATA_CATALOG_MAX_KEYS_PER_STATEMENT
     chunks = [keys[start:start + size] for start in range(0, len(keys), size)]
     if len(chunks) > MAX_CHUNKS_PER_QUERY:
@@ -787,7 +818,7 @@ def compile_query(request: DataCatalogQueryRequestModel, table: ResolvedTable, s
     # C13: the last step. The independent token walk and the re-read of the text and of each parameter must agree.
     expected = [expected_chunk_tokens(request, table, scope, keys, reuse_eligible=reuse_eligible)
                 for keys in chunk_keys]
-    verify_compiled(compiled, table, scope, expected, compiler.emitter.kinds)
+    verify_compiled(compiled, table, scope, expected, expected_parameters(request, table, scope))
     return compiled
 
 
@@ -959,6 +990,33 @@ def _number(value: int) -> SqlToken:
     return SqlToken("NUMBER", str(value))
 
 
+_ANY = object()
+
+
+@dataclass(frozen=True)
+class ParamExpectation:
+    """What one ``ExecutionParameters`` entry must be, derived from the request and the column type and not from
+    the renderer: the token ``kind``, for a ``TYPED`` token its leading ``word``, and the ``value`` the token must
+    hold (``_ANY`` checks the kind only)."""
+
+    kind: str
+    word: Optional[str] = None
+    value: Any = _ANY
+
+
+def _like_operand(op: str, text: str) -> str:
+    """The LIKE operand of a ``startsWith`` or ``endsWith`` literal, written apart from the renderer."""
+    escaped = text
+    for character in ("\\", "%", "_"):
+        escaped = escaped.replace(character, "\\" + character)
+    return escaped + "%" if op == "startsWith" else "%" + escaped
+
+
+def _utc_milliseconds(text: str) -> datetime:
+    instant = datetime.fromisoformat(text).astimezone(timezone.utc)
+    return instant.replace(microsecond=(instant.microsecond // 1000) * 1000)
+
+
 class _Expected:
     """The token sequence the request and the scope explain, written from the model and the allow-list alone.
     It calls no renderer, builds no SQL text and shares no helper with ``compile_query``."""
@@ -973,6 +1031,25 @@ class _Expected:
         self.names: Dict[str, str] = {}
         self.visible: List[str] = []
         self.hidden: List[str] = []
+        self.params: List[ParamExpectation] = []
+
+    def _literal(self, value: Any, kind: str, cast: Optional[str] = None) -> None:
+        """Record what the parameter of ``value`` must be for a column (or cast) of ``kind``."""
+        if cast == "BIGINT" or kind in ("tinyint", "smallint", "int", "bigint"):
+            expectation = ParamExpectation("NUMBER", None, value)
+        elif cast == "DOUBLE" or kind in ("float", "double"):
+            expectation = ParamExpectation("TYPED", "DOUBLE", float(value))
+        elif kind == "decimal":
+            expectation = ParamExpectation("TYPED", "DECIMAL", value.value if hasattr(value, "value") else str(value))
+        elif kind == "string":
+            expectation = ParamExpectation("STRING", None, value)
+        elif kind == "boolean":
+            expectation = ParamExpectation("WORD", None, value)
+        elif kind == "date":
+            expectation = ParamExpectation("TYPED", "DATE", value.value)
+        else:
+            expectation = ParamExpectation("TYPED", "TIMESTAMP", _utc_milliseconds(value.value))
+        self.params.append(expectation)
 
     def _type(self, ref: DataCatalogColumnRefModel):
         path = ".".join([ref.column] + list(ref.field or []))
@@ -986,6 +1063,7 @@ class _Expected:
                 tokens.append(_DOT)
             tokens.append(_ident(segment))
         if ref.mapKey is not None:
+            self.params.append(ParamExpectation("STRING", None, ref.mapKey))
             tokens = [_word("element_at"), _OPEN, *tokens, _COMMA, _PARAM, _CLOSE]
         return tokens
 
@@ -1068,13 +1146,21 @@ class _Expected:
             tokens += [_word("AND"), _string(str(scope.generation)), SqlToken("PUNCT", "<>"), _string("")]
         return tokens
 
-    def _value(self, ref: DataCatalogColumnRefModel, literals: Sequence[Any]) -> List[SqlToken]:
-        tokens = self._column(ref)
+    def _cast(self, ref: DataCatalogColumnRefModel, literals: Sequence[Any]) -> Optional[str]:
         if ref.mapKey is not None and self._type(ref).kind == "string" and not all(
                 isinstance(value, str) for value in literals):
-            kind = "BIGINT" if all(isinstance(value, int) and not isinstance(value, bool)
+            return "BIGINT" if all(isinstance(value, int) and not isinstance(value, bool)
                                    for value in literals) else "DOUBLE"
-            return [_word("TRY_CAST"), _OPEN, *tokens, _word("AS"), _word(kind), _CLOSE]
+        return None
+
+    def _value(self, ref: DataCatalogColumnRefModel, literals: Sequence[Any]) -> List[SqlToken]:
+        """The compared expression, then the expectation of each literal, in the order the markers appear."""
+        cast = self._cast(ref, literals)
+        tokens = self._column(ref)
+        for value in literals:
+            self._literal(value, self._type(ref).kind, cast)
+        if cast is not None:
+            return [_word("TRY_CAST"), _OPEN, *tokens, _word("AS"), _word(cast), _CLOSE]
         return tokens
 
     def _predicate(self, node: Any, top: bool) -> List[SqlToken]:
@@ -1092,13 +1178,22 @@ class _Expected:
         if isinstance(node, DataCatalogTextPredicateModel):
             column = self._column(node.ref)
             if node.op == "contains":
+                self.params.append(ParamExpectation("STRING", None, node.literal))
                 return [_word("strpos"), _OPEN, *column, _COMMA, _PARAM, _CLOSE, SqlToken("PUNCT", ">"), _number(0)]
+            self.params.append(ParamExpectation("STRING", None, _like_operand(node.op, node.literal)))
             return [*column, _word("LIKE"), _PARAM, _word("ESCAPE"), _string("\\")]
         if isinstance(node, DataCatalogArrayContainsPredicateModel):
-            return [_word("contains"), _OPEN, *self._column(node.ref), _COMMA, _PARAM, _CLOSE]
+            column = self._column(node.ref)
+            self._literal(node.literal, self._type(node.ref).children[0].kind)
+            return [_word("contains"), _OPEN, *column, _COMMA, _PARAM, _CLOSE]
         if isinstance(node, DataCatalogTimeRangePredicateModel):
-            return [_OPEN, *self._column(node.ref), SqlToken("PUNCT", ">="), _PARAM, _word("AND"),
-                    *self._column(node.ref), SqlToken("PUNCT", "<"), _PARAM, _CLOSE]
+            kind = self._type(node.ref).kind
+            first = self._column(node.ref)
+            self._literal(node.from_, kind if kind not in ("tinyint", "smallint", "int", "bigint") else "bigint")
+            second = self._column(node.ref)
+            self._literal(node.to, kind if kind not in ("tinyint", "smallint", "int", "bigint") else "bigint")
+            return [_OPEN, *first, SqlToken("PUNCT", ">="), _PARAM, _word("AND"),
+                    *second, SqlToken("PUNCT", "<"), _PARAM, _CLOSE]
         if isinstance(node, DataCatalogCmpPredicateModel):
             return [*self._value(node.ref, [node.literal]), SqlToken("PUNCT", CMP_OPS[node.op]), _PARAM]
         if isinstance(node, DataCatalogInPredicateModel):
@@ -1170,17 +1265,61 @@ def expected_chunk_tokens(request: DataCatalogQueryRequestModel, table: Resolved
     return _Expected(request, table, scope, chunk_keys, reuse_eligible).tokens()
 
 
+def expected_parameters(request: DataCatalogQueryRequestModel, table: ResolvedTable,
+                        scope: CompileScope) -> Tuple[ParamExpectation, ...]:
+    """What each ``ExecutionParameters`` entry must be (kind, leading word and value), in marker order, derived from
+    the request and the column types alone. A string column that receives a bare ``123`` or ``TRUE``, a dropped
+    or altered value and an unescaped LIKE operand all differ from it."""
+    walker = _Expected(request, table, scope, None, False)
+    walker.tokens()
+    return tuple(walker.params)
+
+
 def _self_check_failure(message: str) -> DataCatalogCompilerSelfCheckError:
     return DataCatalogCompilerSelfCheckError(message)
 
 
+def _parameter_matches(token: SqlToken, expectation: ParamExpectation) -> bool:
+    if token.kind != expectation.kind:
+        return False
+    value = expectation.value
+    if value is _ANY:
+        return True
+    text = token.text
+    try:
+        if token.kind == "STRING":
+            return text[1:-1].replace("''", "'") == value
+        if token.kind == "NUMBER":
+            return int(text) == value and "." not in text
+        if token.kind == "WORD":
+            return text == ("TRUE" if value else "FALSE")
+        word, _space, quoted = text.partition(" ")
+        payload = quoted[1:-1]
+        if word != expectation.word:
+            return False
+        if word == "DOUBLE":
+            return float(payload) == value
+        if word == "DECIMAL":
+            return payload == value
+        if word == "DATE":
+            return payload == value
+        return datetime.strptime(payload, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=timezone.utc) == value
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
 def verify_compiled(compiled: CompiledQuery, table: ResolvedTable, scope: CompileScope,
-                    expected_tokens: Sequence[Tuple[SqlToken, ...]], expected_parameter_kinds: Sequence[str]) -> None:
+                    expected_tokens: Sequence[Tuple[SqlToken, ...]],
+                    expected_parameter_list: Sequence[Any]) -> None:
     """C13. Re-read each chunk's text and each parameter with the tokenizer. The text must be exactly the expected
     token sequence; every identifier must be an allow-list segment, a generated alias, the Glue database or table,
     ``db_key``, ``asset_key`` or ``$path``; every word must be a fixed keyword or an allowed function; every
     string must be a scope key, the generation, ``''`` or ``'\\'``; and each parameter must be exactly one literal
-    token of the expected kind. Any difference raises ``DataCatalogCompilerSelfCheckError``."""
+    token of the kind, and holding the value, that the request and the column type give (``expected_parameters``).
+    An entry that is a plain string checks the token kind only. Any difference raises
+    ``DataCatalogCompilerSelfCheckError``."""
+    expectations = [item if isinstance(item, ParamExpectation) else ParamExpectation(item)
+                    for item in expected_parameter_list]
     allowed_identifiers = {segment for path in table.columns for segment in path.split(".")}
     allowed_identifiers.update(compiled.aliases)
     allowed_identifiers.update((table.glue_database, table.glue_table, "db_key", "asset_key", "$path"))
@@ -1208,16 +1347,18 @@ def verify_compiled(compiled: CompiledQuery, table: ResolvedTable, scope: Compil
             if token.kind == "TYPED":
                 raise _self_check_failure("a typed literal is not allowed in the text")
         markers = sum(1 for token in tokens if token.kind == "PARAM")
-        if not markers == len(chunk.parameters) == len(expected_parameter_kinds):
+        if not markers == len(chunk.parameters) == len(expectations):
             raise _self_check_failure("the parameter count differs from the markers")
-        for parameter, kind in zip(chunk.parameters, expected_parameter_kinds):
+        for parameter, expectation in zip(chunk.parameters, expectations):
             if len(parameter) > MAX_PARAMETER_CHARS:
                 raise _self_check_failure("a parameter is too long")
             try:
                 parts = tokenize_sql(parameter)
             except SqlTokenError:
                 raise _self_check_failure("a parameter does not tokenise") from None
-            if len(parts) != 1 or parts[0].kind != kind or parts[0].text != parameter:
-                raise _self_check_failure("a parameter is not one literal of the expected kind")
-            if kind == "WORD" and parameter not in ("TRUE", "FALSE"):
+            if len(parts) != 1 or parts[0].text != parameter:
+                raise _self_check_failure("a parameter is not one literal")
+            if not _parameter_matches(parts[0], expectation):
+                raise _self_check_failure("a parameter is not the literal of the expected kind and value")
+            if expectation.kind == "WORD" and parameter not in ("TRUE", "FALSE"):
                 raise _self_check_failure("a parameter word is not a boolean")

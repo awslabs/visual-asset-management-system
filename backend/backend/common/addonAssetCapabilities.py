@@ -61,9 +61,10 @@ UNSUPPORTED_LOCATION_CHARACTERS: Tuple[str, ...] = ()
 
 
 def has_hidden_root_segment(location: str) -> bool:
-    """True when a ``/``-separated segment of the location starts with ``_`` or ``.``. On a
-    ``{databaseId}/{assetId}`` registration the database id is a segment of every root, and an id may start
-    with ``_``, so this refuses every asset of such a database at the request."""
+    """True when a ``/``-separated segment of the location starts with ``_`` or ``.``. The S0a sandbox showed
+    Athena reads such a root, so ``data_catalog_location_refusal`` consults this only while
+    ``HIDDEN_ROOT_SEGMENTS_SUPPORTED`` is switched back to ``False``; the pipeline's ``catalogLayout.has_hidden_segment``
+    keeps the same definition for names below a table Location, which Athena does hide."""
     return any(segment.startswith(("_", ".")) for segment in location.split("/"))
 
 

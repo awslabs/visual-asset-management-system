@@ -28,7 +28,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple, Type, Union
 
 from aws_lambda_powertools.utilities.parser import BaseModel
@@ -396,11 +396,17 @@ def check_code_rules(document: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
     for table in tables:
         if any(segment in (".", "..") for segment in _segments(table["location"])):
             return RULE_LOCATION_OUTSIDE_ROOT, "a table location must stay inside the asset root"
-    # locationOverlap: the tables that register their location as an Athena Location
-    registered = [table["location"] for table in tables if table.get("source") in ("inPlace", "catalog")]
-    for index, first in enumerate(registered):
-        for second in registered[index + 1:]:
-            if first.startswith(second) or second.startswith(first):
+    # locationOverlap (spec 5.2 "no two tables' Locations overlap"): a table whose source is inPlace or catalog
+    # registers its location as an Athena Location, which Athena reads recursively, so that folder holds no
+    # object of another table: it overlaps no other table's location, whatever that table's source. Two extract
+    # tables only name the folder their source files are read from (the Location Athena reads is a run folder
+    # under catalog/tables/), so extract tables may share a folder. MCAP inference writes one extract table per
+    # topic over the same files, and that inferred schema.json must stay valid.
+    for index, first in enumerate(tables):
+        for second in tables[index + 1:]:
+            if first.get("source") == "extract" and second.get("source") == "extract":
+                continue
+            if first["location"].startswith(second["location"]) or second["location"].startswith(first["location"]):
                 return RULE_LOCATION_OVERLAP, "table locations must not overlap"
     # inPlaceLocation
     for table in tables:
@@ -452,12 +458,31 @@ def parse_catalog_schema_bytes(raw: bytes) -> DataCatalogSchemaModel:
         raise DataCatalogSchemaError(RULE_NOT_JSON, "schema.json is not valid JSON") from None
     if _holds_non_finite_float(document):
         raise DataCatalogSchemaError(RULE_NON_FINITE_NUMBER, "schema.json must not hold NaN or Infinity")
+    if _holds_unencodable_text(document):
+        raise DataCatalogSchemaError(RULE_NOT_UTF8, "schema.json must be UTF-8 text")
     if not isinstance(document, dict):
         raise DataCatalogSchemaError(RULE_JSON_SCHEMA, "schema.json must be a JSON object")
     try:
         return DataCatalogSchemaModel.parse_obj(document)
     except ValidationError as exc:
         raise _schema_error(exc) from None
+
+
+def _holds_unencodable_text(node: Any) -> bool:
+    """A lone surrogate (JSON ``"\\ud800"``) in a key or a value: it loads, matches the glob pattern and would
+    crash the hash. It is text that is not UTF-8."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            if not _is_encodable(current):
+                return True
+        elif isinstance(current, dict):
+            stack.extend(current.keys())
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return False
 
 
 def _holds_non_finite_float(node: Any) -> bool:
@@ -538,15 +563,24 @@ class DataCatalogTimestampLiteralModel(BaseModel, extra="ignore"):
     @validator("value")
     def _rfc3339(cls, value):
         try:
-            datetime.fromisoformat(value)
+            instant = datetime.fromisoformat(value)
+            instant.astimezone(timezone.utc)
         except ValueError:
             raise ValueError("invalid timestamp") from None
+        except OverflowError:  # 0001-01-01T00:00:00+05:00 and 9999-12-31T23:59:59-05:00 leave the calendar in UTC
+            raise ValueError("timestamp out of range") from None
         return value
 
 
 class DataCatalogDecimalLiteralModel(BaseModel, extra="ignore"):
     kind: Literal["decimal"]
     value: constr(strict=True, regex=_DSL_DECIMAL)
+
+    @validator("value")
+    def _at_most_38_digits(cls, value):
+        if sum(character.isdigit() for character in value) > 38:
+            raise ValueError("a decimal has at most 38 digits")
+        return value
 
 
 DataCatalogScalarModel = Union[StrictBool, StrictInt, FiniteStrictFloat, StrictStr, DataCatalogDateLiteralModel,
@@ -905,6 +939,15 @@ def format_validation_error(exc: ValidationError) -> str:
     return "; ".join(parts)
 
 
+def _is_encodable(text: str) -> bool:
+    """False for a lone surrogate (JSON ``"\\ud800"``), which no UTF-8 request or hash input can carry."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _walk_strings(node: Any):
     stack = [node]
     while stack:
@@ -949,6 +992,8 @@ def parse_query_body(raw_body: Optional[str], is_base64_encoded: bool = False
             validate_no_control_characters(text, "body")
         except ValueError as exc:
             raise DataCatalogQueryBodyError(str(exc)) from None
+        if not _is_encodable(text):
+            raise DataCatalogQueryBodyError("body must be valid Unicode text")
     warnings: List[str] = []
     for key in document:
         if key not in DataCatalogQueryRequestModel.__fields__:
@@ -1112,9 +1157,22 @@ class DataCatalogQueryCancelResponseModel(BaseModel, extra="ignore"):
     status: StrictStr
 
 
+def _strict_page_size(cls, value):
+    """An integer, or a digit string (a query-string value). ``true``, ``5.9`` and ``" 5"`` are refused."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError("pageSize must be an integer")
+    if isinstance(value, str):
+        if re.fullmatch(r"[0-9]{1,6}", value) is None:
+            raise ValueError("pageSize must be an integer")
+        return int(value)
+    return value
+
+
 class DataCatalogQueryResultsRequestModel(BaseModel, extra="ignore"):
     startingToken: Optional[constr(strict=True, max_length=MAX_STARTING_TOKEN_CHARS)] = None
     pageSize: conint(ge=1, le=MAX_RESULTS_PAGE_SIZE) = DEFAULT_RESULTS_PAGE_SIZE
+
+    _page_size = validator("pageSize", pre=True, allow_reuse=True)(_strict_page_size)
 
 
 class DataCatalogResultColumnModel(BaseModel, extra="ignore"):
@@ -1133,6 +1191,8 @@ class DataCatalogQueryResultsResponseModel(BaseModel, extra="ignore"):
 class DataCatalogResolveRequestModel(BaseModel, extra="ignore"):
     startingToken: Optional[constr(strict=True, max_length=MAX_STARTING_TOKEN_CHARS)] = None
     pageSize: conint(ge=1, le=MAX_RESULTS_PAGE_SIZE) = DEFAULT_RESULTS_PAGE_SIZE
+
+    _page_size = validator("pageSize", pre=True, allow_reuse=True)(_strict_page_size)
 
 
 class DataCatalogResolvedFileModel(BaseModel, extra="ignore"):

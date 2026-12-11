@@ -418,7 +418,7 @@ def scopes(draw, allow_database: bool = True):
         return CompileScope("asset", db_key, asset_key=draw(hex32), generation=generation)
     if kind == "database":
         return CompileScope("database", db_key, asset_keys=tuple(draw(st.lists(hex32, min_size=1, max_size=20))))
-    return CompileScope("database", db_key)
+    return CompileScope("database", db_key, all_assets_in_database=True)
 
 
 def insertions():

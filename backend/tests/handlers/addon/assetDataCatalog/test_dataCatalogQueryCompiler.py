@@ -283,7 +283,7 @@ def test_database_scope_sorted_keys_and_hidden_projections():
 
 
 def test_database_scope_db_key_only_fallback():
-    text = cq.compile_query(_fi_request(), FI, cq.CompileScope("database", DB_KEY), reuse_max_age_minutes=0
+    text = cq.compile_query(_fi_request(), FI, cq.CompileScope("database", DB_KEY, all_assets_in_database=True), reuse_max_age_minutes=0
                             ).chunks[0].query_string
     assert f"WHERE (\"db_key\" = '{DB_KEY}') AND (TRUE)" in text
     assert "asset_key" not in text
@@ -295,7 +295,8 @@ def test_database_scope_needs_a_unified_table():
 
 
 def test_no_db_key_in_and_no_or_between_db_key_terms():
-    for scope in (ASSET_SCOPE, _database_scope([K1, "2" * 32]), cq.CompileScope("database", DB_KEY)):
+    for scope in (ASSET_SCOPE, _database_scope([K1, "2" * 32]),
+                  cq.CompileScope("database", DB_KEY, all_assets_in_database=True)):
         text = cq.compile_query(_fi_request(where={"kind": "or", "args": [CMP_I_EQ_5 | {"ref": {"column": "size_bytes"}},
                                                                         CMP_I_EQ_5 | {"ref": {"column": "size_bytes"}}]}),
                                 FI, scope, reuse_max_age_minutes=0).chunks[0].query_string
@@ -369,8 +370,8 @@ def test_statement_over_budget_raises_too_large(monkeypatch):
 
 
 def test_an_empty_key_list_is_refused():
-    with pytest.raises(cq.DataCatalogQueryInvalid):
-        cq.compile_query(_fi_request(), FI, _database_scope([]), reuse_max_age_minutes=0)
+    with pytest.raises(ValueError):
+        _database_scope([])
 
 
 # ---- ordering, limit and files mode ---------------------------------------------------------------------

@@ -111,7 +111,7 @@ def file_record_key(relative_file_key: str, version_id: str) -> str:
 
 
 def claim_record_key(relative_file_key: str, version_id: str, schema_hash: str) -> str:
-    if not isinstance(schema_hash, str) or not _SCHEMA_HASH.match(schema_hash):
+    if not isinstance(schema_hash, str) or not _SCHEMA_HASH.fullmatch(schema_hash):
         raise ValueError("schema_hash must be 64 lower-case hex characters")
     return (f"CLAIM#{_sha1_hex(_require_canonical(relative_file_key))}#{_require_version_id(version_id)}"
             f"#{schema_hash}")
@@ -165,4 +165,7 @@ def schema_hash(parsed_schema: dict) -> str:
         tables.append(table)
     document["tables"] = sorted(tables, key=lambda table: table["name"])
     canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return _sha256_hex(canonical)
+    try:
+        return _sha256_hex(canonical)
+    except UnicodeEncodeError:
+        raise ValueError("the schema holds text that is not valid Unicode") from None
