@@ -65,5 +65,6 @@ def test_shells_log_only_the_event_summary(module):
     with patch.object(mod, "logger") as logger:
         mod.lambda_handler(event if "Sync" in module else _api_event("/x"), None)
     logged = [str(a) for call in logger.info.call_args_list for a in call.args]
+    assert len(logged) == 1
     assert logged == [event_log_summary(event if "Sync" in module else _api_event("/x"))]
     assert not any(SECRET_BODY in text for text in logged)
