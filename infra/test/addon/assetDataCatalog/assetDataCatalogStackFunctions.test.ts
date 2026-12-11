@@ -320,7 +320,9 @@ describe("the schedules", () => {
         expect(permissions).toHaveLength(2);
         for (const rule of inAddon(s.ofType("AWS::Events::Rule"))) {
             const depends = ([] as string[]).concat(rule.raw.DependsOn ?? []);
-            const own = permissions.filter((p) => refsTo(p.properties.SourceArn, rule.logicalId));
+            const own = permissions.filter((p) =>
+                JSON.stringify(p.properties.SourceArn).includes(rule.properties.Name)
+            );
             expect(own).toHaveLength(1);
             expect(depends).toContain(own[0].logicalId);
         }
