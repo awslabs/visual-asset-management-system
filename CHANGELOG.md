@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Workflows** The v2.6 to v2.7 `workflowStateMachineLogging` step keeps the service's message with a `failed` workflow (`errorMessage` beside `error`, and on the console line). When Step Functions cannot assume the state machine's role, as for a workflow saved before an update that changed `environments.aws.IamRoleNamePrefix`, the line also carries `reason: stateMachineRoleNotAssumable`, the `roleArn` and the repair (save the workflow again with its pipeline list). ([#2606](https://github.com/awslabs/visual-asset-management-system/issues/2606))
 -   **Backend** `GET /user-roles` builds one authorization enforcer per request rather than one per user-role row and groups the rows by user in a dictionary rather than a search through the users already collected, so the grouping after the table read grows linearly with the table rather than quadratically; the response, its order and its paging are unchanged. ([#2565](https://github.com/awslabs/visual-asset-management-system/issues/2565))
 -   **Physna** The Physna sync checks a file's size before it downloads it: a file over 2.4 GiB, the ceiling that function memory allows for the in-memory multipart upload, is recorded as `skipped` in sync tracking and acknowledged, instead of running out of memory and being redelivered to the dead-letter queue. Smaller files sync as before and an existing Physna copy of a skipped file is left in place.
+-   **GenAI metadata** A file or embedding the Amazon Bedrock guardrail blocks is still reported skipped, and the pipeline now also writes one warning log record with `event` `guardrail_intervention`, the error code and the results file name, so a metric filter can alarm on interventions. The networking page now names the Amazon SNS route that the notification and compliance functions need when all Lambda functions run in a VPC with operator-managed endpoints (`useForAllLambdas = true`, `addVpcEndpoints = false`).
 
 ### Chores
 
@@ -1302,6 +1303,12 @@ All notable changes to this project will be documented in this file. See [standa
 -   If a client can no longer reach the API after upgrading, it is likely registered against the old HTTP API endpoint. Re-run `vamscli setup` (or update the stored base URL) against the new REST API endpoint, or point it at the CloudFront/ALB `/api` URL.
 -   If the web application fails at startup with `Failed to fetch` after upgrading an ALB deployment, clear the browser cache once. Earlier releases issued a permanent (`301`) redirect for `/api` routes that browsers cached indefinitely against the previous API Gateway hostname.
 -   If receiving web build or infra CDK errors in upgraded projects, re-run `npm install` in the `web` and `infra` directories. Persistent build errors may require clearing the `node_modules` cache.
+
+## [2.6.9] (2026-12-11)
+
+### Major Change Summary:
+
+-   The notice in the README and the documentation states that Visual Asset Management System (VAMS) is an accelerator solution that is non-production-grade at its default, and that it is community-maintained and community-supported only, though security issues may receive regular fixes.
 
 ## [2.6.8] (2026-11-30)
 
