@@ -125,7 +125,7 @@ class _FakeTable:
         limit = min(kw.get("Limit", self.scan_page_rows), self.scan_page_rows)
         page, last = self._page(rows, lambda r: (r["userId"], r["roleName"]), limit, start)
         items = [{"userId": {"S": r["userId"]}} for r in page if "userListKey" not in r]
-        out = {"Items": items}
+        out = {"Items": items, "ScannedCount": len(page)}
         if last:
             out["LastEvaluatedKey"] = {"userId": {"S": last[0]}, "roleName": {"S": last[1]}}
         return out
@@ -428,6 +428,17 @@ class TestRowsNotYetInTheIndex:
         assert len(page["Items"]) == 3500
         assert all(r.get("userListKey") for r in table.rows.values())
         assert table.full_scans == 1
+
+    def test_the_request_that_heals_a_large_table_lists_from_the_index(self):
+        """A scan listing of a large table can outlast the API timeout, so it is not used."""
+        table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(300)])
+
+        with patch.object(userRolesService, "USER_LIST_HEALED_SCAN_MAX_ROWS", 100):
+            page = _call(table, 1000)
+
+        assert all(r.get("userListKey") for r in table.rows.values())
+        assert table.full_scans == 0 and table.index_queries > 0
+        assert len(page["Items"]) == 300
 
     def test_a_request_out_of_time_lists_from_the_index_and_the_next_one_continues(self):
         table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(200)])

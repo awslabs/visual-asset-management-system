@@ -594,10 +594,13 @@ USER_LIST_VERIFY_BUDGET_SECONDS = 10
 USER_LIST_HEAL_BATCH = 64
 #: Below the 10 connections the module's DynamoDB client pools (botocore's default).
 USER_LIST_HEAL_THREADS = 8
+#: The largest table the request that healed rows lists by scan (to show them before the index
+#: does). A larger table is listed from the index, as a scan of it can outlast the API timeout.
+USER_LIST_HEALED_SCAN_MAX_ROWS = 5000
 
 #: What the check of the listing index reports.
 INDEX_COMPLETE = "complete"    # every row is known to be in the index
-INDEX_HEALED = "healed"        # this request gave rows their attributes; the index may not show them yet
+INDEX_HEALED = "healed"        # this request healed a small table; the index may not show the rows yet
 INDEX_PARTIAL = "partial"      # rows without attributes remain; the check resumes on the next request
 
 # Per-container progress of the check that every row is in the listing index (_check_index_coverage).
@@ -657,10 +660,10 @@ def _check_index_coverage():
     USER_LIST_VERIFY_BUDGET_SECONDS has passed. A container that has found none from the start to the
     end of one scan trusts that for USER_LIST_VERIFY_TTL_SECONDS (every writer sets the attributes).
 
-    Returns INDEX_COMPLETE, INDEX_HEALED when this request gave rows their attributes and the scan
-    reached the end (the index takes a moment to show them, so the request lists by scan), or
-    INDEX_PARTIAL when the budget ended the scan first. The scan resumes where it stopped on the
-    container's next request.
+    Returns INDEX_COMPLETE; INDEX_HEALED when this request gave rows their attributes and scanned the
+    whole table, of at most USER_LIST_HEALED_SCAN_MAX_ROWS rows (the index takes a moment to show the
+    healed rows, so the request lists by scan); or INDEX_PARTIAL otherwise. The scan resumes where it
+    stopped on the container's next request.
 
     shortcut: on a table too large to heal in one budget, requests between the first and the one that
     ends the scan list from the index while some users still lack the attributes, so those users are
@@ -674,6 +677,8 @@ def _check_index_coverage():
 
     deadline = now + USER_LIST_VERIFY_BUDGET_SECONDS
     healed_any = False
+    whole_table = _index_check["scan_position"] is None
+    rows_scanned = 0
     with ThreadPoolExecutor(max_workers=USER_LIST_HEAL_THREADS) as pool:
         while True:
             scan_kwargs = {
@@ -686,6 +691,7 @@ def _check_index_coverage():
             if _index_check["scan_position"]:
                 scan_kwargs["ExclusiveStartKey"] = _index_check["scan_position"]
             response = dynamodb_client.scan(**scan_kwargs)
+            rows_scanned += response.get("ScannedCount", 0)
             missing_users = list(dict.fromkeys(item["userId"]["S"] for item in response.get("Items", [])))
             for start in range(0, len(missing_users), USER_LIST_HEAL_BATCH):
                 if healed_any and time.monotonic() >= deadline:
@@ -696,7 +702,8 @@ def _check_index_coverage():
             if "LastEvaluatedKey" not in response:
                 _index_check["scan_position"] = None
                 if healed_any:
-                    return INDEX_HEALED
+                    small = whole_table and rows_scanned <= USER_LIST_HEALED_SCAN_MAX_ROWS
+                    return INDEX_HEALED if small else INDEX_PARTIAL
                 _index_check["verified_at"] = time.monotonic()
                 return INDEX_COMPLETE
             _index_check["scan_position"] = response["LastEvaluatedKey"]
