@@ -356,6 +356,48 @@ describe.each(["commercial", "govcloud", "eusovereign"] as TemplateName[])("%s",
         expect(on.grep("InvokeModelWithResponseStream")).toEqual([]);
     });
 
+    it("the analysis functions carry the template's temperature, and none where it ships null", () => {
+        // The same synth (cache key) as the grant test above.
+        const on = synthTemplate(name, {
+            mutate: (c) => {
+                if (name === "eusovereign") enable(c);
+                else enableWithSearch(c);
+                if (c.app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId === "") {
+                    c.app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId =
+                        EMBEDDING_MODEL;
+                }
+            },
+            mutateKey: "sysgenai-bedrock-grants",
+        });
+        const shipped =
+            TEMPLATES[name].app.pipelines.useSystemGenAiMetadata.bedrockModels.inference
+                .temperature;
+        // The GovCloud template's Claude Sonnet 5.5 refuses a temperature, so that template ships null.
+        expect(shipped).toBe(name === "govcloud" ? null : 0.2);
+        const analysisFunctions = on.where(
+            "AWS::Lambda::Function",
+            (r) =>
+                "BEDROCK_ANALYSIS_MODEL_ID" in ((r.properties as any).Environment?.Variables ?? {})
+        );
+        const steps = analysisFunctions.map((fn) =>
+            ["GenerateMetadata", "SegmentAnalyze", "SummarizeAsset"].find((step) =>
+                fn.logicalId.includes(step)
+            )
+        );
+        // The asset summary exists only with the GenAI layer on (off in the EU Sovereign template).
+        const layerOn = TEMPLATES[name].app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis;
+        expect(steps.sort()).toEqual(
+            layerOn
+                ? ["GenerateMetadata", "SegmentAnalyze", "SummarizeAsset"]
+                : ["GenerateMetadata", "SegmentAnalyze"]
+        );
+        for (const fn of analysisFunctions) {
+            const env = (fn.properties as any).Environment.Variables;
+            if (shipped === null) expect("BEDROCK_TEMPERATURE" in env).toBe(false);
+            else expect(env.BEDROCK_TEMPERATURE).toBe(String(shipped));
+        }
+    });
+
     it("deploys the video-segment Distributed Map, grants the machine StartExecution on itself outside its default policy, and admits any file", () => {
         const on = synthTemplate(name, { mutate: enable, mutateKey: "sysgenai-on" });
         const machines = stateMachines(on).filter((m) =>

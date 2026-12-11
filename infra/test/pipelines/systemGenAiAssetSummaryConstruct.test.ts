@@ -164,6 +164,19 @@ describe("SYSTEM GenAI asset summary", () => {
         expect(resources).not.toContain("claude-haiku");
     });
 
+    test("the summary step carries the temperature, and no BEDROCK_TEMPERATURE when it is null", () => {
+        const env = functions["summarizeAsset.lambda_handler"].Environment.Variables;
+        expect(env.BEDROCK_TEMPERATURE).toBe("0.2");
+        const withoutTemperature = synth("SummaryNoTemperature", (c) => {
+            c.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature = null;
+        });
+        const noTemperatureEnv =
+            summaryFunctions(withoutTemperature)["summarizeAsset.lambda_handler"].Environment
+                .Variables;
+        expect("BEDROCK_TEMPERATURE" in noTemperatureEnv).toBe(false);
+        expect(noTemperatureEnv.BEDROCK_MAX_TOKENS).toBe("2048");
+    });
+
     test("S3 access is the default bucket's run-I/O area only: read for the entry, read and put for the summary", () => {
         const pattern = (s: any) => JSON.stringify(s.Resource);
         for (const [handler, write] of [
