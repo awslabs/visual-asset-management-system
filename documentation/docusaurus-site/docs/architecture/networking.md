@@ -454,12 +454,14 @@ The other AWS Fargate and GPU environments use the maximums built into the pipel
 
 When `useGlobalVpc.addVpcEndpoints = true`, VAMS creates VPC endpoints to enable AWS service access from isolated subnets without internet connectivity.
 
-:::warning[SSM and Secrets Manager endpoints required for operator-managed endpoints]
+:::warning[SSM, Secrets Manager and SNS routes required for operator-managed endpoints]
 When `useGlobalVpc.addVpcEndpoints = false` (operator-created endpoints) with `useForAllLambdas = true`, the AWS Systems Manager (SSM) interface endpoint must exist in the VPC. Every VAMS Lambda function resolves its DynamoDB table, S3 bucket, and audit log group names from SSM Parameter Store at cold start and fails to initialize without a path to SSM.
 
 On a CloudFront deployment with the same settings, the AWS Secrets Manager interface endpoint (or another route to Secrets Manager) must also exist. The REST authorizer reads the origin verification secret to recognise the requests CloudFront forwards. Without a path to Secrets Manager each read fails after several seconds, which delays the request that triggered it, and the authorizer treats every request as not forwarded by CloudFront: it uses the CloudFront edge address instead of the viewer's address for `allowedIpRanges` and the audit record.
 
 With the same settings, on any deployment, the API listing functions that seal their continuation tokens (`NextToken`), and the compliance sweep and Evaluate All, also need a route to Secrets Manager: they read the key that seals those tokens from a Secrets Manager secret. Without one, such a listing still answers when it fits on one page, but each of its requests that returns or sends a `NextToken` answers `500` once the read times out (a few seconds).
+
+With the same settings, on any deployment, the notification send and compliance Lambda functions also need a route to Amazon SNS (the SNS interface endpoint or another route): they call `ListSubscriptionsByTopic` to check that a recipient is still subscribed and `Unsubscribe` to remove one. Without a route the recipient check fails closed and no notification is published.
 :::
 
 :::warning[Amazon Cognito needs a route that you provide when all Lambda functions run in the VPC]
