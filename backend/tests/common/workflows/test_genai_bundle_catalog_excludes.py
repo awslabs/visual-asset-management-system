@@ -52,6 +52,15 @@ class TestCatalogExcludes:
                     "/data/catalog/schema.json", "/catalogue/tables/x.parquet", "/data/x.parquet"]:
             assert not ev._matches_any(key, EXPECTED), key
 
+    def test_the_exclude_is_not_scoped_to_catalogued_assets(self):
+        # The patterns look at the path inside the asset only. A user's own files at these two root paths
+        # lose their GenAI runs too, in any letter case; the rest of a user's `catalog` folder keeps them.
+        for key in ["/catalog/tables/x.csv", "/Catalog/Tables/x.csv", "/CATALOG/schema.json"]:
+            assert ev._matches_any(key, EXPECTED), key
+        for key in ["/catalog/readme.md", "/catalog/other/x.csv", "/catalog/tables", "/catalog/tablesX/x.csv",
+                    "/catalog/schema.jsonl", "/b/catalog/schema.json"]:
+            assert not ev._matches_any(key, EXPECTED), key
+
     def test_previews_stay_excluded(self):
         assert ev._matches_any("/model.glb.previewFile.png", EXPECTED)
 
