@@ -38,6 +38,7 @@ HTTP_TIMEOUT = (5, 15)
 # redirect to the API Gateway URL; the bound keeps a misconfigured front from chaining further.
 MAX_REDIRECTS = 3
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_DISCOVERY_PATH = "/.well-known/openid-configuration"
 DEFAULT_OUTPUT = "vams-mcp-remote-auth.json"
 DEFAULT_COGNITO_SCOPES = ("openid", "email", "profile")
 # A Cognito app client id: word characters and '+', at most 128 (the service's own pattern).
@@ -149,24 +150,54 @@ def _discovery_url(base: str, published: Optional[str] = None) -> str:
     return f"{base.rstrip('/')}/.well-known/openid-configuration"
 
 
+def _expected_issuer(url: str, base: str) -> str:
+    """The issuer a discovery document read from ``url`` must name (OpenID Connect Discovery 1.0, section 4.3).
+
+    It is the URL the standard path was appended to; a published discovery URL with another path is read
+    for ``base``. A trailing slash is not significant: the standard path replaces it.
+    """
+    if url.endswith(_DISCOVERY_PATH):
+        return url[: -len(_DISCOVERY_PATH)].rstrip("/")
+    return base.rstrip("/")
+
+
 def _discovery(
     issuer: str, explicit: Optional[str] = None, fallback_issuer: Optional[str] = None,
     errors: Optional[List[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Read the discovery document from ``issuer`` (the published path applies), else from ``fallback_issuer``.
 
-    Each read that fails adds its reason to ``errors`` when a list is given.
+    A document counts only when it names a ``jwks_uri`` and the issuer it was read for; otherwise the next
+    URL is tried. A document that names another issuer is refused when no URL gives a valid one. Each read
+    that fails adds its reason to ``errors`` when a list is given.
     """
-    urls = [_discovery_url(issuer, explicit)]
+    candidates = [(_discovery_url(issuer, explicit), issuer)]
     if fallback_issuer:
-        urls.append(_discovery_url(fallback_issuer))
-    for url in dict.fromkeys(urls):
+        candidates.append((_discovery_url(fallback_issuer), fallback_issuer))
+    mismatches: List[str] = []
+    for url, base in dict.fromkeys(candidates):
         try:
-            return _get_json(url)
+            document = _get_json(url)
         except SetupError as exc:
-            if errors is not None:
-                errors.append(str(exc))
-            continue
+            reason = str(exc)
+        else:
+            expected, named = _expected_issuer(url, base), _set(document.get("issuer"))
+            if not _set(document.get("jwks_uri")):
+                reason = f"{url} names no jwks_uri"
+            elif not named:
+                reason = f"{url} names no issuer"
+            elif named.rstrip("/") != expected:
+                reason = f"{url} names the issuer '{named}', not '{expected}'"
+                mismatches.append(reason)
+            else:
+                return document
+        if errors is not None:
+            errors.append(reason)
+    if mismatches:
+        raise SetupError(
+            f"the OpenID Connect discovery document is refused: {'; '.join(mismatches)}. A discovery document "
+            "must name the issuer it is read for"
+        )
     return None
 
 
