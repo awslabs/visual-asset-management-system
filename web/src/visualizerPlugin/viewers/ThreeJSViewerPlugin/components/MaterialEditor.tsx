@@ -6,6 +6,7 @@
 import React, { useState, useEffect } from "react";
 import { MaterialLibraryItem } from "../ThreeJSMaterialLibrary";
 import { supportsWireframe } from "../utils/selectionHighlight";
+import { useToast } from "../../../../features/orchestration/components/ToastProvider";
 
 interface MaterialState {
     color: string;
@@ -45,6 +46,7 @@ const MaterialEditor: React.FC<MaterialEditorProps> = ({
     });
     const [updateTrigger, setUpdateTrigger] = useState(0);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+    const toast = useToast();
 
     const THREE = (window as any).THREE;
 
@@ -80,9 +82,9 @@ const MaterialEditor: React.FC<MaterialEditorProps> = ({
         if (!materialLibraryItem) return;
 
         if (materialLibraryItem.usedBy.size > 0) {
-            alert(
-                `Cannot delete material "${materialLibraryItem.name}" because it is used by ${materialLibraryItem.usedBy.size} object(s). Please assign a different material to those objects first.`
-            );
+            toast.error("Material not deleted", {
+                description: `"${materialLibraryItem.name}" is used by ${materialLibraryItem.usedBy.size} object(s). Assign a different material to those objects first.`,
+            });
             setShowDeleteConfirm(false);
             return;
         }

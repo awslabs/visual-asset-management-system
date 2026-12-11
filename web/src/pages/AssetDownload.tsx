@@ -18,6 +18,7 @@ import {
     Alert,
 } from "@cloudscape-design/components";
 import { usePageTitle } from "../hooks/usePageTitle";
+import { toastErrorMessage, useToast } from "../features/orchestration/components/ToastProvider";
 import Synonyms from "../synonyms";
 import {
     fileFolderCollision,
@@ -402,12 +403,14 @@ async function downloadFolder(
     dispatch: any,
     flattenHierarchy = false,
     assetVersionId?: string,
-    setSelectedFolderName?: (name: string) => void
+    setSelectedFolderName?: (name: string) => void,
+    notifyError: (title: string, description: string) => void = () => undefined
 ): Promise<void> {
     try {
         // Check if File System Access API is supported
         if (!("showDirectoryPicker" in window)) {
-            alert(
+            notifyError(
+                "Folder download not supported",
                 "Your browser doesn't support the File System Access API. Please use a modern browser like Chrome or Edge."
             );
             return;
@@ -450,9 +453,7 @@ async function downloadFolder(
             return;
         }
 
-        alert(
-            `Error downloading folder: ${error instanceof Error ? error.message : String(error)}`
-        );
+        notifyError("Folder download failed", toastErrorMessage(error));
     }
 }
 
@@ -688,6 +689,7 @@ export default function AssetDownloadsPage() {
     const { state } = useLocation();
     const { databaseId, assetId } = useParams();
     const navigate = useNavigate();
+    const toast = useToast();
     // `location.state` is null whenever this route is reached without an in-app navigation carrying it —
     // a bookmark, a shared link, or simply a browser refresh. Indexing it directly threw
     // "Cannot read properties of null (reading 'fileTree')" and the page died behind the error boundary,
@@ -768,7 +770,8 @@ export default function AssetDownloadsPage() {
                 dispatch,
                 flattenHierarchy,
                 state?.assetVersionId,
-                setSelectedFolderName
+                setSelectedFolderName,
+                (title, description) => toast.error(title, { description })
             );
 
             console.log("Download process completed successfully");
