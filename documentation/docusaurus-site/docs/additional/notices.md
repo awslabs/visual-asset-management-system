@@ -7,7 +7,7 @@ This page contains important legal notices, disclaimers, and licensing informati
 ## Non-Production Disclaimer
 
 :::warning[Non-Production Grade]
-Visual Asset Management System (VAMS) is an accelerator solution that is non-production-grade at its default. Consult with your organizational security prior to production use. You are responsible for testing, securing, and optimizing the solution as appropriate for production-grade use based on your specific quality control practices and standards.
+Visual Asset Management System (VAMS) is an accelerator solution that is non-production-grade at its default. It is community-maintained and community-supported only, though security issues may receive regular fixes. Consult with your organization's security team prior to production use. You are responsible for testing, securing, and optimizing the solution as appropriate for production-grade use based on your specific quality control practices and standards.
 :::
 
 Deploying VAMS may incur AWS charges for creating or using AWS chargeable resources, such as running Amazon EC2 instances, using Amazon S3 storage, Amazon DynamoDB tables, Amazon OpenSearch domains, and other services. You are responsible for the cost of AWS services used while running this solution.
