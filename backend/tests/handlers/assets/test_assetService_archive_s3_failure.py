@@ -144,8 +144,10 @@ class TestArchiveAssetKeepsTheAssetActive:
                             MagicMock(side_effect=m.AssetFilesNotArchivedError("1 of 3 file(s) could not be archived")))
         request = MagicMock(reason=None)
 
-        with pytest.raises(m.VAMSGeneralErrorResponse):
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
             m.archive_asset("db1", "a1", request, {"tokens": ["tester"]})
+
+        assert raised.value.user_message == "Error archiving asset: 1 of 3 file(s) could not be archived"
 
         table.put_item.assert_not_called()
         table.delete_item.assert_not_called()
