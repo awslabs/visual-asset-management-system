@@ -122,7 +122,7 @@ const FIXTURE = [
     "",
     "ignore:",
     "",
-    "    # pillow 10.1.0 (2 High)",
+    "    # pillow 10.1.0 (2 High)", // public-text: fixture
     rule(
         "CVE-2026-112390",
         "pillow",

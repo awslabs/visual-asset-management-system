@@ -78,7 +78,7 @@ vamscli setup https://your-api-gateway-url.execute-api.region.amazonaws.com
 **Example:**
 
 ```bash
-vamscli setup https://7bx3w05l79.execute-api.us-west-2.amazonaws.com
+vamscli setup https://example.execute-api.us-west-2.amazonaws.com
 ```
 
 ### 2. Setup Options

@@ -40,6 +40,11 @@ const IDS = [
     "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
     "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    // Claude Sonnet 5.5 ids carry no date or version suffix (the GovCloud template's default).
+    "global.anthropic.claude-sonnet-5-5",
+    "us.anthropic.claude-sonnet-5-5",
+    "us-gov.anthropic.claude-sonnet-5-5",
+    "eu.anthropic.claude-sonnet-5-5",
     "eu.anthropic.claude-haiku-4-5-20251001-v1:0",
     "apac.anthropic.claude-3-5-sonnet-20240620-v1:0",
     "au.anthropic.claude-haiku-4-5-20251001-v1:0",
@@ -83,6 +88,40 @@ describe("ConfigBuilder Bedrock model-id mirror", () => {
             Config.SYSTEM_GENAI_MAX_MAX_TOKENS,
         ]);
     });
+
+    test("the models that refuse a temperature and the default temperature match config.ts", () => {
+        expect(Builder.BEDROCK_MODELS_WITHOUT_TEMPERATURE).toEqual(
+            Config.BEDROCK_MODELS_WITHOUT_TEMPERATURE
+        );
+        expect(Builder.SYSTEM_GENAI_DEFAULT_TEMPERATURE).toBe(
+            Config.SYSTEM_GENAI_DEFAULT_TEMPERATURE
+        );
+        // [control] the profile prefix is removed, and a longer model name is not a match.
+        for (const id of [
+            "global.anthropic.claude-sonnet-5-5",
+            "us-gov.anthropic.claude-sonnet-5-5",
+            "anthropic.claude-opus-5",
+        ]) {
+            expect(Config.bedrockModelRejectsTemperature(id)).toBe(true);
+        }
+        for (const id of [
+            "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "global.anthropic.claude-sonnet-4-6",
+            "anthropic.claude-sonnet-5-5-preview",
+            "",
+        ]) {
+            expect(Config.bedrockModelRejectsTemperature(id)).toBe(false);
+        }
+    });
+
+    test.each(IDS.map((id) => [id]))(
+        "%s is classified for temperature as getConfig() classifies it",
+        (id) => {
+            expect(Builder.bedrockModelRejectsTemperature(id)).toBe(
+                Config.bedrockModelRejectsTemperature(id)
+            );
+        }
+    );
 
     test("the embedding families match the backend's table", () => {
         expect(Builder.EMBEDDING_MODEL_FAMILIES).toEqual(Config.EMBEDDING_MODEL_FAMILIES);

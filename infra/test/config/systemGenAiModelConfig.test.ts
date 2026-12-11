@@ -19,6 +19,8 @@
 import * as fs from "fs";
 import * as Config from "../../config/config";
 import commercialTemplate from "../../config/config.template.commercial.json";
+import govcloudTemplate from "../../config/config.template.govcloud.json";
+import { applyDerived } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/derived";
 import { evaluateRules } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/validation";
 import { newTestApp } from "../support/testApp";
 
@@ -109,8 +111,13 @@ afterEach(() => {
 const warnings = () => warn.mock.calls.map((call) => String(call[0])).join("\n");
 
 describe("backfill of the model settings", () => {
+    // These backfill cases use Claude Haiku 4.5, a model that accepts a temperature, so an absent one
+    // takes 0.2 (the template's Claude Haiku 5.5 refuses one).
+    const ACCEPTS_TEMPERATURE = "global.anthropic.claude-haiku-4-5-20251001-v1:0";
+
     test("a block without the new fields gets the values today's requests carry", () => {
         const config = resolve((c) => {
+            models(c).analysisModelId = ACCEPTS_TEMPERATURE;
             delete models(c).textModelId;
             delete models(c).analysisModelSupportsImages;
             delete models(c).inference;
@@ -127,6 +134,7 @@ describe("backfill of the model settings", () => {
 
     test("a partial inference block gets only the missing key", () => {
         const config = resolve((c) => {
+            models(c).analysisModelId = ACCEPTS_TEMPERATURE;
             models(c).inference = { maxTokens: 4096 };
         })();
         expect(config.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference).toEqual({
@@ -383,6 +391,8 @@ describe("inference settings", () => {
 
     test.each([[0], [1], [null]])("temperature %p is accepted", (value) => {
         const mutate = (c: any) => {
+            // A model that accepts a temperature (the template's Claude Haiku 5.5 refuses one).
+            models(c).analysisModelId = "global.anthropic.claude-haiku-4-5-20251001-v1:0";
             models(c).inference.temperature = value;
         };
         expect(resolve(mutate)).not.toThrow();
@@ -472,5 +482,213 @@ describe("the embedding family and width, with vector search on", () => {
         };
         expect(resolve(mutate)).not.toThrow();
         expect(builder(mutate).errors).toEqual([]);
+    });
+});
+
+/**
+ * Models that refuse a sampling temperature (Config.BEDROCK_MODELS_WITHOUT_TEMPERATURE): every request
+ * carrying one answers ValidationException "`temperature` is deprecated for this model", so getConfig()
+ * resolves an absent temperature to null for them and refuses a number, and the ConfigBuilder mirrors
+ * both. The templates' metadata model, Claude Haiku 5.5, is one of them.
+ */
+describe("a model that refuses a temperature", () => {
+    const HAIKU_55 = "global.anthropic.claude-haiku-5-5";
+    const SONNET_55 = "global.anthropic.claude-sonnet-5-5";
+    const HAIKU_45 = "global.anthropic.claude-haiku-4-5-20251001-v1:0";
+    const RULE = "system-genai-temperature-refused-by-model";
+    const temperatureOf = (config: Config.Config) =>
+        config.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature;
+
+    /** The GovCloud template with the test identity, its ALB placeholders filled and the pipeline on. */
+    const buildGovCloudTemplate = (mutate: (c: any) => void): any => {
+        const config = JSON.parse(JSON.stringify(govcloudTemplate));
+        config.env.region = "us-gov-west-1";
+        config.env.account = "123456789012";
+        config.app.baseStackName = "vamstest";
+        config.app.useAlb.domainHost = "vams.example.com";
+        config.app.useAlb.certificateArn =
+            "arn:aws-us-gov:acm:us-gov-west-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+        config.app.pipelines.useSystemGenAiMetadata.enabled = true;
+        mutate(config);
+        return config;
+    };
+
+    test("the templates' metadata and CAD STEP default models refuse a temperature, and the templates send none", () => {
+        expect(
+            Config.bedrockModelRejectsTemperature(models(commercialTemplate).analysisModelId)
+        ).toBe(true);
+        expect(
+            Config.bedrockModelRejectsTemperature(models(govcloudTemplate).analysisModelId)
+        ).toBe(true);
+        expect(models(commercialTemplate).inference.temperature).toBeNull();
+        expect(models(govcloudTemplate).inference.temperature).toBeNull();
+        // The CAD STEP agent sends no temperature to any model; its default refuses one too.
+        expect(Config.bedrockModelRejectsTemperature(Config.GENAI_DEFAULT_BEDROCK_MODEL_ID)).toBe(
+            true
+        );
+    });
+
+    test.each([[HAIKU_55], [SONNET_55]])(
+        "an absent temperature resolves to null (none sent) with %s as the analysis model",
+        (model) => {
+            const mutate = (c: any) => {
+                models(c).analysisModelId = model;
+                delete models(c).inference.temperature;
+            };
+            expect(temperatureOf(resolve(mutate)())).toBeNull();
+            expect(builder(mutate).errors).toEqual([]);
+        }
+    );
+
+    test("an absent temperature resolves to null with such a text model", () => {
+        const config = resolve((c) => {
+            models(c).analysisModelId = HAIKU_45;
+            models(c).textModelId = "us.anthropic.claude-sonnet-5-5";
+            delete models(c).inference.temperature;
+        })();
+        expect(temperatureOf(config)).toBeNull();
+    });
+
+    test("an absent inference block (as a hand-written block omits it) resolves to null", () => {
+        const config = resolve((c) => {
+            delete models(c).inference;
+        })();
+        expect(config.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference).toEqual({
+            maxTokens: 2048,
+            temperature: null,
+        });
+    });
+
+    test("[control] an absent temperature still resolves to 0.2 with a model that accepts it", () => {
+        const config = resolve((c) => {
+            models(c).analysisModelId = HAIKU_45;
+            delete models(c).inference.temperature;
+        })();
+        expect(temperatureOf(config)).toBe(0.2);
+    });
+
+    test("a number with each listed model as the analysis model is refused", () => {
+        expect(Config.BEDROCK_MODELS_WITHOUT_TEMPERATURE).toContain("anthropic.claude-haiku-5-5");
+        for (const model of Config.BEDROCK_MODELS_WITHOUT_TEMPERATURE) {
+            const mutate = (c: any) => {
+                models(c).analysisModelId = `global.${model}`;
+                models(c).inference.temperature = 0.2;
+            };
+            expect(resolve(mutate)).toThrow(/a model that refuses a temperature/);
+            expect(`${model}: ${builder(mutate).errors.join(",")}`).toContain(RULE);
+        }
+    });
+
+    test("the message names the setting, the model field and the fix", () => {
+        const mutate = (c: any) => {
+            models(c).inference.temperature = 0.2;
+        };
+        expect(resolve(mutate)).toThrow(
+            'Configuration Error: pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature is 0.2, but bedrockModels.analysisModelId is "global.anthropic.claude-haiku-5-5", a model that refuses a temperature: Amazon Bedrock answers "`temperature` is deprecated for this model" and every analysis request fails. Set bedrockModels.inference.temperature to null to send no temperature.'
+        );
+    });
+
+    test("a number with such a text model is refused, naming textModelId", () => {
+        const mutate = (c: any) => {
+            models(c).analysisModelId = HAIKU_45;
+            models(c).textModelId = "us.anthropic.claude-sonnet-5-5";
+            models(c).inference.temperature = 0;
+        };
+        expect(resolve(mutate)).toThrow(
+            /temperature is 0, but bedrockModels\.textModelId is "us\.anthropic\.claude-sonnet-5-5"/
+        );
+        expect(builder(mutate).errors).toContain(RULE);
+    });
+
+    test.each([
+        [HAIKU_45],
+        ["global.anthropic.claude-opus-4-5-20251101-v1:0"],
+        ["global.anthropic.claude-opus-4-6-v1"],
+        ["global.anthropic.claude-sonnet-4-6"],
+    ])("a number with %s, which accepts a temperature, is unchanged", (model) => {
+        const mutate = (c: any) => {
+            models(c).analysisModelId = model;
+            models(c).inference.temperature = 0.2;
+        };
+        expect(temperatureOf(resolve(mutate)())).toBe(0.2);
+        expect(builder(mutate).errors).toEqual([]);
+    });
+
+    test("a null temperature with such a model is accepted", () => {
+        const mutate = (c: any) => {
+            models(c).analysisModelId = SONNET_55;
+            models(c).inference.temperature = null;
+        };
+        expect(temperatureOf(resolve(mutate)())).toBeNull();
+        expect(builder(mutate).errors).toEqual([]);
+    });
+
+    test("a number is not refused while the GenAI layer is off or the pipeline is disabled", () => {
+        const layerOff = (c: any) => {
+            c.app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis = false;
+            models(c).inference.temperature = 0.2;
+        };
+        expect(resolve(layerOff)).not.toThrow();
+        expect(builder(layerOff).errors).toEqual([]);
+        const disabled = (c: any) => {
+            vectorSearchOff(c);
+            c.app.pipelines.useSystemGenAiMetadata.enabled = false;
+            models(c).inference.temperature = 0.2;
+        };
+        expect(resolve(disabled)).not.toThrow();
+        expect(builder(disabled).errors).toEqual([]);
+    });
+
+    test("the GovCloud template: null as shipped resolves, 0.2 is refused, an absent block resolves to null", () => {
+        expect(temperatureOf(resolveConfig(buildGovCloudTemplate(() => undefined))())).toBeNull();
+        expect(
+            resolveConfig(
+                buildGovCloudTemplate((c) => {
+                    models(c).inference.temperature = 0.2;
+                })
+            )
+        ).toThrow(/bedrockModels\.analysisModelId is "us-gov\.anthropic\.claude-haiku-5-5"/);
+        expect(
+            temperatureOf(
+                resolveConfig(
+                    buildGovCloudTemplate((c) => {
+                        delete models(c).inference;
+                    })
+                )()
+            )
+        ).toBeNull();
+    });
+
+    test("the ConfigBuilder writes null over the preset's 0.2 or a cleared field once such a model is chosen", () => {
+        const temperature = (c: any) => models(c).inference.temperature;
+        for (const start of [0.2, ""]) {
+            const { config, changes } = applyDerived(
+                build((c) => {
+                    models(c).analysisModelId = SONNET_55;
+                    models(c).inference.temperature = start;
+                })
+            );
+            expect(temperature(config)).toBeNull();
+            expect(changes.map((change) => change.path)).toContain(
+                `${MODELS}.inference.temperature`
+            );
+        }
+        // Any other number is the operator's: kept, and flagged by the validation rule.
+        const typed = applyDerived(
+            build((c) => {
+                models(c).inference.temperature = 0.5;
+            })
+        );
+        expect(temperature(typed.config)).toBe(0.5);
+        expect(evaluateRules(typed.config).map((rule) => rule.id)).toContain(RULE);
+        // A model that accepts a temperature keeps the 0.2.
+        const accepted = applyDerived(
+            build((c) => {
+                models(c).analysisModelId = HAIKU_45;
+                models(c).inference.temperature = 0.2;
+            })
+        );
+        expect(temperature(accepted.config)).toBe(0.2);
+        expect(accepted.changes).toEqual([]);
     });
 });
