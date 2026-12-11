@@ -23,6 +23,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **Security** Dependency update to resolve security advisories: `css-what` 8.1.0 forced with an npm `overrides` entry in the documentation site (`documentation/docusaurus-site`) and the VNTANA viewer install bundle build (`web/customInstalls/vntana`; GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff). The documentation site `engines.node` is now `>=22.12`, because `css-what` 8 is an ES module that its CommonJS parents load with `require()`. ([#2631](https://github.com/awslabs/visual-asset-management-system/issues/2631))
+
 ### Known Outstanding Issues
 
 ### Troubleshooting
@@ -1280,6 +1282,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Assets** Staged upload copies that earlier releases left under `temp-uploads/` in the asset buckets, as noncurrent versions behind delete markers, are not removed. An operator who wants that storage back can add a lifecycle rule for the `temp-uploads/` prefix (under the bucket's `baseAssetsPrefix`) that expires noncurrent versions and removes expired delete markers.
 -   **Security** Build- and test-time dependencies that a package update alone does not fix: `braces`, `micromatch` and `postcss-selector-parser` 6.x through `tailwindcss` 3 (`web/`) and `cssnano` 6 in `@docusaurus/core` 3.10.2 (documentation site); and `sprintf-js` 1.0.3 through `babel-jest` (`web/` tests) and `elliptic` through `vite-plugin-node-polyfills` (`web/`), which have no patched release. ([#486](https://github.com/awslabs/visual-asset-management-system/issues/486))
 -   **Docs** The documentation site lockfile keeps `braces` 3.0.3, whose advisory has no patched release. It is build-time only. ([#405](https://github.com/awslabs/visual-asset-management-system/issues/405))
+-   **Pipelines/Security** The Image to 3D Blender agent, SAM 3D, Step1X-3D and TripoSR images install `orjson` 3.13.0 (SAM 3D: 3.10.0, upstream's pin), which has advisories with no fixed release (GHSA-8w9h-qcf8-jg86, GHSA-gxwc-9pfr-x84p, GHSA-xx49-6mph-j9xm, GHSA-x24x-6cph-g679). No VAMS code imports the package, and these models are off by default; each image moves to a fixed `orjson` release once one is published. ([#1864](https://github.com/awslabs/visual-asset-management-system/issues/1864), [#1873](https://github.com/awslabs/visual-asset-management-system/issues/1873), [#1893](https://github.com/awslabs/visual-asset-management-system/issues/1893), [#1909](https://github.com/awslabs/visual-asset-management-system/issues/1909))
 
 ### Troubleshooting
 
