@@ -572,15 +572,35 @@ class DataCatalogTimestampLiteralModel(BaseModel, extra="ignore"):
         return value
 
 
+def _normalise_decimal(text: str) -> str:
+    """Strip the leading zeros of the integer part (``007.5`` is ``7.5``) and the sign of a zero (``-0.00`` is
+    ``0.00``). The fraction keeps every digit it was written with: it fixes the literal's scale."""
+    sign = "-" if text.startswith("-") else ""
+    whole, point, fraction = text.lstrip("-").partition(".")
+    whole = whole.lstrip("0") or "0"
+    if sign and whole == "0" and not fraction.strip("0"):
+        sign = ""
+    return f"{sign}{whole}{point}{fraction}"
+
+
+_DECIMAL_TEXT = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+
+
 class DataCatalogDecimalLiteralModel(BaseModel, extra="ignore"):
     kind: Literal["decimal"]
-    value: constr(strict=True, regex=_DSL_DECIMAL)
+    value: StrictStr
 
     @validator("value")
-    def _at_most_38_digits(cls, value):
-        if sum(character.isdigit() for character in value) > 38:
+    def _a_decimal_of_at_most_38_digits(cls, value, values):
+        if values.get("kind") != "decimal":  # a date or timestamp object is tried against this member too
+            return value
+        if _DECIMAL_TEXT.fullmatch(value) is None:
+            raise ValueError("invalid decimal")
+        normal = _normalise_decimal(value)
+        whole, _point, fraction = normal.lstrip("-").partition(".")
+        if len(whole.lstrip("0")) + len(fraction) > 38:
             raise ValueError("a decimal has at most 38 digits")
-        return value
+        return normal
 
 
 DataCatalogScalarModel = Union[StrictBool, StrictInt, FiniteStrictFloat, StrictStr, DataCatalogDateLiteralModel,
@@ -929,14 +949,42 @@ class DataCatalogQueryBodyError(ValueError):
     """The body or the token is invalid (400 ``DATA_CATALOG_QUERY_INVALID``). The message is caller-safe."""
 
 
+_LITERAL_KEYS = ("literal", "literals", "from", "to")
+SCALAR_LITERAL_MESSAGE = "not a valid literal (a string, a number, a boolean, or a date, timestamp or decimal object)"
+
+
 def format_validation_error(exc: ValidationError) -> str:
-    """The caller-safe text of a Pydantic error: each dotted location with Pydantic's message, never the value."""
-    parts = []
+    """The caller-safe text of a Pydantic error: each dotted location with Pydantic's message, never the value.
+
+    A scalar literal is a union, and Pydantic reports the failure of every member. Those are collapsed into one
+    message at the literal's own location. When one of our own validators gave the reason (a calendar date that does
+    not exist, a decimal with more than 38 digits, a timestamp out of range), that reason is the message instead."""
+    entries: List[Tuple[Tuple[Any, ...], str, bool]] = []  # (location, message, is a specific reason)
     for error in exc.errors():
-        location = ".".join(str(item) for item in error["loc"] if item != "__root__")
-        message = error["msg"]
-        parts.append(f"{location}: {message}" if location else message)
-    return "; ".join(parts)
+        location = tuple(item for item in error["loc"] if item != "__root__")
+        cut = next((index for index, item in enumerate(location) if item in _LITERAL_KEYS), None)
+        if cut is None:
+            entries.append((location, error["msg"], True))
+            continue
+        end = cut + 1
+        if location[cut] == "literals":
+            if len(location) <= end or not isinstance(location[end], int):
+                entries.append((location, error["msg"], True))  # the list itself (too short, too long)
+                continue
+            end += 1
+        if error["type"] == "value_error":
+            entries.append((location, error["msg"], True))
+        else:
+            entries.append((location[:end], SCALAR_LITERAL_MESSAGE, False))
+    specific = [location for location, _message, is_specific in entries if is_specific]
+    lines: List[str] = []
+    for location, message, is_specific in entries:
+        if not is_specific and any(other[:len(location)] == location for other in specific):
+            continue
+        line = ".".join(str(item) for item in location) + ": " + message if location else message
+        if line not in lines:
+            lines.append(line)
+    return "; ".join(lines)
 
 
 def _is_encodable(text: str) -> bool:

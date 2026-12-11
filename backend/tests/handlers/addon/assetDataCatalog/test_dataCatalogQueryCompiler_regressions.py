@@ -147,12 +147,12 @@ def test_numeric_and_temporal_edges_never_raise_an_unhandled_error(column, liter
 
 
 def test_a_decimal_literal_has_at_most_38_digits():
-    assert run(cmp("n", {"kind": "decimal", "value": "1" * 38}))[0] == "ok"
+    assert run(cmp("n", {"kind": "decimal", "value": "1" * 36 + ".00"}))[0] == "ok"
     assert run(cmp("n", {"kind": "decimal", "value": "1" * 39}))[0] == "model"
     with pytest.raises(Exception, match="38 digits"):
         DataCatalogDecimalLiteralModel(kind="decimal", value="1" * 20 + "." + "1" * 19)
     assert run(cmp("n", 10 ** 38))[0] == "400"
-    assert run(cmp("n", 10 ** 37))[0] == "ok"
+    assert run(cmp("n", 10 ** 35))[0] == "ok"
     assert run(cmp("n", {"kind": "decimal", "value": "1" * 20 + "." + "1" * 19}))[0] == "model"
 
 
@@ -234,9 +234,9 @@ MUTATIONS = [
      cmp("dt", {"kind": "date", "value": "2026-01-02"})),
     ("bool: two terms", {"_render_bool": lambda v: "TRUE OR TRUE"}, cmp("b", True)),
     ("bool: flipped", {"_render_bool": lambda v: "FALSE" if v else "TRUE"}, cmp("b", True)),
-    ("decimal: closes the parenthesis", {"_render_decimal": lambda v: "DECIMAL '1') OR (1=1'"},
+    ("decimal: closes the parenthesis", {"_render_decimal": lambda v, h: "DECIMAL '1') OR (1=1'"},
      cmp("n", {"kind": "decimal", "value": "1"})),
-    ("decimal: another value", {"_render_decimal": lambda v: "DECIMAL '2'"},
+    ("decimal: another value", {"_render_decimal": lambda v, h: "DECIMAL '2'"},
      cmp("n", {"kind": "decimal", "value": "1"})),
     ("double: another value", {"_render_double": lambda v: "DOUBLE '1.0'"}, cmp("d", 2.5)),
     ("double: a bare number", {"_render_double": lambda v: "5"}, cmp("d", 5)),

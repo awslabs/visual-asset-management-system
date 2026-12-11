@@ -293,10 +293,28 @@ def _render_double(value: Any) -> str:
     return f"DOUBLE '{number!r}'"
 
 
-def _render_decimal(value: Any) -> str:
+def _decimal_digits(text: str) -> Tuple[int, int]:
+    """``(integer digits, fractional digits)`` of a plain decimal text such as ``-12.50``. Leading zeros do not
+    count (the model strips them), and a fraction keeps every digit it was written with."""
+    unsigned = text[1:] if text.startswith("-") else text
+    whole, _point, fraction = unsigned.partition(".")
+    return len(whole.lstrip("0")), len(fraction)
+
+
+def _render_decimal(value: Any, hive: HiveType) -> str:
+    """``DECIMAL '<value>'``, bounded by the column's ``decimal(p,s)``. Athena compares the column with the literal
+    in their common type, ``decimal(max(p-s, li) + max(s, lf), max(s, lf))``, and refuses a comparison whose
+    common type needs more than 38 digits (S0c: a 38-digit literal against ``decimal(10,2)`` failed with
+    INVALID_CAST_ARGUMENT). The compiler refuses exactly that case before any query. A literal with more
+    fractional digits than ``s`` is allowed while the common type fits: it compares exactly, so ``n = 1.234`` on
+    ``decimal(10,2)`` matches no row."""
     text = value.value if isinstance(value, DataCatalogDecimalLiteralModel) else str(int(value))
-    if sum(character.isdigit() for character in text) > 38:
+    whole, fraction = _decimal_digits(text)
+    if whole + fraction > 38:
         raise _invalid("a decimal literal has at most 38 digits")
+    precision, scale = hive.params
+    if max(precision - scale, whole) + max(scale, fraction) > 38:
+        raise _invalid("the decimal literal is too wide to compare with the column")
     return f"DECIMAL '{text}'"
 
 
@@ -358,7 +376,7 @@ def _render_literal(value: Any, hive: HiveType) -> str:
     elif kind == "decimal":
         if not (isinstance(value, DataCatalogDecimalLiteralModel) or _is_plain_int(value)):
             raise _invalid("literal does not match the column type")
-        rendered = _render_decimal(value)
+        rendered = _render_decimal(value, hive)
     elif kind == "string":
         if not isinstance(value, str):
             raise _invalid("literal does not match the column type")
@@ -699,6 +717,7 @@ class _Compiler:
     def _group_by(self) -> str:
         parts = []
         for index, ref in enumerate(self.request.groupBy or []):
+            _refuse_map_key_group(ref, f"groupBy.{index}")
             resolved = _resolve_ref(self.table, ref, f"groupBy.{index}")
             if _is_wide(resolved.hive):
                 raise _invalid(f"groupBy.{index}: a grouping column must be a scalar type")
@@ -745,6 +764,25 @@ class _Compiler:
             parts.extend(_q(alias) for alias in self.visible_aliases + self.hidden_aliases
                          if alias not in ordered_aliases)
         return ", ".join(parts)
+
+
+# GROUP BY a map key whose key is a parameter. S0c (2026-12-11): ``SELECT .. element_at(m, ?) .. GROUP BY
+# element_at(m, ?)`` fails in Athena with EXPRESSION_NOT_AGGREGATE (each ``?`` is a separate parameter, so the
+# select expression and the grouping expression are not the same), while the same text with the key pasted in
+# works, and the substr wrapper is not the cause. The forms that keep the key a parameter (ordinal, alias,
+# subquery, WITH, arbitrary(), a VALUES join) are probed by S0d. Until a reviewer has run S0d the compiler refuses
+# the request. ``GROUP_BY_MAP_KEY_FORM`` names the verified form once there is one; this function is the only place
+# that decides, so switching a form in does not touch the rest of the compiler.
+GROUP_BY_MAP_KEY_FORM: Optional[str] = None
+GROUP_BY_MAP_KEY_REFUSAL = "grouping by a map key is not supported yet"
+
+
+def _refuse_map_key_group(ref: DataCatalogColumnRefModel, where: str) -> None:
+    if ref.mapKey is None:
+        return
+    if GROUP_BY_MAP_KEY_FORM is None:
+        raise _invalid(f"{where}: {GROUP_BY_MAP_KEY_REFUSAL}")
+    raise DataCatalogCompilerError(f"the group-by form {GROUP_BY_MAP_KEY_FORM!r} is not implemented")
 
 
 def _logical_name(ref: DataCatalogColumnRefModel) -> str:
@@ -1279,32 +1317,34 @@ def _self_check_failure(message: str) -> DataCatalogCompilerSelfCheckError:
     return DataCatalogCompilerSelfCheckError(message)
 
 
+def _canonical_parameter(expectation: ParamExpectation) -> Optional[str]:
+    """The one text the parameter may have, built from the expected value apart from the renderers. A rendering that
+    is numerically equal but written otherwise (``05``, ``-0``, ``2_5``, ``TIMESTAMP '2026-1-1 ..'``) is refused."""
+    value = expectation.value
+    if expectation.kind == "STRING":
+        return "'" + value.replace("'", "''") + "'"
+    if expectation.kind == "NUMBER":
+        return str(value)
+    if expectation.kind == "WORD":
+        return "TRUE" if value else "FALSE"
+    if expectation.word == "DOUBLE":
+        return f"DOUBLE '{float(value)!r}'"
+    if expectation.word == "DECIMAL":
+        return f"DECIMAL '{value}'"
+    if expectation.word == "DATE":
+        return f"DATE '{value}'"
+    return (f"TIMESTAMP '{value.year:04d}-{value.month:02d}-{value.day:02d} {value.hour:02d}:{value.minute:02d}:"
+            f"{value.second:02d}.{value.microsecond // 1000:03d}'")
+
+
 def _parameter_matches(token: SqlToken, expectation: ParamExpectation) -> bool:
     if token.kind != expectation.kind:
         return False
-    value = expectation.value
-    if value is _ANY:
+    if expectation.value is _ANY:
         return True
-    text = token.text
     try:
-        if token.kind == "STRING":
-            return text[1:-1].replace("''", "'") == value
-        if token.kind == "NUMBER":
-            return int(text) == value and "." not in text
-        if token.kind == "WORD":
-            return text == ("TRUE" if value else "FALSE")
-        word, _space, quoted = text.partition(" ")
-        payload = quoted[1:-1]
-        if word != expectation.word:
-            return False
-        if word == "DOUBLE":
-            return float(payload) == value
-        if word == "DECIMAL":
-            return payload == value
-        if word == "DATE":
-            return payload == value
-        return datetime.strptime(payload, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=timezone.utc) == value
-    except (ValueError, TypeError, OverflowError):
+        return token.text == _canonical_parameter(expectation)
+    except (ValueError, TypeError, OverflowError, AttributeError):
         return False
 
 
