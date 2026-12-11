@@ -43,6 +43,12 @@
             "headlessDisplay": {
                 "reason": "The thumbnail tests render frames through PyVista/VTK (preview_pipeline/renderer.py), as the container does under Xvfb. Without a display VTK segfaults on the first render."
             }
+        },
+        "backendPipelines/system/assetDataCatalog/lambda/tests": {
+            "extraRequirements": {
+                "reason": "The catalog handler tests run against moto's S3, DynamoDB and SQS, and the prune tests use pytest-mock's mocker fixture; keep both at the backend's pins.",
+                "requirements": ["moto[s3,dynamodb,sqs]==5.2.5", "pytest-mock==3.17.0"]
+            }
         }
     }
 }

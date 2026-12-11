@@ -50,10 +50,13 @@ AssetLocationFacts = Dict[str, Any]
 
 
 # Location rules of the Asset Data Catalog (spec 7.3 and 17.2). The catalog's key arithmetic works on a
-# folder root only, so a location is refused when it is not stored, is a single file, is being moved, is
-# shared with another asset, or holds a character or hidden folder the catalog cannot address. Task 33
-# sets the two values below from the S0a record and compares them with ``catalogLayout`` in its own test.
-HIDDEN_ROOT_SEGMENTS_SUPPORTED = False
+# folder root only, so a location is refused when it is not stored, is a single file, is being moved or is
+# shared with another asset. The S0a Athena Location sandbox (2026-12-11, us-east-1, engine version 3) settled the
+# two other rules: a root with a leading ``_`` or ``.`` segment reads (only names below a Location are hidden),
+# and Athena reads every character it tried (space, quote, non-ASCII, plus, percent, hash) when the Location is
+# given raw. So the hidden-segment refusal is lifted and no character is refused. The two names stay so the
+# check can be switched back, and a test compares them with ``catalogLayout``.
+HIDDEN_ROOT_SEGMENTS_SUPPORTED = True
 UNSUPPORTED_LOCATION_CHARACTERS: Tuple[str, ...] = ()
 
 

@@ -1,0 +1,5540 @@
+[
+ {
+  "id": "minimal",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "imu",
+     "source": "extract",
+     "location": "bag/",
+     "format": "mcap",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "t_ns",
+       "type": "bigint",
+       "nullable": false,
+       "description": "",
+       "role": "eventTime"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "minimal-written-by",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "imu",
+     "source": "extract",
+     "location": "bag/",
+     "format": "mcap",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "t_ns",
+       "type": "bigint",
+       "nullable": false,
+       "description": "",
+       "role": "eventTime"
+      }
+     ]
+    }
+   ],
+   "writtenBy": {
+    "kind": "inferred",
+    "workflowId": "system-asset-data-catalog",
+    "executionId": "e1",
+    "generatedAt": "2026-12-11T10:00:00Z"
+   }
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "zero-tables",
+  "document": {
+   "schemaVersion": 1,
+   "tables": []
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "schema-version-float",
+  "document": {
+   "schemaVersion": 1.0,
+   "tables": []
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "sixty-four-tables",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t0",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag0/",
+     "match": [
+      "bag0/*.mcap"
+     ]
+    },
+    {
+     "name": "t1",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag1/",
+     "match": [
+      "bag1/*.mcap"
+     ]
+    },
+    {
+     "name": "t2",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag2/",
+     "match": [
+      "bag2/*.mcap"
+     ]
+    },
+    {
+     "name": "t3",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag3/",
+     "match": [
+      "bag3/*.mcap"
+     ]
+    },
+    {
+     "name": "t4",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag4/",
+     "match": [
+      "bag4/*.mcap"
+     ]
+    },
+    {
+     "name": "t5",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag5/",
+     "match": [
+      "bag5/*.mcap"
+     ]
+    },
+    {
+     "name": "t6",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag6/",
+     "match": [
+      "bag6/*.mcap"
+     ]
+    },
+    {
+     "name": "t7",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag7/",
+     "match": [
+      "bag7/*.mcap"
+     ]
+    },
+    {
+     "name": "t8",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag8/",
+     "match": [
+      "bag8/*.mcap"
+     ]
+    },
+    {
+     "name": "t9",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag9/",
+     "match": [
+      "bag9/*.mcap"
+     ]
+    },
+    {
+     "name": "t10",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag10/",
+     "match": [
+      "bag10/*.mcap"
+     ]
+    },
+    {
+     "name": "t11",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag11/",
+     "match": [
+      "bag11/*.mcap"
+     ]
+    },
+    {
+     "name": "t12",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag12/",
+     "match": [
+      "bag12/*.mcap"
+     ]
+    },
+    {
+     "name": "t13",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag13/",
+     "match": [
+      "bag13/*.mcap"
+     ]
+    },
+    {
+     "name": "t14",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag14/",
+     "match": [
+      "bag14/*.mcap"
+     ]
+    },
+    {
+     "name": "t15",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag15/",
+     "match": [
+      "bag15/*.mcap"
+     ]
+    },
+    {
+     "name": "t16",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag16/",
+     "match": [
+      "bag16/*.mcap"
+     ]
+    },
+    {
+     "name": "t17",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag17/",
+     "match": [
+      "bag17/*.mcap"
+     ]
+    },
+    {
+     "name": "t18",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag18/",
+     "match": [
+      "bag18/*.mcap"
+     ]
+    },
+    {
+     "name": "t19",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag19/",
+     "match": [
+      "bag19/*.mcap"
+     ]
+    },
+    {
+     "name": "t20",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag20/",
+     "match": [
+      "bag20/*.mcap"
+     ]
+    },
+    {
+     "name": "t21",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag21/",
+     "match": [
+      "bag21/*.mcap"
+     ]
+    },
+    {
+     "name": "t22",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag22/",
+     "match": [
+      "bag22/*.mcap"
+     ]
+    },
+    {
+     "name": "t23",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag23/",
+     "match": [
+      "bag23/*.mcap"
+     ]
+    },
+    {
+     "name": "t24",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag24/",
+     "match": [
+      "bag24/*.mcap"
+     ]
+    },
+    {
+     "name": "t25",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag25/",
+     "match": [
+      "bag25/*.mcap"
+     ]
+    },
+    {
+     "name": "t26",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag26/",
+     "match": [
+      "bag26/*.mcap"
+     ]
+    },
+    {
+     "name": "t27",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag27/",
+     "match": [
+      "bag27/*.mcap"
+     ]
+    },
+    {
+     "name": "t28",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag28/",
+     "match": [
+      "bag28/*.mcap"
+     ]
+    },
+    {
+     "name": "t29",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag29/",
+     "match": [
+      "bag29/*.mcap"
+     ]
+    },
+    {
+     "name": "t30",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag30/",
+     "match": [
+      "bag30/*.mcap"
+     ]
+    },
+    {
+     "name": "t31",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag31/",
+     "match": [
+      "bag31/*.mcap"
+     ]
+    },
+    {
+     "name": "t32",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag32/",
+     "match": [
+      "bag32/*.mcap"
+     ]
+    },
+    {
+     "name": "t33",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag33/",
+     "match": [
+      "bag33/*.mcap"
+     ]
+    },
+    {
+     "name": "t34",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag34/",
+     "match": [
+      "bag34/*.mcap"
+     ]
+    },
+    {
+     "name": "t35",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag35/",
+     "match": [
+      "bag35/*.mcap"
+     ]
+    },
+    {
+     "name": "t36",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag36/",
+     "match": [
+      "bag36/*.mcap"
+     ]
+    },
+    {
+     "name": "t37",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag37/",
+     "match": [
+      "bag37/*.mcap"
+     ]
+    },
+    {
+     "name": "t38",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag38/",
+     "match": [
+      "bag38/*.mcap"
+     ]
+    },
+    {
+     "name": "t39",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag39/",
+     "match": [
+      "bag39/*.mcap"
+     ]
+    },
+    {
+     "name": "t40",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag40/",
+     "match": [
+      "bag40/*.mcap"
+     ]
+    },
+    {
+     "name": "t41",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag41/",
+     "match": [
+      "bag41/*.mcap"
+     ]
+    },
+    {
+     "name": "t42",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag42/",
+     "match": [
+      "bag42/*.mcap"
+     ]
+    },
+    {
+     "name": "t43",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag43/",
+     "match": [
+      "bag43/*.mcap"
+     ]
+    },
+    {
+     "name": "t44",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag44/",
+     "match": [
+      "bag44/*.mcap"
+     ]
+    },
+    {
+     "name": "t45",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag45/",
+     "match": [
+      "bag45/*.mcap"
+     ]
+    },
+    {
+     "name": "t46",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag46/",
+     "match": [
+      "bag46/*.mcap"
+     ]
+    },
+    {
+     "name": "t47",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag47/",
+     "match": [
+      "bag47/*.mcap"
+     ]
+    },
+    {
+     "name": "t48",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag48/",
+     "match": [
+      "bag48/*.mcap"
+     ]
+    },
+    {
+     "name": "t49",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag49/",
+     "match": [
+      "bag49/*.mcap"
+     ]
+    },
+    {
+     "name": "t50",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag50/",
+     "match": [
+      "bag50/*.mcap"
+     ]
+    },
+    {
+     "name": "t51",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag51/",
+     "match": [
+      "bag51/*.mcap"
+     ]
+    },
+    {
+     "name": "t52",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag52/",
+     "match": [
+      "bag52/*.mcap"
+     ]
+    },
+    {
+     "name": "t53",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag53/",
+     "match": [
+      "bag53/*.mcap"
+     ]
+    },
+    {
+     "name": "t54",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag54/",
+     "match": [
+      "bag54/*.mcap"
+     ]
+    },
+    {
+     "name": "t55",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag55/",
+     "match": [
+      "bag55/*.mcap"
+     ]
+    },
+    {
+     "name": "t56",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag56/",
+     "match": [
+      "bag56/*.mcap"
+     ]
+    },
+    {
+     "name": "t57",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag57/",
+     "match": [
+      "bag57/*.mcap"
+     ]
+    },
+    {
+     "name": "t58",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag58/",
+     "match": [
+      "bag58/*.mcap"
+     ]
+    },
+    {
+     "name": "t59",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag59/",
+     "match": [
+      "bag59/*.mcap"
+     ]
+    },
+    {
+     "name": "t60",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag60/",
+     "match": [
+      "bag60/*.mcap"
+     ]
+    },
+    {
+     "name": "t61",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag61/",
+     "match": [
+      "bag61/*.mcap"
+     ]
+    },
+    {
+     "name": "t62",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag62/",
+     "match": [
+      "bag62/*.mcap"
+     ]
+    },
+    {
+     "name": "t63",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag63/",
+     "match": [
+      "bag63/*.mcap"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "mcap-log-time-column",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "imu",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "ns",
+     "topics": [
+      "/imu"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-extract-mcap",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "*.mcap"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-extract-bag",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "bag",
+     "location": "bag/",
+     "match": [
+      "*.bag"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-extract-parquet",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "parquet",
+     "location": "p/",
+     "match": [
+      "*.parquet"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-extract-csv",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "csv",
+     "location": "c/",
+     "match": [
+      "*.csv"
+     ],
+     "csv": {
+      "separatorChar": ";",
+      "quoteChar": "\"",
+      "escapeChar": "\\",
+      "header": false
+     }
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-extract-jsonl",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "jsonl",
+     "location": "j/",
+     "match": [
+      "*.jsonl"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-inplace-parquet",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "parquet",
+     "location": "p/",
+     "match": [
+      "*.parquet"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-inplace-csv",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "c/",
+     "match": [
+      "*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-inplace-jsonl",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "jsonl",
+     "location": "j/",
+     "match": [
+      "*.jsonl"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-catalog-parquet",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "catalog",
+     "format": "parquet",
+     "location": "catalog/tables/a/"
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-timestamp-time-column",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "parquet",
+     "location": "data/",
+     "match": [
+      "*.parquet"
+     ],
+     "columns": [
+      {
+       "name": "ts",
+       "type": "timestamp"
+      }
+     ],
+     "timeColumn": "ts",
+     "timeUnit": "timestamp"
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-integer-time-column",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "t",
+       "type": "bigint"
+      }
+     ],
+     "timeColumn": "t",
+     "timeUnit": "ms"
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-nested-types",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "struct<a:int,b:map<string,array<double>>>"
+      },
+      {
+       "name": "d",
+       "type": "decimal(38,10)"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "valid-two-extract-tables-one-folder",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "imu",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ]
+    },
+    {
+     "name": "gps",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "top-unknown-key",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [],
+   "extra": 1
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "table-unknown-key",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "extra": 1
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "column-unknown-key",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "int",
+       "x": 1
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "csv-unknown-key",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "csv": {
+      "delimiter": ","
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "written-by-unknown-key",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [],
+   "writtenBy": {
+    "kind": "user",
+    "x": 1
+   }
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "missing-tables",
+  "document": {
+   "schemaVersion": 1
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "missing-schema-version",
+  "document": {
+   "tables": []
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "schema-version-2",
+  "document": {
+   "schemaVersion": 2,
+   "tables": []
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "schema-version-true",
+  "document": {
+   "schemaVersion": true,
+   "tables": []
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "schema-version-string",
+  "document": {
+   "schemaVersion": "1",
+   "tables": []
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "nullable-integer",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "int",
+       "nullable": 1
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "name-integer",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": 5,
+       "type": "int"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "null-description",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [],
+   "description": null
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "description-too-long",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [],
+   "description": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "sixty-five-tables",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t0",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag0/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t1",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag1/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t2",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag2/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t3",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag3/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t4",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag4/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t5",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag5/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t6",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag6/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t7",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag7/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t8",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag8/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t9",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag9/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t10",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag10/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t11",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag11/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t12",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag12/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t13",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag13/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t14",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag14/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t15",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag15/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t16",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag16/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t17",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag17/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t18",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag18/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t19",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag19/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t20",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag20/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t21",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag21/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t22",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag22/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t23",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag23/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t24",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag24/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t25",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag25/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t26",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag26/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t27",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag27/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t28",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag28/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t29",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag29/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t30",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag30/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t31",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag31/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t32",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag32/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t33",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag33/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t34",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag34/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t35",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag35/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t36",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag36/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t37",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag37/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t38",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag38/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t39",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag39/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t40",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag40/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t41",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag41/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t42",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag42/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t43",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag43/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t44",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag44/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t45",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag45/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t46",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag46/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t47",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag47/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t48",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag48/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t49",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag49/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t50",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag50/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t51",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag51/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t52",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag52/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t53",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag53/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t54",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag54/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t55",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag55/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t56",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag56/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t57",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag57/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t58",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag58/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t59",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag59/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t60",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag60/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t61",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag61/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t62",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag62/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t63",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag63/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "t64",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag64/",
+     "match": [
+      "*.mcap"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "table-name-upper",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "Imu",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "table-name-file-index",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "file_index",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "table-name-too-long",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "source-unknown",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "remote",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "format-unknown",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "xml",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "location-no-trailing-slash",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "location-leading-slash",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "/data/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "location-double-slash",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "a//b/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "location-dot-dot",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "a/../b/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "location-control-character",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "a\tb/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "match-empty",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": []
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "match-duplicate",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "a",
+      "a"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "match-leading-slash",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "/a"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "match-dot-dot",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "a/../b"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "match-33",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "g0",
+      "g1",
+      "g2",
+      "g3",
+      "g4",
+      "g5",
+      "g6",
+      "g7",
+      "g8",
+      "g9",
+      "g10",
+      "g11",
+      "g12",
+      "g13",
+      "g14",
+      "g15",
+      "g16",
+      "g17",
+      "g18",
+      "g19",
+      "g20",
+      "g21",
+      "g22",
+      "g23",
+      "g24",
+      "g25",
+      "g26",
+      "g27",
+      "g28",
+      "g29",
+      "g30",
+      "g31",
+      "g32"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "columns-empty",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": []
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "columns-513",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "c0",
+       "type": "int"
+      },
+      {
+       "name": "c1",
+       "type": "int"
+      },
+      {
+       "name": "c2",
+       "type": "int"
+      },
+      {
+       "name": "c3",
+       "type": "int"
+      },
+      {
+       "name": "c4",
+       "type": "int"
+      },
+      {
+       "name": "c5",
+       "type": "int"
+      },
+      {
+       "name": "c6",
+       "type": "int"
+      },
+      {
+       "name": "c7",
+       "type": "int"
+      },
+      {
+       "name": "c8",
+       "type": "int"
+      },
+      {
+       "name": "c9",
+       "type": "int"
+      },
+      {
+       "name": "c10",
+       "type": "int"
+      },
+      {
+       "name": "c11",
+       "type": "int"
+      },
+      {
+       "name": "c12",
+       "type": "int"
+      },
+      {
+       "name": "c13",
+       "type": "int"
+      },
+      {
+       "name": "c14",
+       "type": "int"
+      },
+      {
+       "name": "c15",
+       "type": "int"
+      },
+      {
+       "name": "c16",
+       "type": "int"
+      },
+      {
+       "name": "c17",
+       "type": "int"
+      },
+      {
+       "name": "c18",
+       "type": "int"
+      },
+      {
+       "name": "c19",
+       "type": "int"
+      },
+      {
+       "name": "c20",
+       "type": "int"
+      },
+      {
+       "name": "c21",
+       "type": "int"
+      },
+      {
+       "name": "c22",
+       "type": "int"
+      },
+      {
+       "name": "c23",
+       "type": "int"
+      },
+      {
+       "name": "c24",
+       "type": "int"
+      },
+      {
+       "name": "c25",
+       "type": "int"
+      },
+      {
+       "name": "c26",
+       "type": "int"
+      },
+      {
+       "name": "c27",
+       "type": "int"
+      },
+      {
+       "name": "c28",
+       "type": "int"
+      },
+      {
+       "name": "c29",
+       "type": "int"
+      },
+      {
+       "name": "c30",
+       "type": "int"
+      },
+      {
+       "name": "c31",
+       "type": "int"
+      },
+      {
+       "name": "c32",
+       "type": "int"
+      },
+      {
+       "name": "c33",
+       "type": "int"
+      },
+      {
+       "name": "c34",
+       "type": "int"
+      },
+      {
+       "name": "c35",
+       "type": "int"
+      },
+      {
+       "name": "c36",
+       "type": "int"
+      },
+      {
+       "name": "c37",
+       "type": "int"
+      },
+      {
+       "name": "c38",
+       "type": "int"
+      },
+      {
+       "name": "c39",
+       "type": "int"
+      },
+      {
+       "name": "c40",
+       "type": "int"
+      },
+      {
+       "name": "c41",
+       "type": "int"
+      },
+      {
+       "name": "c42",
+       "type": "int"
+      },
+      {
+       "name": "c43",
+       "type": "int"
+      },
+      {
+       "name": "c44",
+       "type": "int"
+      },
+      {
+       "name": "c45",
+       "type": "int"
+      },
+      {
+       "name": "c46",
+       "type": "int"
+      },
+      {
+       "name": "c47",
+       "type": "int"
+      },
+      {
+       "name": "c48",
+       "type": "int"
+      },
+      {
+       "name": "c49",
+       "type": "int"
+      },
+      {
+       "name": "c50",
+       "type": "int"
+      },
+      {
+       "name": "c51",
+       "type": "int"
+      },
+      {
+       "name": "c52",
+       "type": "int"
+      },
+      {
+       "name": "c53",
+       "type": "int"
+      },
+      {
+       "name": "c54",
+       "type": "int"
+      },
+      {
+       "name": "c55",
+       "type": "int"
+      },
+      {
+       "name": "c56",
+       "type": "int"
+      },
+      {
+       "name": "c57",
+       "type": "int"
+      },
+      {
+       "name": "c58",
+       "type": "int"
+      },
+      {
+       "name": "c59",
+       "type": "int"
+      },
+      {
+       "name": "c60",
+       "type": "int"
+      },
+      {
+       "name": "c61",
+       "type": "int"
+      },
+      {
+       "name": "c62",
+       "type": "int"
+      },
+      {
+       "name": "c63",
+       "type": "int"
+      },
+      {
+       "name": "c64",
+       "type": "int"
+      },
+      {
+       "name": "c65",
+       "type": "int"
+      },
+      {
+       "name": "c66",
+       "type": "int"
+      },
+      {
+       "name": "c67",
+       "type": "int"
+      },
+      {
+       "name": "c68",
+       "type": "int"
+      },
+      {
+       "name": "c69",
+       "type": "int"
+      },
+      {
+       "name": "c70",
+       "type": "int"
+      },
+      {
+       "name": "c71",
+       "type": "int"
+      },
+      {
+       "name": "c72",
+       "type": "int"
+      },
+      {
+       "name": "c73",
+       "type": "int"
+      },
+      {
+       "name": "c74",
+       "type": "int"
+      },
+      {
+       "name": "c75",
+       "type": "int"
+      },
+      {
+       "name": "c76",
+       "type": "int"
+      },
+      {
+       "name": "c77",
+       "type": "int"
+      },
+      {
+       "name": "c78",
+       "type": "int"
+      },
+      {
+       "name": "c79",
+       "type": "int"
+      },
+      {
+       "name": "c80",
+       "type": "int"
+      },
+      {
+       "name": "c81",
+       "type": "int"
+      },
+      {
+       "name": "c82",
+       "type": "int"
+      },
+      {
+       "name": "c83",
+       "type": "int"
+      },
+      {
+       "name": "c84",
+       "type": "int"
+      },
+      {
+       "name": "c85",
+       "type": "int"
+      },
+      {
+       "name": "c86",
+       "type": "int"
+      },
+      {
+       "name": "c87",
+       "type": "int"
+      },
+      {
+       "name": "c88",
+       "type": "int"
+      },
+      {
+       "name": "c89",
+       "type": "int"
+      },
+      {
+       "name": "c90",
+       "type": "int"
+      },
+      {
+       "name": "c91",
+       "type": "int"
+      },
+      {
+       "name": "c92",
+       "type": "int"
+      },
+      {
+       "name": "c93",
+       "type": "int"
+      },
+      {
+       "name": "c94",
+       "type": "int"
+      },
+      {
+       "name": "c95",
+       "type": "int"
+      },
+      {
+       "name": "c96",
+       "type": "int"
+      },
+      {
+       "name": "c97",
+       "type": "int"
+      },
+      {
+       "name": "c98",
+       "type": "int"
+      },
+      {
+       "name": "c99",
+       "type": "int"
+      },
+      {
+       "name": "c100",
+       "type": "int"
+      },
+      {
+       "name": "c101",
+       "type": "int"
+      },
+      {
+       "name": "c102",
+       "type": "int"
+      },
+      {
+       "name": "c103",
+       "type": "int"
+      },
+      {
+       "name": "c104",
+       "type": "int"
+      },
+      {
+       "name": "c105",
+       "type": "int"
+      },
+      {
+       "name": "c106",
+       "type": "int"
+      },
+      {
+       "name": "c107",
+       "type": "int"
+      },
+      {
+       "name": "c108",
+       "type": "int"
+      },
+      {
+       "name": "c109",
+       "type": "int"
+      },
+      {
+       "name": "c110",
+       "type": "int"
+      },
+      {
+       "name": "c111",
+       "type": "int"
+      },
+      {
+       "name": "c112",
+       "type": "int"
+      },
+      {
+       "name": "c113",
+       "type": "int"
+      },
+      {
+       "name": "c114",
+       "type": "int"
+      },
+      {
+       "name": "c115",
+       "type": "int"
+      },
+      {
+       "name": "c116",
+       "type": "int"
+      },
+      {
+       "name": "c117",
+       "type": "int"
+      },
+      {
+       "name": "c118",
+       "type": "int"
+      },
+      {
+       "name": "c119",
+       "type": "int"
+      },
+      {
+       "name": "c120",
+       "type": "int"
+      },
+      {
+       "name": "c121",
+       "type": "int"
+      },
+      {
+       "name": "c122",
+       "type": "int"
+      },
+      {
+       "name": "c123",
+       "type": "int"
+      },
+      {
+       "name": "c124",
+       "type": "int"
+      },
+      {
+       "name": "c125",
+       "type": "int"
+      },
+      {
+       "name": "c126",
+       "type": "int"
+      },
+      {
+       "name": "c127",
+       "type": "int"
+      },
+      {
+       "name": "c128",
+       "type": "int"
+      },
+      {
+       "name": "c129",
+       "type": "int"
+      },
+      {
+       "name": "c130",
+       "type": "int"
+      },
+      {
+       "name": "c131",
+       "type": "int"
+      },
+      {
+       "name": "c132",
+       "type": "int"
+      },
+      {
+       "name": "c133",
+       "type": "int"
+      },
+      {
+       "name": "c134",
+       "type": "int"
+      },
+      {
+       "name": "c135",
+       "type": "int"
+      },
+      {
+       "name": "c136",
+       "type": "int"
+      },
+      {
+       "name": "c137",
+       "type": "int"
+      },
+      {
+       "name": "c138",
+       "type": "int"
+      },
+      {
+       "name": "c139",
+       "type": "int"
+      },
+      {
+       "name": "c140",
+       "type": "int"
+      },
+      {
+       "name": "c141",
+       "type": "int"
+      },
+      {
+       "name": "c142",
+       "type": "int"
+      },
+      {
+       "name": "c143",
+       "type": "int"
+      },
+      {
+       "name": "c144",
+       "type": "int"
+      },
+      {
+       "name": "c145",
+       "type": "int"
+      },
+      {
+       "name": "c146",
+       "type": "int"
+      },
+      {
+       "name": "c147",
+       "type": "int"
+      },
+      {
+       "name": "c148",
+       "type": "int"
+      },
+      {
+       "name": "c149",
+       "type": "int"
+      },
+      {
+       "name": "c150",
+       "type": "int"
+      },
+      {
+       "name": "c151",
+       "type": "int"
+      },
+      {
+       "name": "c152",
+       "type": "int"
+      },
+      {
+       "name": "c153",
+       "type": "int"
+      },
+      {
+       "name": "c154",
+       "type": "int"
+      },
+      {
+       "name": "c155",
+       "type": "int"
+      },
+      {
+       "name": "c156",
+       "type": "int"
+      },
+      {
+       "name": "c157",
+       "type": "int"
+      },
+      {
+       "name": "c158",
+       "type": "int"
+      },
+      {
+       "name": "c159",
+       "type": "int"
+      },
+      {
+       "name": "c160",
+       "type": "int"
+      },
+      {
+       "name": "c161",
+       "type": "int"
+      },
+      {
+       "name": "c162",
+       "type": "int"
+      },
+      {
+       "name": "c163",
+       "type": "int"
+      },
+      {
+       "name": "c164",
+       "type": "int"
+      },
+      {
+       "name": "c165",
+       "type": "int"
+      },
+      {
+       "name": "c166",
+       "type": "int"
+      },
+      {
+       "name": "c167",
+       "type": "int"
+      },
+      {
+       "name": "c168",
+       "type": "int"
+      },
+      {
+       "name": "c169",
+       "type": "int"
+      },
+      {
+       "name": "c170",
+       "type": "int"
+      },
+      {
+       "name": "c171",
+       "type": "int"
+      },
+      {
+       "name": "c172",
+       "type": "int"
+      },
+      {
+       "name": "c173",
+       "type": "int"
+      },
+      {
+       "name": "c174",
+       "type": "int"
+      },
+      {
+       "name": "c175",
+       "type": "int"
+      },
+      {
+       "name": "c176",
+       "type": "int"
+      },
+      {
+       "name": "c177",
+       "type": "int"
+      },
+      {
+       "name": "c178",
+       "type": "int"
+      },
+      {
+       "name": "c179",
+       "type": "int"
+      },
+      {
+       "name": "c180",
+       "type": "int"
+      },
+      {
+       "name": "c181",
+       "type": "int"
+      },
+      {
+       "name": "c182",
+       "type": "int"
+      },
+      {
+       "name": "c183",
+       "type": "int"
+      },
+      {
+       "name": "c184",
+       "type": "int"
+      },
+      {
+       "name": "c185",
+       "type": "int"
+      },
+      {
+       "name": "c186",
+       "type": "int"
+      },
+      {
+       "name": "c187",
+       "type": "int"
+      },
+      {
+       "name": "c188",
+       "type": "int"
+      },
+      {
+       "name": "c189",
+       "type": "int"
+      },
+      {
+       "name": "c190",
+       "type": "int"
+      },
+      {
+       "name": "c191",
+       "type": "int"
+      },
+      {
+       "name": "c192",
+       "type": "int"
+      },
+      {
+       "name": "c193",
+       "type": "int"
+      },
+      {
+       "name": "c194",
+       "type": "int"
+      },
+      {
+       "name": "c195",
+       "type": "int"
+      },
+      {
+       "name": "c196",
+       "type": "int"
+      },
+      {
+       "name": "c197",
+       "type": "int"
+      },
+      {
+       "name": "c198",
+       "type": "int"
+      },
+      {
+       "name": "c199",
+       "type": "int"
+      },
+      {
+       "name": "c200",
+       "type": "int"
+      },
+      {
+       "name": "c201",
+       "type": "int"
+      },
+      {
+       "name": "c202",
+       "type": "int"
+      },
+      {
+       "name": "c203",
+       "type": "int"
+      },
+      {
+       "name": "c204",
+       "type": "int"
+      },
+      {
+       "name": "c205",
+       "type": "int"
+      },
+      {
+       "name": "c206",
+       "type": "int"
+      },
+      {
+       "name": "c207",
+       "type": "int"
+      },
+      {
+       "name": "c208",
+       "type": "int"
+      },
+      {
+       "name": "c209",
+       "type": "int"
+      },
+      {
+       "name": "c210",
+       "type": "int"
+      },
+      {
+       "name": "c211",
+       "type": "int"
+      },
+      {
+       "name": "c212",
+       "type": "int"
+      },
+      {
+       "name": "c213",
+       "type": "int"
+      },
+      {
+       "name": "c214",
+       "type": "int"
+      },
+      {
+       "name": "c215",
+       "type": "int"
+      },
+      {
+       "name": "c216",
+       "type": "int"
+      },
+      {
+       "name": "c217",
+       "type": "int"
+      },
+      {
+       "name": "c218",
+       "type": "int"
+      },
+      {
+       "name": "c219",
+       "type": "int"
+      },
+      {
+       "name": "c220",
+       "type": "int"
+      },
+      {
+       "name": "c221",
+       "type": "int"
+      },
+      {
+       "name": "c222",
+       "type": "int"
+      },
+      {
+       "name": "c223",
+       "type": "int"
+      },
+      {
+       "name": "c224",
+       "type": "int"
+      },
+      {
+       "name": "c225",
+       "type": "int"
+      },
+      {
+       "name": "c226",
+       "type": "int"
+      },
+      {
+       "name": "c227",
+       "type": "int"
+      },
+      {
+       "name": "c228",
+       "type": "int"
+      },
+      {
+       "name": "c229",
+       "type": "int"
+      },
+      {
+       "name": "c230",
+       "type": "int"
+      },
+      {
+       "name": "c231",
+       "type": "int"
+      },
+      {
+       "name": "c232",
+       "type": "int"
+      },
+      {
+       "name": "c233",
+       "type": "int"
+      },
+      {
+       "name": "c234",
+       "type": "int"
+      },
+      {
+       "name": "c235",
+       "type": "int"
+      },
+      {
+       "name": "c236",
+       "type": "int"
+      },
+      {
+       "name": "c237",
+       "type": "int"
+      },
+      {
+       "name": "c238",
+       "type": "int"
+      },
+      {
+       "name": "c239",
+       "type": "int"
+      },
+      {
+       "name": "c240",
+       "type": "int"
+      },
+      {
+       "name": "c241",
+       "type": "int"
+      },
+      {
+       "name": "c242",
+       "type": "int"
+      },
+      {
+       "name": "c243",
+       "type": "int"
+      },
+      {
+       "name": "c244",
+       "type": "int"
+      },
+      {
+       "name": "c245",
+       "type": "int"
+      },
+      {
+       "name": "c246",
+       "type": "int"
+      },
+      {
+       "name": "c247",
+       "type": "int"
+      },
+      {
+       "name": "c248",
+       "type": "int"
+      },
+      {
+       "name": "c249",
+       "type": "int"
+      },
+      {
+       "name": "c250",
+       "type": "int"
+      },
+      {
+       "name": "c251",
+       "type": "int"
+      },
+      {
+       "name": "c252",
+       "type": "int"
+      },
+      {
+       "name": "c253",
+       "type": "int"
+      },
+      {
+       "name": "c254",
+       "type": "int"
+      },
+      {
+       "name": "c255",
+       "type": "int"
+      },
+      {
+       "name": "c256",
+       "type": "int"
+      },
+      {
+       "name": "c257",
+       "type": "int"
+      },
+      {
+       "name": "c258",
+       "type": "int"
+      },
+      {
+       "name": "c259",
+       "type": "int"
+      },
+      {
+       "name": "c260",
+       "type": "int"
+      },
+      {
+       "name": "c261",
+       "type": "int"
+      },
+      {
+       "name": "c262",
+       "type": "int"
+      },
+      {
+       "name": "c263",
+       "type": "int"
+      },
+      {
+       "name": "c264",
+       "type": "int"
+      },
+      {
+       "name": "c265",
+       "type": "int"
+      },
+      {
+       "name": "c266",
+       "type": "int"
+      },
+      {
+       "name": "c267",
+       "type": "int"
+      },
+      {
+       "name": "c268",
+       "type": "int"
+      },
+      {
+       "name": "c269",
+       "type": "int"
+      },
+      {
+       "name": "c270",
+       "type": "int"
+      },
+      {
+       "name": "c271",
+       "type": "int"
+      },
+      {
+       "name": "c272",
+       "type": "int"
+      },
+      {
+       "name": "c273",
+       "type": "int"
+      },
+      {
+       "name": "c274",
+       "type": "int"
+      },
+      {
+       "name": "c275",
+       "type": "int"
+      },
+      {
+       "name": "c276",
+       "type": "int"
+      },
+      {
+       "name": "c277",
+       "type": "int"
+      },
+      {
+       "name": "c278",
+       "type": "int"
+      },
+      {
+       "name": "c279",
+       "type": "int"
+      },
+      {
+       "name": "c280",
+       "type": "int"
+      },
+      {
+       "name": "c281",
+       "type": "int"
+      },
+      {
+       "name": "c282",
+       "type": "int"
+      },
+      {
+       "name": "c283",
+       "type": "int"
+      },
+      {
+       "name": "c284",
+       "type": "int"
+      },
+      {
+       "name": "c285",
+       "type": "int"
+      },
+      {
+       "name": "c286",
+       "type": "int"
+      },
+      {
+       "name": "c287",
+       "type": "int"
+      },
+      {
+       "name": "c288",
+       "type": "int"
+      },
+      {
+       "name": "c289",
+       "type": "int"
+      },
+      {
+       "name": "c290",
+       "type": "int"
+      },
+      {
+       "name": "c291",
+       "type": "int"
+      },
+      {
+       "name": "c292",
+       "type": "int"
+      },
+      {
+       "name": "c293",
+       "type": "int"
+      },
+      {
+       "name": "c294",
+       "type": "int"
+      },
+      {
+       "name": "c295",
+       "type": "int"
+      },
+      {
+       "name": "c296",
+       "type": "int"
+      },
+      {
+       "name": "c297",
+       "type": "int"
+      },
+      {
+       "name": "c298",
+       "type": "int"
+      },
+      {
+       "name": "c299",
+       "type": "int"
+      },
+      {
+       "name": "c300",
+       "type": "int"
+      },
+      {
+       "name": "c301",
+       "type": "int"
+      },
+      {
+       "name": "c302",
+       "type": "int"
+      },
+      {
+       "name": "c303",
+       "type": "int"
+      },
+      {
+       "name": "c304",
+       "type": "int"
+      },
+      {
+       "name": "c305",
+       "type": "int"
+      },
+      {
+       "name": "c306",
+       "type": "int"
+      },
+      {
+       "name": "c307",
+       "type": "int"
+      },
+      {
+       "name": "c308",
+       "type": "int"
+      },
+      {
+       "name": "c309",
+       "type": "int"
+      },
+      {
+       "name": "c310",
+       "type": "int"
+      },
+      {
+       "name": "c311",
+       "type": "int"
+      },
+      {
+       "name": "c312",
+       "type": "int"
+      },
+      {
+       "name": "c313",
+       "type": "int"
+      },
+      {
+       "name": "c314",
+       "type": "int"
+      },
+      {
+       "name": "c315",
+       "type": "int"
+      },
+      {
+       "name": "c316",
+       "type": "int"
+      },
+      {
+       "name": "c317",
+       "type": "int"
+      },
+      {
+       "name": "c318",
+       "type": "int"
+      },
+      {
+       "name": "c319",
+       "type": "int"
+      },
+      {
+       "name": "c320",
+       "type": "int"
+      },
+      {
+       "name": "c321",
+       "type": "int"
+      },
+      {
+       "name": "c322",
+       "type": "int"
+      },
+      {
+       "name": "c323",
+       "type": "int"
+      },
+      {
+       "name": "c324",
+       "type": "int"
+      },
+      {
+       "name": "c325",
+       "type": "int"
+      },
+      {
+       "name": "c326",
+       "type": "int"
+      },
+      {
+       "name": "c327",
+       "type": "int"
+      },
+      {
+       "name": "c328",
+       "type": "int"
+      },
+      {
+       "name": "c329",
+       "type": "int"
+      },
+      {
+       "name": "c330",
+       "type": "int"
+      },
+      {
+       "name": "c331",
+       "type": "int"
+      },
+      {
+       "name": "c332",
+       "type": "int"
+      },
+      {
+       "name": "c333",
+       "type": "int"
+      },
+      {
+       "name": "c334",
+       "type": "int"
+      },
+      {
+       "name": "c335",
+       "type": "int"
+      },
+      {
+       "name": "c336",
+       "type": "int"
+      },
+      {
+       "name": "c337",
+       "type": "int"
+      },
+      {
+       "name": "c338",
+       "type": "int"
+      },
+      {
+       "name": "c339",
+       "type": "int"
+      },
+      {
+       "name": "c340",
+       "type": "int"
+      },
+      {
+       "name": "c341",
+       "type": "int"
+      },
+      {
+       "name": "c342",
+       "type": "int"
+      },
+      {
+       "name": "c343",
+       "type": "int"
+      },
+      {
+       "name": "c344",
+       "type": "int"
+      },
+      {
+       "name": "c345",
+       "type": "int"
+      },
+      {
+       "name": "c346",
+       "type": "int"
+      },
+      {
+       "name": "c347",
+       "type": "int"
+      },
+      {
+       "name": "c348",
+       "type": "int"
+      },
+      {
+       "name": "c349",
+       "type": "int"
+      },
+      {
+       "name": "c350",
+       "type": "int"
+      },
+      {
+       "name": "c351",
+       "type": "int"
+      },
+      {
+       "name": "c352",
+       "type": "int"
+      },
+      {
+       "name": "c353",
+       "type": "int"
+      },
+      {
+       "name": "c354",
+       "type": "int"
+      },
+      {
+       "name": "c355",
+       "type": "int"
+      },
+      {
+       "name": "c356",
+       "type": "int"
+      },
+      {
+       "name": "c357",
+       "type": "int"
+      },
+      {
+       "name": "c358",
+       "type": "int"
+      },
+      {
+       "name": "c359",
+       "type": "int"
+      },
+      {
+       "name": "c360",
+       "type": "int"
+      },
+      {
+       "name": "c361",
+       "type": "int"
+      },
+      {
+       "name": "c362",
+       "type": "int"
+      },
+      {
+       "name": "c363",
+       "type": "int"
+      },
+      {
+       "name": "c364",
+       "type": "int"
+      },
+      {
+       "name": "c365",
+       "type": "int"
+      },
+      {
+       "name": "c366",
+       "type": "int"
+      },
+      {
+       "name": "c367",
+       "type": "int"
+      },
+      {
+       "name": "c368",
+       "type": "int"
+      },
+      {
+       "name": "c369",
+       "type": "int"
+      },
+      {
+       "name": "c370",
+       "type": "int"
+      },
+      {
+       "name": "c371",
+       "type": "int"
+      },
+      {
+       "name": "c372",
+       "type": "int"
+      },
+      {
+       "name": "c373",
+       "type": "int"
+      },
+      {
+       "name": "c374",
+       "type": "int"
+      },
+      {
+       "name": "c375",
+       "type": "int"
+      },
+      {
+       "name": "c376",
+       "type": "int"
+      },
+      {
+       "name": "c377",
+       "type": "int"
+      },
+      {
+       "name": "c378",
+       "type": "int"
+      },
+      {
+       "name": "c379",
+       "type": "int"
+      },
+      {
+       "name": "c380",
+       "type": "int"
+      },
+      {
+       "name": "c381",
+       "type": "int"
+      },
+      {
+       "name": "c382",
+       "type": "int"
+      },
+      {
+       "name": "c383",
+       "type": "int"
+      },
+      {
+       "name": "c384",
+       "type": "int"
+      },
+      {
+       "name": "c385",
+       "type": "int"
+      },
+      {
+       "name": "c386",
+       "type": "int"
+      },
+      {
+       "name": "c387",
+       "type": "int"
+      },
+      {
+       "name": "c388",
+       "type": "int"
+      },
+      {
+       "name": "c389",
+       "type": "int"
+      },
+      {
+       "name": "c390",
+       "type": "int"
+      },
+      {
+       "name": "c391",
+       "type": "int"
+      },
+      {
+       "name": "c392",
+       "type": "int"
+      },
+      {
+       "name": "c393",
+       "type": "int"
+      },
+      {
+       "name": "c394",
+       "type": "int"
+      },
+      {
+       "name": "c395",
+       "type": "int"
+      },
+      {
+       "name": "c396",
+       "type": "int"
+      },
+      {
+       "name": "c397",
+       "type": "int"
+      },
+      {
+       "name": "c398",
+       "type": "int"
+      },
+      {
+       "name": "c399",
+       "type": "int"
+      },
+      {
+       "name": "c400",
+       "type": "int"
+      },
+      {
+       "name": "c401",
+       "type": "int"
+      },
+      {
+       "name": "c402",
+       "type": "int"
+      },
+      {
+       "name": "c403",
+       "type": "int"
+      },
+      {
+       "name": "c404",
+       "type": "int"
+      },
+      {
+       "name": "c405",
+       "type": "int"
+      },
+      {
+       "name": "c406",
+       "type": "int"
+      },
+      {
+       "name": "c407",
+       "type": "int"
+      },
+      {
+       "name": "c408",
+       "type": "int"
+      },
+      {
+       "name": "c409",
+       "type": "int"
+      },
+      {
+       "name": "c410",
+       "type": "int"
+      },
+      {
+       "name": "c411",
+       "type": "int"
+      },
+      {
+       "name": "c412",
+       "type": "int"
+      },
+      {
+       "name": "c413",
+       "type": "int"
+      },
+      {
+       "name": "c414",
+       "type": "int"
+      },
+      {
+       "name": "c415",
+       "type": "int"
+      },
+      {
+       "name": "c416",
+       "type": "int"
+      },
+      {
+       "name": "c417",
+       "type": "int"
+      },
+      {
+       "name": "c418",
+       "type": "int"
+      },
+      {
+       "name": "c419",
+       "type": "int"
+      },
+      {
+       "name": "c420",
+       "type": "int"
+      },
+      {
+       "name": "c421",
+       "type": "int"
+      },
+      {
+       "name": "c422",
+       "type": "int"
+      },
+      {
+       "name": "c423",
+       "type": "int"
+      },
+      {
+       "name": "c424",
+       "type": "int"
+      },
+      {
+       "name": "c425",
+       "type": "int"
+      },
+      {
+       "name": "c426",
+       "type": "int"
+      },
+      {
+       "name": "c427",
+       "type": "int"
+      },
+      {
+       "name": "c428",
+       "type": "int"
+      },
+      {
+       "name": "c429",
+       "type": "int"
+      },
+      {
+       "name": "c430",
+       "type": "int"
+      },
+      {
+       "name": "c431",
+       "type": "int"
+      },
+      {
+       "name": "c432",
+       "type": "int"
+      },
+      {
+       "name": "c433",
+       "type": "int"
+      },
+      {
+       "name": "c434",
+       "type": "int"
+      },
+      {
+       "name": "c435",
+       "type": "int"
+      },
+      {
+       "name": "c436",
+       "type": "int"
+      },
+      {
+       "name": "c437",
+       "type": "int"
+      },
+      {
+       "name": "c438",
+       "type": "int"
+      },
+      {
+       "name": "c439",
+       "type": "int"
+      },
+      {
+       "name": "c440",
+       "type": "int"
+      },
+      {
+       "name": "c441",
+       "type": "int"
+      },
+      {
+       "name": "c442",
+       "type": "int"
+      },
+      {
+       "name": "c443",
+       "type": "int"
+      },
+      {
+       "name": "c444",
+       "type": "int"
+      },
+      {
+       "name": "c445",
+       "type": "int"
+      },
+      {
+       "name": "c446",
+       "type": "int"
+      },
+      {
+       "name": "c447",
+       "type": "int"
+      },
+      {
+       "name": "c448",
+       "type": "int"
+      },
+      {
+       "name": "c449",
+       "type": "int"
+      },
+      {
+       "name": "c450",
+       "type": "int"
+      },
+      {
+       "name": "c451",
+       "type": "int"
+      },
+      {
+       "name": "c452",
+       "type": "int"
+      },
+      {
+       "name": "c453",
+       "type": "int"
+      },
+      {
+       "name": "c454",
+       "type": "int"
+      },
+      {
+       "name": "c455",
+       "type": "int"
+      },
+      {
+       "name": "c456",
+       "type": "int"
+      },
+      {
+       "name": "c457",
+       "type": "int"
+      },
+      {
+       "name": "c458",
+       "type": "int"
+      },
+      {
+       "name": "c459",
+       "type": "int"
+      },
+      {
+       "name": "c460",
+       "type": "int"
+      },
+      {
+       "name": "c461",
+       "type": "int"
+      },
+      {
+       "name": "c462",
+       "type": "int"
+      },
+      {
+       "name": "c463",
+       "type": "int"
+      },
+      {
+       "name": "c464",
+       "type": "int"
+      },
+      {
+       "name": "c465",
+       "type": "int"
+      },
+      {
+       "name": "c466",
+       "type": "int"
+      },
+      {
+       "name": "c467",
+       "type": "int"
+      },
+      {
+       "name": "c468",
+       "type": "int"
+      },
+      {
+       "name": "c469",
+       "type": "int"
+      },
+      {
+       "name": "c470",
+       "type": "int"
+      },
+      {
+       "name": "c471",
+       "type": "int"
+      },
+      {
+       "name": "c472",
+       "type": "int"
+      },
+      {
+       "name": "c473",
+       "type": "int"
+      },
+      {
+       "name": "c474",
+       "type": "int"
+      },
+      {
+       "name": "c475",
+       "type": "int"
+      },
+      {
+       "name": "c476",
+       "type": "int"
+      },
+      {
+       "name": "c477",
+       "type": "int"
+      },
+      {
+       "name": "c478",
+       "type": "int"
+      },
+      {
+       "name": "c479",
+       "type": "int"
+      },
+      {
+       "name": "c480",
+       "type": "int"
+      },
+      {
+       "name": "c481",
+       "type": "int"
+      },
+      {
+       "name": "c482",
+       "type": "int"
+      },
+      {
+       "name": "c483",
+       "type": "int"
+      },
+      {
+       "name": "c484",
+       "type": "int"
+      },
+      {
+       "name": "c485",
+       "type": "int"
+      },
+      {
+       "name": "c486",
+       "type": "int"
+      },
+      {
+       "name": "c487",
+       "type": "int"
+      },
+      {
+       "name": "c488",
+       "type": "int"
+      },
+      {
+       "name": "c489",
+       "type": "int"
+      },
+      {
+       "name": "c490",
+       "type": "int"
+      },
+      {
+       "name": "c491",
+       "type": "int"
+      },
+      {
+       "name": "c492",
+       "type": "int"
+      },
+      {
+       "name": "c493",
+       "type": "int"
+      },
+      {
+       "name": "c494",
+       "type": "int"
+      },
+      {
+       "name": "c495",
+       "type": "int"
+      },
+      {
+       "name": "c496",
+       "type": "int"
+      },
+      {
+       "name": "c497",
+       "type": "int"
+      },
+      {
+       "name": "c498",
+       "type": "int"
+      },
+      {
+       "name": "c499",
+       "type": "int"
+      },
+      {
+       "name": "c500",
+       "type": "int"
+      },
+      {
+       "name": "c501",
+       "type": "int"
+      },
+      {
+       "name": "c502",
+       "type": "int"
+      },
+      {
+       "name": "c503",
+       "type": "int"
+      },
+      {
+       "name": "c504",
+       "type": "int"
+      },
+      {
+       "name": "c505",
+       "type": "int"
+      },
+      {
+       "name": "c506",
+       "type": "int"
+      },
+      {
+       "name": "c507",
+       "type": "int"
+      },
+      {
+       "name": "c508",
+       "type": "int"
+      },
+      {
+       "name": "c509",
+       "type": "int"
+      },
+      {
+       "name": "c510",
+       "type": "int"
+      },
+      {
+       "name": "c511",
+       "type": "int"
+      },
+      {
+       "name": "c512",
+       "type": "int"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "column-name-upper",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "A",
+       "type": "int"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "column-type-varchar",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "varchar(10)"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "column-type-decimal-zero",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "decimal(0,1)"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "column-role-bad",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "int",
+       "role": "Bad"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "time-column-without-unit",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "t",
+       "type": "bigint"
+      }
+     ],
+     "timeColumn": "t"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "time-unit-unknown",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "t",
+       "type": "bigint"
+      }
+     ],
+     "timeColumn": "t",
+     "timeUnit": "h"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "topics-empty",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "topics": []
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "csv-separator-two-characters",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "csv": {
+      "separatorChar": ",,"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "csv-header-string",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "csv": {
+      "header": "yes"
+     }
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "written-by-kind-unknown",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [],
+   "writtenBy": {
+    "kind": "robot"
+   }
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "written-by-without-kind",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [],
+   "writtenBy": {}
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "extract-without-match",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "inplace-without-match",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "c/"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "inplace-mcap",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "mcap",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "inplace-catalog-prefix",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "catalog/tables/a/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "catalog-csv",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "catalog",
+     "format": "csv",
+     "location": "catalog/tables/a/"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "catalog-wrong-folder-shape",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "catalog",
+     "format": "parquet",
+     "location": "data/"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "bag-inplace",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "bag",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "tables-not-array",
+  "document": {
+   "schemaVersion": 1,
+   "tables": {}
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "document-not-object",
+  "raw": "[]",
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "pattern-trailing-newline-checked-after-keywords",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a\n",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "A",
+       "type": "int"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "name-trailing-newline",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "imu\n",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "patternFullMatch"
+ },
+ {
+  "id": "location-trailing-newline",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "a/\n",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "patternFullMatch"
+ },
+ {
+  "id": "column-name-trailing-newline",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a\n",
+       "type": "int"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "patternFullMatch"
+ },
+ {
+  "id": "column-type-trailing-newline",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "int\n"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "patternFullMatch"
+ },
+ {
+  "id": "time-column-trailing-newline",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "t",
+       "type": "bigint"
+      }
+     ],
+     "timeColumn": "t\n",
+     "timeUnit": "ms"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "patternFullMatch"
+ },
+ {
+  "id": "role-trailing-newline",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "int",
+       "role": "x\n"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "patternFullMatch"
+ },
+ {
+  "id": "catalog-table-other-location",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "catalog",
+     "format": "parquet",
+     "location": "catalog/tables/b/"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "catalogLocation"
+ },
+ {
+  "id": "duplicate-table",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "imu",
+     "source": "extract",
+     "format": "mcap",
+     "location": "a/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "imu",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "duplicateTable"
+ },
+ {
+  "id": "duplicate-column",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "int"
+      },
+      {
+       "name": "a",
+       "type": "string"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "duplicateColumn"
+ },
+ {
+  "id": "reserved-column-relative_key",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "relative_key",
+       "type": "bigint"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "reservedColumn"
+ },
+ {
+  "id": "reserved-column-version_id",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "version_id",
+       "type": "bigint"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "reservedColumn"
+ },
+ {
+  "id": "reserved-column-log_time_ns",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "log_time_ns",
+       "type": "bigint"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "reservedColumn"
+ },
+ {
+  "id": "reserved-column-publish_time_ns",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "publish_time_ns",
+       "type": "bigint"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "reservedColumn"
+ },
+ {
+  "id": "reserved-column-sequence",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "sequence",
+       "type": "bigint"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "reservedColumn"
+ },
+ {
+  "id": "reserved-column-on-inplace-is-fine",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "sequence",
+       "type": "bigint"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "hive-type-depth-five",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "array<array<array<array<array<int>>>>>"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "hiveType"
+ },
+ {
+  "id": "hive-type-decimal-scale-over-precision",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "decimal(5,6)"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "hiveType"
+ },
+ {
+  "id": "hive-type-map-complex-key",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "map<array<int>,int>"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "hiveType"
+ },
+ {
+  "id": "hive-type-malformed-struct",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "struct<a int>"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "hiveType"
+ },
+ {
+  "id": "location-dot-segment",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "a/./b/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "locationOutsideRoot"
+ },
+ {
+  "id": "location-dot-only",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "./",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "locationOutsideRoot"
+ },
+ {
+  "id": "overlap-nested",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "*.csv"
+     ]
+    },
+    {
+     "name": "b",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/sub/",
+     "match": [
+      "*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "locationOverlap"
+ },
+ {
+  "id": "overlap-same",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "*.csv"
+     ]
+    },
+    {
+     "name": "b",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "locationOverlap"
+ },
+ {
+  "id": "in-place-catalog-folder",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/catalog/",
+     "match": [
+      "data/*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "inPlaceLocation"
+ },
+ {
+  "id": "time-column-undeclared",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "timeColumn": "nope",
+     "timeUnit": "ms"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "timeColumn"
+ },
+ {
+  "id": "time-column-string",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "t",
+       "type": "string"
+      }
+     ],
+     "timeColumn": "t",
+     "timeUnit": "ms"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "timeColumn"
+ },
+ {
+  "id": "time-column-timestamp-with-ns",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "t",
+       "type": "timestamp"
+      }
+     ],
+     "timeColumn": "t",
+     "timeUnit": "ns"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "timeColumn"
+ },
+ {
+  "id": "time-column-bigint-with-timestamp-unit",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "t",
+       "type": "bigint"
+      }
+     ],
+     "timeColumn": "t",
+     "timeUnit": "timestamp"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "timeColumn"
+ },
+ {
+  "id": "time-column-extract-log-time-with-timestamp-unit",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "timestamp"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "timeColumn"
+ },
+ {
+  "id": "time-column-extract-other-undeclared",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ],
+     "timeColumn": "sequence",
+     "timeUnit": "ns"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "timeColumn"
+ },
+ {
+  "id": "order-duplicate-table-before-time-column",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "imu",
+     "source": "extract",
+     "format": "mcap",
+     "location": "a/",
+     "match": [
+      "*.mcap"
+     ]
+    },
+    {
+     "name": "imu",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "t",
+       "type": "string"
+      }
+     ],
+     "timeColumn": "t",
+     "timeUnit": "ns"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "duplicateTable"
+ },
+ {
+  "id": "order-catalog-location-before-duplicate-table",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "catalog",
+     "format": "parquet",
+     "location": "catalog/tables/b/"
+    },
+    {
+     "name": "a",
+     "source": "catalog",
+     "format": "parquet",
+     "location": "catalog/tables/a/"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "catalogLocation"
+ },
+ {
+  "id": "order-reserved-column-before-hive-type",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "extract",
+     "format": "mcap",
+     "location": "b/",
+     "match": [
+      "*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "sequence",
+       "type": "array<array<array<array<array<int>>>>>"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "reservedColumn"
+ },
+ {
+  "id": "order-hive-type-before-location-outside-root",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "t1",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "./",
+     "match": [
+      "data/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "a",
+       "type": "decimal(5,6)"
+      }
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "hiveType"
+ },
+ {
+  "id": "order-location-outside-root-before-overlap",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "./",
+     "match": [
+      "*.csv"
+     ]
+    },
+    {
+     "name": "b",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "./",
+     "match": [
+      "*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "locationOutsideRoot"
+ },
+ {
+  "id": "order-overlap-before-in-place-location",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "a",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/catalog/",
+     "match": [
+      "*.csv"
+     ]
+    },
+    {
+     "name": "b",
+     "source": "inPlace",
+     "format": "csv",
+     "location": "data/catalog/",
+     "match": [
+      "*.csv"
+     ]
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "locationOverlap"
+ },
+ {
+  "id": "order-json-schema-before-pattern-full-match",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "imu\n",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "*.mcap"
+     ],
+     "extra": 1
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "not-json",
+  "raw": "{",
+  "valid": false,
+  "rule": "notJson"
+ },
+ {
+  "id": "empty",
+  "raw": "",
+  "valid": false,
+  "rule": "notJson"
+ },
+ {
+  "id": "nan",
+  "raw": "{\"schemaVersion\": NaN, \"tables\": []}",
+  "valid": false,
+  "rule": "nonFiniteNumber"
+ },
+ {
+  "id": "infinity",
+  "raw": "{\"schemaVersion\": 1, \"tables\": [], \"x\": Infinity}",
+  "valid": false,
+  "rule": "nonFiniteNumber"
+ },
+ {
+  "id": "minus-infinity",
+  "raw": "{\"schemaVersion\": 1, \"tables\": [], \"x\": -Infinity}",
+  "valid": false,
+  "rule": "nonFiniteNumber"
+ },
+ {
+  "id": "float-overflow",
+  "raw": "{\"schemaVersion\": 1, \"tables\": [], \"x\": 1e999}",
+  "valid": false,
+  "rule": "nonFiniteNumber"
+ },
+ {
+  "id": "invalid-utf8",
+  "rawBase64": "eyJzY2hlbWFWZXJzaW9uIjogMSwgInRhYmxlcyI6IFtdLCAiZCI6ICL//iJ9",
+  "valid": false,
+  "rule": "notUtf8"
+ },
+ {
+  "id": "utf8-bom",
+  "rawBase64": "77u/eyJzY2hlbWFWZXJzaW9uIjogMSwgInRhYmxlcyI6IFtdfQ==",
+  "valid": false,
+  "rule": "notJson"
+ }
+]

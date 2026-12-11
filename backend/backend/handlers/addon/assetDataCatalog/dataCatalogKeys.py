@@ -12,7 +12,9 @@ cataloged; its consumer skips it with ``EMPTY_SEGMENT_REASON`` first, and every 
 Nothing in this module calls ``lstrip``, ``strip`` or a segment-filtering join on a relative path.
 """
 
+import copy
 import hashlib
+import json
 import re
 
 # The capability id, repeated here because the pipeline vendors this module and cannot import the backend. A
@@ -119,3 +121,48 @@ def single_file_run_id(database_id: str, asset_id: str, relative_file_key: str, 
     _require_canonical(relative_file_key)
     _require_version_id(version_id)
     return _sha1_hex("|".join((database_id, asset_id, relative_file_key, version_id)))[:32]
+
+
+def _hash_normalised(node):
+    """Whole-number floats become ints (``1.0`` and ``1`` are one value in JSON), so the canonical text of
+    a document does not depend on how its writer spelled a number."""
+    if isinstance(node, bool):
+        return node
+    if isinstance(node, float) and node.is_integer():
+        return int(node)
+    if isinstance(node, dict):
+        return {key: _hash_normalised(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_hash_normalised(value) for value in node]
+    return node
+
+
+def schema_hash(parsed_schema: dict) -> str:
+    """The ``schemaHash`` of spec 5.3: sha256 of the canonical form of a parsed ``schema.json`` with
+    ``writtenBy``, every ``description`` and every column ``role`` removed, defaults filled (``nullable``
+    true, ``csv.header`` true for a CSV table), tables sorted by ``name`` and each ``match`` and ``topics``
+    sorted. Column order is kept (it is meaningful for CSV). Canonical JSON has sorted keys, no whitespace and
+    UTF-8 text that is not ``\\u``-escaped."""
+    document = _hash_normalised(copy.deepcopy(parsed_schema))
+    document.pop("writtenBy", None)
+    document.pop("description", None)
+    tables = []
+    for table in document.get("tables", []):
+        table.pop("description", None)
+        for list_key in ("match", "topics"):
+            if isinstance(table.get(list_key), list):
+                table[list_key] = sorted(table[list_key])
+        if table.get("format") == "csv":
+            table["csv"] = {"header": True, **(table.get("csv") or {})}
+        columns = []
+        for column in table.get("columns", []):
+            column.pop("description", None)
+            column.pop("role", None)
+            column.setdefault("nullable", True)
+            columns.append(column)
+        if "columns" in table:
+            table["columns"] = columns
+        tables.append(table)
+    document["tables"] = sorted(tables, key=lambda table: table["name"])
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return _sha256_hex(canonical)
