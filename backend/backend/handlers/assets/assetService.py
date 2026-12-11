@@ -1672,6 +1672,10 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
         )
     except BucketNotConnectedError:
         raise
+    except AssetFilesNotArchivedError as e:
+        # The text carries only counts, never keys, so the caller can see whether the asset may be partly archived
+        logger.exception(f"Error archiving asset: {e}")
+        raise VAMSGeneralErrorResponse(f"Error archiving asset: {e}")
     except Exception as e:
         logger.exception(f"Error archiving asset: {e}")
         raise VAMSGeneralErrorResponse(f"Error archiving asset.")
