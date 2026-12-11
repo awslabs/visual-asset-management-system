@@ -562,3 +562,103 @@ def test_the_discovery_document_is_read_through_an_https_redirect(monkeypatch, t
     assert code == 0
     settings = RemoteAuthSettings.load(str(output))
     assert (settings.issuer, settings.jwks_uri) == (provider, f"{provider}/v1/keys")
+
+
+# --- Discovery documents: a key set and the issuer they are read for ------------------------------------
+
+IDP = "https://idp.example.com/oauth2/default"
+IDP_DISCOVERY = f"{IDP}/.well-known/openid-configuration"
+EXTERNAL_AMPLIFY = {"api": f"{EXEC_API}/api/", "region": "us-east-1", "cognitoUserPoolId": "undefined",
+                    "externalOAuthIdpURL": IDP, "externalOAuthIdpScope": "openid profile",
+                    "externalOAuthIdpAudienceClaims": "aud"}
+
+
+def _discovery_document(issuer, jwks_uri=None):
+    return {"issuer": issuer, "jwks_uri": jwks_uri or f"{issuer.rstrip('/')}/v1/keys",
+            "authorization_endpoint": f"{issuer.rstrip('/')}/v1/authorize",
+            "token_endpoint": f"{issuer.rstrip('/')}/v1/token"}
+
+
+def _run_external(monkeypatch, tmp_path, routes, *extra, amplify=None):
+    _serve(monkeypatch, {f"{CLOUDFRONT_WEB}/api/amplify-config": _ok(amplify or EXTERNAL_AMPLIFY), **routes})
+    output = tmp_path / "auth.json"
+    code = setup_remote.main(["--vams-url", CLOUDFRONT_WEB, "--resource-url", RESOURCE, "--client-id",
+                              REMOTE_CLIENT_ID, "--output", str(output), *extra])
+    return code, output
+
+
+def test_a_redirect_to_json_without_a_key_set_falls_back_to_the_issuer_flag(monkeypatch, tmp_path, capsys):
+    """A provider discovery path redirected to a JSON object that is no discovery document is a failed read,
+    so the --issuer fallback is still tried."""
+    issuer = "https://issuer.example.com/oauth2/default"
+    routes = {IDP_DISCOVERY: _redirect("https://idp.example.com/error"),
+              "https://idp.example.com/error": _ok({"error": "not_found"}),
+              f"{issuer}/.well-known/openid-configuration": _ok(_discovery_document(issuer))}
+    code, output = _run_external(monkeypatch, tmp_path, routes)
+    assert code == 1 and not output.exists()
+    err = capsys.readouterr().err
+    assert f"{IDP_DISCOVERY} names no jwks_uri" in err and "pass --issuer" in err
+    code, output = _run_external(monkeypatch, tmp_path, routes, "--issuer", issuer)
+    assert code == 0, capsys.readouterr().err
+    assert RemoteAuthSettings.load(str(output)).jwks_uri == f"{issuer}/v1/keys"
+
+
+@pytest.mark.parametrize("provider, document_issuer", [
+    (IDP, IDP),
+    ("https://tenant.example.com/", "https://tenant.example.com/"),
+    ("https://tenant.example.com", "https://tenant.example.com/"),
+], ids=["same", "trailing-slash-on-both", "trailing-slash-on-the-document"])
+def test_a_discovery_document_naming_the_issuer_it_was_read_for_is_accepted(monkeypatch, tmp_path, provider,
+                                                                              document_issuer):
+    """The issuer is the URL the standard path is appended to; its trailing slash is not significant."""
+    discovery = f"{provider.rstrip('/')}/.well-known/openid-configuration"
+    code, output = _run_external(monkeypatch, tmp_path, {discovery: _ok(_discovery_document(document_issuer))},
+                                 amplify={**EXTERNAL_AMPLIFY, "externalOAuthIdpURL": provider})
+    assert code == 0
+    assert RemoteAuthSettings.load(str(output)).issuer == document_issuer
+
+
+def test_a_published_discovery_path_sets_the_issuer_it_is_read_for(monkeypatch, tmp_path):
+    """A published path under the provider URL reads the document of the issuer that path names."""
+    realm = "https://idp.example.com/realms/vams"
+    amplify = {**EXTERNAL_AMPLIFY, "externalOAuthIdpURL": "https://idp.example.com",
+               "externalOAuthIdpDiscoveryEndpoint": "/realms/vams/.well-known/openid-configuration"}
+    code, output = _run_external(monkeypatch, tmp_path,
+                                 {f"{realm}/.well-known/openid-configuration": _ok(_discovery_document(realm))},
+                                 amplify=amplify)
+    assert code == 0
+    assert RemoteAuthSettings.load(str(output)).issuer == realm
+
+
+@pytest.mark.parametrize("routes", [
+    {IDP_DISCOVERY: _ok(_discovery_document("https://other.example.com/oauth2/default"))},
+    {IDP_DISCOVERY: _redirect("https://other.example.com/.well-known/openid-configuration"),
+     "https://other.example.com/.well-known/openid-configuration": _ok(_discovery_document("https://other.example.com"))},
+], ids=["served-at-the-provider-url", "after-a-redirect-to-another-host"])
+def test_a_discovery_document_naming_another_issuer_is_refused(monkeypatch, tmp_path, capsys, routes):
+    code, output = _run_external(monkeypatch, tmp_path, routes)
+    assert code == 1 and not output.exists()
+    err = capsys.readouterr().err
+    assert "discovery document is refused" in err
+    assert f"{IDP_DISCOVERY} names the issuer 'https://other.example.com" in err and f"not '{IDP}'" in err
+
+
+def test_the_issuer_flag_still_reads_its_own_document_after_a_mismatch(monkeypatch, tmp_path, capsys):
+    """The mismatched document is not used; the issuer the operator names is read and checked in its place."""
+    issuer = "https://issuer.example.com/oauth2/default"
+    routes = {IDP_DISCOVERY: _ok(_discovery_document("https://other.example.com")),
+              f"{issuer}/.well-known/openid-configuration": _ok(_discovery_document(issuer))}
+    code, output = _run_external(monkeypatch, tmp_path, routes, "--issuer", issuer)
+    assert code == 0, capsys.readouterr().err
+    assert RemoteAuthSettings.load(str(output)).jwks_uri == f"{issuer}/v1/keys"
+
+
+def test_a_cognito_discovery_document_naming_another_issuer_is_refused(monkeypatch, tmp_path, capsys):
+    routes = {**_deployment_routes(),
+              COGNITO_DISCOVERY: _ok(_discovery_document("https://cognito-idp.us-east-1.amazonaws.com/other"))}
+    _serve(monkeypatch, routes)
+    output = tmp_path / "auth.json"
+    code = setup_remote.main(["--vams-url", CLOUDFRONT_WEB, "--resource-url", RESOURCE, "--client-id",
+                              REMOTE_CLIENT_ID, "--output", str(output)])
+    assert code == 1 and not output.exists()
+    assert f"not '{POOL_ENDPOINT}/{POOL_ID}'" in capsys.readouterr().err
