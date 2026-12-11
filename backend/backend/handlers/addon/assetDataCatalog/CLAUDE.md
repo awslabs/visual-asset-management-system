@@ -10,6 +10,7 @@ This section records the add-on's files in this directory, one line each.
 
 -   `catalogLaunch.py`: pure launch module (message v1 `CatalogLaunchMessageModel`, `build_execute_event`, `classify_execute_response`, the defer and slot-wait schedules, `build_abort_event`, `build_execution_details_event`). It imports only `common.*` modules and creates no logger.
 -   `catalogLauncher.py`: the launcher Lambda (`lambda_handler`).
+-   `assetDataCatalogService.py` (routes A1, A2, A3, A5), `dataCatalogQueryService.py` (A4, A6 to A9 and the query reaper), `assetDataCatalogFileSync.py`, `assetDataCatalogAssetSync.py` and `assetDataCatalogReconcileSweep.py`: handler shells. Each is `@audited_handler`, declares `logger = safeLogger(service_name="<Name>")` at module level (the logger guard reads it), logs `event_log_summary(event)` at entry and nothing else of the event, reads no table and writes nothing. API shells answer 404, the SQS shells report every record in `batchItemFailures`, and the sweep returns `{"status": "notImplemented"}`. The tasks that implement a handler keep the logger declaration.
 
 Core files the add-on relies on name no add-on: `common/catalogPaths.py` (the catalog folder's key and the asset-relative path of a key, from the asset row and its registration) is scanned by `infra/test/addon/addonCoreSeparation.test.ts`. `catalog_key` is the one source of a catalog write target: it refuses a single-file or missing location, a key over 1,024 bytes and a relative path with an empty, `.` or `..` segment, a backslash or a control character, and, when the writer passes the asset's `NestedLocations`, a key a nested asset holds. `location_state` names a row's location as `folder`, `singleFile` or `missing` so a caller can count and log the rows it skips (rows read before the location backfill have no stored location).
 
@@ -17,7 +18,9 @@ Core files the add-on relies on name no add-on: `common/catalogPaths.py` (the ca
 
 This section records each core lane file the add-on fills and the entry it adds there.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   **Routes** (`common/addonApiRoutes.py`, "Asset Data Catalog" section): nine `ApiRoute` constants `API_ADDON_DATA_CATALOG_*`, category `"addons"`, `addon_feature=ADDON_FEATURE_ASSET_DATA_CATALOG`, grouped in `ADDON_ASSET_DATA_CATALOG_ROUTES` and appended last to `ADDON_ROUTES`.
+-   **Audit exemptions** (`common/addonAuditActions.py`, `ADDON_AUDIT_EXEMPT`): the ten route-methods are exempt as handler shells; the task that implements each handler moves its entry into `ADDON_AUDIT_ROUTE_ACTIONS`.
+-   **Route decisions** (`backend/tests/handlers/addon/assetDataCatalog/addonRouteGrants.py`): the add-on's `ROUTE_GRANTS`, read by `test_permission_templates_addon_routes.py`.
 
 ## Catalog launcher
 

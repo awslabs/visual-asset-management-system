@@ -10,7 +10,7 @@ This page is a stub for the Asset Data Catalog add-on, which is in development a
 
 :::
 
-This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup and a query results bucket. The functions, queues, schedules, routes and alarms arrive with later parts of the add-on, so the stack does no work yet.
+This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, six Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes and five alarms. The functions are handler shells in this release: the API routes answer 404 and the queue consumers report every message as failed, so the stack catalogs nothing yet.
 
 ## Resources the add-on deploys
 
@@ -22,6 +22,10 @@ This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.ena
 | **AWS IAM role** `VamsAwsCustomResourceRole`     | Deleted with the stack | No (auto-named)                                    | [AWS IAM roles](#aws-iam-roles)                                   |
 | **AWS Systems Manager parameter** (1)            | Deleted with the stack | Yes, under the deployment's `resourceNames` prefix | [AWS Systems Manager parameters](#aws-systems-manager-parameters) |
 | **Amazon CloudWatch log groups** (1 or 2)        | Deleted with the stack | Yes, vended log group names                        | [Amazon CloudWatch log groups](#amazon-cloudwatch-log-groups)     |
+| **AWS Lambda functions** (6)                     | Deleted with the stack | No (auto-named)                                    | [AWS Lambda functions](#aws-lambda-functions)                     |
+| **Amazon SQS queues** (6)                        | Deleted with the stack | No (auto-named)                                    | [Amazon SQS queues](#amazon-sqs-queues)                           |
+| **Amazon EventBridge rules** (2)                 | Deleted with the stack | No (auto-named)                                    | [Amazon EventBridge rules](#amazon-eventbridge-rules)             |
+| **Amazon CloudWatch alarms** (5)                 | Deleted with the stack | Yes, `{name}-{baseStackName}-assetDataCatalog...`  | [Amazon CloudWatch alarms](#amazon-cloudwatch-alarms)             |
 
 `{h}` is a 12-character hash of the core stack name and the account. It does not change for a deployment, so a re-enabled add-on reuses the same names.
 
@@ -49,13 +53,50 @@ The stack publishes the results bucket name as `addon/s3Buckets/assetDataCatalog
 
 The stack creates the state-machine log group `/aws/vendedlogs/VAMSStateMachine-AssetDataCatalog{hash}` for the catalog pipeline's state machine, and with `catalog.useFargateExtractor` the group `/aws/vendedlogs/Pipelines/AssetDataCatalogExtract{hash}` for the extractor container. Both keep logs for one year, use the customer managed key when it is on, and are deleted with the stack. Their names are fixed, so a copy left behind by a failed deletion blocks re-creation. The existing execution log read prefixes cover both, so no new read grant exists.
 
+### AWS Lambda functions
+
+All functions use the backend code archive and the common layer, run for the API default of 29 seconds (the two services) or 900 seconds (the others), and run inside the global VPC only when `app.useGlobalVpc.useForAllLambdas` is `true`. None has provisioned or reserved concurrency.
+
+-   `assetDataCatalogService` serves the asset status, asset schema, reprocess and database schema routes.
+-   `dataCatalogQueryService` serves the query routes and runs the query reaper every five minutes.
+-   `assetDataCatalogFileSync` consumes the file queue.
+-   `assetDataCatalogAssetSync` consumes the asset queue.
+-   `assetDataCatalogReconcileSweep` runs on a schedule and on an operator invoke.
+-   `catalogLauncher`, built with the launcher queue, starts one catalog run per launch message. Its queue and dead-letter queue are described below.
+
+Each function carries the `DATA_CATALOG_*` configuration values (one per key of the add-on's block except `enabled`) and the names of the Glue database, the workgroup and the launcher and asset-sync queue URLs. The functions hold no grants on the Glue database, Athena or the asset buckets yet.
+
+### Amazon SQS queues
+
+The file queue and the asset queue are subscribed to the deployment's file and asset indexer topics. Each queue has a dead-letter queue that keeps messages for 14 days, a visibility timeout of 960 seconds and three receives before a message moves to the dead-letter queue. The launcher has a queue and a dead-letter queue of its own. All six queues are auto-named, encrypted (the customer managed key when it is on, otherwise SQS managed keys), and accept TLS requests only. The subscriber mappings read 10 messages within 3 seconds and report item failures.
+
+### Amazon EventBridge rules
+
+The reconcile sweep rule runs every `catalog.reconcileSweepIntervalHours` hours (24 by default) with `{"operation": "both"}`. The query reaper rule runs `dataCatalogQueryService` every five minutes with `{"operation": "reapQueries"}`. While the functions are shells, each invocation does nothing.
+
+### Amazon CloudWatch alarms
+
+Five alarms have no action: VAMS has no notification topic, so an operator attaches an Amazon SNS action of their own. Each fires when its metric exceeds 0 in a five-minute period.
+
+| Alarm name (after `{name}-{baseStackName}-`) | Metric                                                       |
+| -------------------------------------------- | ------------------------------------------------------------ |
+| `assetDataCatalogLauncherDLQ`                | Visible messages in the launcher dead-letter queue           |
+| `assetDataCatalogFileSyncDLQ`                | Visible messages in the file queue's dead-letter queue       |
+| `assetDataCatalogAssetSyncDLQ`               | Visible messages in the asset queue's dead-letter queue      |
+| `assetDataCatalogAssetSyncRecursionDropped`  | `RecursiveInvocationsDropped` of `assetDataCatalogAssetSync` |
+| `assetDataCatalogReconcileSweepErrors`       | `Errors` of `assetDataCatalogReconcileSweep`                 |
+
+### API routes
+
+The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). In this release every route answers 404 until its handler ships. The permission templates for the routes are described in the [user guide](user-guide.md).
+
 ### Objects in the asset buckets
 
 Each catalogued asset's `catalog/` folder stays in its asset bucket and goes with that bucket.
 
 ## Cost at idle
 
-The stack provisions no capacity. The Glue database, table and workgroup have no charge while unused, and the bucket and log groups cost only for the data they hold. With no global VPC the stack creates no VPC, NAT gateway or interface endpoint.
+The stack provisions no capacity: no provisioned concurrency, no always-on compute. The Glue database, table, workgroup, functions, queues and alarms have no charge while unused apart from the standard alarm fee, and the bucket and log groups cost only for the data they hold. The two schedules invoke a function every 24 hours and every five minutes, a few hundred short invocations a day in all. Five CloudWatch alarms are billed at the standard rate per alarm. With no global VPC the stack creates no VPC, NAT gateway or interface endpoint.
 
 ## Core tables and access modes
 

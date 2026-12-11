@@ -22,7 +22,7 @@ The answer decides what happens to the message (``catalogLaunch.classify_execute
   deleted, so waiting never counts toward the queue's receive limit; past MAX_SLOT_WAITS a batch item
   failure moves it to the dead-letter queue.
 - retry (a throttle, a 5xx, a 403 or 404, an unknown answer, an invocation fault): a batch item failure, so
-  SQS redelivers it and, after three receives, dead-letters it. An alarm on the DLQ is planned (task 26b).
+  SQS redelivers it and, after three receives, dead-letters it. An alarm on the DLQ (`assetDataCatalogLauncherDLQ`) reports it.
 
 An invalid message goes to the dead-letter queue with reason ``invalidMessage`` and is never invoked. The
 execute Invoke is not idempotent, so the client delivers one attempt (``invoke_config``); only a connection

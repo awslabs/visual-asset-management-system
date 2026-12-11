@@ -23,7 +23,8 @@ Each earlier disable of the add-on left one retained query results bucket. Find 
 ## Clean up after teardown
 
 -   **Results bucket.** Delete it with the other retained buckets in core Step 2.
--   **Log groups.** The add-on's two log groups are stack resources. Core Step 4 selects log groups from the AWS CloudFormation record of the deleted stack and its nested stacks, never by name prefix.
+-   **Log groups.** The add-on's two named log groups and the log group of each of its six Lambda functions are created by the stack or by Lambda. Core Step 4 selects log groups from the AWS CloudFormation record of the deleted stack and its nested stacks, never by name prefix.
+-   **Alarms.** The five alarms are named `{name}-{baseStackName}-assetDataCatalog...` (see [Resources](resources.md#amazon-cloudwatch-alarms)) and are deleted with the stack. A copy left by a failed deletion blocks re-creation on the next deploy; delete it with `aws cloudwatch delete-alarms`.
 -   **Parameter.** The Systems Manager parameter is deleted with the stack. Core Step 6 removes it if a deletion fails partway.
 -   **Glue database and workgroup.** Both are deleted with the stack. A failed deletion can leave them behind, and the next deploy then fails because their names are fixed. Check for them, and delete any that remain:
 
@@ -36,7 +37,7 @@ Delete each orphan with `aws glue delete-database --name <name>` and `aws athena
 
 ## Verification
 
-A copy of the Glue database, the workgroup, either log group or the Systems Manager parameter left by a failed deletion blocks re-creation on the next deploy. Run the two commands above and delete what they list before you enable the add-on again.
+A copy of the Glue database, the workgroup, either named log group, any of the five alarms or the Systems Manager parameter left by a failed deletion blocks re-creation on the next deploy. Run the two commands above and delete what they list before you enable the add-on again.
 
 ## Cost impact after uninstall
 
