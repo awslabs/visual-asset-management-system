@@ -319,11 +319,12 @@ describe("harness controls: every variant synthesizes and exposes the property p
 // FIX-036 — S1-INFRA-027: the ALB HTTPS listener has no SslPolicy, so the ELB default
 // (ELBSecurityPolicy-2016-08, which still negotiates TLS 1.0/1.1) fronts the entire web app.
 //
-// The explicit policy is set in the commercial (`aws`), AWS GovCloud (US) (`aws-us-gov`) and AWS
-// European Sovereign Cloud (`aws-eusc`) partitions, where ELB publishes
-// ELBSecurityPolicy-TLS13-1-2-2021-06, and the service default is left alone everywhere else. The gate
-// is the partition `Partition()` returns rather than `config.app.govCloud.enabled`, which covers both
-// GovCloud and the AWS European Sovereign Cloud.
+// The explicit policy is set per partition: ELBSecurityPolicy-TLS13-1-2-2021-06 in the commercial
+// (`aws`) and AWS European Sovereign Cloud (`aws-eusc`) partitions, the FIPS policy
+// ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09 in AWS GovCloud (US) (`aws-us-gov`) whatever
+// `app.useFips` is set to, and the service default everywhere else. The gate is the partition
+// `Partition()` returns rather than `config.app.govCloud.enabled`, which covers both GovCloud and the
+// AWS European Sovereign Cloud.
 // ---------------------------------------------------------------------------------------------
 
 describe("FIX-036 ALB HTTPS listener TLS policy", () => {
@@ -332,6 +333,7 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
         /^ELBSecurityPolicy-(TLS13-1-2|FS-1-2|TLS-1-2)/.test(p) && !/-1-0-|-1-1-/.test(p);
 
     const RECOMMENDED_TLS_POLICY = "ELBSecurityPolicy-TLS13-1-2-2021-06";
+    const GOVCLOUD_FIPS_POLICY = "ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09";
 
     it("FIX-036: the commercial-partition HTTPS listener pins an explicit TLS 1.2-floor SslPolicy", () => {
         // `alb.addListener()` in alb-s3-website-albDeploy-construct.ts passes
@@ -343,15 +345,29 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
         expect(listener.properties.SslPolicy).toBe(RECOMMENDED_TLS_POLICY);
     });
 
-    test.each(RESTRICTED_TEMPLATES)(
-        "the %s HTTPS listener pins ELBSecurityPolicy-TLS13-1-2-2021-06",
-        (name) => {
-            // govcloud synthesizes in aws-us-gov and eusovereign in aws-eusc; both ship with the ALB.
-            const https = listenersOnPort(synthTemplate(name), 443);
-            expect(https.length).toBe(1);
-            expect(https[0].properties.SslPolicy).toBe(RECOMMENDED_TLS_POLICY);
-        }
-    );
+    test.each([
+        ["govcloud", GOVCLOUD_FIPS_POLICY],
+        ["eusovereign", RECOMMENDED_TLS_POLICY],
+    ] as const)("the %s HTTPS listener pins %s", (name, expected) => {
+        // govcloud synthesizes in aws-us-gov and eusovereign in aws-eusc; both ship with the ALB.
+        const https = listenersOnPort(synthTemplate(name), 443);
+        expect(https.length).toBe(1);
+        expect(https[0].properties.SslPolicy).toBe(expected);
+    });
+
+    it("the GovCloud HTTPS listener keeps the FIPS policy with app.useFips false", () => {
+        // The shipped GovCloud template sets useFips true; the listener policy must not depend on it.
+        expect(govcloudTemplate.app.useFips).toBe(true);
+        const s = synthTemplate("govcloud", {
+            mutate: (c) => {
+                c.app.useFips = false;
+            },
+            mutateKey: "govcloud-usefips-false",
+        });
+        const https = listenersOnPort(s, 443);
+        expect(https.length).toBe(1);
+        expect(https[0].properties.SslPolicy).toBe(GOVCLOUD_FIPS_POLICY);
+    });
 
     test("the port-80 redirect listener is never given an SSL policy", () => {
         // `alb.addRedirect()` (line 323) creates a second, HTTP listener. Setting a policy there is
@@ -389,7 +405,7 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
 
     test.each([
         ["aws", RECOMMENDED_TLS_POLICY],
-        ["aws-us-gov", RECOMMENDED_TLS_POLICY],
+        ["aws-us-gov", GOVCLOUD_FIPS_POLICY],
         ["aws-iso", undefined],
         ["aws-iso-b", undefined],
         ["aws-iso-e", undefined],
@@ -402,8 +418,8 @@ describe("FIX-036 ALB HTTPS listener TLS policy", () => {
 
     test.each([
         ["us-east-1", RECOMMENDED_TLS_POLICY],
-        ["us-gov-west-1", RECOMMENDED_TLS_POLICY],
-        ["us-gov-east-1", RECOMMENDED_TLS_POLICY],
+        ["us-gov-west-1", GOVCLOUD_FIPS_POLICY],
+        ["us-gov-east-1", GOVCLOUD_FIPS_POLICY],
         ["eusc-de-east-1", RECOMMENDED_TLS_POLICY],
         ["us-iso-east-1", undefined],
         ["us-isob-east-1", undefined],
