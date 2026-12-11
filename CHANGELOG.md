@@ -1274,6 +1274,12 @@ All notable changes to this project will be documented in this file. See [standa
 -   If the web application fails at startup with `Failed to fetch` after upgrading an ALB deployment, clear the browser cache once. Earlier releases issued a permanent (`301`) redirect for `/api` routes that browsers cached indefinitely against the previous API Gateway hostname.
 -   If receiving web build or infra CDK errors in upgraded projects, re-run `npm install` in the `web` and `infra` directories. Persistent build errors may require clearing the `node_modules` cache.
 
+## [2.6.9] (2026-12-11)
+
+### Major Change Summary:
+
+-   The notice in the README and the documentation states that Visual Asset Management System (VAMS) is an accelerator solution that is non-production-grade at its default, and that it is community-maintained and community-supported only, though security issues may receive regular fixes.
+
 ## [2.6.8] (2026-11-30)
 
 ### Major Change Summary:
