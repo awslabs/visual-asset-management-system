@@ -64,6 +64,43 @@ class TestArchiveFailsWhenS3Fails:
         assert markers == []
         m.asset_file_version_history_table.put_item.assert_not_called()
 
+    def test_the_message_is_unchanged_when_every_marker_is_removed(self, service):
+        m, _s3 = service
+        _refuse(m, "a1/two.txt")
+
+        with pytest.raises(m.AssetFilesNotArchivedError) as raised:
+            m.archive_multi_assetFiles({"Key": "a1/"}, BUCKET, "db1", "a1", "tester")
+
+        assert str(raised.value) == "1 of 3 file(s) could not be archived"
+
+    def test_a_marker_that_cannot_be_removed_is_counted_in_the_message(self, service):
+        m, s3 = service
+        _refuse(m, "a1/two.txt")
+        real_s3 = m.s3
+        removals = []
+
+        class FailingRemoval:
+            def __getattr__(self, name):
+                return getattr(real_s3, name)
+
+            def delete_object(self, **kwargs):
+                if "VersionId" not in kwargs:
+                    return real_s3.delete_object(**kwargs)  # the archive itself creates the markers
+                removals.append(kwargs["Key"])
+                if kwargs["Key"] == "a1/one.txt":
+                    raise RuntimeError("AccessDenied")
+                return real_s3.delete_object(**kwargs)
+
+        m.s3 = FailingRemoval()
+        with pytest.raises(m.AssetFilesNotArchivedError) as raised:
+            m.archive_multi_assetFiles({"Key": "a1/"}, BUCKET, "db1", "a1", "tester")
+
+        message = str(raised.value)
+        assert message.startswith("1 of 3 file(s) could not be archived; 1 delete marker(s) could not be removed")
+        assert "a1/" not in message
+        assert sorted(removals) == ["a1/one.txt", "a1/sub/three.txt"]
+        m.asset_file_version_history_table.put_item.assert_not_called()
+
     def test_every_file_failing_raises_and_changes_nothing(self, service):
         m, s3 = service
         m.mark_file_as_archived = MagicMock(side_effect=RuntimeError("AccessDenied"))

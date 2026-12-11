@@ -699,11 +699,14 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
             return key, None, False, True
 
     def _remove_marker(entry):
+        """True when the delete marker was removed."""
         key, marker_version_id = entry
         try:
             s3.delete_object(Bucket=bucket, Key=key, VersionId=marker_version_id)
+            return True
         except Exception as e:
             logger.exception(f"Failed removing the delete marker of {key} after a failed archive: {e}")
+            return False
 
     def _record_marker(entry):
         # Provenance for the created delete marker (best-effort), so a later unarchive restores only what this
@@ -737,10 +740,14 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
         markers = [(key, marker) for key, marker, is_marker, failed in results if not failed and marker and is_marker]
         logger.error(f"Archive of {len(failed_keys)} of {len(files)} file(s) failed; "
                      f"removing {len(markers)} delete marker(s) this archive created")
+        markers_left = 0
         if markers:
             with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(markers))) as executor:
-                list(executor.map(_remove_marker, markers))
-        raise AssetFilesNotArchivedError(f"{len(failed_keys)} of {len(files)} file(s) could not be archived")
+                markers_left = len([removed for removed in executor.map(_remove_marker, markers) if not removed])
+        message = f"{len(failed_keys)} of {len(files)} file(s) could not be archived"
+        if markers_left:
+            message += f"; {markers_left} delete marker(s) could not be removed, so the asset may be partly archived"
+        raise AssetFilesNotArchivedError(message)
 
     if asset_file_version_history_table and database_id and asset_id and created:
         with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(created))) as executor:
