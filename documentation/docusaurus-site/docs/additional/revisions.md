@@ -58,6 +58,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Other changes:**
 
+-   **Nag suppression reasons for broad workflow and pipeline grants** — The AwsSolutions-IAM5 suppression reasons for the workflow and pipeline Step Functions, Amazon CloudWatch Logs, AWS Lambda, AWS Batch and Amazon SageMaker grants state which patterns are intentionally broad (so the policy also applies to pipelines outside VAMS's own workflows), that they stay scoped to the account, Region and partition, and that `batch:TerminateJob` is granted on the job ARNs of the account and Region. Tighter per-workflow scoping is planned for a later revision. Only the reason text changes; the synthesized IAM policies are identical.
 -   **Dependency security update: css-what** — `css-what` 8.1.0, forced with an npm `overrides` entry, resolves three security advisories (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff) in the documentation site and the VNTANA viewer install bundle build in `web/customInstalls/vntana`. The documentation site requires Node.js 22.12 or later. (issue #2631)
 
 **Known issues:**

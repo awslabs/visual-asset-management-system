@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **CDK** The AwsSolutions-IAM5 suppression reasons for the workflow and pipeline Step Functions, Amazon CloudWatch Logs, AWS Lambda, AWS Batch and Amazon SageMaker grants now state which patterns are intentionally broad and why: the breadth also lets the policy apply to pipelines outside VAMS's own workflows, it stays scoped to the account, Region and partition, and `batch:TerminateJob` is granted on job ARNs (`job/*`) of the account and Region. Tighter per-workflow scoping is planned for a later revision. Only the text of the Nag reasons changes; the synthesized IAM policies are identical.
 -   **Security** Dependency update to resolve security advisories: `css-what` 8.1.0 forced with an npm `overrides` entry in the documentation site (`documentation/docusaurus-site`) and the VNTANA viewer install bundle build (`web/customInstalls/vntana`; GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff). The documentation site `engines.node` is now `>=22.12`, because `css-what` 8 is an ES module that its CommonJS parents load with `require()`. ([#2631](https://github.com/awslabs/visual-asset-management-system/issues/2631))
 
 ### Known Outstanding Issues
