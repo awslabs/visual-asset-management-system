@@ -641,6 +641,7 @@ def test_a_discovery_document_naming_another_issuer_is_refused(monkeypatch, tmp_
     err = capsys.readouterr().err
     assert "discovery document is refused" in err
     assert f"{IDP_DISCOVERY} names the issuer 'https://other.example.com" in err and f"not '{IDP}'" in err
+    assert err.rstrip().endswith(setup_remote._ISSUER_NEXT_STEP)
 
 
 def test_the_issuer_flag_still_reads_its_own_document_after_a_mismatch(monkeypatch, tmp_path, capsys):
@@ -661,4 +662,65 @@ def test_a_cognito_discovery_document_naming_another_issuer_is_refused(monkeypat
     code = setup_remote.main(["--vams-url", CLOUDFRONT_WEB, "--resource-url", RESOURCE, "--client-id",
                               REMOTE_CLIENT_ID, "--output", str(output)])
     assert code == 1 and not output.exists()
-    assert f"not '{POOL_ENDPOINT}/{POOL_ID}'" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"not '{POOL_ENDPOINT}/{POOL_ID}'" in err
+    # --issuer applies to an external IdP only, so a Cognito refusal does not suggest it.
+    assert "--issuer" not in err
+
+
+# --- An IdP whose issuer URL serves no discovery document (the Azure AD B2C shape) ----------------------
+
+B2C_ISSUER = "https://tenant.b2clogin.example.com/0000aaaa-11bb-22cc-33dd-444444eeeeee/v2.0"
+
+
+def _b2c_routes(document_issuer, *, redirected=False):
+    """The provider's document names ``document_issuer``; the --issuer URL serves no document (400)."""
+    routes = {f"{B2C_ISSUER}/.well-known/openid-configuration": _Answer(400)}
+    document = _ok(_discovery_document(document_issuer, jwks_uri=f"{IDP}/discovery/v2.0/keys"))
+    if redirected:
+        moved = "https://cdn.example.net/oauth2/default/.well-known/openid-configuration"
+        routes.update({IDP_DISCOVERY: _redirect(moved), moved: document})
+    else:
+        routes[IDP_DISCOVERY] = document
+    return routes
+
+
+@pytest.mark.parametrize("document_issuer, flag", [
+    (B2C_ISSUER, B2C_ISSUER),
+    (f"{B2C_ISSUER}/", B2C_ISSUER),
+    (B2C_ISSUER, f"{B2C_ISSUER}/"),
+], ids=["same", "trailing-slash-on-the-document", "trailing-slash-on-the-flag"])
+def test_a_provider_document_naming_the_issuer_flag_is_accepted(monkeypatch, tmp_path, capsys, document_issuer,
+                                                                 flag):
+    code, output = _run_external(monkeypatch, tmp_path, _b2c_routes(document_issuer), "--issuer", flag)
+    assert code == 0, capsys.readouterr().err
+    settings = RemoteAuthSettings.load(str(output))
+    assert (settings.issuer, settings.jwks_uri) == (flag, f"{IDP}/discovery/v2.0/keys")
+
+
+def test_a_provider_document_naming_the_issuer_flag_is_accepted_through_a_redirect(monkeypatch, tmp_path,
+                                                                                     capsys):
+    """A redirect to another host can deliver a document naming the operator's issuer, never choose one."""
+    code, output = _run_external(monkeypatch, tmp_path, _b2c_routes(B2C_ISSUER, redirected=True),
+                                 "--issuer", B2C_ISSUER)
+    assert code == 0, capsys.readouterr().err
+    assert RemoteAuthSettings.load(str(output)).jwks_uri == f"{IDP}/discovery/v2.0/keys"
+
+
+@pytest.mark.parametrize("document_issuer, redirected", [
+    (B2C_ISSUER.replace("tenant.b2clogin", "TENANT.b2clogin"), False),
+    (B2C_ISSUER.replace(".example.com/", ".example.com:443/"), False),
+    (f"{B2C_ISSUER}.example.net", False),
+    (B2C_ISSUER[: -len("/v2.0")], False),
+    (B2C_ISSUER.replace("0000aaaa", "0000aaab"), False),
+    ("https://cdn.example.net/oauth2/default", True),
+], ids=["host-case", "explicit-port", "look-alike-suffix", "shorter-path", "look-alike-tenant",
+        "redirect-names-its-own-host"])
+def test_a_provider_document_naming_neither_issuer_is_refused(monkeypatch, tmp_path, capsys, document_issuer,
+                                                              redirected):
+    code, output = _run_external(monkeypatch, tmp_path, _b2c_routes(document_issuer, redirected=redirected),
+                                 "--issuer", B2C_ISSUER)
+    assert code == 1 and not output.exists()
+    err = capsys.readouterr().err
+    assert f"names the issuer '{document_issuer}', not '{IDP}' or '{B2C_ISSUER}'" in err
+    assert err.rstrip().endswith(setup_remote._ISSUER_NEXT_STEP)
