@@ -24,6 +24,9 @@ import math
 import re
 
 import manifestHelper
+from customLogging.logger import safeLogger
+
+logger = safeLogger(service="SystemGenAiMetadataAnalysisCommon")
 
 EXECUTION_STATUS_RESULTS_FILENAME = "execution.status.json"
 ANALYSIS_SUMMARY_RESULTS_FILENAME = "analysis-summary.json"
@@ -140,6 +143,7 @@ def write_execution_status(s3_client, results_prefix_uri, error, cause):
 SKIPPED_CONTENT_FILTER_REASON = "skipped: content filter"
 ANALYSIS_SKIPPED_RESULTS_FILENAME = "analysis-skipped.json"
 EMBEDDING_SKIPPED_RESULTS_FILENAME = "embedding-skipped.json"
+GUARDRAIL_INTERVENTION_LOG_EVENT = "guardrail_intervention"
 
 
 def is_content_filter_block(code):
@@ -150,9 +154,15 @@ def is_content_filter_block(code):
 def write_skipped_record(s3_client, results_prefix_uri, error, cause, filename=ANALYSIS_SKIPPED_RESULTS_FILENAME):
     """The run's results row for a file the guardrail's content filter blocked: reported as skipped with the reason,
     not as a failure. It is not execution.status.json, so the process-output step does not record the execution
-    FAILED."""
+    FAILED.
+
+    One structured warning with the fixed ``event`` value ``guardrail_intervention`` is logged beside it, so an
+    operator can key a CloudWatch metric filter and alarm on it; it carries the code and the results file
+    name (the step), never the file key or the matched text."""
     body = {"status": STATUS_SKIPPED, "reason": SKIPPED_CONTENT_FILTER_REASON, "error": error,
             "cause": str(cause)[:STATUS_CAUSE_MAX_CHARS]}
+    logger.warning({"message": "Guardrail intervention skipped the file", "event": GUARDRAIL_INTERVENTION_LOG_EVENT,
+                    "code": error, "step": filename})
     return write_json(s3_client, uri_join(results_prefix_uri, filename), body)
 
 
