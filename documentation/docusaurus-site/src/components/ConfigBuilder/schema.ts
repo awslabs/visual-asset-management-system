@@ -1558,7 +1558,7 @@ const CORE_FIELDS: FieldMeta[] = [
         section: "pipelines-standard",
         advanced: true,
         min: 0,
-        help: "Sampling temperature of each analysis request (0–1, default 0.2). For a model that rejects the parameter, such as Claude Sonnet 5.5, set it to null in config.json and no temperature is sent; the GovCloud preset ships null.",
+        help: "Sampling temperature of each analysis request (0–1, default 0.2), or null to send none. A model that refuses the parameter (Claude Haiku 5.5, Opus 4.7, Opus 4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5) needs null: the builder sets it when such a model is chosen and this field holds 0.2 or is empty; otherwise set null in config.json. The GovCloud preset ships null.",
         visibleWhen: systemGenAi,
     },
     {
