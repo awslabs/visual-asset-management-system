@@ -27,4 +27,4 @@ export const SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT = Duration.minutes(10);
  * together with this value and fails until both are updated, so a change to the defaults cannot ship
  * without a new timestamp that makes the deployment write it.
  */
-export const AUTH_DEFAULTS_SEED_TIMESTAMP = "2026-12-03T00:00:00.000Z";
+export const AUTH_DEFAULTS_SEED_TIMESTAMP = "2026-12-11T00:00:00.000Z";

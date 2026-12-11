@@ -1,7 +1,47 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import importlib.util
 import os
+import sys
+import types
+
+# The modules the add-on tests import bind common.constants at import, during collection, and the
+# permission-template guardrail imports handlers.authz, which needs the real object-type mapping. The
+# repo-wide tests/conftest.py installs a bare mock, so the real module (pure data) is pinned here first,
+# as the auth conftest does.
+_BACKEND_PKG_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "backend"))
+
+
+def _install_real_constants():
+    common_pkg = sys.modules.get("common")
+    if not isinstance(common_pkg, types.ModuleType) or not hasattr(common_pkg, "__path__"):
+        common_pkg = types.ModuleType("common")
+        common_pkg.__path__ = [os.path.join(_BACKEND_PKG_DIR, "common")]
+        sys.modules["common"] = common_pkg
+    spec = importlib.util.spec_from_file_location(
+        "common.constants", os.path.join(_BACKEND_PKG_DIR, "common", "constants.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["common.constants"] = module
+    spec.loader.exec_module(module)
+
+
+_install_real_constants()
+
+# Environment the auth handlers read at import time.
+os.environ.setdefault("USER_STORAGE_TABLE_NAME", "test-user-table")
+os.environ.setdefault("COGNITO_AUTH_ENABLED", "true")
+os.environ.setdefault("AUTH_MODE", "cognito")
+os.environ.setdefault("API_FRONTED", "none")
+os.environ.setdefault("USER_POOL_ID", "test-pool-id")
+os.environ.setdefault("APP_CLIENT_ID", "test-client-id")
+os.environ.setdefault("COGNITO_BASE_URL", "https://cognito-idp.us-east-1.amazonaws.com")
+os.environ.setdefault("JWT_ISSUER_URL", "https://test.issuer.com")
+os.environ.setdefault("JWT_AUDIENCE", "test-audience")
+os.environ.setdefault("ALLOWED_IP_RANGES", "[]")
+os.environ.setdefault("IGNORED_PATHS", "[]")
+os.environ.setdefault("API_KEY_STORAGE_TABLE_NAME", "test-apikey-table")
+os.environ.setdefault("USER_ROLES_STORAGE_TABLE_NAME", "test-userroles-table")
 
 # boto3 region, needed before any module that builds a module-level dynamodb/s3 resource is imported.
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")

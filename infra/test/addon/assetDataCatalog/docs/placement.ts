@@ -34,6 +34,8 @@ export const identifiers: RegExp[] = [
     /\bSystem-AssetDataCatalog\b/,
     // CLI command group.
     /\bvamscli data-catalog\b/,
+    // Permission templates: asset-data-catalog-readonly.json, asset-data-catalog-user.json.
+    /\basset-data-catalog-[a-z-]+\.json\b/,
     // Links into the add-on's pages (/\basset-data-catalog\//) join with the registry row, which holds the
     // first such link.
 ];
