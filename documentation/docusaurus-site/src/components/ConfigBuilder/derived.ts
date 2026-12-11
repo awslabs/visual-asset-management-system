@@ -30,8 +30,12 @@
  */
 
 import type { ConfigShape, DerivedChange } from "./types";
-import { setByPath } from "./pathUtils";
+import { getByPath, setByPath } from "./pathUtils";
 import { applyAddonDerived } from "./addon";
+import {
+    SYSTEM_GENAI_DEFAULT_TEMPERATURE,
+    bedrockModelRejectsTemperature,
+} from "./fields/bedrockModelFormats";
 
 export interface DerivedResult {
     config: ConfigShape;
@@ -44,8 +48,40 @@ export interface DerivedResult {
  */
 export function applyDerived(input: ConfigShape): DerivedResult {
     const changes: DerivedChange[] = [];
-    const config = applyAddonDerived(input, changes);
+    let config = applySystemGenAiTemperatureDefault(input, changes);
+    config = applyAddonDerived(config, changes);
     return { config, changes };
+}
+
+/**
+ * getConfig() resolves an absent `bedrockModels.inference.temperature` to null (none sent) when the
+ * analysis or text model refuses a temperature (`BEDROCK_MODELS_WITHOUT_TEMPERATURE`), and 0.2
+ * otherwise. The builder has no absent state for the field: each preset carries the 0.2 default, and a
+ * cleared field is "". So when such a model is chosen and the field still holds one of those two, the
+ * builder writes the null getConfig() would resolve. Any other number is the operator's own and is kept;
+ * getConfig() refuses it, and validation.ts flags it (`system-genai-temperature-refused-by-model`).
+ */
+function applySystemGenAiTemperatureDefault(
+    config: ConfigShape,
+    changes: DerivedChange[]
+): ConfigShape {
+    const models = "app.pipelines.useSystemGenAiMetadata.bedrockModels";
+    const temperature = getByPath(config, `${models}.inference.temperature`);
+    if (temperature !== SYSTEM_GENAI_DEFAULT_TEMPERATURE && temperature !== "") return config;
+    const refusing = ["analysisModelId", "textModelId"].find((field) =>
+        bedrockModelRejectsTemperature(getByPath(config, `${models}.${field}`))
+    );
+    if (!refusing) return config;
+    changes.push({
+        path: `${models}.inference.temperature`,
+        to: null,
+        reason: `bedrockModels.${refusing} names a model that refuses a temperature, so none is sent (getConfig() resolves an absent temperature the same way).`,
+    });
+    return setByPath(
+        config,
+        "app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature",
+        null
+    );
 }
 
 /**

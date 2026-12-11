@@ -38,6 +38,7 @@ import {
     SYSTEM_GENAI_MIN_MAX_TOKENS,
     embeddingFamilySummary,
     embeddingModelFamily,
+    bedrockModelRejectsTemperature,
     bedrockProfilePrefixIssue,
     systemGenAiModelIdIssue,
 } from "./fields/bedrockModelFormats";
@@ -4341,6 +4342,34 @@ const CORE_RULES: Rule[] = [
         },
         message:
             "pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature must be a number between 0 and 1, or null in config.json to send no temperature (for a model that rejects the parameter).",
+    },
+    // (config.ts: "a model that refuses a temperature") ----- With the GenAI layer on, a number with an
+    // analysis or text model in BEDROCK_MODELS_WITHOUT_TEMPERATURE fails every analysis request.
+    // applyDerived() writes null over the preset's 0.2 or a cleared field when such a model is chosen,
+    // so this catches any other number.
+    {
+        id: "system-genai-temperature-refused-by-model",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature",
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId",
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.textModelId",
+        ],
+        appliesWhen: (c) =>
+            !!g(c, "app.pipelines.useSystemGenAiMetadata.enabled") &&
+            g(c, "app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis") !== false &&
+            typeof g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature"
+            ) === "number" &&
+            (bedrockModelRejectsTemperature(
+                g(c, "app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId")
+            ) ||
+                bedrockModelRejectsTemperature(
+                    g(c, "app.pipelines.useSystemGenAiMetadata.bedrockModels.textModelId")
+                )),
+        message:
+            'The analysis or text model refuses a temperature (Amazon Bedrock answers "`temperature` is deprecated for this model", so every analysis request fails). Clear pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature (the builder then writes null) or set it to null in config.json.',
     },
     ...(
         [

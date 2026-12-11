@@ -35,14 +35,15 @@ W = _load()
 
 ACCOUNT = "123456789012"
 GROUP = f"arn:aws:logs:us-east-1:{ACCOUNT}:log-group:/aws/vendedlogs/vamsPipelineWorkflows"
+ROLE = f"arn:aws:iam::{ACCOUNT}:role/oldprefix-workflowRole"
 
 
 def _arn(name):
     return f"arn:aws:states:us-east-1:{ACCOUNT}:stateMachine:{name}"
 
 
-def _error(code):
-    return ClientError({"Error": {"Code": code, "Message": code}}, "op")
+def _error(code, message=None):
+    return ClientError({"Error": {"Code": code, "Message": code if message is None else message}}, "op")
 
 
 class FakeSfn:
@@ -52,7 +53,7 @@ class FakeSfn:
         self.machines = {}  # arn -> logging configuration of the current revision
         self.versions = {}  # version arn -> logging configuration at publish time
         self.calls = []
-        self.fail_with = {}  # arn -> error code raised by update/publish
+        self.fail_with = {}  # arn -> error code (or (code, message)) raised by update/publish
 
     def add(self, name, include_data, version=None, version_has_data=None):
         arn = _arn(name)
@@ -68,7 +69,8 @@ class FakeSfn:
         if stateMachineArn in self.versions:
             return {"stateMachineArn": stateMachineArn, "loggingConfiguration": self.versions[stateMachineArn]}
         if stateMachineArn in self.machines:
-            return {"stateMachineArn": stateMachineArn, "loggingConfiguration": self.machines[stateMachineArn]}
+            return {"stateMachineArn": stateMachineArn, "roleArn": ROLE,
+                    "loggingConfiguration": self.machines[stateMachineArn]}
         raise _error("StateMachineDoesNotExist")
 
     def _publish(self, arn):
@@ -81,7 +83,8 @@ class FakeSfn:
         self.calls.append(("update", stateMachineArn, dict(kwargs), loggingConfiguration, publish))
         assert not kwargs, "only the logging configuration and publish may be sent"
         if stateMachineArn in self.fail_with:
-            raise _error(self.fail_with[stateMachineArn])
+            failure = self.fail_with[stateMachineArn]
+            raise _error(*failure) if isinstance(failure, tuple) else _error(failure)
         self.machines[stateMachineArn] = loggingConfiguration
         return {"stateMachineVersionArn": self._publish(stateMachineArn)} if publish else {}
 
@@ -236,6 +239,61 @@ def test_a_failure_is_reported_and_the_run_continues(tmp_path):
     assert result["counts"][W.OUTCOME_FAILED] == 1
     assert result["counts"][W.OUTCOME_UPDATED] == 1
     assert W.exit_status(result) == 1
+
+
+ROLE_REFUSAL = ("Neither the global service principal states.amazonaws.com, nor the regional one is "
+                "authorized to assume the provided role.")
+
+
+def test_a_failure_keeps_the_service_message(tmp_path):
+    sfn = FakeSfn()
+    bad = sfn.add("bad", True, version="1")
+    sfn.fail_with[bad] = ("ValidationException", "Invalid Logging Configuration")
+    dynamo = FakeDynamo([_row("bad", bad, bad + ":1")])
+
+    [line] = _report(_run(sfn, dynamo, tmp_path, dry_run=False))
+
+    assert line["outcome"] == W.OUTCOME_FAILED
+    assert line["error"] == "ValidationException"
+    assert line["errorMessage"] == "Invalid Logging Configuration"
+    assert "reason" not in line
+
+
+def test_a_role_step_functions_cannot_assume_is_named_with_its_repair(tmp_path):
+    """A workflow whose role an IAM role-name change deleted: report the cause and the save (#2606)."""
+    sfn = FakeSfn()
+    bad = sfn.add("bad", True, version="1")
+    sfn.fail_with[bad] = ("AccessDeniedException", ROLE_REFUSAL)
+    dynamo = FakeDynamo([_row("bad", bad, bad + ":1")])
+    logged = []
+
+    result = _run(sfn, dynamo, tmp_path, dry_run=False, log=logged.append)
+    [line] = _report(result)
+
+    assert line["outcome"] == W.OUTCOME_FAILED
+    assert line["error"] == "AccessDeniedException"
+    assert line["errorMessage"] == ROLE_REFUSAL
+    assert line["reason"] == W.REASON_ROLE_NOT_ASSUMABLE
+    assert line["roleArn"] == ROLE
+    assert "save the workflow again" in line["remedy"]
+    [console] = [entry for entry in logged if "db1:bad" in entry]
+    assert ROLE in console and "save the workflow again" in console
+    assert ".." not in console
+    assert W.exit_status(result) == 1
+
+
+def test_the_runners_own_access_denial_is_not_called_a_role_problem(tmp_path):
+    sfn = FakeSfn()
+    bad = sfn.add("bad", True, version="1")
+    sfn.fail_with[bad] = ("AccessDeniedException", "User: arn:aws:iam::123456789012:user/op is not "
+                          "authorized to perform: states:UpdateStateMachine")
+    dynamo = FakeDynamo([_row("bad", bad, bad + ":1")])
+
+    [line] = _report(_run(sfn, dynamo, tmp_path, dry_run=False))
+
+    assert line["error"] == "AccessDeniedException"
+    assert "states:UpdateStateMachine" in line["errorMessage"]
+    assert "reason" not in line and "remedy" not in line
 
 
 def test_throttling_is_retried_with_backoff(tmp_path):
