@@ -127,12 +127,14 @@ A file is uploaded to Physna in one multipart request, not in parts, and the syn
 **Memory is the binding constraint, at roughly half the configured function memory.** The Lambda downloads the file to `/tmp`, reads it fully into memory, and the HTTP client then builds a second complete copy of those bytes as the multipart request body. Peak memory is therefore about twice the file size, which puts the practical ceiling near **2.4 GB** at the default 5308 MB function memory.
 
 :::warning[Raising ephemeral storage alone does not raise the supported file size]
-The ephemeral storage budget only has to clear the memory ceiling. A file larger than the memory bound stages to `/tmp` successfully and then fails partway through the upload with an out-of-memory error, which surfaces as a `failed` sync-tracking record and a redelivered Amazon SQS message rather than as a clear size rejection. To support genuinely larger files, the upload has to stream the multipart body instead of buffering it — raising the disk budget past the memory bound only changes where the failure happens.
+The ephemeral storage budget only has to clear the memory ceiling. A file larger than the memory bound stages to `/tmp` successfully and then fails partway through the upload with an out-of-memory error, which, without the size check described below, surfaces as a `failed` sync-tracking record and a redelivered Amazon SQS message rather than as a clear size rejection. To support genuinely larger files, the upload has to stream the multipart body instead of buffering it — raising the disk budget past the memory bound only changes where the failure happens.
 :::
 
 Both sync Lambdas carry the same ephemeral storage budget, because `physnaAssetSync` repairs drift by calling the same staged-upload path that `physnaFileSync` uses. Sizing only one of them would make the same file succeed or fail depending on which event delivered it.
 
 Sustained throughput also matters at the top of the range: the 15-minute timeout has to cover both transfers, so a multi-gigabyte file needs several MB/s to Physna to complete at all. Files that exceed these bounds are best excluded from the synced extension set rather than retried.
+
+The sync enforces the memory bound with the constant `PHYSNA_MAX_SYNC_FILE_BYTES` (2.4 GiB) in `physnaFileSync.py`. A file larger than that is not downloaded or uploaded: the function logs a warning, records the file in sync tracking with status `skipped` and the size in the message, and acknowledges the Amazon SQS message so it is not redelivered. A Physna copy that already exists is left as it is. The constant has to be revisited if the function memory changes.
 
 ---
 
