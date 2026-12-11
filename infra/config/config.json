@@ -142,14 +142,14 @@
                 "useFargateRenderer": false,
                 "useGenAiAnalysis": true,
                 "bedrockModels": {
-                    "analysisModelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+                    "analysisModelId": "global.anthropic.claude-haiku-5-5",
                     "textModelId": "",
                     "analysisModelSupportsImages": true,
                     "embeddingModelId": "amazon.titan-embed-text-v2:0",
                     "embeddingDimensions": 1024,
                     "inference": {
                         "maxTokens": 2048,
-                        "temperature": 0.2
+                        "temperature": null
                     }
                 },
                 "lambdaLimits": {
@@ -184,7 +184,7 @@
                 "useCodeBuild": true,
                 "autoRegisterWithVAMS": true,
                 "autoRegisterAutoTriggerOnFileUpload": false,
-                "bedrockModelId": "global.anthropic.claude-sonnet-5-5",
+                "bedrockModelId": "global.anthropic.claude-opus-5-5",
                 "openAi": {
                     "modelId": "",
                     "apiKeySecretArn": ""

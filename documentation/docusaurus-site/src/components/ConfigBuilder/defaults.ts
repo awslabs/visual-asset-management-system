@@ -314,14 +314,15 @@ const COMMERCIAL: ConfigShape = {
                 useFargateRenderer: false,
                 useGenAiAnalysis: true,
                 bedrockModels: {
-                    analysisModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+                    analysisModelId: "global.anthropic.claude-haiku-5-5",
                     textModelId: "",
                     analysisModelSupportsImages: true,
                     embeddingModelId: "amazon.titan-embed-text-v2:0",
                     embeddingDimensions: 1024,
+                    // Claude Haiku 5.5 refuses a temperature, so none is sent.
                     inference: {
                         maxTokens: 2048,
-                        temperature: 0.2,
+                        temperature: null,
                     },
                 },
                 lambdaLimits: {
@@ -356,7 +357,7 @@ const COMMERCIAL: ConfigShape = {
                 useCodeBuild: true,
                 autoRegisterWithVAMS: true,
                 autoRegisterAutoTriggerOnFileUpload: false,
-                bedrockModelId: "global.anthropic.claude-sonnet-5-5",
+                bedrockModelId: "global.anthropic.claude-opus-5-5",
                 openAi: { modelId: "", apiKeySecretArn: "" },
                 allowInternetResearch: false,
                 bedrockGuardrail: { guardrailId: "", guardrailVersion: "" },
@@ -590,16 +591,17 @@ function buildGovCloud(): ConfigShape {
     // calls Amazon Bedrock with no guardrail, so the deployment creates one there as in commercial.
     cfg.app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled = true;
     // The GovCloud preset names the "us-gov." inference profile; getConfig() also accepts a "us."
-    // profile there, with a warning.
+    // profile there, with a warning. Claude Haiku 5.5 refuses a temperature, so the preset sends none,
+    // as the commercial one does.
     cfg.app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId =
-        "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0";
+        "us-gov.anthropic.claude-haiku-5-5";
     // Left empty: one model id serves the Video SOP/BOM pipeline's text and vision calls, and the
     // commercial default is a "global." inference profile, which getConfig() rejects here.
     cfg.app.pipelines.useGenAiVideoSopBom.bedrockModelId = "";
-    // AgentCore Runtime is commercial-only, so the restricted presets ship the Fargate runtime with
-    // the model id left for the operator, as for the labeling pipeline above.
+    // AgentCore Runtime is commercial-only, so the restricted presets ship the Fargate runtime. The
+    // GovCloud preset names Claude Opus 5.5 through its "us-gov." inference profile.
     cfg.app.pipelines.useGenAiCadStepAgent.runtime = "fargate";
-    cfg.app.pipelines.useGenAiCadStepAgent.bedrockModelId = "";
+    cfg.app.pipelines.useGenAiCadStepAgent.bedrockModelId = "us-gov.anthropic.claude-opus-5-5";
     // Left empty for the same reason as the labeling model id: the "global." inference profile exists only
     // in the commercial partition.
     cfg.app.pipelines.useImageTo3d.models.blenderagent.bedrockModelId = "";
@@ -632,6 +634,10 @@ function buildEuSovereign(): ConfigShape {
     // pipeline's GenAI layer is off: enabling the pipeline there yields an attributes-only run.
     cfg.app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId = "";
     cfg.app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId = "";
+    // With no model preset, the template keeps the default temperature the GovCloud preset leaves out.
+    cfg.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature = 0.2;
+    // No GenAI CAD STEP agent model is verified in the partition either, so the id is left for the operator.
+    cfg.app.pipelines.useGenAiCadStepAgent.bedrockModelId = "";
     cfg.app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis = false;
     // Amazon Bedrock Guardrails availability there is unverified and the attributes-only pipeline makes
     // no Amazon Bedrock call, so no guardrail is created; turning on the GenAI layer requires one.
