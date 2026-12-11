@@ -654,7 +654,9 @@ export class MirisUploadConstruct extends Construct {
                     id: "AwsSolutions-IAM5",
                     reason:
                         "Cancelling the .sync Batch task terminates a job whose id is generated at submit " +
-                        "time; Region and account are pinned.",
+                        "time, so batch:TerminateJob is granted on job ARNs (job/*) in this account and " +
+                        "Region. The breadth is intentional so the policy also applies to pipelines outside " +
+                        "VAMS's own workflows; tighter per-workflow scoping is planned for a later revision.",
                     appliesTo: [{ regex: MIRIS_UPLOAD_BATCH_JOB_REGEX }],
                 },
             ],
