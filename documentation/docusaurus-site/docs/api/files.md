@@ -522,11 +522,11 @@ The file is written as a new Amazon S3 version with the same content, recorded w
 }
 ```
 
-| Field              | Type   | Required | Description                                                                                            |
-| ------------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------ |
-| `filePath`         | string | Yes      | Relative file path.                                                                                    |
-| `primaryType`      | string | Yes      | The primary type designation. One of `''`, `primary`, `lod1`, `lod2`, `lod3`, `lod4`, `lod5`, `other`. |
-| `primaryTypeOther` | string | No       | Custom type label. Required when `primaryType` is `other`, and only allowed in that case.              |
+| Field              | Type   | Required | Description                                                                                                                                                                                                            |
+| ------------------ | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `filePath`         | string | Yes      | Relative file path.                                                                                                                                                                                                    |
+| `primaryType`      | string | Yes      | The primary type designation. One of `''`, `primary`, `lod1`, `lod2`, `lod3`, `lod4`, `lod5`, `other`.                                                                                                                 |
+| `primaryTypeOther` | string | No       | Custom type label. Required when `primaryType` is `other`, and only allowed in that case. A value holding a control character, or `=?` followed later by `?=` (the RFC 2047 encoded-word form), is refused with `400`. |
 
 **Response:**
 

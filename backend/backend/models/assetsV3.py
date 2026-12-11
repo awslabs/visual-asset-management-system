@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import re
+import unicodedata
 from customLogging.logger import safeLogger
 from common.validators import (
     bucket_existing_key_pattern,
@@ -930,6 +932,15 @@ class RevertFileVersionResponseModel(BaseModel, extra='ignore'):
     revertedFromVersionId: str
     newVersionId: str
 
+# Amazon S3 decodes an RFC 2047 encoded word in a user-metadata value on write, so a primary type typed in that
+# form is not stored as typed and can carry control characters once decoded.
+_ENCODED_WORD_FORM = re.compile(r"=\?.*\?=", re.DOTALL)
+
+
+def _has_control_character(value: str) -> bool:
+    return any(unicodedata.category(ch) == 'Cc' for ch in value)
+
+
 class SetPrimaryFileRequestModel(BaseModel, extra='ignore'):
     """Request model for setting a file's primary type metadata"""
     filePath: str = Field(min_length=1, max_length=MAX_S3_KEY_LENGTH)
@@ -963,6 +974,15 @@ class SetPrimaryFileRequestModel(BaseModel, extra='ignore'):
         if primary_type != 'other' and values.get('primaryTypeOther'):
             raise ValueError("primaryTypeOther should only be provided when primaryType is 'other'")
         
+        # Refuse a value S3 would not store as typed, without echoing it
+        primary_type_other = values.get('primaryTypeOther')
+        if primary_type_other:
+            if _has_control_character(primary_type_other):
+                raise ValueError("primaryTypeOther must not contain control characters")
+            if _ENCODED_WORD_FORM.search(primary_type_other):
+                raise ValueError("primaryTypeOther must not contain '=?' followed by '?=' "
+                                 "(the RFC 2047 encoded-word form)")
+
         # Validate primaryTypeOther length
         if values.get('primaryTypeOther'):
             (valid, message) = validate({

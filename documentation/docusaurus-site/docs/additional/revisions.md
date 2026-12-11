@@ -55,6 +55,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Isaac Sim connector transfer errors say why** — A refused upload or download names the reason vamscli reports for each failed file, such as `Access forbidden. Not Authorized`, beside the file's key. (issue #2609)
 -   **Workflow logging migration step says why a workflow failed** — The `workflowStateMachineLogging` step reports the service's message with a `failed` workflow and, for a state machine whose role Step Functions cannot assume (a role an IAM role-name change deleted), the role and the repair: save the workflow again with its pipeline list. (issue #2606)
 -   **Lighter user roles listing** — `GET /user-roles` builds one authorization enforcer per request and groups user-role rows by user in a dictionary, so the grouping after the table read grows linearly with the number of rows. The response and its paging are unchanged. (issue #2565)
+-   **Custom primary types are stored as typed** — Setting a file's primary type to `other` refuses a `primaryTypeOther` that holds a control character or is written in the RFC 2047 encoded-word form (`=?` followed later by `?=`), which Amazon S3 would decode on write. (issue #2600)
 
 **Other changes:**
 
