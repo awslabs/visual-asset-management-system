@@ -83,30 +83,34 @@ const ALB_SECURITY_HEADERS: Record<string, string> = {
 };
 
 /**
- * Partitions where Elastic Load Balancing publishes `ELBSecurityPolicy-TLS13-1-2-2021-06`, the CDK
- * `RECOMMENDED_TLS` value: commercial, AWS GovCloud (US) and the AWS European Sovereign Cloud. An
- * unknown policy name is rejected at deploy time, so a partition joins this list only once the name is
- * confirmed there; the China and ISO partitions are not listed for that reason.
+ * The web ALB HTTPS listener's security policy per partition. Every entry accepts TLS 1.3 and TLS 1.2
+ * and refuses TLS 1.1 and TLS 1.0. An unknown policy name is rejected at deploy time, so a partition is
+ * listed only once its policy name is confirmed there; the China and ISO partitions are not listed and
+ * keep the default their partition applies.
  *
- * For the AWS European Sovereign Cloud, the partition's copy of the ALB security policy page lists the
- * policy (https://docs.aws.eu/elasticloadbalancing/latest/application/describe-ssl-policies.html), and
- * its Elastic Load Balancing differences page names no difference for security policies
- * (https://docs.aws.eu/esc/latest/userguide/elasticloadbalancing.html).
+ * - `aws` and `aws-eusc`: `ELBSecurityPolicy-TLS13-1-2-2021-06`, the CDK `RECOMMENDED_TLS` value.
+ *   For the AWS European Sovereign Cloud, the partition's copy of the ALB security policy page lists the
+ *   policy (https://docs.aws.eu/elasticloadbalancing/latest/application/describe-ssl-policies.html), and
+ *   its Elastic Load Balancing differences page names no difference for security policies
+ *   (https://docs.aws.eu/esc/latest/userguide/elasticloadbalancing.html).
+ * - `aws-us-gov`: `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09`, the FIPS policy the ALB security
+ *   policy page recommends: FIPS-approved AES-GCM ciphers only, with hybrid post-quantum key exchange
+ *   for TLS 1.3 clients that offer it and classical key exchange for the rest. It applies whether or
+ *   not `app.useFips` is set; that flag does not select this policy.
  */
-const PARTITIONS_WITH_RECOMMENDED_TLS_POLICY: ReadonlySet<string> = new Set([
-    "aws",
-    "aws-us-gov",
-    "aws-eusc",
+const ALB_LISTENER_SSL_POLICY_BY_PARTITION: ReadonlyMap<string, elbv2.SslPolicy> = new Map([
+    ["aws", elbv2.SslPolicy.RECOMMENDED_TLS], // ELBSecurityPolicy-TLS13-1-2-2021-06
+    ["aws-us-gov", elbv2.SslPolicy.FIPS_TLS13_12_RES_PQ], // ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09
+    ["aws-eusc", elbv2.SslPolicy.RECOMMENDED_TLS], // ELBSecurityPolicy-TLS13-1-2-2021-06
 ]);
 
 /**
- * The SSL policy for the web ALB's HTTPS listener in `partition`: `RECOMMENDED_TLS` where that name is
- * published, otherwise `undefined`, which leaves the listener on the default its partition applies.
+ * The SSL policy for the web ALB's HTTPS listener in `partition`, from
+ * `ALB_LISTENER_SSL_POLICY_BY_PARTITION`; `undefined` for an unlisted partition, which leaves the
+ * listener on the default its partition applies.
  */
 export function albListenerSslPolicy(partition: string): elbv2.SslPolicy | undefined {
-    return PARTITIONS_WITH_RECOMMENDED_TLS_POLICY.has(partition)
-        ? elbv2.SslPolicy.RECOMMENDED_TLS
-        : undefined;
+    return ALB_LISTENER_SSL_POLICY_BY_PARTITION.get(partition);
 }
 
 /** Elastic Load Balancing limit on a load balancer name. */
@@ -201,8 +205,9 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             port: 443, // The port on which the ALB listens
             certificates: [acmDomainCertificate], // The certificate to use for the listener
             // Minimum TLS version + cipher suite for the web front. The ELB default policy still
-            // negotiates TLS 1.0 and TLS 1.1; ELBSecurityPolicy-TLS13-1-2-2021-06 (the CDK
-            // `RECOMMENDED_TLS` value) raises the floor to TLS 1.2 while still accepting TLS 1.3.
+            // negotiates TLS 1.0 and TLS 1.1; the policies `albListenerSslPolicy` returns raise the
+            // floor to TLS 1.2 while still accepting TLS 1.3 (in AWS GovCloud (US) with FIPS-approved
+            // ciphers, whatever `app.useFips` is set to).
             //
             // A named policy is asserted in the commercial, AWS GovCloud (US) and AWS European
             // Sovereign Cloud partitions (`albListenerSslPolicy`), because ELB does not publish the

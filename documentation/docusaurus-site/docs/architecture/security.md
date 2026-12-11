@@ -477,7 +477,14 @@ The policy covers every path on the distribution, including the API at `/api/*`.
 
 #### Application Load Balancer Listener TLS
 
-When the web application is served through the Application Load Balancer (`app.useAlb.enabled`), its HTTPS listener on port 443 uses the `ELBSecurityPolicy-TLS13-1-2-2021-06` security policy in the commercial partition, AWS GovCloud (US) and the AWS European Sovereign Cloud. That policy accepts TLS 1.3 and TLS 1.2 and rejects TLS 1.1 and TLS 1.0, so a client that supports only TLS 1.1 or TLS 1.0 cannot connect. In any other partition VAMS sets no policy, and the listener keeps the default security policy Elastic Load Balancing applies there. The port 80 listener only redirects to HTTPS and carries no security policy.
+When the web application is served through the Application Load Balancer (`app.useAlb.enabled`), its HTTPS listener on port 443 uses the security policy below. Both policies accept TLS 1.3 and TLS 1.2 and reject TLS 1.1 and TLS 1.0, so a client that supports only TLS 1.1 or TLS 1.0 cannot connect.
+
+| Partition                                              | Security policy                                   | Ciphers                                                                                           |
+| ------------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Commercial and AWS European Sovereign Cloud            | `ELBSecurityPolicy-TLS13-1-2-2021-06`             | TLS 1.3: AES-GCM and ChaCha20-Poly1305. TLS 1.2: ECDHE with AES-GCM or AES-CBC (SHA-256, SHA-384) |
+| AWS GovCloud (US), whether or not `app.useFips` is set | `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09` | FIPS-approved only. TLS 1.3: AES-GCM. TLS 1.2: ECDHE with AES-GCM                                 |
+
+The GovCloud policy is the FIPS policy Elastic Load Balancing recommends. It also offers hybrid post-quantum key exchange on TLS 1.3 to clients that support it; other clients use classical key exchange. A client that offers no FIPS-approved TLS 1.3 or TLS 1.2 AES-GCM cipher cannot connect to the web application in GovCloud. In any other partition VAMS sets no policy, and the listener keeps the default security policy Elastic Load Balancing applies there. The port 80 listener only redirects to HTTPS and carries no security policy.
 
 ### Data Sent to Amazon Bedrock
 
