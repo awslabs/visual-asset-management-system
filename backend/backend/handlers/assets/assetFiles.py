@@ -87,7 +87,8 @@ from models.assetsV3 import (
     CopyFileRequestModel, ArchiveFileRequestModel, UnarchiveFileRequestModel, DeleteFileRequestModel,
     FileOperationResponseModel, RevertFileVersionRequestModel, RevertFileVersionResponseModel,
     SetPrimaryFileRequestModel, SetPrimaryFileResponseModel, CreateFolderRequestModel, CreateFolderResponseModel,
-    DeleteAssetPreviewResponseModel, DeleteAuxiliaryPreviewAssetFilesRequestModel, DeleteAuxiliaryPreviewAssetFilesResponseModel
+    DeleteAssetPreviewResponseModel, DeleteAuxiliaryPreviewAssetFilesRequestModel, DeleteAuxiliaryPreviewAssetFilesResponseModel,
+    MAX_DOWNLOAD_RESPONSE_BYTES
 )
 from handlers.assets.assetVersions import validate_asset_version_exists, get_all_asset_versions
 from common.compliance.quarantineGuard import (
@@ -5918,6 +5919,15 @@ def handle_set_primary_file(event, context) -> APIGatewayProxyResponseV2:
         logger.exception(f"Internal error: {e}")
         return internal_error(event=event)
 
+LIST_FILES_TOO_LARGE_MESSAGE = "File list too large; request a smaller pageSize"
+
+
+def list_files_response_bytes(response) -> int:
+    """The size of a file list response as the Lambda proxy sends it: the JSON body, escaped once more
+    inside the proxy envelope (non-ASCII characters of a key cost six bytes each as \\uXXXX escapes)."""
+    return len(json.dumps(json.dumps(response.dict(), default=str)))
+
+
 def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
     """Handle GET /listFiles requests
     
@@ -5999,6 +6009,13 @@ def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
             show_archived=show_archived
         )
         
+        # Long non-ASCII keys can push a full page over the Lambda response limit, which API Gateway
+        # reports as an opaque 502. Refuse with a 400 the caller can act on, as bulk download does.
+        if list_files_response_bytes(response) > MAX_DOWNLOAD_RESPONSE_BYTES:
+            logger.warning("File list response over the response budget; request refused",
+                           extra={'itemCount': len(response.items)})
+            return validation_error(body={'message': LIST_FILES_TOO_LARGE_MESSAGE}, event=event)
+
         log_action(event, "fileList", database_id=path_params['databaseId'], asset_id=path_params['assetId'],
                    item_count=len(response.items),
                    request_parameters={**query_params, "showArchived": show_archived})
