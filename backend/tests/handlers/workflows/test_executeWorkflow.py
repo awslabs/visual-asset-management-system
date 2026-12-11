@@ -239,6 +239,30 @@ class TestMetadataSources:
         assert view["VAMS"]["assetMetadata"] == {"PROMPT": "on the asset"}
         assert view["VAMS"]["databaseMetadata"] == {"owner": "eng"}
 
+    @pytest.mark.parametrize("filters,expected", [
+        ({"allow": ["*"], "exclude": ["/catalog/tables/*"]}, ["/catalog/tables/*"]),
+        (None, []),
+    ])
+    def test_execute_hands_the_workflow_exclude_list_to_the_expansion(self, filters, expected):
+        wf, pipe = TestExecuteOrchestration()._results_only_workflow()
+        wf = dict(wf)
+        wf["systemConfig"] = dict(wf["systemConfig"])
+        wf["systemConfig"].pop("inputFileFilters", None)
+        if filters is not None:
+            wf["systemConfig"]["inputFileFilters"] = filters
+        p = TestExecuteOrchestration()._patches(workflow=wf, pipeline=pipe)
+        body = {"inputFiles": [], "metadataSourceAssets": [{"databaseId": "db1", "assetId": "a1"}]}
+        with p["get_workflow"], p["get_pipeline"], p["get_asset"], p["default_bucket"], \
+             p["asset_bucket"], p["enforcer"], p["claims"], \
+             patch(f"{MOD}._fetch_metadata", return_value=[]), \
+             patch(f"{MOD}._build_grouped_metadata", wraps=ewv2._build_grouped_metadata) as m_build, \
+             patch(f"{MOD}.s3c"), patch(f"{MOD}.sfn_client") as m_sfn, patch(f"{MOD}.dynamodb") as m_dynamo:
+            m_sfn.start_execution.return_value = {"executionArn": "arn:exec"}
+            m_dynamo.Table.return_value = MagicMock()
+            resp = ewv2.lambda_handler(_event(body=body), MagicMock())
+        assert resp["statusCode"] == 200, resp["body"]
+        assert m_build.call_args.kwargs["exclude_patterns"] == expected
+
     def test_source_assets_do_not_become_input_files(self):
         # The whole point of separate request fields: an arity-'none' workflow rejects input files, so a
         # source that leaked into inputFiles would fail its own validation (and would resolve an output

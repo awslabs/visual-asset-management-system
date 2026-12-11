@@ -756,7 +756,8 @@ def _collapse_selections(selections):
     return [s for s in distinct if s in kept]
 
 
-def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=None, folder=None):
+def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=None, folder=None,
+                          exclude_patterns=None):
     """The current files under one whole-asset or folder selection: (files, omitted, exact).
 
     `files` are asset-relative keys ('/sub/m.glb') in S3 key order, at most `limit` of them; `omitted`
@@ -765,7 +766,9 @@ def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=Non
 
     ListObjectsV2 returns current objects only, so an archived file (whose current version is a delete
     marker) is never listed. Folder markers (keys ending in '/') and generated preview files
-    (PREVIEW_FILE_PATTERN) are skipped; neither is a file of the asset a pipeline should describe.
+    (PREVIEW_FILE_PATTERN) are skipped; neither is a file of the asset a pipeline should describe. A file
+    whose asset-relative path matches `exclude_patterns` (the workflow's inputFileFilters.exclude) is
+    skipped the same way: not returned and not counted in `omitted`.
 
     For a folder of a single-file `location`, `prefix` is `folder_listing_prefix(location, folder)`: a key is
     kept when `in_folder` places it in `folder`, and its path is `relative_path_in`, so the copy named like the
@@ -789,6 +792,8 @@ def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=Non
                 relative = "/" + key[len(asset_root_prefix):]
             else:
                 continue
+            if exclude_patterns and ev._matches_any(relative, exclude_patterns):
+                continue
             if len(files) < limit:
                 files.append(relative)
             else:
@@ -801,7 +806,7 @@ def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=Non
         request["ContinuationToken"] = token
 
 
-def _expand_asset_selections(order, grouped, asset_records):
+def _expand_asset_selections(order, grouped, asset_records, exclude_patterns=None):
     """The file records metadataInputs.assetFileMetadata adds, per asset group.
 
     Returns ({(databaseId, assetId): {selections, files, omitted, exact}}, truncated) where `files` are
@@ -863,11 +868,12 @@ def _expand_asset_selections(order, grouped, asset_records):
                 # Exactly one leading '/' marks the path, so '//' is the folder of the keys with an empty
                 # segment after the location ('A1//'), not the whole asset (#1977)
                 files, omitted, exact = _list_selection_files(
-                    bucket, root_prefix + selection[1:], root_prefix, limit)
+                    bucket, root_prefix + selection[1:], root_prefix, limit,
+                    exclude_patterns=exclude_patterns)
             else:
                 files, omitted, exact = _list_selection_files(
                     bucket, folder_listing_prefix(root, selection), root_prefix, limit, location=root,
-                    folder=selection)
+                    folder=selection, exclude_patterns=exclude_patterns)
             files = [f for f in files if f not in explicit]
             budget -= len(files)
             expansion["files"].extend(files)
@@ -1092,7 +1098,7 @@ def _intake_metadata_inputs(workflow_metadata_inputs, pipeline_records, resolved
 
 def _build_grouped_metadata(selected_inputs, asset_records, metadata_inputs, event,
                             metadata_source_assets=None, metadata_source_databases=None,
-                            notices=None):
+                            notices=None, exclude_patterns=None):
     """Build the v2 grouped metadata envelope for the selected inputs plus any named metadata-source
     entities, honoring the workflow's metadataInputs gate (asset/file/attribute/database toggles). One
     assets[] entry per unique involved asset; per-file records for file metadata/attributes.
@@ -1160,7 +1166,8 @@ def _build_grouped_metadata(selected_inputs, asset_records, metadata_inputs, eve
     # before the reads so the expanded files' metadata joins the same bounded worker pool.
     expansions, truncated_expansions = ({}, [])
     if want_expansion:
-        expansions, truncated_expansions = _expand_asset_selections(order, grouped, asset_records)
+        expansions, truncated_expansions = _expand_asset_selections(
+            order, grouped, asset_records, exclude_patterns=exclude_patterns)
 
     # Collect every metadata read as a job keyed by what it populates, then run them together.
     jobs = []
@@ -3478,7 +3485,8 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
         selected_inputs, asset_records,
         _intake_metadata_inputs(metadata_inputs, pipeline_records, resolved_configs), event,
         metadata_source_assets=metadata_source_assets,
-        metadata_source_databases=metadata_source_databases, notices=capture_notices)
+        metadata_source_databases=metadata_source_databases, notices=capture_notices,
+        exclude_patterns=((workflow.get("systemConfig", {}) or {}).get("inputFileFilters") or {}).get("exclude") or [])
 
     # 12) Launch + persist.
     trigger_type_stored = TRIGGER_TYPE_TO_STORED.get(request_model.triggerType, "Manual")

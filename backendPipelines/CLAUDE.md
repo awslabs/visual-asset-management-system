@@ -972,7 +972,7 @@ partition. Author it with the block for your execution type present but empty:
 `assetMetadata`, `fileMetadata`, `fileAttributes`, `databaseMetadata` (each `true` when omitted) and
 two opt-in sections (each `false` when omitted). `assetFileMetadata: true` makes a whole-asset (`/`) or
 folder selection carry one record per current file under it (`"expanded": true`, at most 500 per
-selection, archived and `*.previewFile.*` files left out) with a `fileExpansion` block on the asset
+selection, archived and `*.previewFile.*` files and files the workflow's `inputFileFilters.exclude` names left out) with a `fileExpansion` block on the asset
 group saying how many were left out; read them with `file_metadata_for` / `file_attributes_for` like
 any file record. `metadataSchema: true` adds a top-level `metadataSchemas` list, per involved
 database, of the aggregated schema fields (its own and `GLOBAL`) for `assetMetadata`, `fileMetadata`
