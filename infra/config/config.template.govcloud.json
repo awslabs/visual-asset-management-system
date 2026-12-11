@@ -142,7 +142,7 @@
                 "useFargateRenderer": false,
                 "useGenAiAnalysis": true,
                 "bedrockModels": {
-                    "analysisModelId": "us-gov.anthropic.claude-sonnet-5-5",
+                    "analysisModelId": "us-gov.anthropic.claude-haiku-5-5",
                     "textModelId": "",
                     "analysisModelSupportsImages": true,
                     "embeddingModelId": "amazon.titan-embed-text-v2:0",
@@ -184,7 +184,7 @@
                 "useCodeBuild": true,
                 "autoRegisterWithVAMS": true,
                 "autoRegisterAutoTriggerOnFileUpload": false,
-                "bedrockModelId": "",
+                "bedrockModelId": "us-gov.anthropic.claude-opus-5-5",
                 "openAi": {
                     "modelId": "",
                     "apiKeySecretArn": ""
