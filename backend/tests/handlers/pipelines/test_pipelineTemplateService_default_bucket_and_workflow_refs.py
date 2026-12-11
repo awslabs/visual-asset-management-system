@@ -131,8 +131,9 @@ class TestDeleteWarningNamesOnlyReadableWorkflows:
         text = " ".join(json.loads(resp["body"])["warnings"])
         assert "'wfdb:wf0' (trigger 'fileUpload')" in text and "'wfdb:wf1'" in text
         assert "not shown" not in text
-        assert all(c.args[1] == "GET" and c.args[0]["object__type"] == "workflow"
-                   for c in enforcer.enforce.call_args_list)
+        calls = enforcer.enforce.call_args_list
+        assert len(calls) == 3
+        assert {(c.args[0]["object__type"], c.args[1]) for c in calls} == {("workflow", "GET")}
 
     def test_missing_or_empty_claims_fail_closed(self):
         table = TestDeleteWarnsAboutWorkflowSteps._workflows(self.USES)
