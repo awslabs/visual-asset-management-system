@@ -39,6 +39,9 @@ HTTP_TIMEOUT = (5, 15)
 MAX_REDIRECTS = 3
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _DISCOVERY_PATH = "/.well-known/openid-configuration"
+_ISSUER_NEXT_STEP = (
+    "pass --issuer with the issuer that signs the IdP's access tokens (the deployment's lambdaAuthorizorJWTIssuerUrl)"
+)
 DEFAULT_OUTPUT = "vams-mcp-remote-auth.json"
 DEFAULT_COGNITO_SCOPES = ("openid", "email", "profile")
 # A Cognito app client id: word characters and '+', at most 128 (the service's own pattern).
@@ -163,17 +166,20 @@ def _expected_issuer(url: str, base: str) -> str:
 
 def _discovery(
     issuer: str, explicit: Optional[str] = None, fallback_issuer: Optional[str] = None,
-    errors: Optional[List[str]] = None,
+    errors: Optional[List[str]] = None, next_step: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Read the discovery document from ``issuer`` (the published path applies), else from ``fallback_issuer``.
 
-    A document counts only when it names a ``jwks_uri`` and the issuer it was read for; otherwise the next
-    URL is tried. A document that names another issuer is refused when no URL gives a valid one. Each read
-    that fails adds its reason to ``errors`` when a list is given.
+    A document counts only when it names a ``jwks_uri`` and either the issuer it was read for or the
+    operator's ``fallback_issuer`` (an IdP whose issuer URL serves no document names it from the provider
+    URL); otherwise the next URL is tried. A document that names another issuer is refused when no URL
+    gives a valid one, with ``next_step`` appended. Each read that fails adds its reason to ``errors``
+    when a list is given.
     """
     candidates = [(_discovery_url(issuer, explicit), issuer)]
     if fallback_issuer:
         candidates.append((_discovery_url(fallback_issuer), fallback_issuer))
+    operator_issuer = fallback_issuer.rstrip("/") if fallback_issuer else None
     mismatches: List[str] = []
     for url, base in dict.fromkeys(candidates):
         try:
@@ -182,22 +188,24 @@ def _discovery(
             reason = str(exc)
         else:
             expected, named = _expected_issuer(url, base), _set(document.get("issuer"))
+            accepted = list(dict.fromkeys(value for value in (expected, operator_issuer) if value))
             if not _set(document.get("jwks_uri")):
                 reason = f"{url} names no jwks_uri"
             elif not named:
                 reason = f"{url} names no issuer"
-            elif named.rstrip("/") != expected:
-                reason = f"{url} names the issuer '{named}', not '{expected}'"
+            elif named.rstrip("/") not in accepted:
+                reason = f"{url} names the issuer '{named}', not {' or '.join(repr(value) for value in accepted)}"
                 mismatches.append(reason)
             else:
                 return document
         if errors is not None:
             errors.append(reason)
     if mismatches:
-        raise SetupError(
+        message = (
             f"the OpenID Connect discovery document is refused: {'; '.join(mismatches)}. A discovery document "
             "must name the issuer it is read for"
         )
+        raise SetupError(f"{message}; {next_step}" if next_step else message)
     return None
 
 
@@ -283,12 +291,12 @@ def build_settings(args: argparse.Namespace, amplify: Dict[str, Any]) -> RemoteA
         discovery_errors: List[str] = []
         document = _discovery(
             provider_url, _set(amplify.get("externalOAuthIdpDiscoveryEndpoint")), fallback_issuer=args.issuer,
-            errors=discovery_errors,
+            errors=discovery_errors, next_step=_ISSUER_NEXT_STEP,
         )
         if document is None:
             raise SetupError(
                 f"the external IdP's OpenID Connect discovery document could not be read "
-                f"({'; '.join(discovery_errors)}); pass --issuer with the issuer that signs the IdP's access tokens"
+                f"({'; '.join(discovery_errors)}); {_ISSUER_NEXT_STEP}"
             )
         issuer = args.issuer or _set(document.get("issuer"))
         jwks_uri = _set(document.get("jwks_uri"))
