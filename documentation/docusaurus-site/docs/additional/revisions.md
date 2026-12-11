@@ -61,6 +61,9 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Other changes:**
 
+-   **List files refuses an oversized page** — The file list answers `400` with `File list too large; request a smaller pageSize` when a page's response would pass the 6 MB Lambda response limit (a `pageSize` of 1000 over files with very long non-ASCII names), instead of the opaque `502` API Gateway returns for an oversized response.
+-   **Staged uploads expire** — The VAMS-created asset bucket expires staged upload objects under `temp-uploads/` 30 days after creation, with their noncurrent versions one day later and the expired delete markers, so an upload that was never completed or whose completion failed no longer leaves its staged object behind. An external asset bucket is unchanged.
+
 **Known issues:**
 
 ### 2.7.0
