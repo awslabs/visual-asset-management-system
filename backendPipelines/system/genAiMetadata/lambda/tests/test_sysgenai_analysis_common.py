@@ -113,6 +113,35 @@ class TestExecutionStatus:
 
 
 @pytest.mark.unit
+class TestGuardrailInterventionLogMarker:
+    def test_a_skipped_record_logs_the_fixed_marker_without_the_file_or_the_cause(self):
+        s3 = h.FakeS3()
+        common.logger.reset_mock()
+        common.write_skipped_record(s3, "s3://abkt/results/", common.ERROR_BEDROCK_GUARDRAIL_INTERVENED,
+                                    "prompt attack on secret-file.txt")
+        assert s3.json_at("abkt", "results/analysis-skipped.json")["status"] == "SKIPPED"
+        common.logger.warning.assert_called_once()
+        record = common.logger.warning.call_args.args[0]
+        assert record["event"] == "guardrail_intervention"
+        assert record["code"] == "BedrockGuardrailIntervened"
+        assert record["step"] == "analysis-skipped.json"
+        assert "secret-file" not in json.dumps(record)
+
+    def test_the_embedding_step_is_named_by_its_results_file(self):
+        common.logger.reset_mock()
+        common.write_skipped_record(h.FakeS3(), "s3://abkt/results/", common.ERROR_BEDROCK_GUARDRAIL_INTERVENED, "x",
+                                    filename=common.EMBEDDING_SKIPPED_RESULTS_FILENAME)
+        assert common.logger.warning.call_args.args[0]["step"] == "embedding-skipped.json"
+
+    def test_other_bedrock_failures_write_no_skipped_record_and_no_marker(self):
+        s3 = h.FakeS3()
+        common.logger.reset_mock()
+        assert not common.is_content_filter_block(common.ERROR_BEDROCK_MODEL)
+        common.write_execution_status(s3, "s3://abkt/results/", common.ERROR_BEDROCK_MODEL, "boom")
+        common.logger.warning.assert_not_called()
+
+
+@pytest.mark.unit
 class TestBedrockErrorCode:
     @pytest.mark.parametrize("code,message,expected", [
         ("AccessDeniedException", "not authorized", "BedrockAccessDenied"),
