@@ -5,6 +5,7 @@ import math
 import re
 import json
 import unicodedata
+from urllib.parse import unquote
 from datetime import datetime
 
 from common.constants import SYSTEM_USER_ID
@@ -194,11 +195,35 @@ def exceeds_s3_object_key_limit(value, limit=MAX_S3_OBJECT_KEY_BYTES):
 def _s3_object_key_limit_message(name):
     return name + " exceeds the maximum S3 object key length of " + str(MAX_S3_OBJECT_KEY_BYTES) + " bytes"
 
+def has_dot_dot_segment(value):
+    """True when a '/' or '\\' separated segment of value is exactly '..', as written or once
+    percent-decoded.
+
+    The traversal rule for file keys and paths: '..' inside a longer name ('a..b.txt', '..hidden',
+    'dir..x/file.txt') is an ordinary name, while '..' as a whole segment ('a/../x', '/..', '../x')
+    is refused. A backslash separates segments too, because it is how a Windows-style traversal is
+    written and a client that writes the key to disk treats it as a separator. Percent-encoded
+    forms ('%2e%2e', '..%2f', '..%5c') are refused because a layer in front of the handler may
+    decode them; the value is decoded until it stops changing (at most three rounds) and every
+    form is checked.
+    """
+    current = value
+    for _ in range(4):
+        if '..' in re.split(r'[\\/]', current):
+            return True
+        decoded = unquote(current)
+        if decoded == current:
+            return False
+        current = decoded
+    return True
+
+DOT_DOT_SEGMENT_MESSAGE = "Cannot contain a '..' path segment."
+
 def validate_relative_file_path(name, value):
     if not relative_file_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+relative_file_path_pattern)
-    elif value.count('..') > 0:
-        return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
+    elif has_dot_dot_segment(value):
+        return (False, name + " is invalid. " + DOT_DOT_SEGMENT_MESSAGE)
     elif len(value) < 2:
         return (False, name + " is invalid. Must be at least 2 characters long.")
     elif exceeds_s3_object_key_limit(value):
@@ -228,8 +253,8 @@ def validate_download_key_array(name, values):
     for value in values:
         if not isinstance(value, str) or not value.strip():
             return (False, name + " entries must be non-empty strings")
-        if '..' in value:
-            return (False, name + " is invalid. Cannot contain '..'.")
+        if has_dot_dot_segment(value):
+            return (False, name + " is invalid. " + DOT_DOT_SEGMENT_MESSAGE)
         if exceeds_s3_object_key_limit(value):
             return (False, _s3_object_key_limit_message(name))
     return (True, '')
@@ -239,8 +264,8 @@ def validate_asset_path(name, value, isFolder):
         return (False, name + " is invalid. Must follow the regexp "+asset_folder_path_pattern)
     elif not isFolder and not asset_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+asset_path_pattern)
-    elif value.count('..') > 0:
-        return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
+    elif has_dot_dot_segment(value):
+        return (False, name + " is invalid. " + DOT_DOT_SEGMENT_MESSAGE)
     elif not isFolder and len(value) < 4:
         return (False, name + " is invalid. Must be at least 4 characters long.")
     elif isFolder and len(value) < 4:
@@ -266,8 +291,8 @@ def _auxiliarypreview_empty_segments_allowed(value):
 def validate_asset_auxiliarypreview_path(name, value):
     if not asset_auxiliarypreview_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+asset_auxiliarypreview_path_pattern)
-    elif value.count('..') > 0:
-        return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
+    elif has_dot_dot_segment(value):
+        return (False, name + " is invalid. " + DOT_DOT_SEGMENT_MESSAGE)
     elif not _auxiliarypreview_empty_segments_allowed(value):
         return (False, name + " is invalid. Cannot contain consecutive forward slashes (//).")
     elif exceeds_s3_object_key_limit(value):
