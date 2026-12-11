@@ -103,6 +103,11 @@ const CORE_AND_ADDON_FILES: Array<{ core: string; addon: string }> = [
         addon: "tools/VamsCLI/vamscli/utils/addon_api_client.py",
     },
     { core: "tools/VamsMCP/vams_mcp/server.py", addon: "tools/VamsMCP/vams_mcp/addon_tools/" },
+    { core: "infra/common/assetCapabilities.ts", addon: "infra/common/addonAssetCapabilities.ts" },
+    {
+        core: "backend/backend/common/assetCapabilities.py",
+        addon: "backend/backend/common/addonAssetCapabilities.py",
+    },
     { core: "infra/common/systemPipelines.ts", addon: "infra/common/addonSystemPipelines.ts" },
 ];
 

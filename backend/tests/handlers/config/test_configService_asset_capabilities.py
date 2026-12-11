@@ -52,7 +52,14 @@ class TestSecureConfigCapabilities:
         entries = json.loads(_get(config_event)["body"])["assetCapabilities"]
         assert entries and not any(entry["available"] for entry in entries)
 
-    def test_the_shipped_registry_lists_nothing_and_the_other_fields_are_unchanged(self, config_event):
+    def test_the_shipped_registry_lists_the_add_on_lane_and_the_other_fields_are_unchanged(
+            self, config_event, monkeypatch):
+        import common.addonAssetCapabilities as addon_lane
+        monkeypatch.delenv("VAMS_AVAILABLE_ASSET_CAPABILITIES", raising=False)
         body = json.loads(_get(config_event)["body"])
-        assert body["assetCapabilities"] == []
+        shipped = [entry["id"] for entry in addon_lane.ADDON_ASSET_CAPABILITIES]
+        assert shipped  # anti-vacuous: the add-on lane holds an entry
+        assert [entry["id"] for entry in body["assetCapabilities"]] == shipped
+        # No variable on the function: every entry is listed and none is available (fail closed).
+        assert not any(entry["available"] for entry in body["assetCapabilities"])
         assert set(body) == {"featuresEnabled", "locationServiceApiUrl", "webDeployedUrl", "assetCapabilities"}

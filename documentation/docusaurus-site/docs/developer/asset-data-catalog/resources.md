@@ -107,6 +107,21 @@ The add-on registers nine routes under `/addon/data-catalog/` (ten route and met
 
 Each catalogued asset's `catalog/` folder stays in its asset bucket and goes with that bucket.
 
+## Data model
+
+`DatasetCatalogStateStorageTable` has the partition key `databaseId:assetId` (the asset's database id, a colon and its asset id) and the sort key `recordKey`. A row's `recordKey` says what it is:
+
+| `recordKey`                                   | Holds                                                                                                                                                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ASSET`                                       | The asset's catalog state (`enabling`, `enabled`, `deregistering` or `deregistered`), its generation counter, schema hash and Glue keys, the pending whole-asset run, the commit lease and the open runs.     |
+| `FILE#{sha1(path)}#{versionId}`               | One cataloged file version: its path in the asset, schema hash, tables, content identity and state.                                                                                                           |
+| `CLAIM#{sha1(path)}#{versionId}#{schemaHash}` | A claim taken before a file is extracted, so two runs do not extract the same version. It expires after 41,400 seconds (`expiresAt`).                                                                         |
+| `TABLE#{tableName}`                           | One table of the asset: its Glue name, source (`extract`, `inPlace` or `catalog`), location and column hash, with the superseded locations awaiting deletion and, optionally, the Glue table input to replay. |
+
+A file's path in the asset is `/` plus the S3 key after the asset's folder location. Nothing is decoded or stripped, so `a1//x.csv` under `a1/` is the path `//x.csv`, a different file from `/x.csv`; a path with an empty segment is left out of the catalog and counted as `emptySegment`.
+
+Two global secondary indexes are sparse: `CatalogedAssetsByDatabaseGSI` (`catalogedDatabaseId` and `assetId`) and `CatalogedAssetsGSI` (`allListPartition` and `dateModified`). Only an `ASSET` row in the `enabling` or `enabled` state carries their keys, so a deregistered asset leaves both indexes. The table has a time-to-live on `expiresAt`, which only `CLAIM#` rows and the query slots in the second table carry.
+
 ## Role policy size
 
 The role policies name every same-Region asset bucket, about 200 characters per bucket and access mode. The largest inline policy (the reconcile sweep's) measures about 5,900 characters with the default asset buckets, 6,300 with three external buckets and 6,350 with ten, against the IAM limit of 10,240 per role. CDK moves the statements that do not fit into an overflow policy; each add-on role holds at most one today, and a guard allows two. A deployment with about 20 external asset buckets reaches the 500-resource limit of the storage stack (each bucket adds notification and queue resources) before it reaches an IAM limit, and later releases add statements to the same roles.
