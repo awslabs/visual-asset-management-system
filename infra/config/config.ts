@@ -288,11 +288,11 @@ export const VIDEO_SOP_BOM_EPHEMERAL_STORAGE_GIB = 100;
 export const VIDEO_SOP_BOM_MAX_KEY_FRAMES_CEILING = 200;
 
 // The Amazon Bedrock model the commercial partition uses when the GenAI CAD STEP agent pipeline names
-// none. It is a commercial cross-Region inference profile, so the restricted-partition templates ship
-// the model id empty instead. Bedrock refuses a model whose lifecycle status is LEGACY to an account
+// none. It is a commercial cross-Region inference profile, so the GovCloud template ships its own
+// us-gov. profile and the EU Sovereign Cloud template ships the model id empty. Bedrock refuses a model whose lifecycle status is LEGACY to an account
 // that has not called it for 30 days, so this names an ACTIVE model; the config templates and the
 // ConfigBuilder presets carry the same id.
-export const GENAI_DEFAULT_BEDROCK_MODEL_ID = "global.anthropic.claude-sonnet-5-5";
+export const GENAI_DEFAULT_BEDROCK_MODEL_ID = "global.anthropic.claude-opus-5-5";
 
 // The RapidPipeline EKS timeout chain. Three clocks bound a run, each enforced by a different service,
 // and they must nest so that the parent workflow is still waiting when the run reports its outcome:

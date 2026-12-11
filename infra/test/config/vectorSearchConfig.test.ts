@@ -160,12 +160,12 @@ describe("app.vectorSearch backfill", () => {
             reindexOnCdkDeploy: false,
         });
         expect(config.app.pipelines.useSystemGenAiMetadata.bedrockModels).toEqual({
-            analysisModelId: "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+            analysisModelId: "global.anthropic.claude-haiku-5-5",
             textModelId: "",
             analysisModelSupportsImages: true,
             embeddingModelId: Config.VECTOR_SEARCH_DEFAULT_EMBEDDING_MODEL_ID,
             embeddingDimensions: Config.VECTOR_SEARCH_DEFAULT_EMBEDDING_DIMENSIONS,
-            inference: { maxTokens: 2048, temperature: 0.2 },
+            inference: { maxTokens: 2048, temperature: null },
         });
     });
 

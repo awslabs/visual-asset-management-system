@@ -109,8 +109,13 @@ afterEach(() => {
 const warnings = () => warn.mock.calls.map((call) => String(call[0])).join("\n");
 
 describe("backfill of the model settings", () => {
+    // These backfill cases use Claude Haiku 4.5, a model that accepts a temperature, so an absent one
+    // takes 0.2 (the template's Claude Haiku 5.5 refuses one).
+    const ACCEPTS_TEMPERATURE = "global.anthropic.claude-haiku-4-5-20251001-v1:0";
+
     test("a block without the new fields gets the values today's requests carry", () => {
         const config = resolve((c) => {
+            models(c).analysisModelId = ACCEPTS_TEMPERATURE;
             delete models(c).textModelId;
             delete models(c).analysisModelSupportsImages;
             delete models(c).inference;
@@ -127,6 +132,7 @@ describe("backfill of the model settings", () => {
 
     test("a partial inference block gets only the missing key", () => {
         const config = resolve((c) => {
+            models(c).analysisModelId = ACCEPTS_TEMPERATURE;
             models(c).inference = { maxTokens: 4096 };
         })();
         expect(config.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference).toEqual({
@@ -383,6 +389,8 @@ describe("inference settings", () => {
 
     test.each([[0], [1], [null]])("temperature %p is accepted", (value) => {
         const mutate = (c: any) => {
+            // A model that accepts a temperature (the template's Claude Haiku 5.5 refuses one).
+            models(c).analysisModelId = "global.anthropic.claude-haiku-4-5-20251001-v1:0";
             models(c).inference.temperature = value;
         };
         expect(resolve(mutate)).not.toThrow();

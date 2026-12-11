@@ -165,7 +165,12 @@ describe("SYSTEM GenAI asset summary", () => {
     });
 
     test("the summary step carries the temperature, and no BEDROCK_TEMPERATURE when it is null", () => {
-        const env = functions["summarizeAsset.lambda_handler"].Environment.Variables;
+        const withTemperature = synth("SummaryTemperature", (c) => {
+            c.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature = 0.2;
+        });
+        const env =
+            summaryFunctions(withTemperature)["summarizeAsset.lambda_handler"].Environment
+                .Variables;
         expect(env.BEDROCK_TEMPERATURE).toBe("0.2");
         const withoutTemperature = synth("SummaryNoTemperature", (c) => {
             c.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature = null;

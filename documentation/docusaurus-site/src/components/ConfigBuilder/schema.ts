@@ -1360,7 +1360,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-standard",
         advanced: true,
-        help: "Default model provider. Required when enabled (commercial default global.anthropic.claude-sonnet-5-5).",
+        help: "Default model provider. Required when enabled (commercial default global.anthropic.claude-opus-5-5; GovCloud us-gov.anthropic.claude-opus-5-5).",
         visibleWhen: (c) => !!getByPath(c, "app.pipelines.useGenAiCadStepAgent.enabled"),
     },
     {
@@ -1501,7 +1501,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-standard",
         advanced: true,
-        help: "Vision-capable model id or inference profile (commercial default global.anthropic.claude-haiku-4-5-20251001-v1:0; GovCloud us-gov.anthropic.claude-sonnet-5-5). Required only with the GenAI analysis on. A model id or system-defined inference-profile id, not an ARN. Anthropic models require the one-time use-case form per organization.",
+        help: "Vision-capable model id or inference profile (commercial default global.anthropic.claude-haiku-5-5; GovCloud us-gov.anthropic.claude-haiku-5-5). Required only with the GenAI analysis on. A model id or system-defined inference-profile id, not an ARN. Anthropic models require the one-time use-case form per organization.",
         visibleWhen: systemGenAi,
     },
     {
@@ -1558,7 +1558,7 @@ const CORE_FIELDS: FieldMeta[] = [
         section: "pipelines-standard",
         advanced: true,
         min: 0,
-        help: "Sampling temperature of each analysis request (0–1, default 0.2), or null to send none. A model that refuses the parameter (Claude Haiku 5.5, Opus 4.7, Opus 4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5) needs null: the builder sets it when such a model is chosen and this field holds 0.2 or is empty; otherwise set null in config.json. The GovCloud preset ships null.",
+        help: "Sampling temperature of each analysis request (0–1, default 0.2), or null to send none. A model that refuses the parameter (Claude Haiku 5.5, Opus 4.7, Opus 4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5) needs null: the builder sets it when such a model is chosen and this field holds 0.2 or is empty; otherwise set null in config.json. The commercial and GovCloud presets ship null.",
         visibleWhen: systemGenAi,
     },
     {

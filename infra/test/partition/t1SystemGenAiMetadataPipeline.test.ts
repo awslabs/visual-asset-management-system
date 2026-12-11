@@ -372,8 +372,9 @@ describe.each(["commercial", "govcloud", "eusovereign"] as TemplateName[])("%s",
         const shipped =
             TEMPLATES[name].app.pipelines.useSystemGenAiMetadata.bedrockModels.inference
                 .temperature;
-        // The GovCloud template's Claude Sonnet 5.5 refuses a temperature, so that template ships null.
-        expect(shipped).toBe(name === "govcloud" ? null : 0.2);
+        // The commercial and GovCloud templates' Claude Haiku 5.5 refuses a temperature, so they ship
+        // null; the EU Sovereign Cloud template names no model and keeps 0.2.
+        expect(shipped).toBe(name === "eusovereign" ? 0.2 : null);
         const analysisFunctions = on.where(
             "AWS::Lambda::Function",
             (r) =>
