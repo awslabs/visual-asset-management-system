@@ -156,13 +156,14 @@ def write_skipped_record(s3_client, results_prefix_uri, error, cause, filename=A
     not as a failure. It is not execution.status.json, so the process-output step does not record the execution
     FAILED.
 
-    One structured warning with the fixed ``event`` value ``guardrail_intervention`` is logged beside it, so an
-    operator can key a CloudWatch metric filter and alarm on it; it carries the code and the results file
-    name (the step), never the file key or the matched text."""
+    One structured warning is logged beside it, so an operator can key a CloudWatch metric filter and alarm on
+    it (``{ $.event = "guardrail_intervention" }``). ``event``, ``code`` and ``step`` are keys at the top level
+    of the JSON log line; they carry the fixed event value, the error code and the results file name, never the
+    file key or the matched text."""
     body = {"status": STATUS_SKIPPED, "reason": SKIPPED_CONTENT_FILTER_REASON, "error": error,
             "cause": str(cause)[:STATUS_CAUSE_MAX_CHARS]}
-    logger.warning({"message": "Guardrail intervention skipped the file", "event": GUARDRAIL_INTERVENTION_LOG_EVENT,
-                    "code": error, "step": filename})
+    logger.warning("Guardrail intervention skipped the file",
+                   extra={"event": GUARDRAIL_INTERVENTION_LOG_EVENT, "code": error, "step": filename})
     return write_json(s3_client, uri_join(results_prefix_uri, filename), body)
 
 
