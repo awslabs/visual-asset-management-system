@@ -10,7 +10,7 @@
 
 ## _Notice_
 
-_Visual Asset Management System (VAMS) is a solution that is near-production-grade at its default. Consult with your organizational security prior to production use._
+_Visual Asset Management System (VAMS) is an accelerator solution that is non-production-grade at its default. Consult with your organizational security prior to production use._
 
 _VAMS is categorized as an AWS Spatial Data Plane solution._
 
