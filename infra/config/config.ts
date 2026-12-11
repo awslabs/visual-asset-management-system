@@ -235,6 +235,36 @@ export const BEDROCK_INFERENCE_PROFILE_PREFIX = new RegExp(
     `^(${Object.keys(BEDROCK_INFERENCE_PROFILE_PREFIXES).join("|")})\\.`
 );
 
+/**
+ * Amazon Bedrock foundation models that refuse a request carrying a sampling temperature
+ * (`ValidationException: ... \`temperature\` is deprecated for this model`), each seen refusing it in a
+ * Converse call through its `global.` profile in us-east-1 on 2026-12-11. The same call without a
+ * temperature succeeded for each; Claude Haiku 4.5, Opus 4.5, Opus 4.6 and Sonnet 4.6 accepted 0.2. Add
+ * a model only after such a refusal is seen.
+ */
+export const BEDROCK_MODELS_WITHOUT_TEMPERATURE: readonly string[] = [
+    "anthropic.claude-haiku-5-5",
+    "anthropic.claude-opus-4-7",
+    "anthropic.claude-opus-4-8",
+    "anthropic.claude-opus-5",
+    "anthropic.claude-opus-5-5",
+    "anthropic.claude-sonnet-5",
+    "anthropic.claude-sonnet-5-5",
+];
+
+/**
+ * Whether a model id or system-defined inference-profile id names a model in
+ * BEDROCK_MODELS_WITHOUT_TEMPERATURE: its profile prefix removed, the id equals a listed model or adds
+ * only `:version` parts to it.
+ */
+export function bedrockModelRejectsTemperature(modelId: unknown): boolean {
+    if (typeof modelId !== "string") return false;
+    const model = modelId.trim().replace(BEDROCK_INFERENCE_PROFILE_PREFIX, "");
+    return BEDROCK_MODELS_WITHOUT_TEMPERATURE.some(
+        (listed) => model === listed || model.startsWith(`${listed}:`)
+    );
+}
+
 // CloudWatch log-group name patterns the executionLogs Lambda (the execution logs view) may read
 // registered sub-process logs from when app.pipelines.executionLogReadPrefixes is absent. Each entry is
 // used verbatim as an IAM log-group resource name (a trailing `*` is a prefix match; none is an exact
@@ -2231,9 +2261,14 @@ export function getConfig(app: cdk.App): Config {
         if (models.inference.maxTokens == undefined) {
             models.inference.maxTokens = SYSTEM_GENAI_DEFAULT_MAX_TOKENS;
         }
-        //null is the operator's "send no temperature", so only an absent key takes the default.
+        //null is the operator's "send no temperature", so only an absent key takes a default: none
+        //(null) when the analysis or text model refuses the parameter, 0.2 otherwise.
         if (models.inference.temperature === undefined) {
-            models.inference.temperature = SYSTEM_GENAI_DEFAULT_TEMPERATURE;
+            models.inference.temperature =
+                bedrockModelRejectsTemperature(models.analysisModelId) ||
+                bedrockModelRejectsTemperature(models.textModelId)
+                    ? null
+                    : SYSTEM_GENAI_DEFAULT_TEMPERATURE;
         }
     }
     if (config.app.pipelines.useSystemGenAiMetadata.lambdaLimits == undefined) {
@@ -4116,6 +4151,25 @@ export function getConfig(app: cdk.App): Config {
                         temperature
                     )}`
             );
+        }
+        //A model that refuses a temperature fails every analysis request that carries one, so a
+        //number with such a model is refused here rather than at the first invocation.
+        if (genAiAnalysisOn && typeof temperature === "number") {
+            const refusing = (
+                [
+                    ["analysisModelId", analysisModelId],
+                    ["textModelId", textModelId],
+                ] as const
+            ).find(([, id]) => bedrockModelRejectsTemperature(id));
+            if (refusing) {
+                throw new Error(
+                    "Configuration Error: pipelines.useSystemGenAiMetadata.bedrockModels.inference." +
+                        `temperature is ${temperature}, but bedrockModels.${refusing[0]} is ` +
+                        `"${refusing[1]}", a model that refuses a temperature: Amazon Bedrock answers ` +
+                        '"`temperature` is deprecated for this model" and every analysis request fails. ' +
+                        "Set bedrockModels.inference.temperature to null to send no temperature."
+                );
+            }
         }
     }
     //The use-case form is a property of the model id, not of the pipeline state, so the warning is
