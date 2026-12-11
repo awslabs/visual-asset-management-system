@@ -516,6 +516,7 @@ class _Compiler:
         self.columns: List[Dict[str, str]] = []
         self.visible_aliases: List[str] = []
         self.alias_of: Dict[str, str] = {}
+        self.column_positions: Dict[Tuple[Any, ...], int] = {}  # 1-based select position of each column projection
         self.hidden: Dict[str, str] = {}
         self.hidden_aliases: List[str] = []
 
@@ -622,6 +623,7 @@ class _Compiler:
                     wide += 1
                 sql, type_text = _wrap_projection(self._expr(resolved), resolved.hive)
                 name = item.as_ or _logical_name(item.ref)
+                self.column_positions.setdefault(_ref_identity(item.ref), index + 1)
             else:
                 sql, type_text = self._aggregate(item, where)
                 name = item.as_
@@ -715,13 +717,26 @@ class _Compiler:
         return " AND ".join(parts)
 
     def _group_by(self) -> str:
+        """``GROUP BY`` by select position. A group item that is a projected column is written as its 1-based
+        position in the select list: an integer the compiler counts, never caller text. S0c showed that
+        ``GROUP BY element_at(m, ?)`` fails as a parameter (each ``?`` is a separate parameter, so the select item and
+        the grouping expression differ), and S0d (2026-12-11, Athena engine v3) showed ``GROUP BY 1`` works for a
+        parameterised map key, bare or wrapped in ``substr``, with ``ORDER BY`` on the select aliases and with
+        ``LIMIT``; ``GROUP BY`` a select alias fails (Athena resolves names against input columns). A group item
+        that is not projected cannot be written by position: a plain column is grouped by its quoted expression, and
+        a map key (which would need a second parameter) is refused."""
         parts = []
         for index, ref in enumerate(self.request.groupBy or []):
-            _refuse_map_key_group(ref, f"groupBy.{index}")
             resolved = _resolve_ref(self.table, ref, f"groupBy.{index}")
             if _is_wide(resolved.hive):
                 raise _invalid(f"groupBy.{index}: a grouping column must be a scalar type")
-            parts.append(self._expr(resolved))
+            position = self.column_positions.get(_ref_identity(ref))
+            if position is not None:
+                parts.append(str(position))
+            elif ref.mapKey is not None:
+                raise _invalid(f"groupBy.{index}: grouping by a map key needs the same key in the select list")
+            else:
+                parts.append(self._expr(resolved))
         return ", ".join(parts)
 
     def _order_by(self) -> str:
@@ -752,6 +767,14 @@ class _Compiler:
                         raise _invalid(f"{where}: a files query orders by an identity column")
                     target = _q(alias)
                     ordered_aliases.add(alias)
+                elif request.mode == "aggregate" and key.ref.mapKey is not None:
+                    # the key is already a parameter in the select list; a second one would not be the same expression
+                    position = self.column_positions.get(_ref_identity(key.ref))
+                    if position is None:
+                        raise _invalid(f"{where}: ordering by a map key needs the same key in the select list")
+                    alias = f"c{position - 1}"
+                    target = _q(alias)
+                    ordered_aliases.add(alias)
                 else:
                     target = self._expr(resolved)
             piece = f"{target} {key.direction.upper()}"
@@ -766,23 +789,9 @@ class _Compiler:
         return ", ".join(parts)
 
 
-# GROUP BY a map key whose key is a parameter. S0c (2026-12-11): ``SELECT .. element_at(m, ?) .. GROUP BY
-# element_at(m, ?)`` fails in Athena with EXPRESSION_NOT_AGGREGATE (each ``?`` is a separate parameter, so the
-# select expression and the grouping expression are not the same), while the same text with the key pasted in
-# works, and the substr wrapper is not the cause. The forms that keep the key a parameter (ordinal, alias,
-# subquery, WITH, arbitrary(), a VALUES join) are probed by S0d. Until a reviewer has run S0d the compiler refuses
-# the request. ``GROUP_BY_MAP_KEY_FORM`` names the verified form once there is one; this function is the only place
-# that decides, so switching a form in does not touch the rest of the compiler.
-GROUP_BY_MAP_KEY_FORM: Optional[str] = None
-GROUP_BY_MAP_KEY_REFUSAL = "grouping by a map key is not supported yet"
-
-
-def _refuse_map_key_group(ref: DataCatalogColumnRefModel, where: str) -> None:
-    if ref.mapKey is None:
-        return
-    if GROUP_BY_MAP_KEY_FORM is None:
-        raise _invalid(f"{where}: {GROUP_BY_MAP_KEY_REFUSAL}")
-    raise DataCatalogCompilerError(f"the group-by form {GROUP_BY_MAP_KEY_FORM!r} is not implemented")
+def _ref_identity(ref: DataCatalogColumnRefModel) -> Tuple[Any, ...]:
+    """The column, struct path and map key of a reference: two references with the same identity are the same expression."""
+    return ref.column, tuple(ref.field or ()), ref.mapKey
 
 
 def _logical_name(ref: DataCatalogColumnRefModel) -> str:
@@ -1070,6 +1079,7 @@ class _Expected:
         self.visible: List[str] = []
         self.hidden: List[str] = []
         self.params: List[ParamExpectation] = []
+        self.positions: Dict[Tuple[Any, ...], int] = {}
 
     def _literal(self, value: Any, kind: str, cast: Optional[str] = None) -> None:
         """Record what the parameter of ``value`` must be for a column (or cast) of ``kind``."""
@@ -1133,6 +1143,8 @@ class _Expected:
                     body = self._wrapped(body, self._type(item.ref).kind)
         self.names.setdefault(name, alias)
         self.visible.append(alias)
+        if isinstance(item, DataCatalogColumnProjectionModel):
+            self.positions.setdefault((item.ref.column, tuple(item.ref.field or ()), item.ref.mapKey), index + 1)
         return [*body, _word("AS"), _ident(alias)]
 
     def _projections(self) -> List[SqlToken]:
@@ -1259,6 +1271,10 @@ class _Expected:
                 alias = self.names[".".join([key.ref.column] + list(key.ref.field or []))]
                 target = [_ident(alias)]
                 used.add(alias)
+            elif request.mode == "aggregate" and key.ref.mapKey is not None:
+                alias = f"c{self.positions[(key.ref.column, tuple(key.ref.field or ()), key.ref.mapKey)] - 1}"
+                target = [_ident(alias)]
+                used.add(alias)
             else:
                 target = self._column(key.ref)
             piece = [*target, _word(key.direction.upper())]
@@ -1290,7 +1306,8 @@ class _Expected:
             for index, ref in enumerate(request.groupBy):
                 if index:
                     out.append(_COMMA)
-                out += self._column(ref)
+                position = self.positions.get((ref.column, tuple(ref.field or ()), ref.mapKey))
+                out += [_number(position)] if position is not None else self._column(ref)
         out += self._order()
         out += [_word("LIMIT"), _number(request.limit)]
         return tuple(out)

@@ -77,7 +77,17 @@ def test_p2_no_literal_in_query_string(case):
     compiled = compile_case(table, request, scope)
     chunk = compiled.chunks[0]
     tokens = cq.tokenize_sql(chunk.query_string)
-    numbers = {token.text for token in tokens if token.kind == "NUMBER"}
+    texts = [token.text for token in tokens]
+    group = []
+    if "GROUP" in texts:  # the select positions the compiler counted: integers, in range, never request text
+        start = texts.index("GROUP") + 2
+        end = next(i for i in range(start, len(texts)) if texts[i] in ("ORDER", "LIMIT"))
+        group = [tokens[i] for i in range(start, end)]
+        positions = [token.text for token in group if token.kind == "NUMBER"]
+        assert all(1 <= int(text) <= len(request.select) for text in positions)
+        group_ids = {id(token) for token in group}
+    numbers = {token.text for token in tokens if token.kind == "NUMBER" and id(token) not in
+               ({id(t) for t in group} if group else set())}
     assert numbers <= {str(request.limit), "0", "1", "2048"} and str(request.limit) in numbers
     assert not any(token.kind == "TYPED" for token in tokens)
     # TRUE appears only as the scope of a per-asset table and as the placeholder of a request without ``where``

@@ -149,26 +149,68 @@ def test_other_errors_keep_their_pydantic_text():
     assert state == "model" and text.startswith("where.op: ")
 
 
-# ---- GROUP BY a parameterised map key is refused until S0d ---------------------------------------------------------
+# ---- GROUP BY a select position (verified live in S0d) -------------------------------------------------------------
 
 def aggregate(group_ref, project_ref=None):
     return dict(mode="aggregate", select=[{"kind": "column", "ref": project_ref or group_ref},
                                           {"kind": "aggregate", "fn": "count", "as": "n"}], groupBy=[group_ref])
 
 
-def test_grouping_by_a_map_key_is_a_clean_400():
-    state, text = run(None, **aggregate({"column": "m", "mapKey": "k"}))
-    assert state == "400" and text == "groupBy.0: grouping by a map key is not supported yet"
+def test_grouping_by_a_map_key_writes_the_select_position_and_keeps_the_key_a_parameter():
+    state, compiled = run(None, **aggregate({"column": "m", "mapKey": "k"}))
+    chunk = compiled.chunks[0]
+    assert state == "ok" and chunk.parameters == ("'k'",)
+    assert chunk.query_string.count("?") == 1 and " GROUP BY 1 " in chunk.query_string
 
 
-def test_the_refusal_names_no_key_and_comes_with_no_statement():
-    state, text = run(None, **aggregate({"column": "m", "mapKey": "secret-key-9"}))
-    assert state == "400" and "secret-key-9" not in text
+def test_the_group_by_names_no_caller_text_and_has_no_second_parameter():
+    state, compiled = run(None, **aggregate({"column": "m", "mapKey": "secret-key-9"}))
+    assert state == "ok" and "secret-key-9" not in compiled.chunks[0].query_string
+    assert compiled.chunks[0].parameters == ("'secret-key-9'",)
 
 
-def test_grouping_by_plain_and_struct_columns_still_compiles():
+def test_grouping_by_a_map_key_that_is_not_in_the_select_list_is_a_clean_400():
+    request = dict(mode="aggregate", select=[{"kind": "aggregate", "fn": "count", "as": "n"}],
+                   groupBy=[{"column": "m", "mapKey": "secret-key-9"}])
+    state, text = run(None, **request)
+    assert state == "400" and text == "groupBy.0: grouping by a map key needs the same key in the select list"
+    assert "secret-key-9" not in text
+
+
+def test_ordering_by_a_map_key_that_is_not_in_the_select_list_is_a_clean_400():
+    request = dict(mode="aggregate", select=[{"kind": "column", "ref": {"column": "s"}},
+                                             {"kind": "aggregate", "fn": "count", "as": "n"}],
+                   groupBy=[{"column": "s"}, {"column": "m", "mapKey": "k"}],
+                   orderBy=[{"ref": {"column": "m", "mapKey": "k"}, "direction": "asc"}])
+    assert run(None, **request)[0] == "400"
+
+
+def test_a_wide_map_value_cannot_be_grouped():
+    state, text = run(None, **aggregate({"column": "ma", "mapKey": "k"}))
+    assert state in ("400", "model")
+
+
+def test_grouping_by_plain_and_struct_columns_uses_the_select_position_too():
     for ref in ({"column": "s"}, {"column": "i"}, {"column": "st", "field": ["f1", "f2"]}):
-        assert run(None, **aggregate(ref))[0] == "ok"
+        state, compiled = run(None, **aggregate(ref))
+        assert state == "ok" and " GROUP BY 1 " in compiled.chunks[0].query_string
+
+
+def test_the_position_follows_the_select_list_not_the_group_by_list():
+    select = [{"kind": "column", "ref": {"column": "s"}}, {"kind": "column", "ref": {"column": "i"}},
+              {"kind": "column", "ref": {"column": "m", "mapKey": "k"}}, {"kind": "aggregate", "fn": "count", "as": "n"}]
+    state, compiled = run(None, mode="aggregate", select=select, groupBy=[
+        {"column": "m", "mapKey": "k"}, {"column": "s"}, {"column": "i"}])
+    assert state == "ok" and " GROUP BY 3, 1, 2 " in compiled.chunks[0].query_string
+
+
+def test_a_map_key_selected_twice_groups_by_its_first_position():
+    select = [{"kind": "column", "ref": {"column": "m", "mapKey": "k"}, "as": "a"},
+              {"kind": "column", "ref": {"column": "m", "mapKey": "k"}, "as": "b"},
+              {"kind": "aggregate", "fn": "count", "as": "n"}]
+    state, compiled = run(None, mode="aggregate", select=select, groupBy=[{"column": "m", "mapKey": "k"}])
+    assert state == "ok" and " GROUP BY 1 " in compiled.chunks[0].query_string
+    assert compiled.chunks[0].parameters == ("'k'", "'k'")
 
 
 def test_a_map_key_is_still_fine_in_the_select_list_where_and_order_by():
@@ -177,12 +219,65 @@ def test_a_map_key_is_still_fine_in_the_select_list_where_and_order_by():
     assert state == "ok" and len(compiled.chunks[0].parameters) == 4  # select, where key and literal, order
 
 
-def test_the_verified_form_switch_is_one_isolated_name(monkeypatch):
-    assert cq.GROUP_BY_MAP_KEY_FORM is None
-    monkeypatch.setattr(cq, "GROUP_BY_MAP_KEY_FORM", "subquery")
-    request = make_request(**aggregate({"column": "m", "mapKey": "k"}))
-    with pytest.raises(cq.DataCatalogCompilerError, match="not implemented"):
-        cq.compile_query(request, T, ASSET_SCOPE, reuse_max_age_minutes=0)
+def test_the_refusal_switch_is_gone():
+    assert not hasattr(cq, "GROUP_BY_MAP_KEY_FORM") and not hasattr(cq, "_refuse_map_key_group")
+
+
+# ---- C13 knows the ordinal form: a wrong, missing or out-of-range position fails the self-check ----------------------
+
+def _grouped_compile():
+    select = [{"kind": "column", "ref": {"column": "s"}}, {"kind": "column", "ref": {"column": "m", "mapKey": "k"}},
+              {"kind": "aggregate", "fn": "count", "as": "n"}]
+    body = {"table": "t", "mode": "aggregate", "select": select,
+            "groupBy": [{"column": "m", "mapKey": "k"}, {"column": "s"}]}
+    request, _ = parse_query_body(json.dumps(body))
+    compiled = cq.compile_query(request, T, ASSET_SCOPE, reuse_max_age_minutes=0)
+    return request, compiled
+
+
+def _verify_with_text(request, compiled, text):
+    import dataclasses
+    mutated = dataclasses.replace(compiled, chunks=(dataclasses.replace(compiled.chunks[0], query_string=text),))
+    expected = [cq.expected_chunk_tokens(request, T, ASSET_SCOPE, None, reuse_eligible=False)]
+    cq.verify_compiled(mutated, T, ASSET_SCOPE, expected, cq.expected_parameters(request, T, ASSET_SCOPE))
+
+
+@pytest.mark.parametrize("old,new", [
+    ("GROUP BY 2, 1", "GROUP BY 1, 1"),          # a wrong position
+    ("GROUP BY 2, 1", "GROUP BY 2"),             # a missing group item
+    ("GROUP BY 2, 1", "GROUP BY 2, 1, 3"),       # an extra group item (the aggregate)
+    ("GROUP BY 2, 1", "GROUP BY 2, 9"),          # a position beyond the select list
+    ("GROUP BY 2, 1", "GROUP BY 2, 0"),          # position zero
+    ("GROUP BY 2, 1", "GROUP BY 1, 2"),          # swapped
+    ("GROUP BY 2, 1", 'GROUP BY 2, "s"'),        # the expression instead of the position
+    ("GROUP BY 2, 1", 'GROUP BY element_at("m", ?), 1'),  # the S0c form
+    ("GROUP BY 2, 1", "GROUP BY 2, 1 OR 1"),     # an injected term
+])
+def test_a_wrong_missing_or_out_of_range_group_position_fails_the_self_check(old, new):
+    request, compiled = _grouped_compile()
+    text = compiled.chunks[0].query_string
+    assert old in text
+    _verify_with_text(request, compiled, text)
+    with pytest.raises(cq.DataCatalogCompilerSelfCheckError):
+        _verify_with_text(request, compiled, text.replace(old, new))
+
+
+def test_a_compiler_that_writes_the_wrong_position_is_caught(monkeypatch):
+    original = cq._Compiler._group_by
+
+    def wrong(self):
+        return ", ".join(str(int(part) + 1) if part.isdigit() else part for part in original(self).split(", "))
+
+    monkeypatch.setattr(cq._Compiler, "_group_by", wrong)
+    with pytest.raises(cq.DataCatalogCompilerSelfCheckError):
+        _grouped_compile()
+
+
+def test_a_compiler_that_drops_a_group_item_is_caught(monkeypatch):
+    original = cq._Compiler._group_by
+    monkeypatch.setattr(cq._Compiler, "_group_by", lambda self: original(self).split(", ")[0])
+    with pytest.raises(cq.DataCatalogCompilerSelfCheckError):
+        _grouped_compile()
 
 
 # ---- C13 compares canonical text (N1) ---------------------------------------------------------------------------------

@@ -185,7 +185,42 @@ GOLDEN_CASES: List[GoldenCase] = [
            "groupBy": [{"column": "s"}],
            "orderBy": [{"alias": "total", "direction": "desc", "nulls": "last"}]},
           'SELECT substr("s", 1, 2048) AS "c0", sum("i") AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
-          'GROUP BY "s" ORDER BY "c1" DESC NULLS LAST, "c0" LIMIT 50' % (GLUE_DATABASE, T.glue_table)),
+          'GROUP BY 1 ORDER BY "c1" DESC NULLS LAST, "c0" LIMIT 50' % (GLUE_DATABASE, T.glue_table)),
+    _case("group:mapkey",
+          {"table": "t", "mode": "aggregate", "select": [_col("m", mapKey="k"), {"kind": "aggregate", "fn": "count", "as": "n"}],
+           "groupBy": [{"column": "m", "mapKey": "k"}]},
+          'SELECT substr(element_at("m", ?), 1, 2048) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          "GROUP BY 1 LIMIT 1000" % (GLUE_DATABASE, T.glue_table), ("'k'",)),
+    _case("group:mapkey-non-first-position",
+          {"table": "t", "mode": "aggregate", "select": [{"kind": "aggregate", "fn": "count", "as": "n"}, _col("m", mapKey="k")],
+           "groupBy": [{"column": "m", "mapKey": "k"}]},
+          'SELECT count(*) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          "GROUP BY 2 LIMIT 1000" % (GLUE_DATABASE, T.glue_table), ("'k'",)),
+    _case("group:two-map-keys-and-a-plain-column-in-another-order",
+          {"table": "t", "mode": "aggregate",
+           "select": [_col("s"), _col("m", mapKey="k"), _col("mi", mapKey="x"), {"kind": "aggregate", "fn": "count", "as": "n"}],
+           "groupBy": [{"column": "mi", "mapKey": "x"}, {"column": "s"}, {"column": "m", "mapKey": "k"}]},
+          'SELECT substr("s", 1, 2048) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1", element_at("mi", ?) AS "c2", '
+          'count(*) AS "c3" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) GROUP BY 3, 1, 2 LIMIT 1000'
+          % (GLUE_DATABASE, T.glue_table), ("'k'", "'x'")),
+    _case("group:where-on-the-same-key-order-by-alias-and-limit",
+          {"table": "t", "mode": "aggregate", "limit": 1, "where": _cmp("m", "eq", "v", mapKey="k"),
+           "select": [_col("m", mapKey="k"), {"kind": "aggregate", "fn": "count", "as": "n"}],
+           "groupBy": [{"column": "m", "mapKey": "k"}], "orderBy": [{"alias": "n", "direction": "desc"}]},
+          'SELECT substr(element_at("m", ?), 1, 2048) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND '
+          '(element_at("m", ?) = ?) GROUP BY 1 ORDER BY "c1" DESC, "c0" LIMIT 1' % (GLUE_DATABASE, T.glue_table),
+          ("'k'", "'k'", "'v'")),
+    _case("group:order-by-the-map-key-goes-through-its-alias",
+          {"table": "t", "mode": "aggregate", "select": [{"kind": "aggregate", "fn": "count", "as": "n"}, _col("m", mapKey="k")],
+           "groupBy": [{"column": "m", "mapKey": "k"}],
+           "orderBy": [{"ref": {"column": "m", "mapKey": "k"}, "direction": "asc", "nulls": "last"}]},
+          'SELECT count(*) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'GROUP BY 2 ORDER BY "c1" ASC NULLS LAST, "c0" LIMIT 1000' % (GLUE_DATABASE, T.glue_table), ("'k'",)),
+    _case("group:an-unprojected-plain-column-keeps-its-expression",
+          {"table": "t", "mode": "aggregate", "select": [{"kind": "aggregate", "fn": "count", "as": "n"}],
+           "groupBy": [{"column": "s"}]},
+          'SELECT count(*) AS "c0" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) GROUP BY "s" LIMIT 1000'
+          % (GLUE_DATABASE, T.glue_table)),
     _case("order:rows-tiebreak",
           {"table": "t", "select": [_col("i")], "orderBy": [{"ref": {"column": "i"}, "direction": "asc"}]},
           'SELECT "i" AS "c0" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) ORDER BY "i" ASC, "relative_key", "version_id" '
@@ -358,6 +393,13 @@ def _scalar_paths(table: ResolvedTable) -> List[Tuple[str, Any]]:
     return [(path, info.hive) for path, info in table.columns.items() if not info.wide]
 
 
+def scalars_and_maps(table: ResolvedTable) -> List[Tuple[str, Any]]:
+    """Map columns with a string key and a scalar value: ``map<string,string>`` and ``map<string,bigint>`` here."""
+    return [(path, info.hive) for path, info in table.columns.items()
+            if info.hive.kind == "map" and info.hive.children[0].kind == "string" and not info.hive.children[1].kind
+            in ("array", "map", "struct", "binary")]
+
+
 def _ref_dict(path: str) -> Dict[str, Any]:
     segments = path.split(".")
     return {"column": segments[0], **({"field": segments[1:]} if len(segments) > 1 else {})}
@@ -385,8 +427,18 @@ def requests(draw, table: ResolvedTable):
                                 "direction": draw(st.sampled_from(["asc", "desc"])),
                                 **({"nulls": draw(st.sampled_from(["first", "last"]))} if draw(st.booleans()) else {})}]
     elif mode == "aggregate":
-        grouped = draw(st.lists(st.sampled_from([p for p, _ in scalars]), min_size=0, max_size=2, unique=True))
-        select = [{"kind": "column", "ref": _ref_dict(path), "as": f"g{i}"} for i, path in enumerate(grouped)]
+        map_refs = [{"column": path, "mapKey": key} for path, hive in scalars_and_maps(table)
+                    for key in ("k", "it's", "--")] if draw(st.booleans()) else []
+        plain = draw(st.lists(st.sampled_from([p for p, _ in scalars]), min_size=0, max_size=2, unique=True))
+        chosen_maps = draw(st.lists(st.sampled_from(map_refs), min_size=0, max_size=2, unique_by=lambda r: (r["column"], r["mapKey"]))) if map_refs else []
+        group_refs = [_ref_dict(path) for path in plain] + chosen_maps
+        group_refs = draw(st.permutations(group_refs)) if group_refs else []
+        # every map key is projected (the compiler needs it); a plain column may be left out of the select list
+        projected = [ref for ref in group_refs if "mapKey" in ref or draw(st.booleans())]
+        grouped = [ref["column"] for ref in group_refs]
+        select = [{"kind": "column", "ref": ref, "as": f"g{i}"} for i, ref in enumerate(projected)]
+        if draw(st.booleans()):
+            select.insert(0, {"kind": "aggregate", "fn": "count", "as": "n0"})
         select.append({"kind": "aggregate", "fn": "count", "as": "n"})
         numeric = [p for p, hive in scalars if hive.kind in _NUMERIC]
         if numeric and draw(st.booleans()):
@@ -395,10 +447,14 @@ def requests(draw, table: ResolvedTable):
         select.append({"kind": "aggregate", "fn": "countDistinct",
                        "ref": _ref_dict(draw(st.sampled_from([p for p, _ in scalars]))), "as": "d"})
         body["select"] = select
-        if grouped:
-            body["groupBy"] = [_ref_dict(path) for path in grouped]
-            if draw(st.booleans()):
+        if group_refs:
+            body["groupBy"] = group_refs
+            choice = draw(st.sampled_from(["none", "alias", "ref"]))
+            if choice == "alias":
                 body["orderBy"] = [{"alias": "n", "direction": draw(st.sampled_from(["asc", "desc"]))}]
+            elif choice == "ref":
+                body["orderBy"] = [{"ref": draw(st.sampled_from(projected or group_refs)),
+                                    "direction": draw(st.sampled_from(["asc", "desc"]))}]
     elif draw(st.booleans()) and table.has_identity:
         body["orderBy"] = [{"ref": {"column": "relative_key"}, "direction": draw(st.sampled_from(["asc", "desc"]))}]
     if draw(st.booleans()):
@@ -510,10 +566,9 @@ def request_literals(request: DataCatalogQueryRequestModel, table: ResolvedTable
             key(projection.ref)
     if request.where is not None:
         walk(request.where)
-    for ref in request.groupBy or []:
-        key(ref)
+    # GROUP BY writes a select position, and an aggregate query orders a map key through its select alias: no parameter
     for order in request.orderBy or []:
-        if order.ref is not None:
+        if order.ref is not None and request.mode != "aggregate":
             key(order.ref)
     return out
 
