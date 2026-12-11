@@ -7,10 +7,14 @@
  */
 
 import * as path from "path";
-import { Duration } from "aws-cdk-lib";
+import { Duration, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
+import * as iam from "aws-cdk-lib/aws-iam";
+import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
+import * as s3 from "aws-cdk-lib/aws-s3";
+import * as sqs from "aws-cdk-lib/aws-sqs";
 import { Construct } from "constructs";
 import * as Config from "../../../../../config/config";
 import {
@@ -18,13 +22,21 @@ import {
     LAMBDA_PYTHON_RUNTIME,
 } from "../../../../../config/config";
 import {
+    addIamNagSuppressions,
     globalLambdaEnvironmentsAndPermissions,
+    grantCatalogAccessToAllAssetBuckets,
     kmsKeyLambdaPermissionAddToResourcePolicy,
     setupSecurityAndLoggingEnvironmentAndPermissions,
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
-import { storageResources } from "../../../storage/storageBuilder-nestedStack";
+import { IAMArn } from "../../../../helper/service-helper";
+import {
+    ASSET_LOCATION_INDEX,
+    CATALOGED_ASSETS_BY_DATABASE_INDEX,
+    CATALOGED_ASSETS_INDEX,
+    storageResources,
+} from "../../../storage/storageBuilder-nestedStack";
 import { dataCatalogRecursiveLoop } from "./catalogLauncherFunctions";
 
 /** What every builder takes. `environment` is merged over the configuration environment. */
@@ -162,4 +174,346 @@ export function buildAssetDataCatalogReconcileSweepFunction(
         },
         props
     );
+}
+
+/**
+ * Reason for the asset-bucket object wildcard of the query role.
+ *
+ * Object paths are chosen by the query compiler from the Glue Locations the catalog pipeline registered,
+ * never by callers; the wildcard is the key part Amazon S3 requires to cover the objects of one named bucket.
+ */
+export const DATA_CATALOG_QUERY_S3_NAG_REASON =
+    "Athena reads catalog and in-place dataset objects with the query Lambda's identity through forward access sessions; there is no execution role.";
+
+/**
+ * Reason for the object wildcards of the catalog pipeline's write grant (passed by the pipeline and prune
+ * roles of later slices).
+ *
+ * IAM `*` spans `/`, so one pattern per registration covers the `catalog/` folder of every asset without
+ * enumerating them; the code confines each write to the executing asset's own folder.
+ */
+export const DATA_CATALOG_CATALOG_WRITE_NAG_REASON =
+    "The catalog pipeline writes only inside each asset's catalog/ folder.";
+
+/**
+ * Reason for the Glue table wildcard. The per-asset tables are created at runtime, so their names are
+ * unknown at synthesis; the scope is the add-on's own Glue database (name hash frozen at first deploy).
+ */
+export const DATA_CATALOG_GLUE_TABLE_NAG_REASON =
+    "Per-asset tables are created at runtime; the scope is the add-on's own Glue database.";
+
+/**
+ * The `appliesTo` regex of the Glue table wildcard. The account field accepts an account id (a synth with
+ * `env.account`) and the `<AWS::AccountId>` pseudo-parameter (a synth without it).
+ */
+export function DATA_CATALOG_GLUE_TABLE_APPLIES_TO(databaseName: string): string {
+    return `/^Resource::arn:<AWS::Partition>:glue:[^:]+:(?:[^:]+|<AWS::AccountId>):table\\/${databaseName}\\/\\*$/g`;
+}
+
+/**
+ * Grants Glue actions on the add-on's own catalog, database and `table/{databaseName}/*` ARNs. When the
+ * grantee is a construct, writes the scoped IAM5 entry for the table wildcard.
+ */
+export function grantAssetDataCatalogGlue(
+    grantee: iam.IGrantable,
+    config: Config.Config,
+    databaseName: string,
+    actions: string[]
+): void {
+    if (!Construct.isConstruct(grantee)) {
+        throw new Error("grantAssetDataCatalogGlue: the grantee must be a construct");
+    }
+    const stack = Stack.of(grantee as Construct);
+    const format = (resource: string, resourceName?: string) =>
+        stack.formatArn({ service: "glue", resource, resourceName });
+    grantee.grantPrincipal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: actions.map((action) => `glue:${action}`),
+            resources: [
+                format("catalog"),
+                format("database", databaseName),
+                format("table", `${databaseName}/*`),
+            ],
+        })
+    );
+    if (Construct.isConstruct(grantee)) {
+        addIamNagSuppressions(grantee as Construct, [
+            {
+                id: "AwsSolutions-IAM5",
+                reason: DATA_CATALOG_GLUE_TABLE_NAG_REASON,
+                appliesTo: [{ regex: DATA_CATALOG_GLUE_TABLE_APPLIES_TO(databaseName) }],
+            },
+        ]);
+    }
+}
+
+const dynamoStatement = (actions: string[], resources: string[]) =>
+    new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources });
+
+const DYNAMO_STATE_WRITE_CALLS = [
+    "dynamodb:GetItem",
+    "dynamodb:Query",
+    "dynamodb:PutItem",
+    "dynamodb:UpdateItem",
+    "dynamodb:DeleteItem",
+    "dynamodb:BatchWriteItem",
+];
+
+/**
+ * Every DynamoDB call asset sync makes, by table or by the one index it queries (never `index/*`).
+ * The backend tests that record each handler's calls compare against this constant.
+ */
+export const ASSET_SYNC_DYNAMO_CALLS = {
+    datasetCatalogState: DYNAMO_STATE_WRITE_CALLS,
+    asset: ["dynamodb:GetItem"],
+    assetLocationIndex: ["dynamodb:Query"],
+    s3AssetBuckets: ["dynamodb:Query"],
+    s3AssetBucketsByName: ["dynamodb:Query"],
+    workflowExecutionInputsByAsset: ["dynamodb:Query"],
+};
+
+/** Every DynamoDB call the reconcile sweep makes (the sweep's `SWEEP_GRANTS` mirrors it). */
+export const RECONCILE_SWEEP_DYNAMO_CALLS = {
+    datasetCatalogState: [...DYNAMO_STATE_WRITE_CALLS, "dynamodb:Scan"],
+    asset: ["dynamodb:GetItem", "dynamodb:Scan"],
+    assetLocationIndex: ["dynamodb:Query"],
+    s3AssetBuckets: ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan"],
+    s3AssetBucketsByName: ["dynamodb:Query"],
+};
+
+/** Asset sync's statements: one per table or index, in the order of `ASSET_SYNC_DYNAMO_CALLS`. */
+export function assetSyncDynamoStatements(
+    storageResources: storageResources
+): iam.PolicyStatement[] {
+    const dynamo = storageResources.dynamo;
+    return [
+        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.datasetCatalogState, [
+            dynamo.datasetCatalogStateStorageTable.tableArn,
+        ]),
+        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.asset, [dynamo.assetStorageTable.tableArn]),
+        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.assetLocationIndex, [
+            `${dynamo.assetStorageTable.tableArn}/index/${ASSET_LOCATION_INDEX}`,
+        ]),
+        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.s3AssetBuckets, [
+            dynamo.s3AssetBucketsStorageTable.tableArn,
+        ]),
+        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.s3AssetBucketsByName, [
+            `${dynamo.s3AssetBucketsStorageTable.tableArn}/index/bucketNameGSI`,
+        ]),
+        dynamoStatement(ASSET_SYNC_DYNAMO_CALLS.workflowExecutionInputsByAsset, [
+            `${dynamo.workflowExecutionInputsStorageTable.tableArn}/index/WorkflowExecInputsByAssetGSI`,
+        ]),
+    ];
+}
+
+/** The reconcile sweep's statements, in the order of `RECONCILE_SWEEP_DYNAMO_CALLS`. */
+export function reconcileSweepDynamoStatements(
+    storageResources: storageResources
+): iam.PolicyStatement[] {
+    const dynamo = storageResources.dynamo;
+    const state = dynamo.datasetCatalogStateStorageTable.tableArn;
+    return [
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.datasetCatalogState, [
+            state,
+            `${state}/index/${CATALOGED_ASSETS_INDEX}`,
+            `${state}/index/${CATALOGED_ASSETS_BY_DATABASE_INDEX}`,
+        ]),
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.asset, [dynamo.assetStorageTable.tableArn]),
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.assetLocationIndex, [
+            `${dynamo.assetStorageTable.tableArn}/index/${ASSET_LOCATION_INDEX}`,
+        ]),
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.s3AssetBuckets, [
+            dynamo.s3AssetBucketsStorageTable.tableArn,
+        ]),
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.s3AssetBucketsByName, [
+            `${dynamo.s3AssetBucketsStorageTable.tableArn}/index/bucketNameGSI`,
+        ]),
+    ];
+}
+
+/** What `grantAssetDataCatalogFunctions` needs: the stack's resources and the five functions. */
+export interface AssetDataCatalogGrantProps {
+    config: Config.Config;
+    storageResources: storageResources;
+    kmsKey?: kms.IKey;
+    glueDatabaseName: string;
+    workGroupName: string;
+    resultsBucket: s3.IBucket;
+    launcherQueue: sqs.IQueue;
+    assetSyncQueue: sqs.IQueue;
+    executionAbortFunctionName: string;
+    executionDetailsFunctionName: string;
+    functions: {
+        assetDataCatalogService: lambda.Function;
+        dataCatalogQueryService: lambda.Function;
+        assetDataCatalogFileSync: lambda.Function;
+        assetDataCatalogAssetSync: lambda.Function;
+        assetDataCatalogReconcileSweep: lambda.Function;
+    };
+}
+
+/** Results-bucket actions the query role needs for Athena's result files. */
+const RESULTS_BUCKET_ACTIONS = [
+    "s3:GetObject",
+    "s3:PutObject",
+    "s3:ListBucket",
+    "s3:GetBucketLocation",
+    "s3:AbortMultipartUpload",
+    "s3:ListMultipartUploadParts",
+    "s3:ListBucketMultipartUploads",
+];
+
+/** The §3.5 grants of the five stack functions. The stack calls it once, after the queues and functions exist. */
+export function grantAssetDataCatalogFunctions(
+    scope: Construct,
+    props: AssetDataCatalogGrantProps
+): void {
+    const { config, storageResources: storage, functions: fns } = props;
+    const dynamo = storage.dynamo;
+    const region = config.env.region;
+    const stack = Stack.of(scope);
+
+    // S3 on the asset buckets.
+    grantCatalogAccessToAllAssetBuckets(
+        fns.dataCatalogQueryService,
+        "queryRead",
+        region,
+        DATA_CATALOG_QUERY_S3_NAG_REASON
+    );
+    grantCatalogAccessToAllAssetBuckets(fns.assetDataCatalogService, "queryRead", region);
+    for (const fn of [
+        fns.assetDataCatalogFileSync,
+        fns.assetDataCatalogAssetSync,
+        fns.assetDataCatalogReconcileSweep,
+    ]) {
+        grantCatalogAccessToAllAssetBuckets(fn, "subscriberRead", region);
+    }
+
+    // Glue, scoped to the add-on's own database.
+    const glueGrants: [lambda.Function, string[]][] = [
+        [
+            fns.dataCatalogQueryService,
+            ["GetDatabase", "GetTable", "GetPartitions", "GetPartition", "BatchGetPartition"],
+        ],
+        [fns.assetDataCatalogService, ["GetTable"]],
+        [
+            fns.assetDataCatalogAssetSync,
+            [
+                "GetTable",
+                "GetTables",
+                "CreateTable",
+                "DeleteTable",
+                "GetPartitions",
+                "BatchCreatePartition",
+                "BatchDeletePartition",
+                "GetDatabase",
+            ],
+        ],
+        [
+            fns.assetDataCatalogReconcileSweep,
+            ["GetDatabase", "GetTables", "GetPartitions", "DeleteTable", "BatchDeletePartition"],
+        ],
+    ];
+    for (const [fn, actions] of glueGrants) {
+        grantAssetDataCatalogGlue(fn, config, props.glueDatabaseName, actions);
+    }
+
+    // Athena, on the add-on's workgroup only, and the results bucket.
+    fns.dataCatalogQueryService.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: [
+                "athena:StartQueryExecution",
+                "athena:GetQueryExecution",
+                "athena:GetQueryResults",
+                "athena:StopQueryExecution",
+            ],
+            resources: [
+                stack.formatArn({
+                    service: "athena",
+                    resource: "workgroup",
+                    resourceName: props.workGroupName,
+                }),
+            ],
+        })
+    );
+    fns.dataCatalogQueryService.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: RESULTS_BUCKET_ACTIONS,
+            resources: [props.resultsBucket.bucketArn, props.resultsBucket.arnForObjects("*")],
+        })
+    );
+
+    // DynamoDB.
+    dynamo.datasetQueryStorageTable.grantReadWriteData(fns.dataCatalogQueryService);
+    dynamo.datasetCatalogStateStorageTable.grantReadData(fns.dataCatalogQueryService);
+    dynamo.assetStorageTable.grantReadData(fns.dataCatalogQueryService);
+
+    dynamo.datasetCatalogStateStorageTable.grantReadData(fns.assetDataCatalogService);
+    fns.assetDataCatalogService.addToRolePolicy(
+        dynamoStatement(["dynamodb:UpdateItem"], [dynamo.datasetCatalogStateStorageTable.tableArn])
+    );
+    dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogService);
+
+    dynamo.datasetCatalogStateStorageTable.grantReadWriteData(fns.assetDataCatalogFileSync);
+    dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogFileSync);
+    dynamo.s3AssetBucketsStorageTable.grantReadData(fns.assetDataCatalogFileSync);
+
+    for (const statement of assetSyncDynamoStatements(storage)) {
+        fns.assetDataCatalogAssetSync.addToRolePolicy(statement);
+    }
+    for (const statement of reconcileSweepDynamoStatements(storage)) {
+        fns.assetDataCatalogReconcileSweep.addToRolePolicy(statement);
+    }
+
+    // SQS sends. Consumption is the event source mapping's.
+    for (const fn of [
+        fns.assetDataCatalogService,
+        fns.assetDataCatalogFileSync,
+        fns.assetDataCatalogAssetSync,
+        fns.assetDataCatalogReconcileSweep,
+    ]) {
+        props.launcherQueue.grantSendMessages(fn);
+    }
+    props.assetSyncQueue.grantSendMessages(fns.assetDataCatalogAssetSync);
+    props.assetSyncQueue.grantSendMessages(fns.assetDataCatalogReconcileSweep);
+
+    // Cross-calls: asset sync may abort a run, the sweep may read a run's details.
+    fns.assetDataCatalogAssetSync.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["lambda:InvokeFunction"],
+            resources: [IAMArn(props.executionAbortFunctionName).lambda],
+        })
+    );
+    fns.assetDataCatalogReconcileSweep.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["lambda:InvokeFunction"],
+            resources: [IAMArn(props.executionDetailsFunctionName).lambda],
+        })
+    );
+    // The sweep's invoke of itself is a standalone policy attached to the role: a statement in the role's
+    // default policy that names the function would make the function and its policy depend on each other,
+    // and a policy created with `roles` is an IAM write the pre-created-roles guard forbids.
+    const selfInvoke = new iam.Policy(scope, "assetDataCatalogReconcileSweepSelfInvokePolicy", {
+        statements: [
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["lambda:InvokeFunction"],
+                resources: [fns.assetDataCatalogReconcileSweep.functionArn],
+            }),
+        ],
+    });
+    (fns.assetDataCatalogReconcileSweep.role as iam.IRole).attachInlinePolicy(selfInvoke);
+
+    // KMS, only with the shared key.
+    if (props.kmsKey) {
+        props.kmsKey.grant(fns.dataCatalogQueryService, "kms:Decrypt", "kms:GenerateDataKey");
+        props.kmsKey.grant(fns.assetDataCatalogAssetSync, "kms:Decrypt", "kms:GenerateDataKey");
+        props.kmsKey.grant(fns.assetDataCatalogService, "kms:Decrypt");
+        props.kmsKey.grant(fns.assetDataCatalogFileSync, "kms:Decrypt");
+    }
 }

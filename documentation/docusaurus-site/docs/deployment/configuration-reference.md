@@ -1722,6 +1722,10 @@ The add-on's alarms have no notification setting. Attach your own action (an Ama
 
 The add-on uses the AWS Glue Data Catalog in IAM-only mode. Accounts where AWS Lake Formation permissions are enforced on the catalog are not supported.
 
+:::note[VPC interface endpoints and their cost]
+With the add-on on and `app.useGlobalVpc.useForAllLambdas` set to `true`, the add-on's functions run in the isolated subnets, which have no internet route, so the VPC gets one Amazon Athena interface endpoint and one AWS Glue interface endpoint (created only when `app.useGlobalVpc.addVpcEndpoints` is on). Each interface endpoint bills an hourly charge for every Availability Zone it spans, plus a per-gigabyte data charge, whether or not a query runs. With `catalog.useFargateExtractor` on, the VPC also gets the AWS Batch and Amazon ECR (API and Docker) endpoints, which an endpoint a pipeline or another add-on already created shares. With `useForAllLambdas` off and the extractor off, the add-on adds no endpoint, and the default configuration creates no VPC, NAT gateway or endpoint.
+:::
+
 ## Example configurations
 
 For complete configuration examples, see the template files in the repository:

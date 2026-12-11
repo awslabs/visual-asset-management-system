@@ -53,6 +53,7 @@ import {
     buildAssetDataCatalogReconcileSweepFunction,
     buildAssetDataCatalogServiceFunction,
     buildDataCatalogQueryServiceFunction,
+    grantAssetDataCatalogFunctions,
 } from "./lambdaBuilder/assetDataCatalogFunctions";
 import { FileIndexPartitionIndexConstruct } from "./customResources/fileIndexPartitionIndex";
 import { FILE_INDEX_COLUMNS, FILE_INDEX_PARTITION_KEYS } from "./fileIndexColumns";
@@ -360,6 +361,26 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             environment: {
                 ...commonEnvironment,
                 EXECUTION_DETAILS_FUNCTION_NAME: props.executionDetailsFunctionName,
+            },
+        });
+
+        grantAssetDataCatalogFunctions(this, {
+            config,
+            storageResources: storage,
+            kmsKey: this.kmsKey,
+            glueDatabaseName: this.glueDatabaseName,
+            workGroupName: this.workGroupName,
+            resultsBucket: this.resultsBucket,
+            launcherQueue: launcher.queue,
+            assetSyncQueue,
+            executionAbortFunctionName: props.executionAbortFunctionName,
+            executionDetailsFunctionName: props.executionDetailsFunctionName,
+            functions: {
+                assetDataCatalogService: service,
+                dataCatalogQueryService: queryService,
+                assetDataCatalogFileSync: fileSync,
+                assetDataCatalogAssetSync: assetSync,
+                assetDataCatalogReconcileSweep: sweep,
             },
         });
 

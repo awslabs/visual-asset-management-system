@@ -220,7 +220,12 @@ describe("the consumers' IAM exists before their mappings", () => {
     // waits for its role's policy, which must hold the consume actions on the queue.
     test.each(ALL_TEMPLATES)("on %s", (name) => {
         const s = assetDataCatalogSynth(name);
-        const policies = inAddon(s.ofType("AWS::IAM::Policy"));
+        // A role's statements that do not fit its default policy move to CDK's overflow managed policy, which
+        // the function also waits for, so both kinds count.
+        const policies = inAddon([
+            ...s.ofType("AWS::IAM::Policy"),
+            ...s.ofType("AWS::IAM::ManagedPolicy"),
+        ]);
         const queues = inAddon(s.ofType("AWS::SQS::Queue"));
         const launcher = only(
             inAddon(s.ofType("AWS::Lambda::Function")).filter(
@@ -234,13 +239,16 @@ describe("the consumers' IAM exists before their mappings", () => {
         expect(consumers).toHaveLength(3);
         for (const consumer of consumers) {
             const depends = ([] as string[]).concat(consumer.raw.DependsOn ?? []);
-            const policy = only(policies.filter((p) => depends.includes(p.logicalId)));
-            const consume = policy.properties.PolicyDocument.Statement.filter(
-                (st: any) =>
-                    JSON.stringify(st.Action).includes("sqs:ReceiveMessage") &&
-                    JSON.stringify(st.Action).includes("sqs:DeleteMessage") &&
-                    JSON.stringify(st.Action).includes("sqs:GetQueueAttributes")
-            );
+            const held = policies.filter((p) => depends.includes(p.logicalId));
+            expect(held.length).toBeGreaterThan(0);
+            const consume = held
+                .flatMap((p) => p.properties.PolicyDocument.Statement as any[])
+                .filter(
+                    (st: any) =>
+                        JSON.stringify(st.Action).includes("sqs:ReceiveMessage") &&
+                        JSON.stringify(st.Action).includes("sqs:DeleteMessage") &&
+                        JSON.stringify(st.Action).includes("sqs:GetQueueAttributes")
+                );
             expect(consume).toHaveLength(1);
             const mapping = only(
                 inAddon(s.ofType("AWS::Lambda::EventSourceMapping")).filter((m) =>

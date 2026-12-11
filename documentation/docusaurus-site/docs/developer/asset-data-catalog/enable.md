@@ -17,3 +17,9 @@ Catalog access to external asset buckets: an external bucket is granted by name 
 ## Configuration
 
 The add-on is on by default in the commercial templates (`config.template.commercial.json` and `config.json`) and off in the GovCloud and EU Sovereign templates. To change it, set `app.addons.useAssetDataCatalog.enabled` to `true` or `false` in your `config.json`, and adjust any other key of the block. The default configuration needs no VPC; `catalog.useFargateExtractor` is the one key that requires `app.useGlobalVpc.enabled`. Every key, default and range is in the [configuration reference](../../deployment/configuration-reference.md#asset-data-catalog-appaddonsuseassetdatacatalog). Enabling the add-on in the `aws-us-gov` partition prints a warning about export-controlled data.
+
+## External asset buckets
+
+-   An external bucket under SSE-KMS whose assets are catalogued needs `bucketKmsKeyArn` in its `externalAssetBuckets` record, or the catalog gate refuses it with `DataCatalogBucketKeyNotConfigured`.
+-   A bucket policy that denies requests from outside a network (`aws:SourceVpce`, `aws:SourceIp`) must exempt calls made on the role's behalf by an AWS service, through `aws:ViaAWSService` or `aws:CalledVia`, because Athena reads the objects through forward access sessions.
+-   A bucket in another account is read only when its bucket policy, its key policy and the querying role's IAM policy each allow the request.

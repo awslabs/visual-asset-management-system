@@ -45,6 +45,19 @@ The query results bucket is auto-named, encrypted (the customer managed key when
 
 The add-on stack's `VamsAwsCustomResourceRole` runs the deploy-time partition index call. Its only statement allows `glue:CreatePartitionIndex` and `glue:UpdateTable` (the action AWS lists as a dependency of `CreatePartitionIndex`) on the Glue catalog, the database and the `file_index` table of this deployment.
 
+Each of the five functions has its own role, with the actions its handler calls and no more:
+
+-   The query function reads the Glue catalog, database and tables of this deployment, runs Athena queries on the add-on's own workgroup, reads and writes the results bucket, reads the current objects of the same-Region asset buckets, reads and writes the query table, and reads the catalog-state and asset tables.
+-   The service function reads one table in Glue, reads the catalog-state and asset tables and updates one catalog-state field (the reprocess marker).
+-   The file and asset subscribers and the reconcile sweep read the asset buckets, write the catalog-state table, and send to the launcher queue. Asset sync also registers and deregisters Glue tables and partitions, and may invoke the execution service to abort a run. The sweep may invoke the execution details function and itself.
+-   No function writes the asset, bucket or workflow input tables, and none writes to an asset bucket (the catalog pipeline of a later release does that, inside each asset's `catalog/` folder).
+
+Glue grants name the catalog, the add-on's own database and `table/<database>/*`; the table names are created at runtime. With the shared encryption key on, the query and asset sync roles also hold `kms:Decrypt` and `kms:GenerateDataKey` on it, and the service and file sync roles `kms:Decrypt`.
+
+## Security
+
+Athena reads catalog and in-place dataset objects with the query function's identity (forward access sessions); there is no separate execution role, so the query role's S3 read scope is the add-on's read scope. The Glue Data Catalog's own encryption is an operator setting of the account. In `aws-us-gov`, do not put export-controlled data in database names, partition values, asset ids or folder names, which appear in Glue Locations. Authorization uses the existing route checks: the add-on adds no Casbin object type, and its launcher, abort and details calls run as the system user.
+
 ### AWS Systems Manager parameters
 
 The stack publishes the results bucket name as `addon/s3Buckets/assetDataCatalogQueryResults` under the deployment's `resourceNames` prefix, and the same name is packed into the root stack's resource-name chunk parameters. The parameter has an explicit name, so a copy left behind by a failed deletion blocks re-creation.
@@ -96,7 +109,7 @@ Each catalogued asset's `catalog/` folder stays in its asset bucket and goes wit
 
 ## Cost at idle
 
-The stack provisions no capacity: no provisioned concurrency, no always-on compute. The Glue database, table, workgroup, functions, queues and alarms have no charge while unused apart from the standard alarm fee, and the bucket and log groups cost only for the data they hold. The two schedules invoke a function every 24 hours and every five minutes, a few hundred short invocations a day in all. Five CloudWatch alarms are billed at the standard rate per alarm. With no global VPC the stack creates no VPC, NAT gateway or interface endpoint.
+The stack provisions no capacity: no provisioned concurrency, no always-on compute. The Glue database, table, workgroup, functions, queues and alarms have no charge while unused apart from the standard alarm fee, and the bucket and log groups cost only for the data they hold. The two schedules invoke a function every 24 hours and every five minutes, a few hundred short invocations a day in all. Five CloudWatch alarms are billed at the standard rate per alarm. With no global VPC the stack creates no VPC, NAT gateway or interface endpoint. With `app.useGlobalVpc.useForAllLambdas` on, the VPC gains an Athena and a Glue interface endpoint, each billed hourly per Availability Zone while it exists.
 
 ## Core tables and access modes
 

@@ -9,9 +9,9 @@
  * short names that their invoke permissions name by an ARN built from the name.
  */
 
-import { ALL_TEMPLATES, Resource, TemplateName } from "../../support/templateSynth";
+import { ALL_TEMPLATES, Resource, TemplateName, synthTemplate } from "../../support/templateSynth";
 import { findCycles } from "../../support/templateCycles";
-import { assetDataCatalogSynth } from "./support/assetDataCatalogSynth";
+import { assetDataCatalogSynth, disableAssetDataCatalog } from "./support/assetDataCatalogSynth";
 
 jest.setTimeout(900_000);
 
@@ -63,6 +63,45 @@ describe.each(ALL_TEMPLATES)("the full-app synth with the add-on on, %s", (name:
         expect(entries.length).toBeGreaterThan(10);
         // The add-on's nested template is among those checked.
         expect(entries.some(([key]) => ADDON_STACK.test(key))).toBe(true);
+        const found = entries.flatMap(([key, template]) =>
+            findCycles(template).map((cycle) => `${key}: ${cycle.join(" -> ")}`)
+        );
+        expect(found).toEqual([]);
+    });
+});
+
+// A synth and jest cannot prove a change set is valid; a live change set is the final proof. This is the
+// offline check over every emitted template of the cells that change the add-on's IAM and VPC.
+const CYCLE_CELLS: [string, TemplateName, (c: any) => void][] = [
+    ["add-on off", "commercial", (c: any) => disableAssetDataCatalog(c)],
+    ["shared key on", "commercial", (c: any) => (c.app.useKmsCmkEncryption.enabled = true)],
+    [
+        "every Lambda in the VPC, key on, Fargate extractor",
+        "commercial",
+        (c: any) => {
+            c.app.useKmsCmkEncryption.enabled = true;
+            c.app.useGlobalVpc.enabled = true;
+            c.app.useGlobalVpc.useForAllLambdas = true;
+            c.app.useGlobalVpc.addVpcEndpoints = true;
+            c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+        },
+    ],
+    [
+        "govcloud, key on, every Lambda in the VPC",
+        "govcloud",
+        (c: any) => {
+            c.app.useKmsCmkEncryption.enabled = true;
+            c.app.useGlobalVpc.enabled = true;
+            c.app.useGlobalVpc.useForAllLambdas = true;
+        },
+    ],
+];
+
+describe.each(CYCLE_CELLS)("no resource cycle: %s", (label, name, mutate) => {
+    test("no template of any stack has a resource cycle", () => {
+        const s = synthTemplate(name, { mutate, mutateKey: `catalogCycle::${label}` });
+        const entries = Object.entries(s.templates);
+        expect(entries.length).toBeGreaterThan(10);
         const found = entries.flatMap(([key, template]) =>
             findCycles(template).map((cycle) => `${key}: ${cycle.join(" -> ")}`)
         );
