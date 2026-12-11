@@ -192,10 +192,17 @@ def _options_before(subcommand):
     return rf"(?:\s+-\S+(?:\s+(?!-|{subcommand}\b)[^\s`;&|]+)?)*"
 
 
+# A `#` inside a word that starts a URL fragment pip reads (`dep.git#egg=dep`, `...#sha256=...`).
+URL_FRAGMENT = (
+    r"(?<=[^\s\"'“”‘’)\]}])#(?=(?:egg|subdirectory|md5|sha1|sha224|sha256|sha384|sha512)=)"
+)
+
+
 # An installer verb; the text after it up to the end of the command is read word by word. A quoted
-# installer path (`"./.venv/bin/pip" install`) counts. A `#` continues a word only after a character
-# that is not whitespace, a quote or a closing bracket, so `git+https://...#subdirectory=...` stays one
-# word and `"pip install vamscli")#comment` ends at the `#`.
+# installer path (`"./.venv/bin/pip" install`) counts. A `#` ends the command, as a shell or a Makefile
+# reads it (`INSTALL = pip install vamscli# the CLI`), except inside a word before one of the URL
+# fragments pip reads (`#egg=`, `#subdirectory=`, a hash), so `git+https://...#subdirectory=...` stays
+# one word.
 INSTALL_COMMAND = re.compile(
     r"(?:"
     rf"(?:\b|(?<=-m)){PIP}[\"']?(?=\s){PIP_OPTIONS}\s+(?:install|download|wheel)"
@@ -206,7 +213,7 @@ INSTALL_COMMAND = re.compile(
     rf"|\b(?:poetry|pdm){_options_before('add')}\s+add"
     r"|\beasy_install"
     r"|\b(?:conda|mamba|micromamba)\s+(?:install|create)"
-    r")\b((?:[^`;&|\n#]|(?<=[^\s\"'“”‘’)\]}])#)*)",
+    r")\b((?:[^`;&|\n#]|" + URL_FRAGMENT + r")*)",
     re.IGNORECASE,
 )
 # A word that opens a parenthetical (`(offline:`, `(x86)`, `(Join-Path`): the words up to the one
@@ -296,7 +303,7 @@ MAX_SPAN = 4000
 # An MCP host configuration: a `command` and an `args` list in one object (JSON, TOML or inline YAML),
 # in either order, with quoted strings, lists and one level of nested object between them.
 _QUOTED = r"\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*'"
-# Comments are blanked before these patterns run (`_blank_comments`), so a `#` or `/` here is text.
+# The patterns also run on the text with its comments blanked (`_blank_comments`).
 _LIST = r"\[(?:" + _QUOTED + r"|[^\[\]\"'])*\]"
 _OBJECT = r"\{(?:" + _QUOTED + r"|[^{}\"'])*\}"
 _BETWEEN = r"(?:" + "|".join([_QUOTED, _LIST, _OBJECT]) + r"|[^{}\[\]\"'])*?"
@@ -468,8 +475,9 @@ def _joined(text):
 
 
 def _without_parentheticals(words):
-    """`words` with each parenthetical, from the word that opens it to the word holding its `)`,
-    replaced by the one placeholder word `_`; one that does not close ends the words."""
+    """`words` with each parenthetical of several words, from the word that opens it to the word
+    holding its `)`, replaced by the one placeholder word `_`. A parenthetical that closes in its own
+    word (`(vamscli)`) is that word, and one that does not close is read word by word."""
     kept = []
     i = 0
     while i < len(words):
@@ -478,11 +486,26 @@ def _without_parentheticals(words):
             i += 1
             continue
         close = next((j for j in range(i, len(words)) if ")" in words[j]), None)
-        if close is None:
-            break
+        if close is None or close == i:
+            kept.append(words[i])
+            i += 1
+            continue
         kept.append("_")
         i = close + 1
     return kept
+
+
+def _starts_command(text, found, command_start):
+    """Whether the installer verb `found`, inside the command that starts at `command_start`, starts a
+    new command: it follows a space, a quote, `(` or `&`, a space, a quote or the end of the command
+    follows it, and it is not the value of the option before it (`--target uvx/lib`)."""
+    if text[found.start() - 1] not in COMMAND_START:
+        return False
+    after = text[found.start(1) : found.start(1) + 1]
+    if after and not after.isspace() and after not in "\"'“”‘’":
+        return False
+    before = text[command_start : found.start()].rstrip("\"'“”‘’(&").split()
+    return not (before and _option_word(before[-1]) in VALUE_OPTIONS | REQUIREMENT_OPTIONS)
 
 
 def by_name_installs(text, groups=None):
@@ -492,13 +515,13 @@ def by_name_installs(text, groups=None):
     text = _joined(text)
     position = 0
     while match := INSTALL_COMMAND.search(text, position):
-        # The command ends where the next installer verb on its line starts a word (not inside a
-        # path or URL such as `build/uvx/lib`).
+        # The command ends where the next installer verb on its line starts a command (not inside a
+        # path or URL such as `build/uvx/lib`, nor as an option's value).
         following = next(
             (
                 found
                 for found in INSTALL_COMMAND.finditer(text, match.start(1), match.end(1))
-                if text[found.start() - 1] in COMMAND_START
+                if _starts_command(text, found, match.start(1))
             ),
             None,
         )
@@ -515,11 +538,12 @@ def by_name_installs(text, groups=None):
 
 
 def _string_end(text, i, end):
-    """The index after the string literal that opens at `text[i]`, or None when it does not close on
-    its line."""
+    """The index after the string literal that opens at `text[i]`, or None when it does not close: a
+    quoted string on its line, a backtick template literal before `end`."""
     quote = text[i]
+    stops = (quote,) if quote == "`" else (quote, "\n")
     j = i + 1
-    while j < end and text[j] not in (quote, "\n"):
+    while j < end and text[j] not in stops:
         j += 2 if text[j] == "\\" else 1
     return j + 1 if j < end and text[j] == quote else None
 
@@ -750,7 +774,11 @@ def host_config_installs(text, groups=None):
     texts = [text, *_link_configs(text)]
     if '\\"' in text:
         texts.append(text.replace('\\"', '"'))
-    texts = [_blank_comments(source) for source in texts if "args" in source]
+    # Each text is read as written and with its comments blanked, and a match in either is reported:
+    # a `#` in Markdown prose (`[setup](#mcp-setup)`, `#2566`) is not a comment, and a configuration
+    # shown inside a comment is still one.
+    texts = [source for source in texts if "args" in source]
+    texts += [_blank_comments(source) for source in texts]
     for pattern in HOST_CONFIGS:
         for source in texts:
             for match in pattern.finditer(source):
@@ -1585,6 +1613,28 @@ BY_NAME_FORMS = [
     {
         "tools/x/url.toml": (
             'servers = [{command: uvx, homepage: https://example.com/vams, args: ["vams-mcp"]}]\n'
+        )
+    },
+    # An installer name as an option's value does not end the command.
+    {"docs/uvx-target.md": "pip install --target uvx/lib vamscli\n"},
+    {"docs/uvx-requirement.md": "pip install -r uvx.txt vamscli\n"},
+    {"docs/uvx-quoted.md": 'pip install --target "uvx/lib" vamscli\n'},
+    {"docs/uvx-uv-pip.md": "uv pip install --target uvx/lib vamscli\n"},
+    # A parenthetical that closes in its own word is that word; one that never closes is read on.
+    {"docs/paren-pip.md": "pip install (vamscli)\n"},
+    {"docs/paren-uvx.md": "uvx (vams-mcp)\n"},
+    {"docs/paren-open.md": "pip install --upgrade (if needed vamscli\n"},
+    # A host configuration next to a Markdown `#` or inside a comment.
+    {"docs/anchor.md": 'See [MCP setup](#mcp-setup): `{"command": "uvx", "args": ["vams-mcp"]}`\n'},
+    {"docs/issues.md": 'Changed in #2558, #2566: {"command": "uvx", "args": ["vams-mcp"]}\n'},
+    {"tools/x/example.py": '# Example: {"command": "uvx", "args": ["vams-mcp"]}\n'},
+    # A `#` right after a word in a Makefile line starts a comment.
+    {"tools/x/Makefile": "INSTALL = pip install vamscli# the CLI\n"},
+    {"tools/y/Makefile": "MCP := uvx vams-mcp# published server\n"},
+    # A template literal that spans lines.
+    {
+        "tools/x/log.js": (
+            'execFileSync("pip", ["install", "vamscli", `--log=${\n  dir}/pip.log`]);\n'
         )
     },
 ]
