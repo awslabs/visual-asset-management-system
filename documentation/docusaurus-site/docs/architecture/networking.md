@@ -424,7 +424,13 @@ On a CloudFront deployment with the same settings, the AWS Secrets Manager inter
 
 With the same settings, on any deployment, the API listing functions that seal their continuation tokens (`NextToken`), and the compliance sweep and Evaluate All, also need a route to Secrets Manager: they read the key that seals those tokens from a Secrets Manager secret. Without one, such a listing still answers when it fits on one page, but each of its requests that returns or sends a `NextToken` answers `500` once the read times out (a few seconds).
 
-With the same settings, on any deployment, the notification send and compliance Lambda functions also need a route to Amazon SNS (the SNS interface endpoint or another route): they call `ListSubscriptionsByTopic` to check that a recipient is still subscribed and `Unsubscribe` to remove one. Without a route the recipient check fails closed and no notification is published.
+With the same settings, on any deployment, the Lambda functions that call Amazon SNS also need a route to it (the SNS interface endpoint or another route):
+
+-   The notification send and compliance functions call `Publish`, `ListSubscriptionsByTopic` (to check that a recipient is still subscribed) and `Unsubscribe` (to remove one). Without a route the recipient check fails closed and no notification is published.
+-   The indexing functions publish to the indexer topics: the bucket sync functions publish bucket events to the file indexer topic, and the stream relay functions publish the file, asset and database records they relay to their indexer topics. Without a route, uploads and changes are not indexed.
+-   The subscription functions call `CreateTopic` (when an asset is first subscribed), `Subscribe`, `ListSubscriptionsByTopic`, `Unsubscribe`, `DeleteTopic` and `GetSubscriptionAttributes`. Without a route, subscribe and unsubscribe fail.
+-   The asset service and the bucket sync functions call `DeleteTopic` to remove an asset's notification topic when the asset is deleted. Without a route, that cleanup fails.
+
 :::
 
 :::warning[Amazon Cognito needs a route that you provide when all Lambda functions run in the VPC]
