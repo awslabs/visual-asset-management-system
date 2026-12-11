@@ -10,7 +10,7 @@ This page is a stub for the Asset Data Catalog add-on, which is in development a
 
 :::
 
-This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, six Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes and five alarms. The functions are handler shells in this release: the API routes answer 404 and the queue consumers report every message as failed, so the stack catalogs nothing yet.
+This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, six Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes and five alarms. The functions are handler shells in this release: the API routes check the caller's route permission (403 without it) and then answer 404, and the two subscriber mappings are created disabled, so the subscriber queues are inert: they receive the file and asset events and hold them until the messages expire (the queue default of four days), and nothing reads them. The stack catalogs nothing yet.
 
 ## Resources the add-on deploys
 
@@ -68,7 +68,7 @@ Each function carries the `DATA_CATALOG_*` configuration values (one per key of 
 
 ### Amazon SQS queues
 
-The file queue and the asset queue are subscribed to the deployment's file and asset indexer topics. Each queue has a dead-letter queue that keeps messages for 14 days, a visibility timeout of 960 seconds and three receives before a message moves to the dead-letter queue. The launcher has a queue and a dead-letter queue of its own. All six queues are auto-named, encrypted (the customer managed key when it is on, otherwise SQS managed keys), and accept TLS requests only. The subscriber mappings read 10 messages within 3 seconds and report item failures.
+The file queue and the asset queue are subscribed to the deployment's file and asset indexer topics. Each queue has a dead-letter queue that keeps messages for 14 days, a visibility timeout of 960 seconds and three receives before a message moves to the dead-letter queue. The launcher has a queue and a dead-letter queue of its own. All six queues are auto-named, encrypted (the customer managed key when it is on, otherwise SQS managed keys), and accept TLS requests only. The subscriber mappings read 10 messages within 3 seconds and report item failures, and are disabled in this release; the launcher mapping is enabled.
 
 ### Amazon EventBridge rules
 
@@ -88,7 +88,7 @@ Five alarms have no action: VAMS has no notification topic, so an operator attac
 
 ### API routes
 
-The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). In this release every route answers 404 until its handler ships. The permission templates for the routes are described in the [user guide](user-guide.md).
+The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). In this release every route answers 404 to a caller who holds the route (and 403 to one who does not) until its handler ships. The permission templates for the routes are described in the [user guide](user-guide.md).
 
 ### Objects in the asset buckets
 

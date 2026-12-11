@@ -207,6 +207,8 @@ describe("the subscriber queues", () => {
                 expect(m.properties.BatchSize).toBe(10);
                 expect(m.properties.MaximumBatchingWindowInSeconds).toBe(3);
                 expect(m.properties.FunctionResponseTypes).toEqual(["ReportBatchItemFailures"]);
+                // Shells until the subscriber slice: the mappings exist but read nothing.
+                expect(m.properties.Enabled).toBe(false);
             }
         }
     );
@@ -279,6 +281,8 @@ describe("the launcher instance", () => {
             )
         );
         expect(esm.properties.ScalingConfig.MaximumConcurrency).toBe(5);
+        // The launcher mapping stays enabled while the subscriber mappings are not.
+        expect(esm.properties.Enabled).not.toBe(false);
     });
 });
 
@@ -306,6 +310,20 @@ describe("the schedules", () => {
         ).toBe(true);
         // Enabled schedules that invoke shells: no always-on compute.
         for (const r of rules) expect(r.properties.State).toBe("ENABLED");
+    });
+
+    test.each(ALL_TEMPLATES)("each rule waits for its target's invoke permission on %s", (name) => {
+        const s = assetDataCatalogSynth(name);
+        const permissions = inAddon(s.ofType("AWS::Lambda::Permission")).filter(
+            (p) => p.properties.Principal === "events.amazonaws.com"
+        );
+        expect(permissions).toHaveLength(2);
+        for (const rule of inAddon(s.ofType("AWS::Events::Rule"))) {
+            const depends = ([] as string[]).concat(rule.raw.DependsOn ?? []);
+            const own = permissions.filter((p) => refsTo(p.properties.SourceArn, rule.logicalId));
+            expect(own).toHaveLength(1);
+            expect(depends).toContain(own[0].logicalId);
+        }
     });
 
     test("a different interval reaches the sweep rule", () => {

@@ -50,6 +50,10 @@ const CORE_AND_ADDON_FILES: Array<{ core: string; addon: string }> = [
         addon: "infra/lib/nestedStacks/addon/addonDefaultRoutes.ts",
     },
     {
+        core: "backend/backend/common/auth/scopedListingChecks.py",
+        addon: "backend/backend/common/addonScopedListingChecks.py",
+    },
+    {
         core: "web/src/services/APIService.ts",
         addon: "web/src/services/addons/physnaAPIService.ts",
     },

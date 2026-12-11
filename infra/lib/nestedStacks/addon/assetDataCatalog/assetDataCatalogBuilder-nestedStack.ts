@@ -71,7 +71,18 @@ export interface AssetDataCatalogBuilderNestedStackProps extends cdk.StackProps 
     importGlobalPipelineWorkflowV2FunctionName: string;
     executionAbortFunctionName: string;
     executionDetailsFunctionName: string;
+    /**
+     * Whether the two subscriber mappings (file and asset events) read their queues. The functions are
+     * handler shells until the subscriber slice lands, and a shell reports every record as failed, so the
+     * default stack would dead-letter every event and keep the subscriber DLQ alarms raised. The later
+     * slice that replaces the shells passes `true` (or flips `SUBSCRIBER_MAPPINGS_ENABLED`). The launcher
+     * mapping is always enabled.
+     */
+    subscribersEnabled?: boolean;
 }
+
+/** The default of `subscribersEnabled`: off while the subscriber functions are shells. */
+export const SUBSCRIBER_MAPPINGS_ENABLED = false;
 
 const PARQUET_INPUT_FORMAT = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat";
 const PARQUET_OUTPUT_FORMAT = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat";
@@ -341,8 +352,10 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
 
         // One mapping per subscriber queue. GovCloud and EU Sovereign Lambda reject `Tags` on a mapping, so
         // the restricted branch builds the L1 and deletes the property CDK's tag propagation would set.
+        const subscribersEnabled = props.subscribersEnabled ?? SUBSCRIBER_MAPPINGS_ENABLED;
         const consume = (idPrefix: string, queue: sqs.Queue, fn: lambda.Function) => {
             const settings = {
+                enabled: subscribersEnabled,
                 batchSize: 10,
                 maxBatchingWindow: cdk.Duration.seconds(3),
                 reportBatchItemFailures: true,
@@ -365,7 +378,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         consume("AssetDataCatalogAssetSync", assetSyncQueue, assetSync);
 
         // Schedules. Both invoke a shell until the handlers ship; neither runs a pipeline.
-        new events.Rule(this, "AssetDataCatalogReconcileSweepSchedule", {
+        const sweepRule = new events.Rule(this, "AssetDataCatalogReconcileSweepSchedule", {
             schedule: events.Schedule.rate(
                 cdk.Duration.hours(catalogConfig.catalog.reconcileSweepIntervalHours)
             ),
@@ -375,7 +388,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 }),
             ],
         });
-        new events.Rule(this, "AssetDataCatalogQueryReaperSchedule", {
+        const reaperRule = new events.Rule(this, "AssetDataCatalogQueryReaperSchedule", {
             schedule: events.Schedule.rate(cdk.Duration.minutes(5)),
             targets: [
                 new targets.LambdaFunction(queryService, {
@@ -383,6 +396,25 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 }),
             ],
         });
+
+        // A rule can fire as soon as it exists, so its target's invoke permission must exist first, or the
+        // first scheduled invocation after creation is lost.
+        const afterInvokePermission = (rule: events.Rule) => {
+            // The target adds its permission under the rule, so the rule's own subtree holds it.
+            const permissions = rule.node
+                .findAll()
+                .filter(
+                    (child) =>
+                        child instanceof lambda.CfnPermission &&
+                        child.principal === "events.amazonaws.com"
+                ) as lambda.CfnPermission[];
+            if (permissions.length !== 1) {
+                throw new Error(`${rule.node.id}: expected one invoke permission under the rule`);
+            }
+            (rule.node.defaultChild as events.CfnRule).addDependency(permissions[0]);
+        };
+        afterInvokePermission(sweepRule);
+        afterInvokePermission(reaperRule);
 
         // Routes (A1 to A9, ten route-methods).
         const base_ = "/addon/data-catalog";

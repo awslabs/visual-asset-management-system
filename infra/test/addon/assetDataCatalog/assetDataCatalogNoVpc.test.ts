@@ -54,11 +54,11 @@ describe("the default commercial configuration stays under the CloudFormation ce
         const addon = sizes().filter((t) => /AssetDataCatalogBuilderNestedStack/.test(t.name));
         expect(addon).toHaveLength(1);
         // The data plane (Glue database and table, partition index, results bucket and policy, workgroup,
-        // log group, custom resource role and provider) and the compute (five functions, the launcher,
-        // four queues, mappings, two schedules, five alarms and their roles): about 150 against a ceiling of
-        // 500, so the band flags a doubling long before the ceiling.
+        // log group, custom resource role and provider) and the compute (five functions, the launcher, six
+        // queues, mappings, two schedules, five alarms and their roles): 56 resources against a ceiling of
+        // 500. The band flags a doubling long before the ceiling.
         expect(addon[0].resources).toBeGreaterThan(5);
-        expect(addon[0].resources).toBeLessThan(250);
+        expect(addon[0].resources).toBeLessThan(100);
     });
 
     test("no template reaches a CloudFormation ceiling", () => {

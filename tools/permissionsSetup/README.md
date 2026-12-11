@@ -14,20 +14,22 @@ The tool orchestrates:
 
 Pre-built JSON templates are located in `documentation/permissionsTemplates/`. For detailed explanations of what each template provides (constraint matrices, design decisions, GLOBAL keyword usage, etc.), see [Permissions (developer guide)](https://awslabs.github.io/visual-asset-management-system/developer/permissions).
 
-| Template                       | Variables (besides `ROLE_NAME`) | Profile                                                                                                                               |
-| ------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `database-admin.json`          | `DATABASE_ID`                   | Full management of one database                                                                                                       |
-| `database-user.json`           | `DATABASE_ID`                   | Standard user access with archive-only delete                                                                                         |
-| `database-readonly.json`       | `DATABASE_ID`                   | Read-only access to one database                                                                                                      |
-| `database-tag-admin.json`      | `DATABASE_ID`                   | Tag and tag type management for one database, global read                                                                             |
-| `global-readonly.json`         | —                               | Read-only access across all databases                                                                                                 |
-| `deny-tagged-assets.json`      | `TAG_VALUE`                     | Overlay: deny editing of assets carrying a tag                                                                                        |
-| `compliance-admin.json`        | `DATABASE_ID`                   | Compliance management and schema binding for one database; runs its database's and GLOBAL workflows (execute route only)              |
-| `compliance-readonly.json`     | `DATABASE_ID`                   | Read-only compliance access for one database                                                                                          |
-| `compliance-global-admin.json` | —                               | `GLOBAL` schema management, read-only compliance everywhere; runs GLOBAL workflows (execute route only)                               |
-| `audit-reader.json`            | `ALLOWED_GROUPS`                | Audit Log Search page and audit routes for the audit log groups the regular expression matches (default `.*`, every group)            |
-| `edh-user.json`                | —                               | EDH Workstations add-on: launch and manage your own workstations; no capacity reservation                                             |
-| `edh-admin.json`               | —                               | EDH Workstations add-on: everything in `edh-user.json` plus images, session oversight, capacity and the capacity reservation registry |
+| Template                           | Variables (besides `ROLE_NAME`) | Profile                                                                                                                               |
+| ---------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `database-admin.json`              | `DATABASE_ID`                   | Full management of one database                                                                                                       |
+| `database-user.json`               | `DATABASE_ID`                   | Standard user access with archive-only delete                                                                                         |
+| `database-readonly.json`           | `DATABASE_ID`                   | Read-only access to one database                                                                                                      |
+| `database-tag-admin.json`          | `DATABASE_ID`                   | Tag and tag type management for one database, global read                                                                             |
+| `global-readonly.json`             | —                               | Read-only access across all databases                                                                                                 |
+| `deny-tagged-assets.json`          | `TAG_VALUE`                     | Overlay: deny editing of assets carrying a tag                                                                                        |
+| `compliance-admin.json`            | `DATABASE_ID`                   | Compliance management and schema binding for one database; runs its database's and GLOBAL workflows (execute route only)              |
+| `compliance-readonly.json`         | `DATABASE_ID`                   | Read-only compliance access for one database                                                                                          |
+| `compliance-global-admin.json`     | —                               | `GLOBAL` schema management, read-only compliance everywhere; runs GLOBAL workflows (execute route only)                               |
+| `audit-reader.json`                | `ALLOWED_GROUPS`                | Audit Log Search page and audit routes for the audit log groups the regular expression matches (default `.*`, every group)            |
+| `edh-user.json`                    | —                               | EDH Workstations add-on: launch and manage your own workstations; no capacity reservation                                             |
+| `asset-data-catalog-readonly.json` | —                               | Asset Data Catalog add-on: read the catalog routes and run and resolve queries; no reprocess, no cancel                               |
+| `asset-data-catalog-user.json`     | —                               | Asset Data Catalog add-on: queries, resolve, reprocess and cancel a query                                                             |
+| `edh-admin.json`                   | —                               | EDH Workstations add-on: everything in `edh-user.json` plus images, session oversight, capacity and the capacity reservation registry |
 
 `ROLE_NAME` is set from `--role-name`.
 

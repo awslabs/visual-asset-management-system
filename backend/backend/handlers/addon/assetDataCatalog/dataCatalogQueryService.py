@@ -3,43 +3,32 @@
 
 """Asset Data Catalog query routes (A4, A6, A7, A8, A9) and the query reaper schedule. Handler shell.
 
-The shell answers every request 404 until the handler replaces it. It reads no table and writes nothing,
-and logs only ``event_log_summary(event)``.
+The shell runs Tier 1 (the route check of the core enforcer) first and answers the generic 403 to a role
+without the route, then 404 until the handler replaces it. It reads no table and writes nothing, and logs
+only ``event_log_summary(event)``.
 """
 
 from typing import Any, Dict
 
 from aws_lambda_powertools.utilities.typing import LambdaContext
-from common.addonApiRoutes import (
-    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
-    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
-    API_ADDON_DATA_CATALOG_QUERY,
-    API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
-    API_ADDON_DATA_CATALOG_QUERY_RESULTS,
-)
 from common.eventLogSummary import event_log_summary
+from handlers.auth import request_to_claims
+from handlers.authz import CasbinEnforcer
 from customLogging.auditLogging import audited_handler
 from customLogging.logger import safeLogger
-from models.common import APIGatewayProxyResponseV2, general_error
+from models.common import APIGatewayProxyResponseV2, authorization_error, general_error
 
 logger = safeLogger(service_name="DataCatalogQueryService")
-
-OWNED_ROUTES = (
-    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
-    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
-    API_ADDON_DATA_CATALOG_QUERY,
-    API_ADDON_DATA_CATALOG_QUERY_RESULTS,
-    API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
-)
 
 
 @audited_handler
 def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayProxyResponseV2:
     logger.info(event_log_summary(event))
-    path = (event or {}).get("requestContext", {}).get("http", {}).get("path", "")
-    # Dispatch is by route so the route set is exercised; every route answers the same until implemented.
-    # The scheduled reaper event carries no path and answers the same shell response.
-    for route in OWNED_ROUTES:
-        if route.matches(path):
-            break
+    # Tier 1 first, as every API handler does: a caller whose role lacks the route gets the generic 403
+    # before any other answer, and the enforcer audits the denial. A direct invocation (the scheduled
+    # reaper) carries no HTTP request and is authorized by IAM, so it skips the route check.
+    if (event or {}).get("requestContext", {}).get("http"):
+        claims_and_roles = request_to_claims(event)
+        if len(claims_and_roles.get("tokens", [])) == 0 or not CasbinEnforcer(claims_and_roles).enforceAPI(event):
+            return authorization_error()
     return general_error(status_code=404, body={"message": "Not Found"})

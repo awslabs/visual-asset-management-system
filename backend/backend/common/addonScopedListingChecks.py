@@ -11,7 +11,9 @@ them; each is the form the core ``ScopedCheck`` takes by default (the live recor
 on an object a stored record or the request body decides is not listed: the API decides it on the call.
 
 An add-on route with a ``{databaseId}`` segment fails ``test_routes_allowed_scope.py`` without an entry.
-The module imports only add-on route constants, so the core table can import it.
+The lane cannot express an archived-record form, a GLOBAL-only or asset-rule condition, a fixed field or a
+check on a stored record (``RECORD_UNKNOWN``); a route that needs one extends the lane first. The module
+imports only add-on route constants, so the core table can import it.
 """
 
 from typing import Dict, Tuple
