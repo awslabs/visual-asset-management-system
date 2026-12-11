@@ -4071,28 +4071,28 @@
             "id": "PYSEC-2026-4403",
             "package": "orjson",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
-            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy that listens on 127.0.0.1 inside the job's own container and carries only that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
+            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy on 127.0.0.1 on the job's Batch instance and carries that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
             "reviewBy": "2027-01-15"
         },
         {
             "id": "PYSEC-2026-4404",
             "package": "orjson",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
-            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy that listens on 127.0.0.1 inside the job's own container and carries only that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
+            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy on 127.0.0.1 on the job's Batch instance and carries that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
             "reviewBy": "2027-01-15"
         },
         {
             "id": "PYSEC-2026-4405",
             "package": "orjson",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
-            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy that listens on 127.0.0.1 inside the job's own container and carries only that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
+            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy on 127.0.0.1 on the job's Batch instance and carries that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
             "reviewBy": "2027-01-15"
         },
         {
             "id": "PYSEC-2026-4406",
             "package": "orjson",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/blenderagent"],
-            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy that listens on 127.0.0.1 inside the job's own container and carries only that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
+            "reason": "orjson 3.13.0 is the version the Blender agent image's lock holds; litellm[proxy] requires it (the Dockerfile asks for litellm[proxy]==1.100.0 exactly). The advisory names no fixed release: 3.13.0 is the newest orjson on PyPI and is affected. No VAMS code imports orjson; LiteLLM runs as a proxy on 127.0.0.1 on the job's Batch instance and carries that job's agent requests to Amazon Bedrock. Review by the date for a fixed orjson release; #1893 tracks the version bumps for the Blender agent image, and this entry is removed when the image moves to a fixed release.",
             "reviewBy": "2027-01-15"
         },
         {
