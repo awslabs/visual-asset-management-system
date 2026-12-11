@@ -596,7 +596,7 @@ describe.each([
     // A stack deployed with the earlier rule set holds priorities 1 to 6 under the
     // WebAppnListenerRule* ids. CloudFormation creates a renamed rule before it deletes the old one and
     // changes priorities in place, so a number shared with a rule still present fails the update
-    // (PriorityInUse), and a rollback restores the earlier numbers before it deletes added rules.
+    // (PriorityInUse), and so does a rollback that restores an earlier number another rule holds.
     it("never reuses a priority or a construct id a deployed rule set can still hold", () => {
         expect(rules.some((r) => r.logicalId.includes("WebAppnListenerRuleBackendAPI"))).toBe(
             false

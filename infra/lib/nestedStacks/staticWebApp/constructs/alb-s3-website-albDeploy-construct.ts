@@ -355,7 +355,8 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
         // path keep the prefix, `<alb>/api/version` -> `<api>/api/api/version`, and every other path
         // goes without it, `<alb>/api/{route}` -> `<api>/api/{route}`. Both rules come before every
         // forward rule, so a path with a dot under /api/ is not served from S3.
-        // shortcut: ELB allows five values per path-pattern condition; split the rule if
+        // shortcut: a path-pattern condition takes at most three values ("Condition types for listener
+        // rules", Elastic Load Balancing User Guide for Application Load Balancers); split the rule if
         // API_STAGE_PREFIXED_ROUTE_PATHS outgrows that.
         new elbv2.ApplicationListenerRule(this, "WebAppListenerRuleApiStagePrefixedRoutes", {
             listener: listener,
@@ -465,8 +466,10 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             }
         );
 
-        // CloudFormation changes these three priorities one at a time, widest rule first, so the
-        // three keep their relative order at every step of an update and of its rollback.
+        // DependsOn makes an update change these three priorities one at a time, widest rule first,
+        // so the three keep their relative order at every step of the update. In whatever order the
+        // steps of an update or its rollback run, none can collide: each number a rule moves to or
+        // back to is held by no other rule.
         applicationListenerRuleBackendIndividualFile.node.addDependency(
             applicationListenerRuleBaseRoute
         );
