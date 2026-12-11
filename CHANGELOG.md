@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.6.9] (2026-12-11)
+
+### Major Change Summary:
+
+-   The notice in the README and the documentation states that Visual Asset Management System (VAMS) is an accelerator solution that is non-production-grade at its default, and that it is community-maintained and community-supported only, though security issues may receive regular fixes.
+
 ## [2.6.8] (2026-11-30)
 
 ### Major Change Summary:
