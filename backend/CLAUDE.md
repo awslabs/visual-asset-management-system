@@ -862,6 +862,8 @@ class CreateItemRequestModel(BaseModel, extra='ignore'):
         return values
 ```
 
+A recursive model dispatches on its tag in a validator (`kind` selects the class and `parse_obj` builds it), because Pydantic 1.10.13 cannot evaluate a string forward reference on Python 3.13 and a `discriminator=` union adds the member class name to the error location.
+
 ### v1 vs v2 API Mapping
 
 | v2 (WRONG)                               | v1 (CORRECT)                                                         |

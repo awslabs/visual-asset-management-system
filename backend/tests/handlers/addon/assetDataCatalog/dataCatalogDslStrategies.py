@@ -7,8 +7,12 @@ This is not a test module. ``test_dataCatalogQueryCompiler.py`` and the C13 and 
 """
 
 import json
+import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from hypothesis import strategies as st
 
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogGlueTypes as glue
 from backend.backend.handlers.addon.assetDataCatalog.dataCatalogQueryCompiler import (
@@ -211,3 +215,345 @@ GOLDEN_CASES: List[GoldenCase] = [
           f"WHERE (\"db_key\" = '{DB_KEY}' AND \"asset_key\" = '{ASSET_KEY}' AND '17' <> '') AND (TRUE) LIMIT 1000",
           table=FI, age=5),
 ]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Strategies for the property tests (Task 48b)
+# ---------------------------------------------------------------------------------------------------------------
+
+HEX = "0123456789abcdef"
+_INT_RANGES = {"tinyint": (-128, 127), "smallint": (-32768, 32767), "int": (-2 ** 31, 2 ** 31 - 1),
+               "bigint": (-2 ** 63, 2 ** 63 - 1)}
+
+# Strings an attacker would try. None holds a control character (the model refuses those before the compiler).
+HOSTILE_STRINGS = [
+    "'", "''", "'''", "\\", "\\'", "'\\", "a'b", "it's", "x' OR '1'='1", "'; DROP TABLE x; --", "-- comment",
+    "/* c */", "*/", ";", "a;b", "%", "_", "50%_\\", "\\%", "\\\\", "?", "? ?", "\"", "\"x\"", "\"$path\"", "$path",
+    "SELECT", "UNION SELECT 1", "OR 1=1", "1 OR 1=1", "') OR TRUE --", "TRUE", "NULL", "ESCAPE '\\'",
+    "line\u2028sep", "para\u2029sep", "é", "日本語", "😀", "\u00a0nbsp", "\u200bzero", "a" * 1000, "'" * 400,
+    "\\" * 400, "%" * 1000, " lead and trail ", "  ", "0", "-1", "1e5", "DATE '2020-01-01'", "{{x}}", "${x}",
+    "\ufeffbom", "\\u0000", "%00",
+]
+
+
+def hostile_text(max_size: int = 1000):
+    safe_alphabet = st.characters(blacklist_categories=("Cs",),
+                                  blacklist_characters=[chr(c) for c in list(range(0, 32)) + list(range(127, 160))])
+    drawn = st.text(alphabet=safe_alphabet, min_size=1, max_size=40)
+    pieces = st.lists(st.sampled_from(HOSTILE_STRINGS) | drawn, min_size=1, max_size=3).map("".join)
+    # a rendered string literal (quotes doubled, LIKE escapes added, two quotes around it) must stay within 1,024
+    return pieces.filter(lambda text: 1 <= len(text) <= max_size and len(text) + 2 + sum(
+        text.count(character) for character in "'\\%_") <= 1024)
+
+
+def _map_key():
+    return st.sampled_from(["k", "k2", "it's", "a b", "\\", "'", "--", "é", "$path"]) | hostile_text(256)
+
+
+DATES = st.dates(min_value=datetime(1971, 1, 1).date(), max_value=datetime(2099, 12, 31).date())
+TIMESTAMPS = st.datetimes(min_value=datetime(1971, 1, 1), max_value=datetime(2099, 12, 31),
+                          timezones=st.sampled_from([timezone.utc]) | st.timezones()
+                          ).map(lambda value: value.replace(microsecond=(value.microsecond // 1000) * 1000))
+
+
+def _timestamp_literal(value: datetime) -> Dict[str, str]:
+    text = value.isoformat(timespec="milliseconds")
+    return {"kind": "timestamp", "value": text.replace("+00:00", "Z") if value.utcoffset().total_seconds() == 0 else text}
+
+
+def _literal_strategy(kind: str):
+    if kind in _INT_RANGES:
+        low, high = _INT_RANGES[kind]
+        return st.integers(min_value=low, max_value=high)
+    if kind in ("float", "double"):
+        return st.integers(min_value=-10 ** 6, max_value=10 ** 6) | st.floats(
+            min_value=-1e9, max_value=1e9, allow_nan=False, allow_infinity=False)
+    if kind == "decimal":
+        decimal = st.tuples(st.booleans(), st.integers(0, 10 ** 8), st.integers(0, 99)).map(
+            lambda parts: {"kind": "decimal", "value": f"{'-' if parts[0] else ''}{parts[1]}.{parts[2]:02d}"})
+        return decimal | st.integers(min_value=-10 ** 6, max_value=10 ** 6)
+    if kind == "string":
+        return hostile_text()
+    if kind == "boolean":
+        return st.booleans()
+    if kind == "date":
+        return DATES.map(lambda value: {"kind": "date", "value": value.isoformat()})
+    if kind == "timestamp":
+        return TIMESTAMPS.map(_timestamp_literal)
+    raise AssertionError(kind)
+
+
+def _refs(table: ResolvedTable):
+    """``(ref strategy, hive, path, is_map_element)`` for every column the matrix lets a predicate use."""
+    entries = []
+    for path, info in table.columns.items():
+        segments = path.split(".")
+        ref = {"column": segments[0]}
+        if len(segments) > 1:
+            ref["field"] = segments[1:]
+        hive = info.hive
+        if hive.kind == "map" and hive.children[0].kind == "string":
+            entries.append((_map_key().map(lambda key, ref=ref: {**ref, "mapKey": key}), hive.children[1], path, True))
+        entries.append((st.just(ref), hive, path, False))
+    return entries
+
+
+@st.composite
+def _leaf(draw, table: ResolvedTable):
+    ref_strategy, hive, path, is_element = draw(st.sampled_from(_refs(table)))
+    ref = draw(ref_strategy)
+    kind = hive.kind
+    kinds = ["null"]
+    if kind in _INT_RANGES or kind in ("float", "double", "decimal", "string", "date", "timestamp"):
+        kinds += ["cmp", "in", "between"]
+    if kind == "boolean":
+        kinds += ["cmp"]
+    if kind == "string":
+        kinds += ["text"]
+    if kind == "array" and hive.children[0].kind in ("string", "bigint"):
+        kinds = ["null", "arrayContains"]
+    if kind in ("date", "timestamp") and not is_element:
+        kinds += ["timeRange"]
+    if kind in _INT_RANGES and not is_element and path in table.time_columns:
+        kinds += ["timeRange"]
+    chosen = draw(st.sampled_from(kinds))
+    if chosen == "null":
+        return {"kind": "null", "ref": ref, "negate": draw(st.booleans())}
+    if chosen == "text":
+        return {"kind": "text", "ref": ref, "op": draw(st.sampled_from(["startsWith", "contains", "endsWith"])),
+                "literal": draw(hostile_text())}
+    if chosen == "arrayContains":
+        return {"kind": "arrayContains", "ref": ref, "literal": draw(_literal_strategy(hive.children[0].kind))}
+    # a numeric comparison on a string map value is compiled with TRY_CAST; keep the literals one family
+    literal_kind = draw(st.sampled_from(["string", "bigint", "double"])) if is_element and kind == "string" else kind
+    literal = _literal_strategy(literal_kind)
+    if is_element and kind == "string" and literal_kind == "double":
+        literal = st.floats(min_value=-1e6, max_value=1e6, allow_nan=False, allow_infinity=False)
+    if chosen == "cmp":
+        ops = ["eq", "ne"] if kind == "boolean" else ["eq", "ne", "lt", "le", "gt", "ge"]
+        return {"kind": "cmp", "ref": ref, "op": draw(st.sampled_from(ops)), "literal": draw(literal)}
+    if chosen == "in":
+        return {"kind": "in", "ref": ref, "literals": draw(st.lists(literal, min_size=1, max_size=4)),
+                "negate": draw(st.booleans())}
+    if chosen == "between":
+        return {"kind": "between", "ref": ref, "literals": draw(st.lists(literal, min_size=2, max_size=2))}
+    bound = _literal_strategy("bigint" if kind in _INT_RANGES else kind)
+    return {"kind": "timeRange", "ref": ref, "from": draw(bound), "to": draw(bound)}
+
+
+def _predicates(table: ResolvedTable):
+    return st.recursive(
+        _leaf(table),
+        lambda children: st.one_of(
+            st.builds(lambda kind, args: {"kind": kind, "args": args}, st.sampled_from(["and", "or"]),
+                      st.lists(children, min_size=2, max_size=3)),
+            st.builds(lambda arg: {"kind": "not", "arg": arg}, children)),
+        max_leaves=5)
+
+
+_NUMERIC = tuple(_INT_RANGES) + ("float", "double", "decimal")
+
+
+def _scalar_paths(table: ResolvedTable) -> List[Tuple[str, Any]]:
+    return [(path, info.hive) for path, info in table.columns.items() if not info.wide]
+
+
+def _ref_dict(path: str) -> Dict[str, Any]:
+    segments = path.split(".")
+    return {"column": segments[0], **({"field": segments[1:]} if len(segments) > 1 else {})}
+
+
+@st.composite
+def requests(draw, table: ResolvedTable):
+    """A valid request for ``table``, drawn as a parsed model."""
+    mode = draw(st.sampled_from(["rows", "rows", "aggregate", "files"]))
+    body: Dict[str, Any] = {"table": table.logical_name, "mode": mode,
+                            "limit": draw(st.integers(1, 1500 if mode == "files" else 10000))}
+    scalars = _scalar_paths(table)
+    if mode == "rows":
+        chosen = draw(st.lists(st.sampled_from(sorted(table.columns)), min_size=1, max_size=5, unique=True))
+        select = []
+        for index, path in enumerate(chosen):
+            ref = _ref_dict(path)
+            hive = table.columns[path].hive
+            if hive.kind == "map" and hive.children[0].kind == "string" and draw(st.booleans()):
+                ref["mapKey"] = draw(_map_key())
+            select.append({"kind": "column", "ref": ref, "as": f"a{index}"})
+        body["select"] = select
+        if draw(st.booleans()):
+            body["orderBy"] = [{"ref": _ref_dict(draw(st.sampled_from([p for p, _ in scalars]))),
+                                "direction": draw(st.sampled_from(["asc", "desc"])),
+                                **({"nulls": draw(st.sampled_from(["first", "last"]))} if draw(st.booleans()) else {})}]
+    elif mode == "aggregate":
+        grouped = draw(st.lists(st.sampled_from([p for p, _ in scalars]), min_size=0, max_size=2, unique=True))
+        select = [{"kind": "column", "ref": _ref_dict(path), "as": f"g{i}"} for i, path in enumerate(grouped)]
+        select.append({"kind": "aggregate", "fn": "count", "as": "n"})
+        numeric = [p for p, hive in scalars if hive.kind in _NUMERIC]
+        if numeric and draw(st.booleans()):
+            select.append({"kind": "aggregate", "fn": draw(st.sampled_from(["sum", "avg", "min", "max"])),
+                           "ref": _ref_dict(draw(st.sampled_from(numeric))), "as": "v"})
+        select.append({"kind": "aggregate", "fn": "countDistinct",
+                       "ref": _ref_dict(draw(st.sampled_from([p for p, _ in scalars]))), "as": "d"})
+        body["select"] = select
+        if grouped:
+            body["groupBy"] = [_ref_dict(path) for path in grouped]
+            if draw(st.booleans()):
+                body["orderBy"] = [{"alias": "n", "direction": draw(st.sampled_from(["asc", "desc"]))}]
+    elif draw(st.booleans()) and table.has_identity:
+        body["orderBy"] = [{"ref": {"column": "relative_key"}, "direction": draw(st.sampled_from(["asc", "desc"]))}]
+    if draw(st.booleans()):
+        body["where"] = draw(_predicates(table))
+    model, _ = parse_query_body(json.dumps(body))
+    return model
+
+
+@st.composite
+def scopes(draw, allow_database: bool = True):
+    """Asset scope, database scope with 1 to 20 keys, or a ``db_key``-only scope, all from hex text."""
+    hex32 = st.text(alphabet=HEX, min_size=32, max_size=32)
+    kind = draw(st.sampled_from(["asset", "database", "dbOnly"] if allow_database else ["asset"]))
+    db_key = draw(hex32)
+    generation = draw(st.none() | st.integers(0, 10 ** 6))
+    if kind == "asset":
+        return CompileScope("asset", db_key, asset_key=draw(hex32), generation=generation)
+    if kind == "database":
+        return CompileScope("database", db_key, asset_keys=tuple(draw(st.lists(hex32, min_size=1, max_size=20))))
+    return CompileScope("database", db_key)
+
+
+def insertions():
+    """Tokens a mutation inserts: a quote, a doubled quote, a comment opener, a terminator, a keyword, an
+    identifier, a marker and a closing parenthesis."""
+    return st.sampled_from(["'", "''", "--", ";", "/*", "OR", "UNION", "SELECT", '"x"', "?", ")"])
+
+
+def like_pattern(op: str, literal: str) -> str:
+    """The LIKE operand a text predicate needs, written apart from the compiler."""
+    escaped = literal
+    for character in ("\\", "%", "_"):
+        escaped = escaped.replace(character, "\\" + character)
+    return escaped + "%" if op == "startsWith" else "%" + escaped
+
+
+def _utc_ms(text: str) -> datetime:
+    instant = datetime.fromisoformat(text).astimezone(timezone.utc)
+    return instant.replace(microsecond=(instant.microsecond // 1000) * 1000)
+
+
+def _value_kind_and_value(value: Any, column_kind: str, cast: Optional[str] = None) -> Tuple[Any, str]:
+    if cast == "BIGINT":
+        return value, "int"
+    if cast == "DOUBLE":
+        return float(value), "double"
+    if column_kind in _INT_RANGES:
+        return value, "int"
+    if column_kind in ("float", "double"):
+        return float(value), "double"
+    if column_kind == "decimal":
+        return (value.value if hasattr(value, "value") else str(value)), "decimal"
+    if column_kind == "string":
+        return value, "string"
+    if column_kind == "boolean":
+        return value, "bool"
+    if column_kind == "date":
+        return value.value, "date"
+    return _utc_ms(value.value), "timestamp"
+
+
+def request_literals(request: DataCatalogQueryRequestModel, table: ResolvedTable) -> List[Tuple[Any, str]]:
+    """``(value, kind)`` of each parameter in text order: the select-list ``mapKey`` values, then the ``where`` tree
+    depth first (a predicate's ``mapKey`` before its literals), then the ``groupBy`` and ``orderBy`` ``mapKey``
+    values. A ``startsWith`` or ``endsWith`` literal is its LIKE pattern, a value compared as a double is a float and a
+    timestamp is its UTC instant."""
+    out: List[Tuple[Any, str]] = []
+
+    def key(ref):
+        if ref.mapKey is not None:
+            out.append((ref.mapKey, "string"))
+
+    def hive_of(ref):
+        path = ".".join([ref.column] + list(ref.field or []))
+        hive = table.columns[path].hive
+        return hive.children[1] if ref.mapKey is not None else hive
+
+    def walk(node):
+        kind = node.kind
+        if kind in ("and", "or"):
+            for child in node.args:
+                walk(child)
+            return
+        if kind == "not":
+            walk(node.arg)
+            return
+        hive = hive_of(node.ref)
+        key(node.ref)
+        if kind == "null":
+            return
+        if kind == "text":
+            out.append((node.literal if node.op == "contains" else like_pattern(node.op, node.literal), "string"))
+        elif kind == "arrayContains":
+            out.append(_value_kind_and_value(node.literal, hive.children[0].kind))
+        elif kind == "timeRange":
+            out.append(_value_kind_and_value(node.from_, hive.kind))
+            key(node.ref)
+            out.append(_value_kind_and_value(node.to, hive.kind))
+        else:
+            literals = [node.literal] if kind == "cmp" else list(node.literals)
+            cast = None
+            if node.ref.mapKey is not None and hive.kind == "string" and not all(isinstance(v, str) for v in literals):
+                cast = "BIGINT" if all(isinstance(v, int) and not isinstance(v, bool) for v in literals) else "DOUBLE"
+            for value in literals:
+                out.append(_value_kind_and_value(value, hive.kind, cast))
+
+    for projection in request.select or []:
+        if projection.ref is not None:
+            key(projection.ref)
+    if request.where is not None:
+        walk(request.where)
+    for ref in request.groupBy or []:
+        key(ref)
+    for order in request.orderBy or []:
+        if order.ref is not None:
+            key(order.ref)
+    return out
+
+
+_TYPED_RE = re.compile(r"^(DATE|TIMESTAMP|DOUBLE|DECIMAL) '(.*)'$", re.S)
+
+
+def parse_rendered_literal(text: str, kind: str) -> Any:
+    """The reference parser of P2 and P9, written apart from ``render_literal``. It un-doubles quotes in a string and
+    reads each typed literal; any text that is not exactly one literal of ``kind`` raises ``ValueError``."""
+    if kind == "string":
+        if len(text) < 2 or text[0] != "'" or text[-1] != "'":
+            raise ValueError("not a string literal")
+        body = text[1:-1]
+        index = 0
+        out = []
+        while index < len(body):
+            if body[index] == "'":
+                if body[index + 1:index + 2] != "'":
+                    raise ValueError("lone quote")
+                index += 1
+            out.append(body[index])
+            index += 1
+        return "".join(out)
+    if kind == "int":
+        if not re.fullmatch(r"-?[0-9]+", text):
+            raise ValueError("not an integer")
+        return int(text)
+    if kind == "bool":
+        if text not in ("TRUE", "FALSE"):
+            raise ValueError("not a boolean")
+        return text == "TRUE"
+    match = _TYPED_RE.match(text)
+    if match is None or match.group(1).lower() != kind:
+        raise ValueError("not a typed literal of the kind")
+    payload = match.group(2)
+    if kind == "double":
+        return float(payload)
+    if kind == "decimal":
+        return payload
+    if kind == "date":
+        return datetime.strptime(payload, "%Y-%m-%d").date().isoformat()
+    return datetime.strptime(payload, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=timezone.utc)

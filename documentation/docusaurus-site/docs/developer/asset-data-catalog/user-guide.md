@@ -29,7 +29,7 @@ Who may turn it on, and for which assets:
 -   **The database must allow it.** A database created after the add-on is on allows the capability when its bucket suits it, and its default list stays empty, so a new asset gets it only when someone turns it on or an administrator adds it to the database's default list. Assets that bucket sync creates for a new folder written straight to the bucket get the database's default list: none while the list is empty, and the capability once the list holds it. A database that already exists allows nothing until an administrator adds `dataCatalogued` to its allowed list.
 -   **The caller needs the reprocess route.** Adding or removing the capability on an asset needs the asset `PUT` and `POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess`. The API decides this on each call; the web app only shows a control from that answer.
 -   **The asset's bucket must be eligible.** The bucket must be in the deployment's Region (Athena and Glue read table locations in that Region, so a bucket elsewhere would make every query a cross-Region read), and S3 versioning must be `Enabled`, because the catalog pins every file to an object version. The check runs only for a request that adds the capability, so an asset that already carries it is not refused on an unrelated save.
--   **The asset's location must be one the catalog can address.** The API refuses with `CAPABILITY_NOT_AVAILABLE_FOR_ASSET` when the location is not stored, is a single file, is being moved, is also the location of another asset, has a folder whose name starts with `_` or `.` (anywhere in the location, so also a folder in the bucket registration's base prefix, which refuses every asset of that bucket, and, on a bucket laid out as `{databaseId}/{assetId}`, a database whose id starts with `_`), or is a custom location before the location index is built. The answer never says which of these applies.
+-   **The asset's location must be one the catalog can address.** The API refuses with `CAPABILITY_NOT_AVAILABLE_FOR_ASSET` when the location is not stored, is a single file, is being moved, is also the location of another asset, or is a custom location before the location index is built. The answer never says which of these applies.
 
 ## Permission templates
 
@@ -46,3 +46,75 @@ python tools/permissionsSetup/apply_template.py \
 ```
 
 `apply_template.py` creates the role when it does not exist and then imports the constraints, so two templates applied to the same `--role-name` work in either order. `vamscli role constraint template import` imports constraints only and answers 400 `TemplateRoleNotFound` when the role does not exist, so create the role first. A role that holds a core template and an Asset Data Catalog template lists two `<role>-buckets` constraints of the same content, which changes nothing it can reach. A read-only role can run and resolve queries but cannot reprocess an asset or cancel a query. In a deployment with the add-on enabled, the seeded basic read-only role gets the same read routes.
+
+## schema.json reference
+
+An asset describes its tables in `catalog/schema.json`, relative to the asset's folder. The pipeline writes one when the asset has none (`"writtenBy": {"kind": "inferred"}`), and a file you write is never overwritten. A file that is not valid makes `catalog/` a folder the catalog does not own, and the asset fails with `DataCatalogFolderConflict` until it is fixed.
+
+```json
+{
+    "schemaVersion": 1,
+    "tables": [
+        {
+            "name": "imu",
+            "source": "extract",
+            "format": "mcap",
+            "location": "bag/",
+            "match": ["bag/*.mcap"],
+            "columns": [{ "name": "t_ns", "type": "bigint", "nullable": false }]
+        }
+    ]
+}
+```
+
+| Key             | Rule                                                                                                                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion` | `1`.                                                                                                                                                                                                      |
+| `tables`        | 0 to 64 tables. An empty list catalogs the asset in `file_index` only.                                                                                                                                    |
+| `name`          | `^[a-z][a-z0-9_]{0,62}$`, unique, and not `file_index`.                                                                                                                                                   |
+| `source`        | `extract` (the pipeline reads the matched files into Parquet), `inPlace` (Athena reads your Parquet, CSV or JSON Lines folder as it is) or `catalog` (your Parquet files under `catalog/tables/<name>/`). |
+| `format`        | `parquet`, `csv`, `jsonl`, `mcap` or `bag`. `mcap` and `bag` need `extract`; `inPlace` takes `parquet`, `csv` or `jsonl`; `catalog` takes `parquet`.                                                      |
+| `location`      | A folder ending in `/`, inside the asset: no `..` or `.` segment and no empty segment. A `catalog` table uses `catalog/tables/<name>/`.                                                                   |
+| `match`         | 1 to 32 asset-relative globs. Required for `extract` and `inPlace`.                                                                                                                                       |
+| `columns`       | 1 to 512 columns with a lower-case `name`, a Hive `type` and an optional `nullable` (default `true`), `description` and `role`.                                                                           |
+| `timeColumn`    | A declared integer column (with `timeUnit` `ns`, `us`, `ms` or `s`) or a `timestamp` column (with `timeUnit` `timestamp`). An `extract` table may name `log_time_ns` or `publish_time_ns`.                |
+| `csv`           | `separatorChar`, `quoteChar`, `escapeChar` (one character each) and `header` (default `true`).                                                                                                            |
+
+A type is `boolean`, `tinyint`, `smallint`, `int`, `bigint`, `float`, `double`, `string`, `binary`, `date`, `timestamp`, `decimal(p,s)` (`p` up to 38), `array<T>`, `map<K,V>` (a scalar key) or `struct<name:T,...>`, nested at most 4 deep, with no spaces.
+
+Checks beyond the structure above: an `extract` table does not declare `relative_key`, `version_id`, `log_time_ns`, `publish_time_ns` or `sequence` (the extractor adds them); column names are unique within a table; `inPlace` and `catalog` tables do not share or nest folders; an `inPlace` folder has no `catalog` segment. The file is at most 256 KiB of UTF-8 JSON with no `NaN` or `Infinity`. `role`, `description` and `writtenBy` do not change the catalog's `schemaHash`.
+
+Athena reads a table folder recursively and skips names below it that start with `_` or `.`. An asset's own folder may hold such a name, and a Location is passed to Athena as it is, so spaces, quotes, `+`, `%`, `#` and non-ASCII characters in a path are read normally.
+
+## Querying: DSL reference
+
+A query is a JSON body (at most 64 KiB). It never holds SQL: a `sql` key is ignored and reported as the warning `ignoredField:sql`.
+
+```json
+{
+    "table": "imu",
+    "select": [
+        { "kind": "column", "ref": { "column": "t_ns" }, "as": "time" },
+        { "kind": "column", "ref": { "column": "meta", "mapKey": "source" } }
+    ],
+    "where": {
+        "kind": "and",
+        "args": [
+            { "kind": "cmp", "ref": { "column": "t_ns" }, "op": "ge", "literal": 1000 },
+            { "kind": "text", "ref": { "column": "frame" }, "op": "startsWith", "literal": "base_" }
+        ]
+    },
+    "orderBy": [{ "ref": { "column": "t_ns" }, "direction": "asc" }],
+    "limit": 100
+}
+```
+
+-   **Modes.** `rows` (default) takes column projections. `aggregate` needs at least one aggregate projection (`count`, `countDistinct`, `sum`, `min`, `max`, `avg`), and each column projection must be in `groupBy`. `countDistinct` is approximate and adds the warning `approximate:countDistinct`. `files` ignores `select` and returns the identity of the matching files.
+-   **Predicates.** `and`, `or` (2 to 20 arguments), `not`, `cmp` (`eq`, `ne`, `lt`, `le`, `gt`, `ge`), `in` (1 to 100 literals, optional `negate`), `between` (two literals), `null` (optional `negate`), `text` (`startsWith`, `contains`, `endsWith`; `%`, `_` and `\` in the literal match themselves), `arrayContains` and `timeRange` (a half-open range `[from, to)`).
+-   **References.** `column`, with `field` for a struct path (up to 3 names) and `mapKey` for a value of a `map<string,T>` column. On a map of strings, a numeric literal compares the value as a number and a value that is not a number never matches.
+-   **Literals.** A string, an integer, a finite number, a boolean, or `{"kind": "date" | "timestamp" | "decimal", "value": ...}` (a timestamp has an offset and at most millisecond precision). The literal must fit the column type: an integer column takes integers in its range, a double takes integers and numbers, and a string column takes strings. A string literal is never trimmed.
+-   **Column types.** Integer columns support comparison, `in`, `between`, `null` and, for a declared time column, `timeRange`. Strings add `text`. Booleans support `eq`, `ne` and `null`. Dates and timestamps support comparison, `in`, `between`, `null` and `timeRange`. Arrays support `arrayContains` and `null`. `binary` and whole maps and structs support `null` only.
+-   **Output.** A string or binary value is cut at 2,048 characters, and an array, map or struct is returned as JSON text cut the same way. A projection list holds at most 64 items, and at most 16 when one of them is an array, map, struct or binary column.
+-   **Limits.** 200 predicate nodes, depth 8, 200 literals (a `timeRange` counts two), `limit` 1 to 10,000 (1 to 1,500 in `files` mode), 8 `groupBy` columns and 4 `orderBy` keys.
+
+A request the API cannot accept answers 400 `DATA_CATALOG_QUERY_INVALID` with a message that names the part of the request and never repeats a value or a column name that is not in the table.

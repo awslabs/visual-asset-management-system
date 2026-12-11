@@ -21,6 +21,8 @@ pytest -n auto --dist loadfile    # Parallel, one worker per CPU (what CI runs)
 
 `hypothesis` is a dev dependency for property tests, which are durable. A property that builds a Casbin enforcer per example sets `deadline=None`.
 
+A `hypothesis` property test runs with `derandomize=True` and `deadline=None`, takes no pytest fixture inside `@given` (`HealthCheck.function_scoped_fixture`), and keeps its strategies and golden cases in a non-test module beside the tests.
+
 ### Running in parallel (`pytest-xdist`)
 
 CI runs `pytest -q --tb=short -n auto --dist loadfile`. `--dist loadfile` sends every test in a file to the same worker, in file order, so a file's module-level setup and its in-file test order behave exactly as in a serial run. Only the order of files, and which files share a process, changes.

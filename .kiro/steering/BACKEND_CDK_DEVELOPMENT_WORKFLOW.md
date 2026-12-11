@@ -1033,6 +1033,8 @@ model — including the free-text partition as a rule, so a new `description` mu
 named in its `NO_TRIM_FREE_TEXT` map with a reason — so scaffolding the v2 spelling breaks the suite
 rather than shipping an unconstrained field.
 
+A recursive model dispatches on its tag in a validator (`kind` selects the class and `parse_obj` builds it), because Pydantic 1.10.13 cannot evaluate a string forward reference on Python 3.13 and a `discriminator=` union adds the member class name to the error location.
+
 ```python
 # ✅ CORRECT - Follow assetsV3.py patterns
 from typing import Dict, List, Optional, Literal
@@ -1889,6 +1891,8 @@ class Test[Domain]Handler:
 ```
 
 `hypothesis` is a dev dependency for property tests, which are durable. A property that builds a Casbin enforcer per example sets `deadline=None`.
+
+A `hypothesis` property test runs with `derandomize=True` and `deadline=None`, takes no pytest fixture inside `@given` (`HealthCheck.function_scoped_fixture`), and keeps its strategies and golden cases in a non-test module beside the tests.
 
 **Vector-search test doubles** (mirrors `backend/tests/CLAUDE.md`, "Use the shared Stubber helper in `tests/vectorStub.py`"):
 

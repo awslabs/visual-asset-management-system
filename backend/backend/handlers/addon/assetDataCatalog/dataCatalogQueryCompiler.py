@@ -784,6 +784,10 @@ def compile_query(request: DataCatalogQueryRequestModel, table: ResolvedTable, s
         chunks=tuple(chunks), columns=tuple(compiler.columns), hidden=dict(compiler.hidden),
         aliases=tuple(compiler.visible_aliases + compiler.hidden_aliases), warnings=tuple(warnings),
         reuse_eligible=reuse_eligible, sql_sha256=sql_sha256, limit=request.limit, mode=request.mode)
+    # C13: the last step. The independent token walk and the re-read of the text and of each parameter must agree.
+    expected = [expected_chunk_tokens(request, table, scope, keys, reuse_eligible=reuse_eligible)
+                for keys in chunk_keys]
+    verify_compiled(compiled, table, scope, expected, compiler.emitter.kinds)
     return compiled
 
 
@@ -810,3 +814,410 @@ def start_query_execution_kwargs(compiled: CompiledQuery, chunk: CompiledChunk, 
         kwargs["ResultReuseConfiguration"] = {
             "ResultReuseByAgeConfiguration": {"Enabled": True, "MaxAgeInMinutes": reuse_max_age_minutes}}
     return kwargs
+
+
+# --------------------------------------------------------------------------------------------------------------
+# C13: the tokenizer self-check
+# --------------------------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SqlToken:
+    """``kind`` is ``QIDENT``, ``STRING``, ``NUMBER``, ``WORD``, ``PARAM``, ``PUNCT`` or ``TYPED``."""
+
+    kind: str
+    text: str
+
+
+_NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+_ASCII_DIGITS = "0123456789"
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_TYPED_WORDS = ("DATE", "TIMESTAMP", "DOUBLE", "DECIMAL")
+_TWO_CHARACTER_PUNCTUATION = ("<>", ">=", "<=")
+_ONE_CHARACTER_PUNCTUATION = "(),.=<>+-"
+
+
+class SqlTokenError(ValueError):
+    """The text holds something the grammar does not allow (a comment, a terminator, an unterminated quote)."""
+
+
+def _scan(text: str) -> List[Tuple[str, int, int]]:
+    """The tokens of ``text`` as ``(kind, start, end)``. Whitespace is a single space between tokens. A word of
+    ``_TYPED_WORDS`` followed by one space and a string folds into one ``TYPED`` token."""
+    spans: List[Tuple[str, int, int]] = []
+    position = 0
+    length = len(text)
+    while position < length:
+        character = text[position]
+        if character == " ":
+            position += 1
+            continue
+        start = position
+        if character == '"':
+            end = text.find('"', position + 1)
+            if end == -1 or end == position + 1:
+                raise SqlTokenError("bad quoted identifier")
+            if any(ord(c) < 0x20 or ord(c) == 0x7F for c in text[position + 1:end]):
+                raise SqlTokenError("control character in an identifier")
+            spans.append(("QIDENT", start, end + 1))
+            position = end + 1
+        elif character == "'":
+            position += 1
+            while True:
+                end = text.find("'", position)
+                if end == -1:
+                    raise SqlTokenError("unterminated string")
+                if text[end + 1:end + 2] == "'":
+                    position = end + 2
+                    continue
+                position = end + 1
+                break
+            spans.append(("STRING", start, position))
+        elif character == "?":
+            spans.append(("PARAM", start, position + 1))
+            position += 1
+        elif character == "-" and text[position + 1:position + 2] == "-":
+            raise SqlTokenError("comment")
+        elif character in _ASCII_DIGITS or (character == "-" and text[position + 1:position + 2] in _ASCII_DIGITS
+                                           and text[position + 1:position + 2] != ""):
+            match = _NUMBER.match(text, position)
+            spans.append(("NUMBER", start, match.end()))
+            position = match.end()
+        elif character.isascii() and (character.isalpha() or character == "_"):
+            match = _WORD.match(text, position)
+            word = match.group(0)
+            position = match.end()
+            if word in _TYPED_WORDS and text[position:position + 2] == " '":
+                end_string = _scan_string_end(text, position + 1)
+                spans.append(("TYPED", start, end_string))
+                position = end_string
+            else:
+                spans.append(("WORD", start, position))
+        elif text[position:position + 2] in _TWO_CHARACTER_PUNCTUATION:
+            spans.append(("PUNCT", start, position + 2))
+            position += 2
+        elif character == "*":
+            previous = spans[-1] if spans else None
+            if previous is None or text[previous[1]:previous[2]] != "(" or text[position + 1:position + 2] != ")":
+                raise SqlTokenError("a star outside count(*)")
+            spans.append(("PUNCT", start, position + 1))
+            position += 1
+        elif character in _ONE_CHARACTER_PUNCTUATION:
+            spans.append(("PUNCT", start, position + 1))
+            position += 1
+        else:
+            raise SqlTokenError("character not allowed")
+    return spans
+
+
+def _scan_string_end(text: str, quote_position: int) -> int:
+    position = quote_position + 1
+    while True:
+        end = text.find("'", position)
+        if end == -1:
+            raise SqlTokenError("unterminated string")
+        if text[end + 1:end + 2] == "'":
+            position = end + 2
+            continue
+        return end + 1
+
+
+def tokenize_sql_spans(text: str) -> List[Tuple[SqlToken, int, int]]:
+    """``tokenize_sql`` with each token's character span, for the mutation tests."""
+    return [(SqlToken(kind, text[start:end]), start, end) for kind, start, end in _scan(text)]
+
+
+def tokenize_sql(text: str) -> List[SqlToken]:
+    """The hand-written scanner of C13. Raises ``SqlTokenError`` for a comment (``--``, ``/*``, ``*/``), a ``;``,
+    a ``*`` outside ``count(*)``, an unterminated quote or any other character."""
+    return [token for token, _start, _end in tokenize_sql_spans(text)]
+
+
+def _t(kind: str, text: str) -> SqlToken:
+    return SqlToken(kind, text)
+
+
+_PARAM = SqlToken("PARAM", "?")
+_COMMA = SqlToken("PUNCT", ",")
+_OPEN = SqlToken("PUNCT", "(")
+_CLOSE = SqlToken("PUNCT", ")")
+_DOT = SqlToken("PUNCT", ".")
+
+
+def _word(text: str) -> SqlToken:
+    return SqlToken("WORD", text)
+
+
+def _ident(name: str) -> SqlToken:
+    return SqlToken("QIDENT", f'"{name}"')
+
+
+def _string(text: str) -> SqlToken:
+    return SqlToken("STRING", "'" + text.replace("'", "''") + "'")
+
+
+def _number(value: int) -> SqlToken:
+    return SqlToken("NUMBER", str(value))
+
+
+class _Expected:
+    """The token sequence the request and the scope explain, written from the model and the allow-list alone.
+    It calls no renderer, builds no SQL text and shares no helper with ``compile_query``."""
+
+    def __init__(self, request: DataCatalogQueryRequestModel, table: ResolvedTable, scope: CompileScope,
+                 chunk_keys: Optional[Tuple[str, ...]], reuse_eligible: bool):
+        self.request = request
+        self.table = table
+        self.scope = scope
+        self.chunk_keys = chunk_keys
+        self.reuse_eligible = reuse_eligible
+        self.names: Dict[str, str] = {}
+        self.visible: List[str] = []
+        self.hidden: List[str] = []
+
+    def _type(self, ref: DataCatalogColumnRefModel):
+        path = ".".join([ref.column] + list(ref.field or []))
+        hive = self.table.columns[path].hive
+        return hive.children[1] if ref.mapKey is not None else hive
+
+    def _column(self, ref: DataCatalogColumnRefModel) -> List[SqlToken]:
+        tokens: List[SqlToken] = []
+        for index, segment in enumerate([ref.column] + list(ref.field or [])):
+            if index:
+                tokens.append(_DOT)
+            tokens.append(_ident(segment))
+        if ref.mapKey is not None:
+            tokens = [_word("element_at"), _OPEN, *tokens, _COMMA, _PARAM, _CLOSE]
+        return tokens
+
+    @staticmethod
+    def _wrapped(tokens: List[SqlToken], kind: str) -> List[SqlToken]:
+        tail = [_COMMA, _number(1), _COMMA, _number(MAX_CELL_CHARS), _CLOSE]
+        if kind in ("string", "binary"):
+            return [_word("substr"), _OPEN, *tokens, *tail]
+        if kind in ("array", "map", "struct"):
+            return [_word("substr"), _OPEN, _word("json_format"), _OPEN, _word("CAST"), _OPEN, *tokens,
+                    _word("AS"), _word("JSON"), _CLOSE, _CLOSE, *tail]
+        return tokens
+
+    def _projection(self, index: int, item: Any) -> List[SqlToken]:
+        alias = f"c{index}"
+        if isinstance(item, DataCatalogColumnProjectionModel):
+            body = self._wrapped(self._column(item.ref), self._type(item.ref).kind)
+            name = item.as_ or (".".join([item.ref.column] + list(item.ref.field or []))
+                                if item.ref.mapKey is None else f"{item.ref.column}['{item.ref.mapKey}']")
+        else:
+            name = item.as_
+            if item.ref is None:
+                body = [_word("count"), _OPEN, SqlToken("PUNCT", "*"), _CLOSE]
+            else:
+                function = {"count": "count", "countDistinct": "approx_distinct", "sum": "sum", "avg": "avg",
+                            "min": "min", "max": "max"}[item.fn]
+                body = [_word(function), _OPEN, *self._column(item.ref), _CLOSE]
+                if item.fn in ("min", "max"):
+                    body = self._wrapped(body, self._type(item.ref).kind)
+        self.names.setdefault(name, alias)
+        self.visible.append(alias)
+        return [*body, _word("AS"), _ident(alias)]
+
+    def _projections(self) -> List[SqlToken]:
+        request = self.request
+        pieces: List[List[SqlToken]] = []
+        if request.mode == "files":
+            fi = self.table.logical_name == FILE_INDEX_TABLE
+            if fi or (self.table.source == "extract"):
+                identity = ([("database_id", "c0"), ("asset_id", "c1")] if fi else []) + [
+                    ("relative_key", "c2"), ("version_id", "c3")]
+                for column, alias in identity:
+                    pieces.append([_ident(column), _word("AS"), _ident(alias)])
+                    self.names[column] = alias
+                    self.visible.append(alias)
+            else:
+                pieces.append([_ident("$path"), _word("AS"), _ident("h2")])
+                self.hidden.append("h2")
+        else:
+            for index, item in enumerate(request.select or []):
+                pieces.append(self._projection(index, item))
+        if self.scope.kind == "database" and request.mode != "aggregate":
+            pieces.append([_ident("database_id"), _word("AS"), _ident("h0")])
+            pieces.append([_ident("asset_id"), _word("AS"), _ident("h1")])
+            self.hidden.extend(("h0", "h1"))
+        tokens: List[SqlToken] = []
+        for index, piece in enumerate(pieces):
+            if index:
+                tokens.append(_COMMA)
+            tokens.extend(piece)
+        return tokens
+
+    def _scope(self) -> List[SqlToken]:
+        scope = self.scope
+        tokens: List[SqlToken]
+        if self.table.logical_name == FILE_INDEX_TABLE or scope.kind == "database":
+            tokens = [_ident("db_key"), SqlToken("PUNCT", "="), _string(scope.db_key)]
+            if scope.kind == "asset":
+                tokens += [_word("AND"), _ident("asset_key"), SqlToken("PUNCT", "="), _string(scope.asset_key)]
+            elif self.chunk_keys is not None:
+                tokens += [_word("AND"), _ident("asset_key"), _word("IN"), _OPEN]
+                for index, key in enumerate(self.chunk_keys):
+                    if index:
+                        tokens.append(_COMMA)
+                    tokens.append(_string(key))
+                tokens.append(_CLOSE)
+        else:
+            tokens = [_word("TRUE")]
+        if self.reuse_eligible:
+            tokens += [_word("AND"), _string(str(scope.generation)), SqlToken("PUNCT", "<>"), _string("")]
+        return tokens
+
+    def _value(self, ref: DataCatalogColumnRefModel, literals: Sequence[Any]) -> List[SqlToken]:
+        tokens = self._column(ref)
+        if ref.mapKey is not None and self._type(ref).kind == "string" and not all(
+                isinstance(value, str) for value in literals):
+            kind = "BIGINT" if all(isinstance(value, int) and not isinstance(value, bool)
+                                   for value in literals) else "DOUBLE"
+            return [_word("TRY_CAST"), _OPEN, *tokens, _word("AS"), _word(kind), _CLOSE]
+        return tokens
+
+    def _predicate(self, node: Any, top: bool) -> List[SqlToken]:
+        if isinstance(node, DataCatalogBoolPredicateModel):
+            tokens: List[SqlToken] = []
+            for index, child in enumerate(node.args):
+                if index:
+                    tokens.append(_word(node.kind.upper()))
+                tokens.extend(self._predicate(child, False))
+            return tokens if top else [_OPEN, *tokens, _CLOSE]
+        if isinstance(node, DataCatalogNotPredicateModel):
+            return [_word("NOT"), _OPEN, *self._predicate(node.arg, True), _CLOSE]
+        if isinstance(node, DataCatalogNullPredicateModel):
+            return [*self._column(node.ref), _word("IS"), *([_word("NOT")] if node.negate else []), _word("NULL")]
+        if isinstance(node, DataCatalogTextPredicateModel):
+            column = self._column(node.ref)
+            if node.op == "contains":
+                return [_word("strpos"), _OPEN, *column, _COMMA, _PARAM, _CLOSE, SqlToken("PUNCT", ">"), _number(0)]
+            return [*column, _word("LIKE"), _PARAM, _word("ESCAPE"), _string("\\")]
+        if isinstance(node, DataCatalogArrayContainsPredicateModel):
+            return [_word("contains"), _OPEN, *self._column(node.ref), _COMMA, _PARAM, _CLOSE]
+        if isinstance(node, DataCatalogTimeRangePredicateModel):
+            return [_OPEN, *self._column(node.ref), SqlToken("PUNCT", ">="), _PARAM, _word("AND"),
+                    *self._column(node.ref), SqlToken("PUNCT", "<"), _PARAM, _CLOSE]
+        if isinstance(node, DataCatalogCmpPredicateModel):
+            return [*self._value(node.ref, [node.literal]), SqlToken("PUNCT", CMP_OPS[node.op]), _PARAM]
+        if isinstance(node, DataCatalogInPredicateModel):
+            tokens = [*self._value(node.ref, node.literals), *([_word("NOT")] if node.negate else []),
+                      _word("IN"), _OPEN]
+            for index in range(len(node.literals)):
+                if index:
+                    tokens.append(_COMMA)
+                tokens.append(_PARAM)
+            return [*tokens, _CLOSE]
+        return [_OPEN, *self._value(node.ref, node.literals), _word("BETWEEN"), _PARAM, _word("AND"), _PARAM, _CLOSE]
+
+    def _order(self) -> List[SqlToken]:
+        request = self.request
+        if not request.orderBy:
+            return []
+        pieces: List[List[SqlToken]] = []
+        used = set()
+        for key in request.orderBy:
+            if key.alias is not None:
+                alias = self.names[key.alias]
+                target = [_ident(alias)]
+                used.add(alias)
+            elif request.mode == "files":
+                alias = self.names[".".join([key.ref.column] + list(key.ref.field or []))]
+                target = [_ident(alias)]
+                used.add(alias)
+            else:
+                target = self._column(key.ref)
+            piece = [*target, _word(key.direction.upper())]
+            if key.nulls is not None:
+                piece += [_word("NULLS"), _word(key.nulls.upper())]
+            pieces.append(piece)
+        if request.mode == "rows" and self.table.has_identity:
+            pieces += [[_ident("relative_key")], [_ident("version_id")]]
+        else:
+            pieces += [[_ident(alias)] for alias in self.visible + self.hidden if alias not in used]
+        tokens: List[SqlToken] = [_word("ORDER"), _word("BY")]
+        for index, piece in enumerate(pieces):
+            if index:
+                tokens.append(_COMMA)
+            tokens.extend(piece)
+        return tokens
+
+    def tokens(self) -> Tuple[SqlToken, ...]:
+        request = self.request
+        out: List[SqlToken] = [_word("SELECT")]
+        if request.mode == "files":
+            out.append(_word("DISTINCT"))
+        out += self._projections()
+        out += [_word("FROM"), _ident(self.table.glue_database), _DOT, _ident(self.table.glue_table),
+                _word("WHERE"), _OPEN, *self._scope(), _CLOSE, _word("AND"), _OPEN,
+                *(self._predicate(request.where, True) if request.where is not None else [_word("TRUE")]), _CLOSE]
+        if request.groupBy:
+            out += [_word("GROUP"), _word("BY")]
+            for index, ref in enumerate(request.groupBy):
+                if index:
+                    out.append(_COMMA)
+                out += self._column(ref)
+        out += self._order()
+        out += [_word("LIMIT"), _number(request.limit)]
+        return tuple(out)
+
+
+def expected_chunk_tokens(request: DataCatalogQueryRequestModel, table: ResolvedTable, scope: CompileScope,
+                          chunk_keys: Optional[Tuple[str, ...]], *, reuse_eligible: bool) -> Tuple[SqlToken, ...]:
+    """The tokens the request and the scope explain for one chunk. It walks the request model and emits tokens
+    directly: it calls no renderer and builds no SQL text, so a defect in the renderers cannot make the check pass."""
+    return _Expected(request, table, scope, chunk_keys, reuse_eligible).tokens()
+
+
+def _self_check_failure(message: str) -> DataCatalogCompilerSelfCheckError:
+    return DataCatalogCompilerSelfCheckError(message)
+
+
+def verify_compiled(compiled: CompiledQuery, table: ResolvedTable, scope: CompileScope,
+                    expected_tokens: Sequence[Tuple[SqlToken, ...]], expected_parameter_kinds: Sequence[str]) -> None:
+    """C13. Re-read each chunk's text and each parameter with the tokenizer. The text must be exactly the expected
+    token sequence; every identifier must be an allow-list segment, a generated alias, the Glue database or table,
+    ``db_key``, ``asset_key`` or ``$path``; every word must be a fixed keyword or an allowed function; every
+    string must be a scope key, the generation, ``''`` or ``'\\'``; and each parameter must be exactly one literal
+    token of the expected kind. Any difference raises ``DataCatalogCompilerSelfCheckError``."""
+    allowed_identifiers = {segment for path in table.columns for segment in path.split(".")}
+    allowed_identifiers.update(compiled.aliases)
+    allowed_identifiers.update((table.glue_database, table.glue_table, "db_key", "asset_key", "$path"))
+    allowed_strings = {"", "\\"}
+    if scope.generation is not None:
+        allowed_strings.add(str(scope.generation))
+    if len(expected_tokens) != len(compiled.chunks):
+        raise _self_check_failure("chunk count differs")
+    for chunk in compiled.chunks:
+        try:
+            tokens = tokenize_sql(chunk.query_string)
+        except SqlTokenError:
+            raise _self_check_failure("the compiled text does not tokenise") from None
+        if tokens != list(expected_tokens[chunk.index]):
+            raise _self_check_failure("the compiled text differs from the expected tokens")
+        for token in tokens:
+            if token.kind == "QIDENT" and token.text[1:-1] not in allowed_identifiers:
+                raise _self_check_failure("an identifier is not on the allow-list")
+            if token.kind == "WORD" and token.text not in _ALLOWED_WORDS:
+                raise _self_check_failure("a word is not allowed")
+            if token.kind == "STRING":
+                content = token.text[1:-1].replace("''", "'")
+                if HEX32.fullmatch(content) is None and content not in allowed_strings:
+                    raise _self_check_failure("a string is not a scope literal")
+            if token.kind == "TYPED":
+                raise _self_check_failure("a typed literal is not allowed in the text")
+        markers = sum(1 for token in tokens if token.kind == "PARAM")
+        if not markers == len(chunk.parameters) == len(expected_parameter_kinds):
+            raise _self_check_failure("the parameter count differs from the markers")
+        for parameter, kind in zip(chunk.parameters, expected_parameter_kinds):
+            if len(parameter) > MAX_PARAMETER_CHARS:
+                raise _self_check_failure("a parameter is too long")
+            try:
+                parts = tokenize_sql(parameter)
+            except SqlTokenError:
+                raise _self_check_failure("a parameter does not tokenise") from None
+            if len(parts) != 1 or parts[0].kind != kind or parts[0].text != parameter:
+                raise _self_check_failure("a parameter is not one literal of the expected kind")
+            if kind == "WORD" and parameter not in ("TRUE", "FALSE"):
+                raise _self_check_failure("a parameter word is not a boolean")
