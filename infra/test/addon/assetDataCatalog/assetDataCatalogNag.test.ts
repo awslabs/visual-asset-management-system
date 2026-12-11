@@ -45,6 +45,22 @@ describe("no unsuppressed AwsSolutions finding in the add-on stack", () => {
         expect(findings.map((e) => `${e.path}: ${e.message}`)).toEqual([]);
     });
 
+    test("commercial with every Lambda in the global VPC", () => {
+        const s = synthTemplate("commercial", {
+            nag: true,
+            mutate: (c: any) => {
+                enableAssetDataCatalog(c);
+                c.app.useGlobalVpc.enabled = true;
+                c.app.useGlobalVpc.useForAllLambdas = true;
+            },
+            mutateKey: "assetDataCatalogNag-vpc",
+        });
+        expect(s.countOfType("AWS::Glue::Database")).toBe(1);
+        expect(s.infos.some((i) => IN_ADDON_STACK.test(i.path))).toBe(true);
+        const findings = s.errors.filter((e) => IN_ADDON_STACK.test(e.path));
+        expect(findings.map((e) => `${e.path}: ${e.message}`)).toEqual([]);
+    });
+
     test("control: the scan reads the annotations of a Nag synth", () => {
         const s = assetDataCatalogSynth("commercial");
         expect(s.errors).toEqual([]);

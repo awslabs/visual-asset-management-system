@@ -136,6 +136,32 @@ describe("the functions", () => {
     });
 });
 
+describe("with every Lambda in the global VPC", () => {
+    test("the five functions and the launcher run in the isolated subnets", () => {
+        const s = assetDataCatalogSynth("commercial", {
+            mutate: (c: any) => {
+                c.app.useGlobalVpc.enabled = true;
+                c.app.useGlobalVpc.useForAllLambdas = true;
+            },
+            mutateKey: "functionsInVpc",
+        });
+        const all = [...FUNCTIONS.map((f) => fn(s, f))];
+        all.push(
+            only(
+                inAddon(s.ofType("AWS::Lambda::Function")).filter(
+                    (r) =>
+                        r.properties.Handler === `${HANDLER_PREFIX}catalogLauncher.lambda_handler`
+                )
+            )
+        );
+        expect(all).toHaveLength(6);
+        for (const f of all) expect(f.properties.VpcConfig?.SubnetIds?.length).toBeGreaterThan(0);
+        // Control: without the rule none is in the VPC.
+        const off = assetDataCatalogSynth("commercial");
+        for (const f of FUNCTIONS) expect(fn(off, f).properties.VpcConfig).toBeUndefined();
+    });
+});
+
 describe("the subscriber queues", () => {
     test.each(ALL_TEMPLATES)("follow the Physna settings on %s", (name) => {
         const s = assetDataCatalogSynth(name);
@@ -184,6 +210,46 @@ describe("the subscriber queues", () => {
             }
         }
     );
+});
+
+describe("the consumers' IAM exists before their mappings", () => {
+    // Lambda checks the execution role's SQS permissions when it creates a mapping, and neither synth nor
+    // Nag can see a missing action or a missing ordering. The mapping names the function, and the function
+    // waits for its role's policy, which must hold the consume actions on the queue.
+    test.each(ALL_TEMPLATES)("on %s", (name) => {
+        const s = assetDataCatalogSynth(name);
+        const policies = inAddon(s.ofType("AWS::IAM::Policy"));
+        const queues = inAddon(s.ofType("AWS::SQS::Queue"));
+        const launcher = only(
+            inAddon(s.ofType("AWS::Lambda::Function")).filter(
+                (r) => r.properties.Handler === `${HANDLER_PREFIX}catalogLauncher.lambda_handler`
+            )
+        );
+        const consumers = ["assetDataCatalogFileSync", "assetDataCatalogAssetSync"].map((f) =>
+            fn(s, f)
+        );
+        consumers.push(launcher);
+        expect(consumers).toHaveLength(3);
+        for (const consumer of consumers) {
+            const depends = ([] as string[]).concat(consumer.raw.DependsOn ?? []);
+            const policy = only(policies.filter((p) => depends.includes(p.logicalId)));
+            const consume = policy.properties.PolicyDocument.Statement.filter(
+                (st: any) =>
+                    JSON.stringify(st.Action).includes("sqs:ReceiveMessage") &&
+                    JSON.stringify(st.Action).includes("sqs:DeleteMessage") &&
+                    JSON.stringify(st.Action).includes("sqs:GetQueueAttributes")
+            );
+            expect(consume).toHaveLength(1);
+            const mapping = only(
+                inAddon(s.ofType("AWS::Lambda::EventSourceMapping")).filter((m) =>
+                    refsTo(m.properties.FunctionName, consumer.logicalId)
+                )
+            );
+            const queueId = mapping.properties.EventSourceArn["Fn::GetAtt"][0];
+            expect(queues.map((q) => q.logicalId)).toContain(queueId);
+            expect(consume[0].Resource["Fn::GetAtt"][0]).toBe(queueId);
+        }
+    });
 });
 
 describe("the launcher instance", () => {
