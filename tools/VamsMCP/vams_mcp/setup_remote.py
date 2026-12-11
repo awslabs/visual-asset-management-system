@@ -19,7 +19,7 @@ import os
 import re
 import sys
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urldefrag, urljoin, urlsplit
 
 import requests
 
@@ -34,6 +34,10 @@ from .remote_auth import (
 from .vamscli_import import ensure_vamscli_importable
 
 HTTP_TIMEOUT = (5, 15)
+# Redirects one settings read follows. An Application Load Balancer web URL answers /api* with one
+# redirect to the API Gateway URL; the bound keeps a misconfigured front from chaining further.
+MAX_REDIRECTS = 3
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 DEFAULT_OUTPUT = "vams-mcp-remote-auth.json"
 DEFAULT_COGNITO_SCOPES = ("openid", "email", "profile")
 # A Cognito app client id: word characters and '+', at most 128 (the service's own pattern).
@@ -53,20 +57,61 @@ def _require_secure_url(url: str) -> None:
         raise SetupError(f"'{url}' cannot be read: it must be {BASE_URL_RULE}")
 
 
+def _redirect_target(current: str, response: requests.Response, origin: SplitResult) -> str:
+    """The absolute URL a redirect from ``current`` names, once it passes the rule the first URL passed.
+
+    A hop to plain http is accepted only when the first URL is itself http and the hop stays on its
+    host, as ``vamscli setup`` does for the same read.
+    """
+    from vamscli.commands.setup import BASE_URL_RULE, validate_base_url
+
+    location = (response.headers.get("Location") or "").strip()
+    if not location:
+        raise SetupError(f"{current} answered HTTP {response.status_code} with no Location to follow")
+    target = urldefrag(urljoin(current, location)).url
+    hop = urlsplit(target)
+    if hop.scheme.lower() == "http" and not (origin.scheme.lower() == "http" and hop.hostname == origin.hostname):
+        raise SetupError(f"{current} redirected to plain http ({target}); use the deployment's https URL")
+    if not validate_base_url(target):
+        raise SetupError(f"{current} redirected to '{target}', which cannot be read: it must be {BASE_URL_RULE}")
+    return target
+
+
 def _get_json(url: str) -> Dict[str, Any]:
+    """GET a JSON object from ``url``, following at most ``MAX_REDIRECTS`` redirects.
+
+    Each redirect is followed here rather than by ``requests``, so every hop is checked before it is
+    read. No credentials or extra headers are sent on any hop.
+    """
     _require_secure_url(url)
-    try:
-        response = requests.get(url, timeout=HTTP_TIMEOUT, allow_redirects=False)
-    except requests.RequestException as exc:
-        raise SetupError(f"could not reach {url}: {type(exc).__name__}")
+    origin = urlsplit(url)
+    visited = {urldefrag(url).url}
+    current = url
+    redirects = 0
+    while True:
+        where = current if current == url else f"{current} (redirected from {url})"
+        try:
+            response = requests.get(current, timeout=HTTP_TIMEOUT, allow_redirects=False)
+        except requests.RequestException as exc:
+            raise SetupError(f"could not reach {where}: {type(exc).__name__}")
+        if response.status_code not in _REDIRECT_STATUSES:
+            break
+        if redirects == MAX_REDIRECTS:
+            raise SetupError(f"{where} answered HTTP {response.status_code}: more than {MAX_REDIRECTS} redirects")
+        target = _redirect_target(current, response, origin)
+        if target in visited:
+            raise SetupError(f"{current} redirected to {target}, which was already read: a redirect loop")
+        visited.add(target)
+        current = target
+        redirects += 1
     if response.status_code != 200:
-        raise SetupError(f"{url} answered HTTP {response.status_code}")
+        raise SetupError(f"{where} answered HTTP {response.status_code}")
     try:
         data = response.json()
     except ValueError:
-        raise SetupError(f"{url} did not return JSON")
+        raise SetupError(f"{where} did not return JSON")
     if not isinstance(data, dict):
-        raise SetupError(f"{url} did not return a JSON object")
+        raise SetupError(f"{where} did not return a JSON object")
     return data
 
 

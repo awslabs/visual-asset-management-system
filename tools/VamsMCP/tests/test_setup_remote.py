@@ -358,3 +358,207 @@ def test_the_server_and_the_cli_agree_on_which_hosts_are_loopback(host):
     from vams_mcp.config import is_loopback_host as server_rule
 
     assert cli_rule(host) == server_rule(host)
+
+
+# --- Redirects: followed by hand, a bounded number, each hop checked -----------------------------------
+
+EXEC_API = "https://abcdef1234.execute-api.us-east-1.amazonaws.com"
+EXEC_AMPLIFY = f"{EXEC_API}/api/api/amplify-config"
+ALB_WEB = "https://vams.example.com"
+CLOUDFRONT_WEB = "https://d111111abcdef8.cloudfront.net"
+API_CUSTOM_DOMAIN = "https://api.vams.example.com"
+POOL_ENDPOINT = "https://cognito-idp.us-east-1.amazonaws.com"
+COGNITO_DISCOVERY = f"{POOL_ENDPOINT}/{POOL_ID}/.well-known/openid-configuration"
+AMPLIFY = {
+    "api": f"{EXEC_API}/api/", "region": "us-east-1", "cognitoUserPoolId": POOL_ID,
+    "cognitoAppClientId": WEB_CLIENT_ID, "cognitoUserPoolEndpoint": POOL_ENDPOINT, "externalOAuthIdpURL": "undefined",
+}
+
+
+class _Answer:
+    """A requests.Response stand-in: a status, an optional Location and an optional JSON body."""
+
+    def __init__(self, status, location=None, body=None):
+        from requests.structures import CaseInsensitiveDict
+
+        self.status_code = status
+        self.headers = CaseInsensitiveDict({"location": location} if location else {})
+        self._body = body
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("no JSON")
+        return self._body
+
+
+def _ok(body):
+    return _Answer(200, body=body)
+
+
+def _redirect(location, status=302):
+    return _Answer(status, location=location)
+
+
+def _serve(monkeypatch, routes):
+    """Answer setup_remote's requests.get from ``routes``; a URL not listed fails the test, so a hop
+    that must be refused is shown never to be requested. Returns the (url, kwargs) of every call."""
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs))
+        if url not in routes:
+            raise AssertionError(f"unexpected request to {url}")
+        return routes[url]
+
+    monkeypatch.setattr(setup_remote.requests, "get", get)
+    return calls
+
+
+def _deployment_routes():
+    discovery = {
+        "issuer": f"{POOL_ENDPOINT}/{POOL_ID}", "jwks_uri": f"{POOL_ENDPOINT}/{POOL_ID}/.well-known/jwks.json",
+        "authorization_endpoint": "https://vams-mcp.auth.us-east-1.amazoncognito.com/oauth2/authorize",
+        "token_endpoint": "https://vams-mcp.auth.us-east-1.amazoncognito.com/oauth2/token",
+    }
+    return {
+        # An Application Load Balancer web URL redirects /api* to the API Gateway stage.
+        f"{ALB_WEB}/api/amplify-config": _redirect(EXEC_AMPLIFY),
+        EXEC_AMPLIFY: _ok(AMPLIFY),
+        f"{CLOUDFRONT_WEB}/api/amplify-config": _ok(AMPLIFY),
+        f"{API_CUSTOM_DOMAIN}/api/amplify-config": _ok(AMPLIFY),
+        COGNITO_DISCOVERY: _ok(discovery),
+    }
+
+
+@pytest.mark.parametrize("vams_url, reads", [
+    (ALB_WEB, [f"{ALB_WEB}/api/amplify-config", EXEC_AMPLIFY]),
+    (f"{ALB_WEB}/", [f"{ALB_WEB}/api/amplify-config", EXEC_AMPLIFY]),
+    (CLOUDFRONT_WEB, [f"{CLOUDFRONT_WEB}/api/amplify-config"]),
+    (EXEC_API, [EXEC_AMPLIFY]),
+    (f"{EXEC_API}/api", [EXEC_AMPLIFY]),
+    (f"{EXEC_API}/api/", [EXEC_AMPLIFY]),
+    (API_CUSTOM_DOMAIN, [f"{API_CUSTOM_DOMAIN}/api/amplify-config"]),
+], ids=["alb-web", "alb-web-trailing-slash", "cloudfront-web", "api-host", "api-stage", "api-stage-slash",
+        "api-custom-domain"])
+def test_setup_works_with_each_kind_of_deployment_url(monkeypatch, tmp_path, capsys, vams_url, reads):
+    calls = _serve(monkeypatch, _deployment_routes())
+    output = tmp_path / "auth.json"
+    code = setup_remote.main(["--vams-url", vams_url, "--resource-url", RESOURCE, "--client-id", REMOTE_CLIENT_ID,
+                              "--output", str(output), "--json"])
+    assert code == 0, capsys.readouterr().err
+    assert RemoteAuthSettings.load(str(output)).api_url == f"{EXEC_API}/api"
+    assert [url for url, _ in calls] == [*reads, COGNITO_DISCOVERY]
+    # No credentials or extra headers on any hop, and requests never follows a redirect by itself.
+    assert all(kwargs == {"timeout": setup_remote.HTTP_TIMEOUT, "allow_redirects": False} for _, kwargs in calls)
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_each_redirect_status_is_followed_to_an_https_host(monkeypatch, status):
+    calls = _serve(monkeypatch, {f"{ALB_WEB}/api/amplify-config": _redirect(EXEC_AMPLIFY, status),
+                                 EXEC_AMPLIFY: _ok(AMPLIFY)})
+    assert setup_remote._get_json(f"{ALB_WEB}/api/amplify-config") == AMPLIFY
+    assert [url for url, _ in calls] == [f"{ALB_WEB}/api/amplify-config", EXEC_AMPLIFY]
+
+
+@pytest.mark.parametrize("location, target", [
+    ("/v2/amplify-config", f"{ALB_WEB}/v2/amplify-config"),
+    ("amplify-config/", f"{ALB_WEB}/api/amplify-config/"),
+    ("//abcdef1234.execute-api.us-east-1.amazonaws.com/api/api/amplify-config", EXEC_AMPLIFY),
+], ids=["absolute-path", "relative-path", "scheme-relative"])
+def test_a_relative_location_is_resolved_against_the_hop_that_sent_it(monkeypatch, location, target):
+    _serve(monkeypatch, {f"{ALB_WEB}/api/amplify-config": _redirect(location), target: _ok(AMPLIFY)})
+    assert setup_remote._get_json(f"{ALB_WEB}/api/amplify-config") == AMPLIFY
+
+
+@pytest.mark.parametrize("start, location", [
+    (f"{ALB_WEB}/api/amplify-config", "http://vams.example.com/api/amplify-config"),
+    (f"{ALB_WEB}/api/amplify-config", "http://127.0.0.1:8080/api/amplify-config"),
+    ("http://127.0.0.1:8080/api/amplify-config", "http://10.0.0.5/api/amplify-config"),
+    ("http://127.0.0.1:8080/api/amplify-config", "http://localhost:8080/api/amplify-config"),
+], ids=["https-to-http", "https-to-loopback-http", "loopback-to-remote-http", "loopback-to-other-loopback-host"])
+def test_a_redirect_to_plain_http_is_refused_unless_it_stays_on_the_loopback_host(monkeypatch, start, location):
+    _serve(monkeypatch, {start: _redirect(location)})
+    with pytest.raises(setup_remote.SetupError, match="plain http") as refused:
+        setup_remote._get_json(start)
+    assert start in str(refused.value) and location in str(refused.value)
+
+
+def test_a_loopback_redirect_on_the_same_host_is_followed(monkeypatch):
+    """Plain http stays allowed on the loopback host the operator named, as `vamscli setup` allows it."""
+    start, target = "http://127.0.0.1:8080/api/amplify-config", "http://127.0.0.1:9090/api/amplify-config"
+    _serve(monkeypatch, {start: _redirect(target), target: _ok(AMPLIFY)})
+    assert setup_remote._get_json(start) == AMPLIFY
+
+
+def test_a_redirect_to_another_scheme_is_refused(monkeypatch):
+    _serve(monkeypatch, {f"{ALB_WEB}/api/amplify-config": _redirect("ftp://vams.example.com/amplify-config")})
+    with pytest.raises(setup_remote.SetupError, match="cannot be read"):
+        setup_remote._get_json(f"{ALB_WEB}/api/amplify-config")
+
+
+@pytest.mark.parametrize("routes", [
+    {f"{ALB_WEB}/a": _redirect(f"{ALB_WEB}/a")},
+    {f"{ALB_WEB}/a": _redirect(f"{ALB_WEB}/b"), f"{ALB_WEB}/b": _redirect(f"{ALB_WEB}/a")},
+], ids=["to-itself", "back-and-forth"])
+def test_a_redirect_loop_is_refused(monkeypatch, routes):
+    calls = _serve(monkeypatch, routes)
+    with pytest.raises(setup_remote.SetupError, match="redirect loop"):
+        setup_remote._get_json(f"{ALB_WEB}/a")
+    assert len(calls) == len(routes)
+
+
+def _chain(hops):
+    """``hops`` redirects from /0 to /<hops>, which answers the settings."""
+    routes = {f"{ALB_WEB}/{n}": _redirect(f"{ALB_WEB}/{n + 1}") for n in range(hops)}
+    routes[f"{ALB_WEB}/{hops}"] = _ok(AMPLIFY)
+    return routes
+
+
+def test_up_to_the_redirect_limit_is_followed(monkeypatch):
+    _serve(monkeypatch, _chain(setup_remote.MAX_REDIRECTS))
+    assert setup_remote._get_json(f"{ALB_WEB}/0") == AMPLIFY
+
+
+def test_more_redirects_than_the_limit_are_refused(monkeypatch):
+    routes = _chain(setup_remote.MAX_REDIRECTS + 1)
+    calls = _serve(monkeypatch, routes)
+    with pytest.raises(setup_remote.SetupError, match=f"more than {setup_remote.MAX_REDIRECTS} redirects"):
+        setup_remote._get_json(f"{ALB_WEB}/0")
+    # The hop past the limit is named and never read.
+    assert len(calls) == setup_remote.MAX_REDIRECTS + 1
+    assert calls[-1][0] == f"{ALB_WEB}/{setup_remote.MAX_REDIRECTS}"
+
+
+def test_a_redirect_without_a_location_is_refused(monkeypatch):
+    _serve(monkeypatch, {f"{ALB_WEB}/api/amplify-config": _Answer(302)})
+    with pytest.raises(setup_remote.SetupError, match="no Location"):
+        setup_remote._get_json(f"{ALB_WEB}/api/amplify-config")
+
+
+def test_a_failure_after_a_redirect_names_the_hop_and_the_url_it_came_from(monkeypatch):
+    """A web URL that already ends in /api is read as given; behind an ALB its redirect reaches an API path
+    with no such route, and the error names that hop."""
+    start, target = f"{ALB_WEB}/api/api/amplify-config", f"{EXEC_API}/api/api/api/amplify-config"
+    _serve(monkeypatch, {start: _redirect(target), target: _Answer(403)})
+    with pytest.raises(setup_remote.SetupError) as failed:
+        setup_remote._amplify_config(setup_remote._normalize_vams_url(f"{ALB_WEB}/api"))
+    assert str(failed.value) == f"{target} (redirected from {start}) answered HTTP 403"
+
+
+def test_the_discovery_document_is_read_through_an_https_redirect(monkeypatch, tmp_path):
+    """OpenID Connect discovery follows the same rule: an IdP may move its document to another https URL."""
+    provider = "https://idp.example.com/oauth2/default"
+    moved = "https://login.idp.example.com/oauth2/default/.well-known/openid-configuration"
+    document = {"issuer": provider, "jwks_uri": f"{provider}/v1/keys",
+                "authorization_endpoint": f"{provider}/v1/authorize", "token_endpoint": f"{provider}/v1/token"}
+    amplify = {"api": f"{EXEC_API}/api/", "region": "us-east-1", "cognitoUserPoolId": "undefined",
+               "externalOAuthIdpURL": provider, "externalOAuthIdpScope": "openid profile",
+               "externalOAuthIdpAudienceClaims": "aud"}
+    _serve(monkeypatch, {f"{ALB_WEB}/api/amplify-config": _redirect(EXEC_AMPLIFY), EXEC_AMPLIFY: _ok(amplify),
+                         f"{provider}/.well-known/openid-configuration": _redirect(moved), moved: _ok(document)})
+    output = tmp_path / "auth.json"
+    code = setup_remote.main(["--vams-url", ALB_WEB, "--resource-url", RESOURCE, "--client-id", REMOTE_CLIENT_ID,
+                              "--output", str(output)])
+    assert code == 0
+    settings = RemoteAuthSettings.load(str(output))
+    assert (settings.issuer, settings.jwks_uri) == (provider, f"{provider}/v1/keys")
