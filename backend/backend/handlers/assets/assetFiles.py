@@ -1207,10 +1207,16 @@ def delete_s3_prefix_all_versions(bucket: str, prefix: str, location: Optional[s
         List of deleted file keys
 
     Raises:
-        S3PrefixDeleteIncomplete: The prefix could not be listed, or a key keeps a version or delete
+        S3PrefixDeleteIncomplete: The prefix is empty or the root, or the prefix could not be listed, or a key keeps a version or delete
             marker. It names the keys that were deleted and the keys that were not. A bucket that does
             not exist is an empty listing, not a failure.
     """
+    # An empty or root prefix names the whole bucket, never one asset's files: refuse it before anything is
+    # listed, with nothing deleted. The same refusal applies to a root location, which would list from the root.
+    if not normalize_location(prefix) or not normalize_location(location if location is not None else prefix):
+        logger.error("Refusing to delete all versions under an empty or root prefix")
+        raise S3PrefixDeleteIncomplete([], [])
+
     # Collect unique keys across all pages (versions and delete markers)
     keys_to_delete = []
     processed_keys = set()

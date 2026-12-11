@@ -408,6 +408,38 @@ class TestBulkResponseOverTheBudgetIsRefused:
         # The message names no key
         assert char * 8 not in str(refusal.value)
 
+    def test_an_over_budget_request_is_refused_before_any_url_is_signed(self, bulk_download):
+        from models.assetsV3 import MAX_KEYS_PER_DOWNLOAD_REQUEST
+        from models.common import VAMSGeneralErrorResponse
+        keys = _long_folder_keys("\u4e2d", MAX_KEYS_PER_DOWNLOAD_REQUEST)
+        bulk_download.s3.generate_presigned_url.reset_mock()
+        with pytest.raises(VAMSGeneralErrorResponse) as refusal:
+            bulk_download.download_asset_files_bulk(
+                "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert refusal.value.status_code == 400
+        assert refusal.value.user_message == (
+            "Download request too large; split the keys across several requests")
+        bulk_download.s3.generate_presigned_url.assert_not_called()
+
+    def test_the_estimate_never_exceeds_the_measured_size(self, bulk_download):
+        keys = _long_folder_keys("\u4e2d", 50) + _long_folder_keys("a", 50)
+        request = _parse_download({"downloadType": "assetFile", "keys": keys})
+        response = bulk_download.download_asset_files_bulk("db1", "asset1", request)
+        estimate = bulk_download.estimate_bulk_response_bytes(request.keys)
+        assert 0 < estimate <= bulk_download.bulk_response_bytes(response)
+
+    def test_the_exact_check_after_signing_still_fires_when_the_estimate_lets_it_through(
+            self, bulk_download, monkeypatch):
+        from models.assetsV3 import MAX_KEYS_PER_DOWNLOAD_REQUEST
+        from models.common import VAMSGeneralErrorResponse
+        monkeypatch.setattr(bulk_download, "estimate_bulk_response_bytes", lambda keys: 0)
+        keys = _long_folder_keys("\u4e2d", MAX_KEYS_PER_DOWNLOAD_REQUEST)
+        with pytest.raises(VAMSGeneralErrorResponse) as refusal:
+            bulk_download.download_asset_files_bulk(
+                "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert refusal.value.status_code == 400
+        assert bulk_download.s3.generate_presigned_url.called
+
     def test_the_same_keys_in_a_smaller_request_are_signed(self, bulk_download):
         from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES
         keys = _long_folder_keys("\u4e2d", 300)
