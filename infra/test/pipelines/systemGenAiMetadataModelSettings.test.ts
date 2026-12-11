@@ -52,6 +52,9 @@ const createMockConfig = (): Config.Config => {
     config.app.pipelines.useSystemGenAiMetadata.enabled = true;
     config.app.pipelines.useSystemGenAiMetadata.autoRegisterWithVAMS = true;
     config.app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId = ANALYSIS;
+    // Claude Haiku 4.5 accepts a temperature, so it gets the 0.2 the handler has always sent (the
+    // templates' Claude Haiku 5.5 refuses one and ships null).
+    config.app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature = 0.2;
     config.app.pipelines.useSystemGenAiMetadata.bedrockGuardrail = {
         guardrailIdentifier: "",
         guardrailVersion: "",

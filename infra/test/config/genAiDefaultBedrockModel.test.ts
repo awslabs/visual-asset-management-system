@@ -8,13 +8,16 @@
  * whose lifecycle status is LEGACY to an account that has not called it for 30 days, while the model's
  * inference profile still lists as ACTIVE, and refuses every account once the model reaches end of
  * life, so a deployment on such a default synthesizes cleanly and fails every run. Each default site
- * (getConfig(), the commercial template, config.json and the ConfigBuilder presets) is checked against
- * those models, and the CAD STEP agent default against GENAI_DEFAULT_BEDROCK_MODEL_ID.
+ * (getConfig(), the three templates, config.json and the ConfigBuilder presets; every pipeline
+ * `bedrockModelId` and the SYSTEM GenAI metadata `bedrockModels` ids) is checked against those models,
+ * and the CAD STEP agent default against GENAI_DEFAULT_BEDROCK_MODEL_ID.
  */
 
 import * as fs from "fs";
 import * as Config from "../../config/config";
 import commercialTemplate from "../../config/config.template.commercial.json";
+import govcloudTemplate from "../../config/config.template.govcloud.json";
+import eusovereignTemplate from "../../config/config.template.eusovereign.json";
 import configJson from "../../config/config.json";
 import { makeDefaultConfig } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
 import { newTestApp } from "../support/testApp";
@@ -39,6 +42,8 @@ const RETIRED_BEDROCK_MODELS = [
 const DEFAULTED_PIPELINES = ["useGenAiCadStepAgent"] as const;
 /** Every pipeline block that carries a `bedrockModelId`. */
 const MODEL_PIPELINES = [...DEFAULTED_PIPELINES, "useGenAiVideoSopBom"] as const;
+/** The model ids of the SYSTEM GenAI metadata pipeline's `bedrockModels` block. */
+const SYSTEM_GENAI_MODEL_FIELDS = ["analysisModelId", "textModelId", "embeddingModelId"] as const;
 
 const foundationModel = (modelId: string): string =>
     modelId.replace(Config.BEDROCK_INFERENCE_PROFILE_PREFIX, "");
@@ -71,6 +76,8 @@ const cadDefaultFromGetConfig = (): string => {
 const shippedModelIds = (): [string, string][] => {
     const sites: [string, any][] = [
         ["config.template.commercial.json", commercialTemplate],
+        ["config.template.govcloud.json", govcloudTemplate],
+        ["config.template.eusovereign.json", eusovereignTemplate],
         ["config.json", configJson],
         ["ConfigBuilder commercial preset", makeDefaultConfig("commercial")],
         ["ConfigBuilder govcloud preset", makeDefaultConfig("govcloud")],
@@ -81,6 +88,14 @@ const shippedModelIds = (): [string, string][] => {
         for (const pipeline of MODEL_PIPELINES) {
             const modelId = config.app.pipelines[pipeline]?.bedrockModelId ?? "";
             if (modelId !== "") ids.push([`${site} ${pipeline}`, modelId]);
+        }
+        const systemGenAi = (config.app.pipelines.useSystemGenAiMetadata?.bedrockModels ??
+            {}) as Record<string, unknown>;
+        for (const field of SYSTEM_GENAI_MODEL_FIELDS) {
+            const modelId = systemGenAi[field];
+            if (typeof modelId === "string" && modelId !== "") {
+                ids.push([`${site} useSystemGenAiMetadata.bedrockModels.${field}`, modelId]);
+            }
         }
     }
     return ids;
@@ -101,6 +116,23 @@ describe("GenAI pipeline default Amazon Bedrock models", () => {
             RETIRED_BEDROCK_MODELS.includes(foundationModel(modelId))
         );
         expect(retired).toEqual([]);
+    });
+
+    test("[control] the SYSTEM GenAI metadata model ids of every template and preset are read", () => {
+        const sites = shippedModelIds().map(([site]) => site);
+        for (const site of [
+            "config.template.commercial.json",
+            "config.template.govcloud.json",
+            "config.json",
+            "ConfigBuilder commercial preset",
+            "ConfigBuilder govcloud preset",
+        ]) {
+            expect(sites).toContain(`${site} useSystemGenAiMetadata.bedrockModels.analysisModelId`);
+            expect(sites).toContain(
+                `${site} useSystemGenAiMetadata.bedrockModels.embeddingModelId`
+            );
+        }
+        // The EU Sovereign Cloud template and preset name no SYSTEM GenAI model, so they add no site.
     });
 
     test("the CAD STEP agent default is GENAI_DEFAULT_BEDROCK_MODEL_ID everywhere", () => {
