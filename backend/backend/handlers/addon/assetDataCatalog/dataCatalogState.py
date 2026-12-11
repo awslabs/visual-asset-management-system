@@ -19,8 +19,11 @@ from typing import Any, Dict, List, Optional
 from botocore.exceptions import ClientError
 
 from common.resourceNames import ResourceKeys, get_table_name
+from customLogging.logger import safeLogger
 
 from .catalogLaunch import SYSTEM_LAUNCH_SCHEMA_VERSION, CatalogLaunchMessageModel
+
+logger = safeLogger(service_name="AssetDataCatalogState")
 
 ASSET_RECORD_KEY = "ASSET"
 STATE_ENABLING = "enabling"
@@ -194,6 +197,10 @@ def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, d
     Returns ``"sent"`` (recorded, then sent), ``"sentUnrecorded"`` (a ``schemaChange`` sent without being
     recorded, because the pending run has already listed the asset and the launcher defers this one behind it)
     or ``"absorbed"`` (a pending run that has not listed the asset yet will see the change; nothing is sent).
+    When the pending state changes on each of ``_RECORD_ATTEMPTS`` (3) attempts, the call falls back to an
+    unrecorded send of the requested reason (whatever it is, not only ``schemaChange``) and returns
+    ``"sentUnrecorded"``, after logging a warning: a spare launch is cheaper than a lost change, and the launcher
+    sees a run id that was never recorded and must treat it as an ordinary run.
     Raises ``CatalogRecordMissingError`` when the asset has no ``ASSET`` record. A message that cannot be sent
     leaves the pending record in place, and the reconcile sweep re-sends a pending run that never appears in
     ``openRuns``."""
@@ -215,5 +222,7 @@ def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, d
             return SENT_UNRECORDED
         return ABSORBED
     # The pending state changed on every attempt. A launch that is not needed is cheaper than a lost change.
+    logger.warning(f"Whole-asset run sent unrecorded after {_RECORD_ATTEMPTS} attempts "
+                   f"(database {database_id}, asset {asset_id}, reason {reason})")
     _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason)
     return SENT_UNRECORDED

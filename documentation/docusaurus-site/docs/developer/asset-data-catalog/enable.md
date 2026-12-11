@@ -20,6 +20,7 @@ The add-on is on by default in the commercial templates (`config.template.commer
 
 ## External asset buckets
 
+-   An asset that bucket sync creates in an external bucket gets the database's default capability list, so a database whose default list holds the Data Catalog capability opts every such asset in. Keep the default list empty to opt assets in one by one.
 -   An external bucket whose assets are catalogued needs S3 versioning `Enabled`, because the catalog pins each file to an object version. An asset in a bucket with versioning off or suspended cannot turn the capability on. A bucket in another Region from the deployment is not eligible either.
 -   An external bucket under SSE-KMS whose assets are catalogued needs `bucketKmsKeyArn` in its `externalAssetBuckets` record, or the catalog gate refuses it with `DataCatalogBucketKeyNotConfigured`.
 -   A bucket policy that denies requests from outside a network (`aws:SourceVpce`, `aws:SourceIp`) must exempt calls made on the role's behalf by an AWS service, through `aws:ViaAWSService` or `aws:CalledVia`, because Athena reads the objects through forward access sessions.

@@ -225,13 +225,35 @@ def test_capability_id_matches_the_lane_constant():
     assert keys.DATA_CATALOG_INDEXABLE_CAPABILITY_ID == lane.DATA_CATALOG_INDEXABLE_CAPABILITY_ID
 
 
-def test_the_vendored_pipeline_copy_is_byte_identical_once_it_exists():
-    """The pipeline's copy arrives with the pipeline slice (Task 38). From then on the two files are equal."""
-    vendored = (MODULE.parents[5] / "backendPipelines" / "system" / "assetDataCatalog" / "lambda"
-                / "dataCatalogKeys.py")
-    if not vendored.exists():
-        pytest.skip("the pipeline's vendored copy does not exist yet (Task 38)")
-    assert hashlib.md5(vendored.read_bytes()).hexdigest() == hashlib.md5(MODULE.read_bytes()).hexdigest()  # nosec B324
+def _assert_vendored_copy_matches(pipeline_dir: Path, canonical: Path) -> None:
+    """Fail unless ``pipeline_dir`` holds ``lambda/dataCatalogKeys.py`` byte for byte equal to ``canonical``."""
+    vendored = pipeline_dir / "lambda" / "dataCatalogKeys.py"
+    assert vendored.is_file(), f"{pipeline_dir} exists but holds no vendored copy at {vendored}"
+    assert hashlib.md5(vendored.read_bytes()).hexdigest() == hashlib.md5(  # nosec B324 - a parity check
+        canonical.read_bytes()).hexdigest(), f"{vendored} differs from {canonical}"
+
+
+def test_the_vendored_pipeline_copy_is_byte_identical_once_the_pipeline_exists():
+    """Skips only while the pipeline directory does not exist (Task 38). Once it exists, a missing or differing
+    copy fails."""
+    pipeline_dir = MODULE.parents[5] / "backendPipelines" / "system" / "assetDataCatalog"
+    if not pipeline_dir.is_dir():
+        pytest.skip("the pipeline directory does not exist yet (Task 38)")
+    _assert_vendored_copy_matches(pipeline_dir, MODULE)
+
+
+def test_the_parity_check_fails_for_a_missing_or_differing_copy_and_passes_for_an_equal_one(tmp_path):
+    # Controls: the check is not vacuous.
+    pipeline_dir = tmp_path / "assetDataCatalog"
+    (pipeline_dir / "lambda").mkdir(parents=True)
+    with pytest.raises(AssertionError):  # the directory exists, the copy does not
+        _assert_vendored_copy_matches(pipeline_dir, MODULE)
+    vendored = pipeline_dir / "lambda" / "dataCatalogKeys.py"
+    vendored.write_bytes(MODULE.read_bytes() + b"# drift\n")
+    with pytest.raises(AssertionError):
+        _assert_vendored_copy_matches(pipeline_dir, MODULE)
+    vendored.write_bytes(MODULE.read_bytes())
+    _assert_vendored_copy_matches(pipeline_dir, MODULE)
 
 
 _segment = st.text(alphabet=st.characters(blacklist_characters="/", blacklist_categories=("Cs",)), min_size=0,
@@ -240,7 +262,7 @@ _segment = st.text(alphabet=st.characters(blacklist_characters="/", blacklist_ca
 
 @settings(max_examples=200, deadline=None)
 @given(root_parts=st.lists(_segment.filter(bool), min_size=1, max_size=3),
-       rest_parts=st.lists(_segment, min_size=1, max_size=4))
+       rest_parts=st.lists(st.one_of(_segment, st.sampled_from([".", ".."])), min_size=1, max_size=4))
 def test_object_key_inverts_canonical_relative_key(root_parts, rest_parts):
     """Any key under a folder root round trips, keeps every `/` after the first, and agrees with core."""
     root = "/".join(root_parts) + "/"
@@ -249,3 +271,6 @@ def test_object_key_inverts_canonical_relative_key(root_parts, rest_parts):
     assert path == "/" + "/".join(rest_parts)
     assert keys.object_key(root, path) == s3_key
     assert path == assetLocations.relative_path_in(root, s3_key)
+    # Canonical exactly when no segment is empty or a dot segment (so never the root, a folder marker or `//`).
+    expected = all(part not in ("", ".", "..") for part in rest_parts)
+    assert keys.is_canonical_relative_key(path) is expected

@@ -136,7 +136,10 @@ def test_commit_lease_needs_the_asset_record(table):
 class _Interleaved:
     """A table whose first ``update_item`` first runs ``before`` (a competitor's write), then the real call.
     moto runs in one process without per-item atomicity across threads, so a race is staged at the point
-    where it matters: the competitor's write lands between the caller's decision and its conditional write."""
+    where it matters: the competitor's write lands between the caller's decision and its conditional write.
+    These tests prove the caller handles a lost race at the conditional write (a failed condition is an answer
+    and the first writer's values stay). They do not prove DynamoDB atomicity, which is the service's
+    guarantee for one conditional ``UpdateItem``."""
 
     def __init__(self, table, before):
         self._table, self._before, self._done = table, before, False
@@ -152,6 +155,7 @@ class _Interleaved:
 
 
 def test_commit_lease_race_loses_to_a_write_that_lands_first(table):
+    """Lost-race handling at the conditional write, not DynamoDB atomicity."""
     _seed_asset(table)
     racing = _Interleaved(table, lambda: st.acquire_commit_lease(table, DB, ASSET, "A", T))
     assert st.acquire_commit_lease(racing, DB, ASSET, "B", T) is False
@@ -185,6 +189,7 @@ def test_pending_run_needs_the_asset_record(table):
 
 
 def test_pending_run_race_loses_to_a_write_that_lands_first(table):
+    """Lost-race handling at the conditional write, not DynamoDB atomicity."""
     _seed_asset(table)
     racing = _Interleaved(
         table, lambda: st.record_pending_whole_asset_run(table, DB, ASSET, "run-A", "reconcile", NOW_ISO))
@@ -217,7 +222,9 @@ def test_send_whole_asset_run_retries_when_the_pending_run_commits_between_the_r
     assert _asset(table)["pendingWholeAssetRunId"] == json.loads(sqs.send_message.call_args.kwargs["MessageBody"])["runId"]
 
 
-def test_send_whole_asset_run_sends_unrecorded_when_the_pending_state_keeps_changing():
+def test_send_whole_asset_run_sends_unrecorded_when_the_pending_state_keeps_changing(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(st.logger, "warning", lambda message, *a, **k: warnings.append(message))
     conflict = {"Error": {"Code": "ConditionalCheckFailedException", "Message": "x"}}
     from botocore.exceptions import ClientError
     table = MagicMock()
@@ -227,6 +234,7 @@ def test_send_whole_asset_run_sends_unrecorded_when_the_pending_state_keeps_chan
     assert st.send_whole_asset_run(table, sqs, QUEUE_URL, DB, ASSET, "reconcile", NOW_ISO) == "sentUnrecorded"
     assert table.update_item.call_count == 3
     sqs.send_message.assert_called_once()
+    assert len(warnings) == 1 and "unrecorded" in warnings[0]  # the fallback is logged
 
 
 def test_reprocess_is_not_a_pending_reason(table):
