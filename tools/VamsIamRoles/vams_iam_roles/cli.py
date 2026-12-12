@@ -43,10 +43,10 @@ from .applied import applied_mismatches, applied_path
 from .export import plan_input, refuse_edit_of_export, render_export, run_export
 from .manifest import approve, verify_plan_file
 from .permissions import add_allowed_managed
-from .typewide import accept_type_wide, describe
 from .removal import make_removal_plan
 from .finalize import render_finalize, render_narrow, run_finalize, run_narrow
 from .review import render_review
+from .typewide import accept_type_wide, describe
 from .validate import FAIL_LEVELS, render_validate, run_validate
 
 LOG = logging.getLogger("vams_iam_roles")
