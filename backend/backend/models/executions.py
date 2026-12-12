@@ -13,7 +13,7 @@ import json
 from typing import Any, Dict, List, Optional
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
-from common.validators import execution_id_pattern, has_dot_dot_segment, iso8601_utc_pattern
+from common.validators import dot_dot_segment_refusal, execution_id_pattern, iso8601_utc_pattern
 from customLogging.logger import safeLogger
 from common.workflows.systemPipelines import is_system_trigger, SYSTEM_TRIGGER_PREFIX
 from common.constants import SYSTEM_USER_ID
@@ -466,8 +466,9 @@ class ExecuteInputFileModel(BaseModel, extra='ignore'):
         if key is not None:
             if not key.startswith("/"):
                 raise ValueError("relativeFileKey must be asset-relative and begin with '/'")
-            if has_dot_dot_segment(key):
-                raise ValueError("relativeFileKey must not contain a '..' path segment")
+            segment_refusal = dot_dot_segment_refusal(key)
+            if segment_refusal:
+                raise ValueError("relativeFileKey is invalid. " + segment_refusal)
             # A backslash is a legal S3 key character, so it survives into the key rather than being
             # rejected downstream; it is also how a Windows-style traversal is written. Spaces and
             # unicode stay accepted — both are legitimate in a file path.
