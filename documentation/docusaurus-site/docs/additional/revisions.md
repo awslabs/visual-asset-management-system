@@ -43,6 +43,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   Behavior changes to review before upgrading:
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. (issue #2691)
+    -   Clients that send file keys or paths with a percent-encoded `..` path segment, such as `%2e%2e`, or a value percent-encoded more than three levels deep: these are refused with `400` and a message that names what was refused, where v2.7.0 accepted them. Two dots inside a name, such as `a..b.txt`, are accepted. (PR #2685, PR #2710)
 
 **Breaking changes:**
 
@@ -56,6 +57,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Potree viewer on a file an earlier step wrote** — The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step of the same run wrote, fails the step with a message that the file is not an asset file yet and has no viewer data location, instead of a `not enough values to unpack` error. (issue #2700)
 -   **Unreadable 3D input skips its render with a warning** — The SYSTEM GenAI metadata pipeline's 3D render step records a file its reader cannot read, such as a text file named `.las` or `.ply`, as a skipped render with the warning `The input could not be read as a <extension> file (<error type>)` in the analysis manifest, and logs it with a shortened detail at WARNING, instead of failing with an unhandled error. (issue #2666)
 -   **File names with two dots work in the file routes** — File keys and paths refuse `..` only as a whole path segment, including backslash-separated and percent-encoded forms; names such as `a..b.txt`, `..hidden` and `dir..x/file.txt` are accepted by the download, file information, copy, move, archive and delete routes. (PR #2685)
+-   **Tighter path segment check** — The `..` path segment check on file keys and paths is tightened, and a percent-encoded `..` segment or a value percent-encoded more than three levels deep is refused with a message that names it. (PR #2710)
 
 **Other changes:**
 

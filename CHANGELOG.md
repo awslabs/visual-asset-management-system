@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 -   Behavior changes to review before upgrading:
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. ([#2691](https://github.com/awslabs/visual-asset-management-system/issues/2691))
+    -   Clients that send file keys or paths (including `bucketExistingKey` and an execution input's `relativeFileKey`) with a percent-encoded `..` path segment, such as `%2e%2e`, or a value percent-encoded more than three levels deep: these are refused with `400` and a message that names what was refused, where v2.7.0 accepted them. Two dots inside a name, such as `a..b.txt`, are accepted. ([PR #2685](https://github.com/awslabs/visual-asset-management-system/pull/2685), [PR #2710](https://github.com/awslabs/visual-asset-management-system/pull/2710))
 
 ### ⚠ BREAKING CHANGES
 
@@ -21,6 +22,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines** The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step wrote, fails the step with a message saying the file is not an asset file yet and has no viewer data location, instead of `ValueError: not enough values to unpack` in `constructPipeline`. ([#2700](https://github.com/awslabs/visual-asset-management-system/issues/2700))
 -   **Pipelines** The SYSTEM GenAI metadata pipeline's 3D render step answers an input its reader cannot read, such as a text file named `.las` or `.ply`, a STEP file with no geometry, or an E57 or Draco file its library rejects, with its normal result: the render is skipped (`renderSkipped: "error"`), the analysis manifest carries the warning `The input could not be read as a <extension> file (<error type>)`, and the function logs it with a shortened detail at WARNING, instead of ending in an unhandled error with a traceback. A fault after the file was read, and any other load fault, still fails the step. ([#2666](https://github.com/awslabs/visual-asset-management-system/issues/2666))
 -   **Backend** File keys and paths (`key`, `keys`, relative file paths, asset and auxiliary preview paths, `bucketExistingKey`, execution input `relativeFileKey`) refuse `..` only as a whole path segment, including backslash-separated and percent-encoded forms. Two dots inside a name (`a..b.txt`, `..hidden`, `dir..x/file.txt`), which bucket sync registers as they are, can now be downloaded, copied, moved, archived and deleted through the file routes. ([PR #2685](https://github.com/awslabs/visual-asset-management-system/pull/2685))
+-   **Backend** The `..` path segment check on file keys and paths is tightened, and its refusals name what was refused: a percent-encoded `..` segment and a value percent-encoded more than three levels deep each get their own message. ([PR #2710](https://github.com/awslabs/visual-asset-management-system/pull/2710))
 
 ### Chores
 
