@@ -1,0 +1,2295 @@
+{
+  "generatedFrom": {
+    "account": "111111111111",
+    "assemblyVersion": "55.0.0",
+    "cdkLibVersion": "2.278.0",
+    "mappedReport": false,
+    "partition": "aws",
+    "region": "us-east-1",
+    "stacks": [
+      {
+        "name": "vams-core-example-us-east-1",
+        "region": "us-east-1"
+      },
+      {
+        "name": "vams-origin-verify-example-us-east-1",
+        "region": "us-east-1"
+      },
+      {
+        "name": "vams-waf-example-us-east-1",
+        "region": "us-east-1"
+      },
+      {
+        "name": "vams-waf-regional-example-us-east-1",
+        "region": "us-east-1"
+      }
+    ],
+    "vamsVersion": "2.7.0"
+  },
+  "mode": "create",
+  "options": {
+    "namePrefix": "vams-pcr",
+    "nameSuffix": "",
+    "permissionsBoundary": "",
+    "rolePath": "/",
+    "scopeMatch": "prefix",
+    "tags": {}
+  },
+  "placeholders": [],
+  "roles": [
+    {
+      "compactSize": 299,
+      "customerPolicies": {},
+      "findings": [],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": [
+                "ec2:AssignPrivateIpAddresses",
+                "ec2:CreateNetworkInterface",
+                "ec2:DeleteNetworkInterface",
+                "ec2:UnassignPrivateIpAddresses"
+              ],
+              "Condition": {
+                "Null": {
+                  "lambda:SourceFunctionArn": "false"
+                }
+              },
+              "Effect": "Deny",
+              "Resource": "*",
+              "Sid": "DenyEniChangesByFunctionCode"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+      ],
+      "name": "vams-pcr-f0d0fc299401",
+      "path": "vams-core-example-us-east-1/AddonBuilder/AddonNestedStackEmptyLambda/ServiceRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": [
+            "ec2:AssignPrivateIpAddresses",
+            "ec2:CreateNetworkInterface",
+            "ec2:DeleteNetworkInterface",
+            "ec2:UnassignPrivateIpAddresses"
+          ],
+          "Condition": {
+            "Null": {
+              "lambda:SourceFunctionArn": "false"
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "DenyEniChangesByFunctionCode"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 656,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 2
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "dynamodb:PutItem",
+              "Effect": "Allow",
+              "Resource": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*"
+            },
+            {
+              "Action": [
+                "ec2:AssignPrivateIpAddresses",
+                "ec2:CreateNetworkInterface",
+                "ec2:DeleteNetworkInterface",
+                "ec2:UnassignPrivateIpAddresses"
+              ],
+              "Condition": {
+                "Null": {
+                  "lambda:SourceFunctionArn": "false"
+                }
+              },
+              "Effect": "Deny",
+              "Resource": "*",
+              "Sid": "DenyEniChangesByFunctionCode"
+            },
+            {
+              "Action": [
+                "kms:CreateGrant",
+                "kms:Decrypt",
+                "kms:DescribeKey",
+                "kms:Encrypt",
+                "kms:GenerateDataKey*",
+                "kms:ListAliases",
+                "kms:ListKeys",
+                "kms:ReEncrypt*"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+      ],
+      "name": "vams-pcr-b5e12d219299",
+      "path": "vams-core-example-us-east-1/ApiBuilder/MetadataSchemaDefaultCustomResourceRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "dynamodb:PutItem",
+          "Effect": "Allow",
+          "Resource": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*"
+        },
+        {
+          "Action": [
+            "ec2:AssignPrivateIpAddresses",
+            "ec2:CreateNetworkInterface",
+            "ec2:DeleteNetworkInterface",
+            "ec2:UnassignPrivateIpAddresses"
+          ],
+          "Condition": {
+            "Null": {
+              "lambda:SourceFunctionArn": "false"
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "DenyEniChangesByFunctionCode"
+        },
+        {
+          "Action": [
+            "kms:CreateGrant",
+            "kms:Decrypt",
+            "kms:DescribeKey",
+            "kms:Encrypt",
+            "kms:GenerateDataKey*",
+            "kms:ListAliases",
+            "kms:ListKeys",
+            "kms:ReEncrypt*"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 414,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "arn:aws:codebuild:us-east-1:111111111111:project/* on: codebuild:StartBuild",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 0
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "codebuild:StartBuild",
+              "Effect": "Allow",
+              "Resource": "arn:aws:codebuild:us-east-1:111111111111:project/*"
+            },
+            {
+              "Action": [
+                "ec2:AssignPrivateIpAddresses",
+                "ec2:CreateNetworkInterface",
+                "ec2:DeleteNetworkInterface",
+                "ec2:UnassignPrivateIpAddresses"
+              ],
+              "Condition": {
+                "Null": {
+                  "lambda:SourceFunctionArn": "false"
+                }
+              },
+              "Effect": "Deny",
+              "Resource": "*",
+              "Sid": "DenyEniChangesByFunctionCode"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+      ],
+      "name": "vams-pcr-9b534c09002c",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/BuildTrigger-CogConvert/ServiceRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "codebuild:StartBuild",
+          "Effect": "Allow",
+          "Resource": "arn:aws:codebuild:us-east-1:111111111111:project/*"
+        },
+        {
+          "Action": [
+            "ec2:AssignPrivateIpAddresses",
+            "ec2:CreateNetworkInterface",
+            "ec2:DeleteNetworkInterface",
+            "ec2:UnassignPrivateIpAddresses"
+          ],
+          "Condition": {
+            "Null": {
+              "lambda:SourceFunctionArn": "false"
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "DenyEniChangesByFunctionCode"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 1251,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "Resource * on: ecr:GetAuthorizationToken",
+          "kind": "wildcard-resource-review",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:codebuild:us-east-1:111111111111:report-group/CogConvertPipelineCo*-*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:ecr:us-east-1:111111111111:repository/* on: ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:CompleteLayerUpload, ecr:GetDownloadUrlForLayer, ecr:InitiateLayerUpload, ecr:PutImage, ecr:UploadLayerPart",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 2
+        },
+        {
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 3
+        },
+        {
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*:*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 3
+        },
+        {
+          "detail": "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/* on: s3:GetBucket*, s3:GetObject*, s3:List*",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 4
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "ecr:GetAuthorizationToken",
+              "Effect": "Allow",
+              "Resource": "*"
+            },
+            {
+              "Action": [
+                "codebuild:BatchPutCodeCoverages",
+                "codebuild:BatchPutTestCases",
+                "codebuild:CreateReport",
+                "codebuild:CreateReportGroup",
+                "codebuild:UpdateReport"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/CogConvertPipelineCo*-*"
+            },
+            {
+              "Action": [
+                "ecr:BatchCheckLayerAvailability",
+                "ecr:BatchGetImage",
+                "ecr:CompleteLayerUpload",
+                "ecr:GetDownloadUrlForLayer",
+                "ecr:InitiateLayerUpload",
+                "ecr:PutImage",
+                "ecr:UploadLayerPart"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:ecr:us-east-1:111111111111:repository/*"
+            },
+            {
+              "Action": [
+                "logs:CreateLogGroup",
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*",
+                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*:*"
+              ]
+            },
+            {
+              "Action": [
+                "s3:GetBucket*",
+                "s3:GetObject*",
+                "s3:List*"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1",
+                "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/*",
+                "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/267a0ee90444c7d4caa75ace33ba46e75ae15b8cd45fac5cd37e1d68b3b885bc.zip"
+              ]
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [],
+      "name": "vams-pcr-bc06ebd35cd7",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/CodeBuild-CogConvert/Role",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "ecr:GetAuthorizationToken",
+          "Effect": "Allow",
+          "Resource": "*"
+        },
+        {
+          "Action": [
+            "codebuild:BatchPutCodeCoverages",
+            "codebuild:BatchPutTestCases",
+            "codebuild:CreateReport",
+            "codebuild:CreateReportGroup",
+            "codebuild:UpdateReport"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/CogConvertPipelineCo*-*"
+        },
+        {
+          "Action": [
+            "ecr:BatchCheckLayerAvailability",
+            "ecr:BatchGetImage",
+            "ecr:CompleteLayerUpload",
+            "ecr:GetDownloadUrlForLayer",
+            "ecr:InitiateLayerUpload",
+            "ecr:PutImage",
+            "ecr:UploadLayerPart"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:ecr:us-east-1:111111111111:repository/*"
+        },
+        {
+          "Action": [
+            "logs:CreateLogGroup",
+            "logs:CreateLogStream",
+            "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*",
+            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*:*"
+          ]
+        },
+        {
+          "Action": [
+            "s3:GetBucket*",
+            "s3:GetObject*",
+            "s3:List*"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1",
+            "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/*",
+            "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/267a0ee90444c7d4caa75ace33ba46e75ae15b8cd45fac5cd37e1d68b3b885bc.zip"
+          ]
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "codebuild.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 464,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "Resource * on: ecr:GetAuthorizationToken",
+          "kind": "wildcard-resource-review",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:ecr:us-east-1:111111111111:repository/* on: ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:GetDownloadUrlForLayer",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/Pipelines/CogConvert6045de516e:*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 2
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "ecr:GetAuthorizationToken",
+              "Effect": "Allow",
+              "Resource": "*"
+            },
+            {
+              "Action": [
+                "ecr:BatchCheckLayerAvailability",
+                "ecr:BatchGetImage",
+                "ecr:GetDownloadUrlForLayer"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:ecr:us-east-1:111111111111:repository/*"
+            },
+            {
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/Pipelines/CogConvert6045de516e:*"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+      ],
+      "name": "vams-pcr-7c6f9baabcbf",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertContainerExecutionRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "ecr:GetAuthorizationToken",
+          "Effect": "Allow",
+          "Resource": "*"
+        },
+        {
+          "Action": [
+            "ecr:BatchCheckLayerAvailability",
+            "ecr:BatchGetImage",
+            "ecr:GetDownloadUrlForLayer"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:ecr:us-east-1:111111111111:repository/*"
+        },
+        {
+          "Action": [
+            "logs:CreateLogStream",
+            "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/Pipelines/CogConvert6045de516e:*"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 1712,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "batch job-definition name is a CDK token: scoped to every job-definition of the account and Region",
+          "kind": "token-by-position",
+          "severity": "review"
+        },
+        {
+          "detail": "batch job-queue name is a CDK token: scoped to every job-queue of the account and Region",
+          "kind": "token-by-position",
+          "severity": "review"
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 2
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:DescribeJobs, batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 3
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:DescribeJobs, batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 3
+        },
+        {
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 5
+        },
+        {
+          "detail": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 6
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "batch:TagResource",
+              "Condition": {
+                "ForAllValues:StringEquals": {
+                  "aws:TagKeys": [
+                    "vams:stackname",
+                    "vams:pipeline"
+                  ]
+                },
+                "StringEquals": {
+                  "aws:RequestTag/vams:pipeline": "cogConvert",
+                  "aws:RequestTag/vams:stackname": "vams-core-example-us-east-1"
+                }
+              },
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+                "arn:aws:batch:us-east-1:111111111111:job-queue/*",
+                "arn:aws:batch:us-east-1:111111111111:job/*"
+              ]
+            },
+            {
+              "Action": "events:PutEvents",
+              "Effect": "Allow",
+              "Resource": "arn:aws:events:us-east-1:111111111111:event-bus/vams-example-us-east-1-orchestration"
+            },
+            {
+              "Action": "ssm:GetParameters",
+              "Effect": "Allow",
+              "Resource": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*"
+            },
+            {
+              "Action": [
+                "batch:DescribeJobs",
+                "batch:SubmitJob"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+                "arn:aws:batch:us-east-1:111111111111:job-queue/*"
+              ]
+            },
+            {
+              "Action": [
+                "ec2:AssignPrivateIpAddresses",
+                "ec2:CreateNetworkInterface",
+                "ec2:DeleteNetworkInterface",
+                "ec2:UnassignPrivateIpAddresses"
+              ],
+              "Condition": {
+                "Null": {
+                  "lambda:SourceFunctionArn": "false"
+                }
+              },
+              "Effect": "Deny",
+              "Resource": "*",
+              "Sid": "DenyEniChangesByFunctionCode"
+            },
+            {
+              "Action": [
+                "kms:CreateGrant",
+                "kms:Decrypt",
+                "kms:DescribeKey",
+                "kms:Encrypt",
+                "kms:GenerateDataKey*",
+                "kms:ListAliases",
+                "kms:ListKeys",
+                "kms:ReEncrypt*"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+            },
+            {
+              "Action": [
+                "ssm:GetParameter",
+                "ssm:GetParameters",
+                "ssm:GetParametersByPath"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames",
+                "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*"
+              ]
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+      ],
+      "name": "vams-pcr-f0ab98e72f36",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "batch:TagResource",
+          "Condition": {
+            "ForAllValues:StringEquals": {
+              "aws:TagKeys": [
+                "vams:stackname",
+                "vams:pipeline"
+              ]
+            },
+            "StringEquals": {
+              "aws:RequestTag/vams:pipeline": "cogConvert",
+              "aws:RequestTag/vams:stackname": "vams-core-example-us-east-1"
+            }
+          },
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+            "arn:aws:batch:us-east-1:111111111111:job-queue/*",
+            "arn:aws:batch:us-east-1:111111111111:job/*"
+          ]
+        },
+        {
+          "Action": "events:PutEvents",
+          "Effect": "Allow",
+          "Resource": "arn:aws:events:us-east-1:111111111111:event-bus/vams-example-us-east-1-orchestration"
+        },
+        {
+          "Action": "ssm:GetParameters",
+          "Effect": "Allow",
+          "Resource": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*"
+        },
+        {
+          "Action": [
+            "batch:DescribeJobs",
+            "batch:SubmitJob"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+            "arn:aws:batch:us-east-1:111111111111:job-queue/*"
+          ]
+        },
+        {
+          "Action": [
+            "ec2:AssignPrivateIpAddresses",
+            "ec2:CreateNetworkInterface",
+            "ec2:DeleteNetworkInterface",
+            "ec2:UnassignPrivateIpAddresses"
+          ],
+          "Condition": {
+            "Null": {
+              "lambda:SourceFunctionArn": "false"
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "DenyEniChangesByFunctionCode"
+        },
+        {
+          "Action": [
+            "kms:CreateGrant",
+            "kms:Decrypt",
+            "kms:DescribeKey",
+            "kms:Encrypt",
+            "kms:GenerateDataKey*",
+            "kms:ListAliases",
+            "kms:ListKeys",
+            "kms:ReEncrypt*"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+        },
+        {
+          "Action": [
+            "ssm:GetParameter",
+            "ssm:GetParameters",
+            "ssm:GetParametersByPath"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames",
+            "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*"
+          ]
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 1419,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "Resource * on: batch:ListJobs",
+          "kind": "wildcard-resource-review",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TerminateJob",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 2
+        },
+        {
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 4
+        },
+        {
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 5
+        },
+        {
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 5
+        },
+        {
+          "detail": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 6
+        },
+        {
+          "detail": "arn:aws:states:us-east-1:111111111111:* on: states:SendTaskFailure, states:SendTaskSuccess",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 7
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "batch:ListJobs",
+              "Effect": "Allow",
+              "Resource": "*"
+            },
+            {
+              "Action": "batch:TerminateJob",
+              "Effect": "Allow",
+              "Resource": "arn:aws:batch:us-east-1:111111111111:job/*"
+            },
+            {
+              "Action": "ssm:GetParameters",
+              "Effect": "Allow",
+              "Resource": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*"
+            },
+            {
+              "Action": [
+                "ec2:AssignPrivateIpAddresses",
+                "ec2:CreateNetworkInterface",
+                "ec2:DeleteNetworkInterface",
+                "ec2:UnassignPrivateIpAddresses"
+              ],
+              "Condition": {
+                "Null": {
+                  "lambda:SourceFunctionArn": "false"
+                }
+              },
+              "Effect": "Deny",
+              "Resource": "*",
+              "Sid": "DenyEniChangesByFunctionCode"
+            },
+            {
+              "Action": [
+                "kms:CreateGrant",
+                "kms:Decrypt",
+                "kms:DescribeKey",
+                "kms:Encrypt",
+                "kms:GenerateDataKey*",
+                "kms:ListAliases",
+                "kms:ListKeys",
+                "kms:ReEncrypt*"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+            },
+            {
+              "Action": [
+                "s3:GetBucket*",
+                "s3:GetObject*",
+                "s3:List*"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/*"
+              ]
+            },
+            {
+              "Action": [
+                "ssm:GetParameter",
+                "ssm:GetParameters",
+                "ssm:GetParametersByPath"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames",
+                "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*"
+              ]
+            },
+            {
+              "Action": [
+                "states:SendTaskFailure",
+                "states:SendTaskSuccess"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:states:us-east-1:111111111111:*"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+      ],
+      "name": "vams-pcr-9eba7ceb4f7e",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/pipelineEnd/ServiceRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "batch:ListJobs",
+          "Effect": "Allow",
+          "Resource": "*"
+        },
+        {
+          "Action": "batch:TerminateJob",
+          "Effect": "Allow",
+          "Resource": "arn:aws:batch:us-east-1:111111111111:job/*"
+        },
+        {
+          "Action": "ssm:GetParameters",
+          "Effect": "Allow",
+          "Resource": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*"
+        },
+        {
+          "Action": [
+            "ec2:AssignPrivateIpAddresses",
+            "ec2:CreateNetworkInterface",
+            "ec2:DeleteNetworkInterface",
+            "ec2:UnassignPrivateIpAddresses"
+          ],
+          "Condition": {
+            "Null": {
+              "lambda:SourceFunctionArn": "false"
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "DenyEniChangesByFunctionCode"
+        },
+        {
+          "Action": [
+            "kms:CreateGrant",
+            "kms:Decrypt",
+            "kms:DescribeKey",
+            "kms:Encrypt",
+            "kms:GenerateDataKey*",
+            "kms:ListAliases",
+            "kms:ListKeys",
+            "kms:ReEncrypt*"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+        },
+        {
+          "Action": [
+            "s3:GetBucket*",
+            "s3:GetObject*",
+            "s3:List*"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/*"
+          ]
+        },
+        {
+          "Action": [
+            "ssm:GetParameter",
+            "ssm:GetParameters",
+            "ssm:GetParametersByPath"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames",
+            "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*"
+          ]
+        },
+        {
+          "Action": [
+            "states:SendTaskFailure",
+            "states:SendTaskSuccess"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:states:us-east-1:111111111111:*"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 1516,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TerminateJob",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 2
+        },
+        {
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 3
+        },
+        {
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 3
+        },
+        {
+          "detail": "Resource * on actions without resource-level permissions",
+          "kind": "wildcard-resource-allowed",
+          "severity": "info",
+          "statement": 4
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "batch:SubmitJob",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+                "arn:aws:batch:us-east-1:111111111111:job-queue/*"
+              ]
+            },
+            {
+              "Action": "batch:TagResource",
+              "Condition": {
+                "ForAllValues:StringEquals": {
+                  "aws:TagKeys": [
+                    "vams:stackname",
+                    "vams:pipeline"
+                  ]
+                },
+                "StringEquals": {
+                  "aws:RequestTag/vams:pipeline": "pcPotreeViewer",
+                  "aws:RequestTag/vams:stackname": "vams-core-example-us-east-1"
+                }
+              },
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+                "arn:aws:batch:us-east-1:111111111111:job-queue/*",
+                "arn:aws:batch:us-east-1:111111111111:job/*"
+              ]
+            },
+            {
+              "Action": "batch:TerminateJob",
+              "Effect": "Allow",
+              "Resource": "arn:aws:batch:us-east-1:111111111111:job/*"
+            },
+            {
+              "Action": "lambda:InvokeFunction",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
+              ]
+            },
+            {
+              "Action": [
+                "batch:DescribeJobs",
+                "logs:CreateLogDelivery",
+                "logs:DeleteLogDelivery",
+                "logs:DescribeLogGroups",
+                "logs:DescribeResourcePolicies",
+                "logs:GetLogDelivery",
+                "logs:ListLogDeliveries",
+                "logs:PutResourcePolicy",
+                "logs:UpdateLogDelivery",
+                "xray:GetSamplingRules",
+                "xray:GetSamplingTargets",
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments"
+              ],
+              "Effect": "Allow",
+              "Resource": "*"
+            },
+            {
+              "Action": [
+                "events:DescribeRule",
+                "events:PutRule",
+                "events:PutTargets"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:events:us-east-1:111111111111:rule/StepFunctionsGetEventsForBatchJobsRule"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [],
+      "name": "vams-pcr-aa3796fc4ee3",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/PcPotreeViewerProcessing-StateMachine/Role",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "batch:SubmitJob",
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+            "arn:aws:batch:us-east-1:111111111111:job-queue/*"
+          ]
+        },
+        {
+          "Action": "batch:TagResource",
+          "Condition": {
+            "ForAllValues:StringEquals": {
+              "aws:TagKeys": [
+                "vams:stackname",
+                "vams:pipeline"
+              ]
+            },
+            "StringEquals": {
+              "aws:RequestTag/vams:pipeline": "pcPotreeViewer",
+              "aws:RequestTag/vams:stackname": "vams-core-example-us-east-1"
+            }
+          },
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+            "arn:aws:batch:us-east-1:111111111111:job-queue/*",
+            "arn:aws:batch:us-east-1:111111111111:job/*"
+          ]
+        },
+        {
+          "Action": "batch:TerminateJob",
+          "Effect": "Allow",
+          "Resource": "arn:aws:batch:us-east-1:111111111111:job/*"
+        },
+        {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
+          ]
+        },
+        {
+          "Action": [
+            "batch:DescribeJobs",
+            "logs:CreateLogDelivery",
+            "logs:DeleteLogDelivery",
+            "logs:DescribeLogGroups",
+            "logs:DescribeResourcePolicies",
+            "logs:GetLogDelivery",
+            "logs:ListLogDeliveries",
+            "logs:PutResourcePolicy",
+            "logs:UpdateLogDelivery",
+            "xray:GetSamplingRules",
+            "xray:GetSamplingTargets",
+            "xray:PutTelemetryRecords",
+            "xray:PutTraceSegments"
+          ],
+          "Effect": "Allow",
+          "Resource": "*"
+        },
+        {
+          "Action": [
+            "events:DescribeRule",
+            "events:PutRule",
+            "events:PutTargets"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:events:us-east-1:111111111111:rule/StepFunctionsGetEventsForBatchJobsRule"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Condition": {
+              "ArnLike": {
+                "aws:SourceArn": "arn:aws:states:us-east-1:111111111111:stateMachine:*"
+              },
+              "StringEquals": {
+                "aws:SourceAccount": "111111111111"
+              }
+            },
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "states.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 1736,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "arn:aws:ec2:us-east-1:111111111111:network-interface/* on: ec2:CreateNetworkInterfacePermission",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:codebuild:us-east-1:111111111111:report-group/SplatToolboxCodeBuil*-*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 1
+        },
+        {
+          "detail": "Resource * on: ec2:CreateNetworkInterface, ec2:DeleteNetworkInterface, ec2:DescribeDhcpOptions, ec2:DescribeNetworkInterfaces, ec2:DescribeSecurityGroups, ec2:DescribeSubnets, ec2:DescribeVpcs, ecr:GetAuthorizationToken",
+          "kind": "wildcard-resource-review",
+          "severity": "review",
+          "statement": 2
+        },
+        {
+          "detail": "arn:aws:ecr:us-east-1:111111111111:repository/* on: ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:CompleteLayerUpload, ecr:GetDownloadUrlForLayer, ecr:InitiateLayerUpload, ecr:PutImage, ecr:UploadLayerPart",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 3
+        },
+        {
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 4
+        },
+        {
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*:*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 4
+        },
+        {
+          "detail": "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/* on: s3:GetBucket*, s3:GetObject*, s3:List*",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 5
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "ec2:CreateNetworkInterfacePermission",
+              "Condition": {
+                "StringEquals": {
+                  "ec2:AuthorizedService": "codebuild.amazonaws.com"
+                },
+                "StringLike": {
+                  "ec2:Subnet": "arn:aws:ec2:us-east-1:111111111111:subnet/subnet-*"
+                }
+              },
+              "Effect": "Allow",
+              "Resource": "arn:aws:ec2:us-east-1:111111111111:network-interface/*"
+            },
+            {
+              "Action": [
+                "codebuild:BatchPutCodeCoverages",
+                "codebuild:BatchPutTestCases",
+                "codebuild:CreateReport",
+                "codebuild:CreateReportGroup",
+                "codebuild:UpdateReport"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/SplatToolboxCodeBuil*-*"
+            },
+            {
+              "Action": [
+                "ec2:CreateNetworkInterface",
+                "ec2:DeleteNetworkInterface",
+                "ec2:DescribeDhcpOptions",
+                "ec2:DescribeNetworkInterfaces",
+                "ec2:DescribeSecurityGroups",
+                "ec2:DescribeSubnets",
+                "ec2:DescribeVpcs",
+                "ecr:GetAuthorizationToken"
+              ],
+              "Effect": "Allow",
+              "Resource": "*"
+            },
+            {
+              "Action": [
+                "ecr:BatchCheckLayerAvailability",
+                "ecr:BatchGetImage",
+                "ecr:CompleteLayerUpload",
+                "ecr:GetDownloadUrlForLayer",
+                "ecr:InitiateLayerUpload",
+                "ecr:PutImage",
+                "ecr:UploadLayerPart"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:ecr:us-east-1:111111111111:repository/*"
+            },
+            {
+              "Action": [
+                "logs:CreateLogGroup",
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*",
+                "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*:*"
+              ]
+            },
+            {
+              "Action": [
+                "s3:GetBucket*",
+                "s3:GetObject*",
+                "s3:List*"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1",
+                "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/*",
+                "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/8429dc18cb4a1491fb2c4b538222f33566c075a8b9e26edcf7637061b360f090.zip"
+              ]
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [],
+      "name": "vams-pcr-a3f78c537713",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/CodeBuild-splat-toolbox/Role",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "ec2:CreateNetworkInterfacePermission",
+          "Condition": {
+            "StringEquals": {
+              "ec2:AuthorizedService": "codebuild.amazonaws.com"
+            },
+            "StringLike": {
+              "ec2:Subnet": "arn:aws:ec2:us-east-1:111111111111:subnet/subnet-*"
+            }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:ec2:us-east-1:111111111111:network-interface/*"
+        },
+        {
+          "Action": [
+            "codebuild:BatchPutCodeCoverages",
+            "codebuild:BatchPutTestCases",
+            "codebuild:CreateReport",
+            "codebuild:CreateReportGroup",
+            "codebuild:UpdateReport"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:codebuild:us-east-1:111111111111:report-group/SplatToolboxCodeBuil*-*"
+        },
+        {
+          "Action": [
+            "ec2:CreateNetworkInterface",
+            "ec2:DeleteNetworkInterface",
+            "ec2:DescribeDhcpOptions",
+            "ec2:DescribeNetworkInterfaces",
+            "ec2:DescribeSecurityGroups",
+            "ec2:DescribeSubnets",
+            "ec2:DescribeVpcs",
+            "ecr:GetAuthorizationToken"
+          ],
+          "Effect": "Allow",
+          "Resource": "*"
+        },
+        {
+          "Action": [
+            "ecr:BatchCheckLayerAvailability",
+            "ecr:BatchGetImage",
+            "ecr:CompleteLayerUpload",
+            "ecr:GetDownloadUrlForLayer",
+            "ecr:InitiateLayerUpload",
+            "ecr:PutImage",
+            "ecr:UploadLayerPart"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:ecr:us-east-1:111111111111:repository/*"
+        },
+        {
+          "Action": [
+            "logs:CreateLogGroup",
+            "logs:CreateLogStream",
+            "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*",
+            "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*:*"
+          ]
+        },
+        {
+          "Action": [
+            "s3:GetBucket*",
+            "s3:GetObject*",
+            "s3:List*"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1",
+            "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/*",
+            "arn:aws:s3:::cdk-hnb659fds-assets-111111111111-us-east-1/8429dc18cb4a1491fb2c4b538222f33566c075a8b9e26edcf7637061b360f090.zip"
+          ]
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "codebuild.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 0,
+      "customerPolicies": {},
+      "findings": [],
+      "inline": {},
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role"
+      ],
+      "name": "vams-pcr-f1b20fed935f",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/BatchPipeline_SplatToolbox/BatchInstanceRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ec2.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 1430,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:SubmitJob",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-definition/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job-queue/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:batch:us-east-1:111111111111:job/* on: batch:TagResource",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 2
+        },
+        {
+          "detail": "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 2
+        },
+        {
+          "detail": "Resource * on: batch:DescribeJobs, batch:TerminateJob, logs:CreateLogDelivery, logs:DeleteLogDelivery, logs:DescribeLogGroups, logs:DescribeResourcePolicies, logs:GetLogDelivery, logs:ListLogDeliveries, logs:PutResourcePolicy, logs:UpdateLogDelivery, xray:GetSamplingRules, xray:GetSamplingTargets, xray:PutTelemetryRecords, xray:PutTraceSegments",
+          "kind": "wildcard-resource-review",
+          "severity": "review",
+          "statement": 3
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "batch:SubmitJob",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+                "arn:aws:batch:us-east-1:111111111111:job-queue/*"
+              ]
+            },
+            {
+              "Action": "batch:TagResource",
+              "Condition": {
+                "ForAllValues:StringEquals": {
+                  "aws:TagKeys": [
+                    "vams:stackname",
+                    "vams:pipeline"
+                  ]
+                },
+                "StringEquals": {
+                  "aws:RequestTag/vams:pipeline": "splatToolbox",
+                  "aws:RequestTag/vams:stackname": "vams-core-example-us-east-1"
+                }
+              },
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+                "arn:aws:batch:us-east-1:111111111111:job-queue/*",
+                "arn:aws:batch:us-east-1:111111111111:job/*"
+              ]
+            },
+            {
+              "Action": "lambda:InvokeFunction",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+                "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
+              ]
+            },
+            {
+              "Action": [
+                "batch:DescribeJobs",
+                "batch:TerminateJob",
+                "logs:CreateLogDelivery",
+                "logs:DeleteLogDelivery",
+                "logs:DescribeLogGroups",
+                "logs:DescribeResourcePolicies",
+                "logs:GetLogDelivery",
+                "logs:ListLogDeliveries",
+                "logs:PutResourcePolicy",
+                "logs:UpdateLogDelivery",
+                "xray:GetSamplingRules",
+                "xray:GetSamplingTargets",
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments"
+              ],
+              "Effect": "Allow",
+              "Resource": "*"
+            },
+            {
+              "Action": [
+                "events:DescribeRule",
+                "events:PutRule",
+                "events:PutTargets"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:events:us-east-1:111111111111:rule/StepFunctionsGetEventsForBatchJobsRule"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [],
+      "name": "vams-pcr-b6d0e195de9c",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/SplatToolboxProcessing-StateMachine/Role",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "batch:SubmitJob",
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+            "arn:aws:batch:us-east-1:111111111111:job-queue/*"
+          ]
+        },
+        {
+          "Action": "batch:TagResource",
+          "Condition": {
+            "ForAllValues:StringEquals": {
+              "aws:TagKeys": [
+                "vams:stackname",
+                "vams:pipeline"
+              ]
+            },
+            "StringEquals": {
+              "aws:RequestTag/vams:pipeline": "splatToolbox",
+              "aws:RequestTag/vams:stackname": "vams-core-example-us-east-1"
+            }
+          },
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:batch:us-east-1:111111111111:job-definition/*",
+            "arn:aws:batch:us-east-1:111111111111:job-queue/*",
+            "arn:aws:batch:us-east-1:111111111111:job/*"
+          ]
+        },
+        {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*",
+            "arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*"
+          ]
+        },
+        {
+          "Action": [
+            "batch:DescribeJobs",
+            "batch:TerminateJob",
+            "logs:CreateLogDelivery",
+            "logs:DeleteLogDelivery",
+            "logs:DescribeLogGroups",
+            "logs:DescribeResourcePolicies",
+            "logs:GetLogDelivery",
+            "logs:ListLogDeliveries",
+            "logs:PutResourcePolicy",
+            "logs:UpdateLogDelivery",
+            "xray:GetSamplingRules",
+            "xray:GetSamplingTargets",
+            "xray:PutTelemetryRecords",
+            "xray:PutTraceSegments"
+          ],
+          "Effect": "Allow",
+          "Resource": "*"
+        },
+        {
+          "Action": [
+            "events:DescribeRule",
+            "events:PutRule",
+            "events:PutTargets"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:events:us-east-1:111111111111:rule/StepFunctionsGetEventsForBatchJobsRule"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Condition": {
+              "ArnLike": {
+                "aws:SourceArn": "arn:aws:states:us-east-1:111111111111:stateMachine:*"
+              },
+              "StringEquals": {
+                "aws:SourceAccount": "111111111111"
+              }
+            },
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "states.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 1632,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "Resource * on: transcribe:StartTranscriptionJob",
+          "kind": "wildcard-resource-review",
+          "severity": "review",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5 on: bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream",
+          "kind": "leading-wildcard",
+          "severity": "review",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 2
+        },
+        {
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/pipelines/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 3
+        },
+        {
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 4
+        },
+        {
+          "detail": "arn:aws:s3:::vams-core-example-us-east*/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 4
+        },
+        {
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 5
+        },
+        {
+          "detail": "arn:aws:states:us-east-1:111111111111:* on: states:SendTaskFailure, states:SendTaskSuccess",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 6
+        },
+        {
+          "detail": "arn:aws:transcribe:us-east-1:111111111111:transcription-job/vams-video-sop-bom-*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 7
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "transcribe:StartTranscriptionJob",
+              "Condition": {
+                "StringLike": {
+                  "transcribe:OutputBucketName": "vams-core-example-us-east*",
+                  "transcribe:OutputEncryptionKMSKeyId": "arn:aws:kms:us-east-1:111111111111:key/*"
+                }
+              },
+              "Effect": "Allow",
+              "Resource": "*"
+            },
+            {
+              "Action": [
+                "bedrock:InvokeModel",
+                "bedrock:InvokeModelWithResponseStream"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5",
+                "arn:aws:bedrock:::foundation-model/anthropic.claude-sonnet-5-5",
+                "arn:aws:bedrock:us-east-1:111111111111:inference-profile/global.anthropic.claude-sonnet-5-5"
+              ]
+            },
+            {
+              "Action": [
+                "kms:CreateGrant",
+                "kms:Decrypt",
+                "kms:DescribeKey",
+                "kms:Encrypt",
+                "kms:GenerateDataKey*",
+                "kms:ListAliases",
+                "kms:ListKeys",
+                "kms:ReEncrypt*"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+            },
+            {
+              "Action": [
+                "s3:DeleteObject",
+                "s3:GetObject",
+                "s3:PutObject"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*/pipelines/*"
+            },
+            {
+              "Action": [
+                "s3:GetBucketLocation",
+                "s3:GetObject",
+                "s3:GetObjectVersion",
+                "s3:ListBucket"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:s3:::vams-core-example-us-east*",
+                "arn:aws:s3:::vams-core-example-us-east*/*"
+              ]
+            },
+            {
+              "Action": [
+                "s3:GetBucketLocation",
+                "s3:ListBucket"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*"
+            },
+            {
+              "Action": [
+                "states:SendTaskFailure",
+                "states:SendTaskSuccess"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:states:us-east-1:111111111111:*"
+            },
+            {
+              "Action": [
+                "transcribe:DeleteTranscriptionJob",
+                "transcribe:GetTranscriptionJob"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:transcribe:us-east-1:111111111111:transcription-job/vams-video-sop-bom-*"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [],
+      "name": "vams-pcr-a510b782a7d7",
+      "path": "vams-core-example-us-east-1/PipelineBuilder/VideoSopBomBuilderNestedStack/VideoSopBomPipeline/VideoSopBomContainerJobRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "transcribe:StartTranscriptionJob",
+          "Condition": {
+            "StringLike": {
+              "transcribe:OutputBucketName": "vams-core-example-us-east*",
+              "transcribe:OutputEncryptionKMSKeyId": "arn:aws:kms:us-east-1:111111111111:key/*"
+            }
+          },
+          "Effect": "Allow",
+          "Resource": "*"
+        },
+        {
+          "Action": [
+            "bedrock:InvokeModel",
+            "bedrock:InvokeModelWithResponseStream"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5",
+            "arn:aws:bedrock:::foundation-model/anthropic.claude-sonnet-5-5",
+            "arn:aws:bedrock:us-east-1:111111111111:inference-profile/global.anthropic.claude-sonnet-5-5"
+          ]
+        },
+        {
+          "Action": [
+            "kms:CreateGrant",
+            "kms:Decrypt",
+            "kms:DescribeKey",
+            "kms:Encrypt",
+            "kms:GenerateDataKey*",
+            "kms:ListAliases",
+            "kms:ListKeys",
+            "kms:ReEncrypt*"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+        },
+        {
+          "Action": [
+            "s3:DeleteObject",
+            "s3:GetObject",
+            "s3:PutObject"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*/pipelines/*"
+        },
+        {
+          "Action": [
+            "s3:GetBucketLocation",
+            "s3:GetObject",
+            "s3:GetObjectVersion",
+            "s3:ListBucket"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:s3:::vams-core-example-us-east*",
+            "arn:aws:s3:::vams-core-example-us-east*/*"
+          ]
+        },
+        {
+          "Action": [
+            "s3:GetBucketLocation",
+            "s3:ListBucket"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*"
+        },
+        {
+          "Action": [
+            "states:SendTaskFailure",
+            "states:SendTaskSuccess"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:states:us-east-1:111111111111:*"
+        },
+        {
+          "Action": [
+            "transcribe:DeleteTranscriptionJob",
+            "transcribe:GetTranscriptionJob"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:transcribe:us-east-1:111111111111:transcription-job/vams-video-sop-bom-*"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "ecs-tasks.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 1473,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 0
+        },
+        {
+          "detail": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/BucketIdGSI",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 1
+        },
+        {
+          "detail": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 2
+        },
+        {
+          "detail": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 2
+        },
+        {
+          "detail": "arn:aws:kms:us-east-1:111111111111:key/* on: kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ReEncrypt*",
+          "kind": "type-wide",
+          "severity": "review",
+          "statement": 4
+        },
+        {
+          "detail": "arn:aws:s3:::vams-core-example-us-east*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 5
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": "cloudformation:DescribeStacks",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*",
+                "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*"
+              ]
+            },
+            {
+              "Action": "dynamodb:Query",
+              "Effect": "Allow",
+              "Resource": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/BucketIdGSI"
+            },
+            {
+              "Action": [
+                "dynamodb:BatchGetItem",
+                "dynamodb:BatchWriteItem",
+                "dynamodb:ConditionCheckItem",
+                "dynamodb:DeleteItem",
+                "dynamodb:DescribeTable",
+                "dynamodb:GetItem",
+                "dynamodb:GetRecords",
+                "dynamodb:GetShardIterator",
+                "dynamodb:PutItem",
+                "dynamodb:Query",
+                "dynamodb:Scan",
+                "dynamodb:UpdateItem"
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*",
+                "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*"
+              ]
+            },
+            {
+              "Action": [
+                "ec2:AssignPrivateIpAddresses",
+                "ec2:CreateNetworkInterface",
+                "ec2:DeleteNetworkInterface",
+                "ec2:UnassignPrivateIpAddresses"
+              ],
+              "Condition": {
+                "Null": {
+                  "lambda:SourceFunctionArn": "false"
+                }
+              },
+              "Effect": "Deny",
+              "Resource": "*",
+              "Sid": "DenyEniChangesByFunctionCode"
+            },
+            {
+              "Action": [
+                "kms:Decrypt",
+                "kms:DescribeKey",
+                "kms:Encrypt",
+                "kms:GenerateDataKey*",
+                "kms:ReEncrypt*"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+            },
+            {
+              "Action": [
+                "s3:GetBucketVersioning",
+                "s3:ListBucketVersions"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:s3:::vams-core-example-us-east*"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+        "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+      ],
+      "name": "vams-pcr-4bfaa24f5031",
+      "path": "vams-core-example-us-east-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": "cloudformation:DescribeStacks",
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*",
+            "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*"
+          ]
+        },
+        {
+          "Action": "dynamodb:Query",
+          "Effect": "Allow",
+          "Resource": "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/BucketIdGSI"
+        },
+        {
+          "Action": [
+            "dynamodb:BatchGetItem",
+            "dynamodb:BatchWriteItem",
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:DescribeTable",
+            "dynamodb:GetItem",
+            "dynamodb:GetRecords",
+            "dynamodb:GetShardIterator",
+            "dynamodb:PutItem",
+            "dynamodb:Query",
+            "dynamodb:Scan",
+            "dynamodb:UpdateItem"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*",
+            "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*"
+          ]
+        },
+        {
+          "Action": [
+            "ec2:AssignPrivateIpAddresses",
+            "ec2:CreateNetworkInterface",
+            "ec2:DeleteNetworkInterface",
+            "ec2:UnassignPrivateIpAddresses"
+          ],
+          "Condition": {
+            "Null": {
+              "lambda:SourceFunctionArn": "false"
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "DenyEniChangesByFunctionCode"
+        },
+        {
+          "Action": [
+            "kms:Decrypt",
+            "kms:DescribeKey",
+            "kms:Encrypt",
+            "kms:GenerateDataKey*",
+            "kms:ReEncrypt*"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"
+        },
+        {
+          "Action": [
+            "s3:GetBucketVersioning",
+            "s3:ListBucketVersions"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:s3:::vams-core-example-us-east*"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    },
+    {
+      "compactSize": 246,
+      "customerPolicies": {},
+      "findings": [
+        {
+          "detail": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudWatchVPCLogsbec8e4d07e:*",
+          "kind": "pattern",
+          "severity": "info",
+          "statement": 0
+        }
+      ],
+      "inline": {
+        "vams-pcr-inline": {
+          "Statement": [
+            {
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:DescribeLogStreams",
+                "logs:PutLogEvents"
+              ],
+              "Effect": "Allow",
+              "Resource": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudWatchVPCLogsbec8e4d07e:*"
+            }
+          ],
+          "Version": "2012-10-17"
+        }
+      },
+      "managedPolicyArns": [],
+      "name": "vams-pcr-5944544c7e5d",
+      "path": "vams-core-example-us-east-1/VPCBuilder/Vpc/vpc-logs/IAMRole",
+      "stack": "vams-core-example-us-east-1",
+      "statements": [
+        {
+          "Action": [
+            "logs:CreateLogStream",
+            "logs:DescribeLogStreams",
+            "logs:PutLogEvents"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudWatchVPCLogsbec8e4d07e:*"
+        }
+      ],
+      "trust": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "vpc-flow-logs.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      }
+    }
+  ],
+  "schemaVersion": 1,
+  "status": "ok",
+  "toolVersion": "2.7.0"
+}

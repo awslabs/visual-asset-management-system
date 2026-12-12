@@ -1,0 +1,170 @@
+"""Generated physical names (issue #2615, live proof D3).
+
+CloudFormation shortens the stack name part of a generated name (Lambda functions of a nested stack are named
+`vams-core-<base>-us-east--<logical id>-<random>`, the stack name cut to 25 characters). The plan must scope
+generated names by the rule CloudFormation really uses. The corpus is the list of physical names of a real
+deployed stack tree (125 Lambda functions, 27 SQS queues, 6 S3 buckets, 67 tables, 6 topics, 4 state machines;
+account masked, base name replaced by `corpus`).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import re
+
+from helpers import FIXTURES, TempDirCase, load, role, run_cli, write_bundle
+from vams_iam_roles.resolver import GENERATED_NAME_FLOOR, STATE_MACHINE_LOGICAL_LIMIT, generated_prefix
+
+CORPUS = json.loads((FIXTURES / "corpus" / "physical-names.json").read_text(encoding="utf-8"))
+ROOT = "vams-core-corpus-us-east-1"
+ACCOUNT = "111111111111"
+
+# (CFN type, report attribute, ARN prefix, service) for the generated-name types.
+TYPES = {
+    "AWS::Lambda::Function": ("Arn", f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:"),
+    "AWS::SQS::Queue": ("Arn", f"arn:aws:sqs:us-east-1:{ACCOUNT}:"),
+    "AWS::S3::Bucket": ("Arn", "arn:aws:s3:::"),
+    "AWS::DynamoDB::Table": ("Arn", f"arn:aws:dynamodb:us-east-1:{ACCOUNT}:table/"),
+    "AWS::SNS::Topic": ("Ref", f"arn:aws:sns:us-east-1:{ACCOUNT}:"),
+}
+
+
+def iam_match(pattern: str, value: str) -> bool:
+    """IAM wildcard match: `*` and `?` only, case sensitive (fnmatch without character classes)."""
+    regex = "".join(".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in pattern)
+    return re.fullmatch(regex, value) is not None
+
+
+def physical(entry: dict) -> str:
+    return entry["physicalId"].rsplit("/", 1)[-1].rsplit(":", 1)[-1]  # a queue URL or a topic ARN ends with the name
+
+
+def corpus_of(cfn_type: str, explicit: bool = False) -> list[dict]:
+    """Corpus entries of a type whose name CloudFormation generated (the name starts with the stack name)."""
+    out = []
+    for entry in CORPUS:
+        if entry["type"] != cfn_type:
+            continue
+        name = physical(entry)
+        if name.lower().startswith(ROOT.lower()[:25]):
+            out.append(entry)
+    return out
+
+
+class CorpusPlanCase(TempDirCase):
+    def plan_for(self, stack: str, cfn_type: str, logical: str = "Thing1") -> list[str]:
+        """The Resource patterns the tool writes for one generated-name resource of `cfn_type` in `stack`."""
+        attribute, _prefix = TYPES[cfn_type]
+        path = f"{stack}/Nested/{logical}"
+        report_role = role(
+            f"{stack}/Role",
+            [{"Effect": "Allow", "Action": "x:Y", "Resource": f"({path}.{attribute})"}],
+        )
+        bundle = write_bundle(self.tmp / f"b-{abs(hash((stack, cfn_type)))}", [report_role], {f"{path}/Resource": {"Type": cfn_type, "id": logical}}, stack=stack)
+        out = self.tmp / "plan.json"
+        code, _o, err = run_cli("plan", str(bundle), "--out", str(out))
+        self.assertEqual(code, 0, err)
+        patterns = []
+        for entry in load(out)["roles"]:
+            for statement in entry["statements"]:
+                resource = statement["Resource"]
+                patterns += resource if isinstance(resource, list) else [resource]
+        self.assertTrue(patterns, cfn_type)
+        return patterns
+
+
+class CorpusTests(CorpusPlanCase):
+    def test_corpus_has_the_documented_shape(self):
+        counts = {t: len([e for e in CORPUS if e["type"] == t]) for t in TYPES}
+        self.assertEqual(counts["AWS::Lambda::Function"], 125)
+        self.assertEqual(counts["AWS::SQS::Queue"], 27)
+        self.assertEqual(counts["AWS::S3::Bucket"], 6)
+        self.assertEqual(counts["AWS::DynamoDB::Table"], 67)
+        self.assertEqual(counts["AWS::SNS::Topic"], 6)
+
+    def test_every_generated_name_of_the_corpus_matches_the_pattern_the_tool_writes(self):
+        for cfn_type, (_attribute, prefix) in TYPES.items():
+            entries = corpus_of(cfn_type)
+            self.assertGreater(len(entries), 5, cfn_type)
+            patterns = self.plan_for(ROOT, cfn_type)
+            for entry in entries:
+                name = physical(entry)
+                arn = prefix + (name.lower() if cfn_type == "AWS::S3::Bucket" else name)
+                self.assertTrue(
+                    any(iam_match(pattern, arn) for pattern in patterns),
+                    f"{cfn_type} {name} is matched by none of {patterns}",
+                )
+
+    def test_the_lambda_pattern_matches_the_real_shortened_names(self):
+        patterns = self.plan_for(ROOT, "AWS::Lambda::Function")
+        self.assertIn(f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:vams-core-corpus-us-east-*", patterns)
+        shortened = f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:vams-core-corpus-us-east--PopulateS3AssetBucketsTa-sq5S6my4FoCa"
+        self.assertTrue(any(iam_match(p, shortened) for p in patterns))
+        # the pattern the old code wrote (`<stack name>-*`) does not match it: the live proof failed here
+        self.assertFalse(iam_match(f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:{ROOT}-*", shortened))
+
+    def test_every_pattern_stays_in_the_deployment_it_was_made_for(self):
+        """A stack with another base name must not be matched, and must not match this one."""
+        for other_base in ("corpus2", "corpu", "corpusx", "other"):
+            other = f"vams-core-{other_base}-us-east-1"
+            for cfn_type, (_attribute, prefix) in TYPES.items():
+                mine = self.plan_for(ROOT, cfn_type)
+                theirs = self.plan_for(other, cfn_type)
+                for entry in corpus_of(cfn_type):
+                    name = physical(entry)
+                    foreign = re.sub(r"^vams-core-corpus-", f"vams-core-{other_base}-", name, flags=re.I)
+                    for pattern in theirs:
+                        self.assertFalse(iam_match(pattern, prefix + name.lower() if cfn_type.endswith("Bucket") else prefix + name), f"{other} pattern {pattern} matches {name}")
+                    for pattern in mine:
+                        self.assertFalse(iam_match(pattern, prefix + (foreign.lower() if cfn_type.endswith("Bucket") else foreign)), f"{ROOT} pattern {pattern} matches {foreign}")
+
+    def test_the_state_machine_name_of_the_corpus_matches(self):
+        generated = [e for e in CORPUS if e["type"] == "AWS::StepFunctions::StateMachine" and not physical(e).endswith(ROOT)]
+        self.assertTrue(generated)
+        for entry in generated:
+            path = f"{ROOT}/Nested/{entry['logicalId']}"
+            report_role = role(f"{ROOT}/Role", [{"Effect": "Allow", "Action": "states:StartExecution", "Resource": f"({path}.Ref)"}])
+            bundle = write_bundle(self.tmp / f"sm-{entry['logicalId'][:20]}", [report_role], {f"{path}/Resource": {"Type": "AWS::StepFunctions::StateMachine", "id": entry["logicalId"]}}, stack=ROOT)
+            out = self.tmp / "sm.json"
+            self.assertEqual(run_cli("plan", str(bundle), "--out", str(out))[0], 0)
+            resources = [r for e in load(out)["roles"] for s in e["statements"] for r in ([s["Resource"]] if isinstance(s["Resource"], str) else s["Resource"])]
+            self.assertTrue(any(iam_match(r, entry["physicalId"]) for r in resources), (entry["physicalId"], resources))
+
+
+class RuleTests(CorpusPlanCase):
+    def test_prefix_rule(self):
+        # a stack name up to the floor keeps `<stack>-*`; a longer one is cut to the floor
+        self.assertEqual(generated_prefix("vams-core-a-us-east-1", 25), "vams-core-a-us-east-1-*")
+        self.assertEqual(generated_prefix("x" * 25, 25), "x" * 25 + "-*")
+        self.assertEqual(generated_prefix("x" * 26, 25), "x" * 25 + "*")
+        self.assertEqual(GENERATED_NAME_FLOOR, {"lambda": 25, "sqs": 33, "s3": 25})
+
+    def test_model_of_the_shortened_name_for_a_long_stack_name(self):
+        """Model of the CloudFormation rule (stack part >= ceil((limit - 14) / 2)) for names the corpus cannot show:
+        a long base name makes the SQS and S3 patterns shorter than the stack name."""
+        base = "a-long-base-name-of-twenty"
+        stack = f"vams-core-{base}-us-east-1"
+        nested = stack + "-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0"
+        for cfn_type, limit in (("AWS::SQS::Queue", 80), ("AWS::Lambda::Function", 63), ("AWS::S3::Bucket", 63)):
+            for logical in ("Q", "SomeQueueName" * 4, "X" * 90):
+                kept = logical[: (limit - 14) // 2]  # the logical id gets at most half of what the fixed characters leave
+                part = limit - 14 - len(kept)  # the stack part keeps the rest
+                name = f"{nested[:part]}-{kept}-aB3dE5gH7jK9"
+                self.assertLessEqual(len(name), limit)
+                if cfn_type == "AWS::S3::Bucket":
+                    name = name.lower()
+                patterns = self.plan_for(stack, cfn_type)
+                arn = TYPES[cfn_type][1] + name
+                self.assertTrue(any(iam_match(p, arn) for p in patterns), (cfn_type, name, patterns))
+
+    def test_a_tall_state_machine_logical_id_is_cut_not_widened(self):
+        long_id = "S" * (STATE_MACHINE_LOGICAL_LIMIT + 5)
+        path = f"{ROOT}/Nested/{long_id}"
+        report_role = role(f"{ROOT}/Role", [{"Effect": "Allow", "Action": "states:StartExecution", "Resource": f"({path}.Ref)"}])
+        bundle = write_bundle(self.tmp / "long", [report_role], {f"{path}/Resource": {"Type": "AWS::StepFunctions::StateMachine", "id": long_id}}, stack=ROOT)
+        out = self.tmp / "long.json"
+        self.assertEqual(run_cli("plan", str(bundle), "--out", str(out))[0], 0)
+        text = json.dumps(load(out))
+        self.assertIn(f"stateMachine:{'S' * 33}*", text)
+        self.assertNotIn('stateMachine:*"', text)
