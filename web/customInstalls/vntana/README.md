@@ -128,7 +128,7 @@ The dependency manager:
 
 If webpack fails to build:
 
-1. Check that Node.js is 22.12 or later (`node --version`): the build loads an ES module dependency with `require()`, which earlier Node.js 22 releases do not support by default
+1. Check that Node.js is 22.12 or later (`node --version`): the build loads an ES module dependency with `require()`, which earlier Node.js 22 releases do not support by default. `package.json` declares `engines.node` `>=22.12` and `.npmrc` sets `engine-strict`, so on an earlier release `npm install` stops with `EBADENGINE` and names the required version
 2. Check that all devDependencies are installed
 3. Verify `@vntana/viewer` is installed
 4. Check webpack.config.js for syntax errors
