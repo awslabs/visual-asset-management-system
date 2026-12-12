@@ -1,0 +1,176 @@
+"""Trust guard: a wildcard Cognito audience, foreign principals and accounts, and the rest of the rules."""
+
+import copy
+import random
+import unittest
+
+from vams_iam_roles.errors import TrustGuardError
+from vams_iam_roles.trust import check_trust, placeholder_audience, trust_problems
+
+ACCOUNT = "111111111111"
+PART = "aws"
+
+
+def doc(*statements):
+    return {"Version": "2012-10-17", "Statement": list(statements)}
+
+
+def lambda_stmt():
+    return {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "lambda.amazonaws.com"}}
+
+
+def cognito_stmt(audience, operator="StringEquals", host="cognito-identity.amazonaws.com"):
+    return {
+        "Effect": "Allow",
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Principal": {"Federated": host},
+        "Condition": {operator: {f"{host}:aud": audience}, "ForAnyValue:StringLike": {f"{host}:amr": "unauthenticated"}},
+    }
+
+
+class TrustGuardTests(unittest.TestCase):
+    def problems(self, *statements):
+        return trust_problems(doc(*statements), ACCOUNT, PART)
+
+    def test_service_principal_passes(self):
+        self.assertEqual(self.problems(lambda_stmt()), [])
+
+    def test_wildcard_audience_is_refused(self):
+        found = self.problems(cognito_stmt("us-east-1:*"))
+        self.assertTrue(any("wildcard condition value" in p for p in found), found)
+
+    def test_wildcard_principal_is_refused(self):
+        self.assertTrue(self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": "*"}))
+        self.assertTrue(self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": "*"}}))
+
+    def test_not_principal_is_refused(self):
+        found = self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "NotPrincipal": {"AWS": f"arn:aws:iam::{ACCOUNT}:root"}})
+        self.assertTrue(any("NotPrincipal" in p for p in found))
+
+    def test_foreign_account_principal_is_refused(self):
+        found = self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": "arn:aws:iam::222222222222:root"}})
+        self.assertTrue(any("outside account" in p for p in found))
+
+    def test_own_account_principal_passes(self):
+        self.assertEqual(self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT}:root"}}), [])
+
+    def test_foreign_source_account_is_refused(self):
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"StringEquals": {"aws:SourceAccount": "222222222222"}}
+        self.assertTrue(any("foreign account" in p for p in self.problems(stmt)))
+
+    def test_foreign_principal_account_is_refused(self):
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"StringEquals": {"aws:PrincipalAccount": "222222222222"}}
+        self.assertTrue(any("foreign account" in p for p in self.problems(stmt)))
+
+    def test_wildcard_in_source_arn_account_segment_is_refused(self):
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"ArnLike": {"aws:SourceArn": "arn:aws:states:us-east-1:*:stateMachine:*"}}
+        self.assertTrue(self.problems(stmt))
+        stmt["Condition"] = {"ArnLike": {"aws:SourceArn": "arn:aws:states:*:111111111111:stateMachine:x"}}
+        self.assertTrue(self.problems(stmt), "a wildcard Region is refused as well")
+
+    def test_wildcard_in_own_account_source_arn_resource_is_allowed(self):
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"ArnLike": {"aws:SourceArn": f"arn:aws:states:us-east-1:{ACCOUNT}:stateMachine:*"}, "StringEquals": {"aws:SourceAccount": ACCOUNT}}
+        self.assertEqual(self.problems(stmt), [])
+
+    def test_source_arn_wildcard_under_an_exact_operator_is_refused(self):
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"ArnEquals": {"aws:SourceArn": f"arn:aws:states:us-east-1:{ACCOUNT}:stateMachine:*"}}
+        self.assertTrue(self.problems(stmt))
+
+    def test_source_arn_in_another_partition_is_refused(self):
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"ArnLike": {"aws:SourceArn": f"arn:aws-us-gov:states:us-east-1:{ACCOUNT}:stateMachine:*"}}
+        self.assertTrue(any("partition" in p for p in self.problems(stmt)))
+
+    def test_non_cognito_federated_principal_is_refused(self):
+        found = self.problems({"Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": {"Federated": "accounts.example.test"}})
+        self.assertTrue(any("federated principal" in p for p in found))
+
+    def test_placeholder_is_accepted_only_under_string_equals(self):
+        placeholder = placeholder_audience("us-east-1")
+        self.assertEqual(self.problems(cognito_stmt(placeholder)), [])
+        self.assertTrue(self.problems(cognito_stmt(placeholder, operator="StringLike")))
+        self.assertTrue(self.problems(cognito_stmt(placeholder, operator="StringEqualsIfExists")))
+
+    def test_cognito_principal_without_an_audience_is_refused(self):
+        stmt = cognito_stmt("us-east-1:abc")
+        del stmt["Condition"]["StringEquals"]
+        self.assertTrue(any("audience" in p for p in self.problems(stmt)))
+
+    def test_govcloud_cognito_host_is_accepted(self):
+        stmt = cognito_stmt(placeholder_audience("us-gov-west-1"), host="cognito-identity-us-gov.amazonaws.com")
+        self.assertEqual(trust_problems(doc(stmt), ACCOUNT, "aws-us-gov"), [])
+
+    def test_non_literal_condition_value_is_refused(self):
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}}
+        self.assertTrue(any("non-literal" in p for p in self.problems(stmt)))
+
+    def test_question_mark_wildcard_is_refused(self):
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"StringEquals": {"sts:ExternalId": "abc?"}}
+        self.assertTrue(self.problems(stmt))
+
+    def test_token_text_in_a_principal_or_condition_is_refused(self):
+        self.assertTrue(self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "${Token[TOKEN.1]}"}}))
+        stmt = lambda_stmt()
+        stmt["Condition"] = {"StringEquals": {"sts:ExternalId": "${Token[TOKEN.1]}"}}
+        self.assertTrue(self.problems(stmt))
+
+    def test_an_empty_trust_is_refused(self):
+        self.assertTrue(trust_problems({"Statement": []}, ACCOUNT, PART))
+        self.assertTrue(trust_problems({}, ACCOUNT, PART))
+        self.assertTrue(trust_problems([], ACCOUNT, PART))
+
+    def test_a_literal_foreign_cognito_audience_is_refused_unless_it_is_known(self):
+        foreign = "us-east-1:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        self.assertTrue(any("known identity pool" in p for p in self.problems(cognito_stmt(foreign))))
+        self.assertEqual(trust_problems(doc(cognito_stmt(foreign)), ACCOUNT, PART, known_audiences=(foreign,)), [])
+
+    def test_canonical_user_and_other_principal_kinds_are_refused(self):
+        self.assertTrue(self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"CanonicalUser": "abc123"}}))
+
+    def test_organisation_conditions_are_refused(self):
+        for key in ("aws:PrincipalOrgID", "aws:PrincipalOrgPaths", "aws:SourceOrgID"):
+            stmt = lambda_stmt()
+            stmt["Condition"] = {"StringEquals": {key: "o-abcdefghij"}}
+            self.assertTrue(any("organisation" in p for p in self.problems(stmt)), key)
+
+    def test_check_trust_raises_with_exit_5(self):
+        with self.assertRaises(TrustGuardError) as raised:
+            check_trust(doc({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": "*"}), ACCOUNT, PART)
+        self.assertEqual(raised.exception.exit_code, 5)
+
+    def test_no_random_mutation_widens_a_trust_unnoticed(self):
+        """Property: every mutation that adds a wildcard or a foreign account to a passing document is refused."""
+        rng = random.Random(2615)
+        bases = [doc(lambda_stmt()), doc(cognito_stmt(placeholder_audience("us-east-1"))), doc({**lambda_stmt(), "Condition": {"StringEquals": {"aws:SourceAccount": ACCOUNT}}})]
+        for base in bases:
+            self.assertEqual(trust_problems(base, ACCOUNT, PART), [])
+
+        def widen(document):
+            statement = document["Statement"][rng.randrange(len(document["Statement"]))]
+            choice = rng.randrange(5)
+            if choice == 0:
+                statement["Principal"] = "*"
+            elif choice == 1:
+                statement["Principal"] = {"AWS": rng.choice(["*", "222222222222", "arn:aws:iam::333333333333:role/x", "arn:aws:iam::*:root"])}
+            elif choice == 2:
+                statement.setdefault("Condition", {}).setdefault("StringEquals", {})["aws:SourceAccount"] = rng.choice(["*", "444444444444", "?"])
+            elif choice == 3:
+                statement.setdefault("Condition", {}).setdefault("StringLike", {})["sts:ExternalId"] = "x" + rng.choice(["*", "?"])
+            else:
+                statement["Principal"] = {"Federated": rng.choice(["*", "accounts.example.test"])}
+            return document
+
+        for _ in range(300):
+            mutated = widen(copy.deepcopy(rng.choice(bases)))
+            self.assertTrue(trust_problems(mutated, ACCOUNT, PART), mutated)
+
+
+if __name__ == "__main__":
+    unittest.main()
