@@ -428,8 +428,8 @@ With the same settings, on any deployment, the Lambda functions that call Amazon
 
 -   The notification send and compliance functions call `Publish`, `ListSubscriptionsByTopic` (to check that a recipient is still subscribed) and `Unsubscribe` (to remove one). Without a route the recipient check fails closed and no notification is published.
 -   The indexing functions publish to the indexer topics: the bucket sync functions publish bucket events to the file indexer topic, and the stream relay functions publish the file, asset and database records they relay to their indexer topics. Without a route, uploads and changes are not indexed.
--   The subscription functions call `CreateTopic` (when an asset is first subscribed), `Subscribe`, `ListSubscriptionsByTopic`, `Unsubscribe`, `DeleteTopic` and `GetSubscriptionAttributes`. Without a route, subscribe and unsubscribe fail.
--   The asset service and the bucket sync functions call `DeleteTopic` to remove an asset's notification topic when the asset is deleted. Without a route, that cleanup fails.
+-   The subscription functions call `CreateTopic` (when an asset is first subscribed), `Subscribe`, `ListSubscriptionsByTopic`, `Unsubscribe` and `DeleteTopic`. Without a route, subscribe and unsubscribe fail.
+-   The asset service calls `DeleteTopic` to remove an asset's notification topic when the asset is deleted. Without a route, that cleanup fails.
 
 :::
 
