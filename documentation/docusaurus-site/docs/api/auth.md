@@ -637,11 +637,12 @@ GET /user-roles
 
 #### Error responses
 
-| Status | Description                                                                                                                                                                              |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours |
-| `403`  | Not authorized                                                                                                                                                                           |
-| `500`  | Internal server error                                                                                                                                                                    |
+| Status | Description                                                                                                                                                                                                   |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours                      |
+| `403`  | Not authorized                                                                                                                                                                                                |
+| `500`  | Internal server error                                                                                                                                                                                         |
+| `503`  | The listing is still being prepared after an upgrade. The answer carries `Retry-After: 10`; ask again, each request prepares more of it. The web application, VamsCLI and the MCP server ask again themselves |
 
 ---
 

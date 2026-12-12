@@ -185,6 +185,38 @@ class TestUserRoleListCommand:
             # Verify two API calls were made
             assert mocks['api_client'].list_user_roles.call_count == 2
 
+    def test_list_auto_paginate_keeps_pages_when_the_listing_is_not_ready(self, cli_runner, user_role_command_mocks):
+        """A 503 that outlasts the retries on a later page returns the pages read and the resume token."""
+        from vamscli.utils.exceptions import UserRolesListingNotReadyError
+        with user_role_command_mocks as mocks:
+            mocks['api_client'].list_user_roles.side_effect = [
+                {
+                    'Items': [
+                        {'userId': 'user1@example.com', 'roleName': ['admin'], 'createdOn': '2024-01-01T00:00:00Z'}
+                    ],
+                    'NextToken': 'token-page-2'
+                },
+                UserRolesListingNotReadyError("still being prepared"),
+            ]
+
+            result = cli_runner.invoke(cli, ['role', 'user', 'list', '--auto-paginate', '--json-output'])
+
+            assert result.exit_code == 1
+            body = json.loads(result.output)
+            assert [i['userId'] for i in body['Items']] == ['user1@example.com']
+            assert body['incomplete'] is True
+            assert body['NextToken'] == 'token-page-2'
+
+    def test_list_auto_paginate_first_page_not_ready_is_an_error(self, cli_runner, user_role_command_mocks):
+        from vamscli.utils.exceptions import UserRolesListingNotReadyError
+        with user_role_command_mocks as mocks:
+            mocks['api_client'].list_user_roles.side_effect = UserRolesListingNotReadyError("still being prepared")
+
+            result = cli_runner.invoke(cli, ['role', 'user', 'list', '--auto-paginate'])
+
+            assert result.exit_code == 1
+            assert 'still being prepared' in result.output
+
     def test_list_auto_paginate_with_max_items(self, cli_runner, user_role_command_mocks):
         """Test user role list with auto-pagination and max items limit."""
         with user_role_command_mocks as mocks:

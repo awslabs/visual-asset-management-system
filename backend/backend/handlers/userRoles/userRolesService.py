@@ -653,6 +653,9 @@ class ListIndexUnavailable(Exception):
     """The listing index cannot answer this request; the caller lists by scanning the table."""
 
 
+LISTING_NOT_READY_RETRY_AFTER_SECONDS = 10
+
+
 class ListingNotReady(Exception):
     """Rows of a large table still lack the index attributes; the request healed some and answers 503."""
 
@@ -1002,8 +1005,10 @@ def handle_get_request(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except ListingNotReady:
         return service_unavailable(
-            body={"message": "The user role listing is being prepared after an upgrade. Try again shortly."},
-            event=event)
+            body={"message": "The user role listing is being prepared after an upgrade. "
+                             f"Try again in {LISTING_NOT_READY_RETRY_AFTER_SECONDS} seconds; each attempt prepares more of it."},
+            event=event,
+            retry_after_seconds=LISTING_NOT_READY_RETRY_AFTER_SECONDS)
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:

@@ -316,8 +316,11 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                         S: `${AUTH_DEFAULTS_SEED_TIMESTAMP}#${SYSTEM_USER_ID}`,
                     },
                 },
-                //ConditionExpression: "attribute_not_exists(userId)",
+                // A row that already carries its listing key keeps it: the user's key is the one its
+                // other rows share, and a re-put with the seed key would split the user in the index.
+                ConditionExpression: "attribute_not_exists(userListKey)",
             },
+            ignoreErrorCodesMatching: "ConditionalCheckFailedException",
             physicalResourceId: PhysicalResourceId.of(
                 props.storageResources.dynamo.userRolesStorageTable.tableName +
                     `_SystemUserInitialization`
@@ -357,8 +360,11 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                         S: `${AUTH_DEFAULTS_SEED_TIMESTAMP}#${props.config.app.adminUserId}`,
                     },
                 },
-                //ConditionExpression: "attribute_not_exists(userId)",
+                // A row that already carries its listing key keeps it: the user's key is the one its
+                // other rows share, and a re-put with the seed key would split the user in the index.
+                ConditionExpression: "attribute_not_exists(userListKey)",
             },
+            ignoreErrorCodesMatching: "ConditionalCheckFailedException",
             physicalResourceId: PhysicalResourceId.of(
                 props.storageResources.dynamo.userRolesStorageTable.tableName +
                     `_${roleNameIDCleanAdmin}initialization`

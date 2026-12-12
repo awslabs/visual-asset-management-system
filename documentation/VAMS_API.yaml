@@ -8058,6 +8058,17 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "503":
+                    description: "The user role listing is still being prepared after an upgrade (`The user role listing is being prepared after an upgrade. Try again in 10 seconds; each attempt prepares more of it.`). The answer carries a `Retry-After` header of 10 seconds; ask again."
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before asking again.
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
             parameters: 
               - $ref: "#/components/parameters/listMaxItemsParam"
               - $ref: "#/components/parameters/listPageSizeParam"
