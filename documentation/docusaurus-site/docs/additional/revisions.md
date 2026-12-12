@@ -57,6 +57,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Workflow logging migration step says why a workflow failed** — The `workflowStateMachineLogging` step reports the service's message with a `failed` workflow and, for a state machine whose role Step Functions cannot assume (a role an IAM role-name change deleted), the role and the repair: save the workflow again with its pipeline list. (issue #2606)
 -   **Lighter user roles listing** — `GET /user-roles` builds one authorization enforcer per request and groups user-role rows by user in a dictionary, so the grouping after the table read grows linearly with the number of rows. The response and its paging are unchanged. (issue #2565)
 -   **Execution and role specs match the pages** — The execution detail denied deep link spec expects the page's own 403 and 404 text rather than the API's message, and the seeded role notice spec selects the role named exactly `admin` rather than the first role whose name or description contains it. (issue #2607)
+-   **GenAI metadata records S3 user metadata as text** — The SYSTEM GenAI metadata pipeline decodes a non-ASCII S3 user-metadata value (returned by Amazon S3 as RFC 2047 encoded words) before recording it in `sys_file.s3Metadata`, and cuts it to 500 characters of the decoded text, so no value is stored encoded or cut inside an encoded word. (issue #2593)
 
 **Other changes:**
 
