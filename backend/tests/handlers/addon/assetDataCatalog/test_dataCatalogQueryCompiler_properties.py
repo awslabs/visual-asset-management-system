@@ -85,6 +85,9 @@ def test_p2_no_literal_in_query_string(case):
         group = [tokens[i] for i in range(start, end)]
         positions = [token.text for token in group if token.kind == "NUMBER"]
         assert all(1 <= int(text) <= len(request.select) for text in positions)
+        # a position is written only for a select item that is a map key (round 5)
+        assert all(request.select[int(text) - 1].ref is not None and request.select[int(text) - 1].ref.mapKey is not None
+                   for text in positions)
         group_ids = {id(token) for token in group}
     numbers = {token.text for token in tokens if token.kind == "NUMBER" and id(token) not in
                ({id(t) for t in group} if group else set())}

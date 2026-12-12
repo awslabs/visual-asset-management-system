@@ -190,26 +190,27 @@ def test_a_wide_map_value_cannot_be_grouped():
     assert state in ("400", "model")
 
 
-def test_grouping_by_plain_and_struct_columns_uses_the_select_position_too():
-    for ref in ({"column": "s"}, {"column": "i"}, {"column": "st", "field": ["f1", "f2"]}):
+def test_grouping_by_plain_and_struct_columns_uses_the_expression_even_when_projected():
+    for ref, text in (({"column": "s"}, '"s"'), ({"column": "i"}, '"i"'),
+                      ({"column": "st", "field": ["f1", "f2"]}, '"st"."f1"."f2"')):
         state, compiled = run(None, **aggregate(ref))
-        assert state == "ok" and " GROUP BY 1 " in compiled.chunks[0].query_string
+        assert state == "ok" and f" GROUP BY {text} " in compiled.chunks[0].query_string
 
 
-def test_the_position_follows_the_select_list_not_the_group_by_list():
+def test_a_map_key_position_follows_the_select_list_not_the_group_by_list():
     select = [{"kind": "column", "ref": {"column": "s"}}, {"kind": "column", "ref": {"column": "i"}},
               {"kind": "column", "ref": {"column": "m", "mapKey": "k"}}, {"kind": "aggregate", "fn": "count", "as": "n"}]
     state, compiled = run(None, mode="aggregate", select=select, groupBy=[
         {"column": "m", "mapKey": "k"}, {"column": "s"}, {"column": "i"}])
-    assert state == "ok" and " GROUP BY 3, 1, 2 " in compiled.chunks[0].query_string
+    assert state == "ok" and ' GROUP BY 3, "s", "i" ' in compiled.chunks[0].query_string
 
 
-def test_a_map_key_selected_twice_groups_by_its_first_position():
+def test_a_map_key_selected_twice_groups_by_every_position():
     select = [{"kind": "column", "ref": {"column": "m", "mapKey": "k"}, "as": "a"},
               {"kind": "column", "ref": {"column": "m", "mapKey": "k"}, "as": "b"},
               {"kind": "aggregate", "fn": "count", "as": "n"}]
     state, compiled = run(None, mode="aggregate", select=select, groupBy=[{"column": "m", "mapKey": "k"}])
-    assert state == "ok" and " GROUP BY 1 " in compiled.chunks[0].query_string
+    assert state == "ok" and " GROUP BY 1, 2 " in compiled.chunks[0].query_string
     assert compiled.chunks[0].parameters == ("'k'", "'k'")
 
 
@@ -243,15 +244,17 @@ def _verify_with_text(request, compiled, text):
 
 
 @pytest.mark.parametrize("old,new", [
-    ("GROUP BY 2, 1", "GROUP BY 1, 1"),          # a wrong position
-    ("GROUP BY 2, 1", "GROUP BY 2"),             # a missing group item
-    ("GROUP BY 2, 1", "GROUP BY 2, 1, 3"),       # an extra group item (the aggregate)
-    ("GROUP BY 2, 1", "GROUP BY 2, 9"),          # a position beyond the select list
-    ("GROUP BY 2, 1", "GROUP BY 2, 0"),          # position zero
-    ("GROUP BY 2, 1", "GROUP BY 1, 2"),          # swapped
-    ("GROUP BY 2, 1", 'GROUP BY 2, "s"'),        # the expression instead of the position
-    ("GROUP BY 2, 1", 'GROUP BY element_at("m", ?), 1'),  # the S0c form
-    ("GROUP BY 2, 1", "GROUP BY 2, 1 OR 1"),     # an injected term
+    ('GROUP BY 2, "s"', 'GROUP BY 1, "s"'),          # a wrong position
+    ('GROUP BY 2, "s"', 'GROUP BY "s"'),             # a missing map-key group item
+    ('GROUP BY 2, "s"', "GROUP BY 2"),               # a missing plain group item
+    ('GROUP BY 2, "s"', 'GROUP BY 2, "s", 3'),       # an extra group item (the aggregate)
+    ('GROUP BY 2, "s"', 'GROUP BY 2, "s", 2'),       # a repeated position
+    ('GROUP BY 2, "s"', "GROUP BY 2, 9"),            # a position beyond the select list
+    ('GROUP BY 2, "s"', "GROUP BY 2, 0"),            # position zero
+    ('GROUP BY 2, "s"', 'GROUP BY "s", 2'),          # swapped
+    ('GROUP BY 2, "s"', "GROUP BY 2, 1"),            # the position of the plain column (groups by the truncation)
+    ('GROUP BY 2, "s"', 'GROUP BY element_at("m", ?), "s"'),  # the S0c form
+    ('GROUP BY 2, "s"', 'GROUP BY 2, "s" OR 1'),     # an injected term
 ])
 def test_a_wrong_missing_or_out_of_range_group_position_fails_the_self_check(old, new):
     request, compiled = _grouped_compile()
