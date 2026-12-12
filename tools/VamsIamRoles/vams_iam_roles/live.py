@@ -7,6 +7,7 @@ The trust guard checks the document of every trust write immediately before it i
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -18,6 +19,15 @@ from .errors import TrustGuardError
 from .trust import COGNITO_AUDIENCE_KEYS, PLACEHOLDER_RE, trust_problems
 
 MAX_POLICY_VERSIONS = 5
+# Every role the tool creates carries this tag, so a role that merely has a predictable name is not adopted or deleted by accident.
+OWNER_TAG_KEY = "vams-iam-roles-owner"
+
+
+def owner_tag_value(plan: dict) -> str:
+    """Names the deployment a role belongs to: account, partition and name prefix, hashed (no new information in IAM)."""
+    generated = plan["generatedFrom"]
+    text = f"{generated['account']}:{generated['partition']}:{plan['options'].get('namePrefix', '')}"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 
 @dataclass
@@ -70,7 +80,7 @@ def desired_roles(plan: dict, account: str, partition: str) -> list[Desired]:
                 name=role["name"],
                 path=role["path"],
                 trust=role["trust"],
-                tags=dict(options.get("tags") or {}),
+                tags={**dict(options.get("tags") or {}), OWNER_TAG_KEY: owner_tag_value(plan)},
                 boundary=options.get("permissionsBoundary") or "",
                 managed=sorted(role["managedPolicyArns"]),
                 inline=dict(role.get("inline") or {}),

@@ -13,6 +13,7 @@ from vams_iam_roles import cli
 from vams_iam_roles.aws import IAM_REGION
 from vams_iam_roles.canon import doc_hash, same_doc
 from vams_iam_roles.finalize import narrow_resource
+from vams_iam_roles.live import OWNER_TAG_KEY, owner_tag_value
 from vams_iam_roles.manifest import file_sha256
 from vams_iam_roles.trust import PLACEHOLDER_POOL_ID, trust_problems
 
@@ -139,10 +140,10 @@ class ApplyTests(AwsCase):
         world = World()
         self.assertEqual(self.apply_all(world, plan_path)[0], 0)
         live = world.iam.roles[plan["roles"][0]["name"]]
-        self.assertEqual(live["tags"], {"team": "iam"})
+        self.assertEqual(live["tags"], {"team": "iam", OWNER_TAG_KEY: owner_tag_value(plan)})
         self.assertEqual(live["boundary"], f"arn:aws:iam::{ACCOUNT}:policy/boundary")
         # a role that exists without the tag and the boundary gets both, additively
-        live["tags"].clear()
+        live["tags"].pop("team")
         live["boundary"] = ""
         code, out, _err = self.apply_all(world, plan_path)
         self.assertEqual(code, 0)

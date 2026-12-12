@@ -49,10 +49,47 @@ class TrustGuardTests(unittest.TestCase):
 
     def test_foreign_account_principal_is_refused(self):
         found = self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": "arn:aws:iam::222222222222:root"}})
-        self.assertTrue(any("outside account" in p for p in found))
+        self.assertTrue(any("not an IAM role of account" in p for p in found))
 
-    def test_own_account_principal_passes(self):
-        self.assertEqual(self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT}:root"}}), [])
+    def test_own_account_role_principal_passes(self):
+        self.assertEqual(self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT}:role/team/peer"}}), [])
+
+    def test_a_role_name_that_contains_twelve_digits_is_not_mistaken_for_an_account(self):
+        stmt = {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT}:role/peer-222222222222"}}
+        self.assertEqual(self.problems(stmt), [])
+
+    def test_principals_that_are_not_a_role_of_this_account_and_partition_are_refused(self):
+        for principal in (
+            f"arn:aws:iam::{ACCOUNT}:root",
+            ACCOUNT,
+            f"arn:aws:iam::{ACCOUNT}:user/alice",
+            f"arn:aws:sts::{ACCOUNT}:assumed-role/peer/session",
+            f"arn:aws-us-gov:iam::{ACCOUNT}:role/peer",
+            f"arn:aws:iam::222222222222:role/peer",
+            f"arn:aws:iam::{ACCOUNT}:role",
+        ):
+            stmt = {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": principal}}
+            self.assertTrue(self.problems(stmt), principal)
+
+    def test_a_trust_action_other_than_the_assume_family_is_refused(self):
+        for action in ("sts:*", "*", "iam:PassRole", "sts:GetFederationToken", ["sts:AssumeRole", "sts:*"]):
+            stmt = {"Effect": "Allow", "Action": action, "Principal": {"Service": "lambda.amazonaws.com"}}
+            self.assertTrue(any("trust action" in p for p in self.problems(stmt)), action)
+        for action in ("sts:AssumeRole", ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]):
+            self.assertEqual(self.problems({"Effect": "Allow", "Action": action, "Principal": {"Service": "lambda.amazonaws.com"}}), [])
+
+    def test_a_trust_statement_without_effect_allow_is_refused(self):
+        for effect in (None, "Deny"):
+            stmt = {"Action": "sts:AssumeRole", "Principal": {"Service": "lambda.amazonaws.com"}}
+            if effect:
+                stmt["Effect"] = effect
+            self.assertTrue(any("Effect" in p for p in self.problems(stmt)), effect)
+
+    def test_a_not_like_operator_does_not_allow_a_wildcard_source_arn(self):
+        for operator in ("ArnNotLike", "StringNotLike", "ArnLikeIfExists"):
+            stmt = lambda_stmt()
+            stmt["Condition"] = {operator: {"aws:SourceArn": f"arn:aws:states:us-east-1:{ACCOUNT}:stateMachine:*"}, "StringEquals": {"aws:SourceAccount": ACCOUNT}}
+            self.assertTrue(any("wildcard condition value" in p for p in self.problems(stmt)), operator)
 
     def test_foreign_source_account_is_refused(self):
         stmt = lambda_stmt()

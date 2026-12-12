@@ -5,13 +5,13 @@ returns a list of problems; an empty list means the document passes. A problem n
 the offending value, never more of the document than that.
 
 Refused: a `*` principal, `NotPrincipal`, any `*` or `?` in a principal or condition value, an AWS
-principal or account id outside the target account, a federated principal other than
+principal that is not an IAM role ARN of the target account and partition (the account root, a bare account id, an IAM user and an assumed-role session are refused), a trust action other than sts:AssumeRole, sts:AssumeRoleWithWebIdentity, sts:TagSession and sts:SetSourceIdentity, an Effect other than Allow, a federated principal other than
 the Cognito identity host, a Cognito federated principal without an exact audience condition,
 a Cognito audience that is neither the placeholder nor a known pool of this account, a foreign
 `aws:SourceAccount` or `aws:PrincipalAccount`, any organisation condition, a principal kind other
 than Service, AWS and Federated, an empty trust document, an ARN outside the target account or
 partition, and a condition value that is not a literal (no `${`, no CDK token). The one allowed wildcard is the resource part
-of an own-account `aws:SourceArn` under an `*Like` operator.
+of an own-account `aws:SourceArn` under a `StringLike` or `ArnLike` operator.
 """
 
 from __future__ import annotations
@@ -29,6 +29,11 @@ SOURCE_ARN_KEYS = ("aws:sourcearn",)
 ACCOUNT_KEYS = ("aws:sourceaccount", "aws:principalaccount")
 ORG_KEYS = ("aws:principalorgid", "aws:principalorgpaths", "aws:sourceorgid", "aws:sourceorgpaths")
 PRINCIPAL_KINDS = ("Service", "AWS", "Federated")
+# The actions a trust statement may grant: assuming the role and what travels with the assumption.
+TRUST_ACTIONS = frozenset(
+    action.lower()
+    for action in ("sts:AssumeRole", "sts:AssumeRoleWithWebIdentity", "sts:TagSession", "sts:SetSourceIdentity")
+)
 PLACEHOLDER_RE = re.compile(r"\A[a-z0-9-]+:" + PLACEHOLDER_POOL_ID + r"\Z")
 
 _ARN_HEAD = re.compile(r"^arn:([\w-]+):([\w-]+):([\w-]*):(\d*):")
@@ -43,7 +48,7 @@ def _values(value: Any) -> list:
 
 
 def _is_like(operator: str) -> bool:
-    return operator.split(":")[-1].endswith("Like")
+    return operator.split(":")[-1] in ("StringLike", "ArnLike")
 
 
 def _is_string_equals(operator: str) -> bool:
@@ -75,6 +80,12 @@ def trust_problems(doc: Any, account: str, partition: str, known_audiences: tupl
 def _statement_problems(index: int, statement: dict, account: str, partition: str, known_audiences: tuple = ()) -> list[str]:
     out: list[str] = []
     tag = f"statement {index}"
+    if statement.get("Effect") != "Allow":
+        out.append(f"{tag}: Effect must be Allow")
+    actions = statement.get("Action")
+    for action in actions if isinstance(actions, list) else [actions]:
+        if not isinstance(action, str) or action.lower() not in TRUST_ACTIONS:
+            out.append(f"{tag}: trust action {action!r} is refused; only sts:AssumeRole, sts:AssumeRoleWithWebIdentity, sts:TagSession and sts:SetSourceIdentity are allowed")
     principal = statement.get("Principal")
     if principal == "*":
         out.append(f"{tag}: wildcard principal")
@@ -91,8 +102,8 @@ def _statement_problems(index: int, statement: dict, account: str, partition: st
                     out.append(f"{tag}: non-literal {kind} principal")
                 elif "*" in value or "?" in value:
                     out.append(f"{tag}: wildcard {kind} principal {value!r}")
-                elif kind == "AWS" and not _aws_principal_in_account(value, account):
-                    out.append(f"{tag}: AWS principal outside account {account}: {value!r}")
+                elif kind == "AWS" and not _aws_principal_in_account(value, account, partition):
+                    out.append(f"{tag}: AWS principal is not an IAM role of account {account} in partition {partition}: {value!r}")
                 elif kind == "Federated":
                     if value not in COGNITO_FEDERATED_HOSTS:
                         out.append(f"{tag}: unexpected federated principal {value!r}")
@@ -146,9 +157,13 @@ def _pins_source_account(condition: dict, account: str) -> bool:
     return False
 
 
-def _aws_principal_in_account(value: str, account: str) -> bool:
-    ids = set(re.findall(r"\d{12}", value))
-    return ids == {account}
+def _aws_principal_in_account(value: str, account: str, partition: str) -> bool:
+    """True only for an IAM role ARN of this account and partition.
+
+    The account root, a bare account id, an IAM user, an assumed-role session and an ARN of another partition are
+    all refused: the first two let any principal of the account that holds sts permission assume the role.
+    """
+    return re.fullmatch(rf"arn:{re.escape(partition)}:iam::{re.escape(account)}:role/[\w+=,.@/-]+", value) is not None
 
 
 def _condition_value_problems(tag: str, operator: str, key: str, value: Any, account: str, partition: str) -> list[str]:

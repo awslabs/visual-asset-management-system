@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 
 from .diff import atoms, diff_plans
-from .errors import InputError
+from .errors import InputError, PolicyError
 from .plan import dumps
 
 BODY_KEYS_EXCLUDED = ("mode", "removal")
@@ -19,6 +19,27 @@ BODY_KEYS_EXCLUDED = ("mode", "removal")
 def body_hash(plan: dict) -> str:
     body = {k: v for k, v in plan.items() if k not in BODY_KEYS_EXCLUDED}
     return hashlib.sha256(dumps(body).encode("utf-8")).hexdigest()
+
+
+def refuse_other_deployment(old: dict, new: dict) -> None:
+    """A removal list must come from an earlier plan of the same deployment: its `delete-role` entries name roles to delete."""
+    different = [
+        label
+        for label, a, b in (
+            ("account", old["generatedFrom"].get("account"), new["generatedFrom"].get("account")),
+            ("partition", old["generatedFrom"].get("partition"), new["generatedFrom"].get("partition")),
+            ("region", old["generatedFrom"].get("region"), new["generatedFrom"].get("region")),
+            ("name prefix", old["options"].get("namePrefix"), new["options"].get("namePrefix")),
+            ("name suffix", old["options"].get("nameSuffix"), new["options"].get("nameSuffix")),
+            ("role path", old["options"].get("rolePath"), new["options"].get("rolePath")),
+            ("stack names", sorted(s.get("name") for s in old["generatedFrom"].get("stacks", [])), sorted(s.get("name") for s in new["generatedFrom"].get("stacks", []))),
+        )
+        if a != b
+    ]
+    if different:
+        raise PolicyError(
+            f"refused: the old plan is not from the same deployment as the new one ({', '.join(different)} differ), so a removal plan from it could delete roles of another stack. Nothing was written"
+        )
 
 
 def removal_entries(old: dict, new: dict, result: dict) -> list[dict]:

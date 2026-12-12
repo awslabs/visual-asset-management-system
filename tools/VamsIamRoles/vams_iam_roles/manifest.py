@@ -13,15 +13,31 @@ import json
 from pathlib import Path
 
 from .errors import PolicyError
-from .plan import dumps, output_paths, write_text
+from .plan import dumps, output_paths, parse_plan, write_text
 
 
 def file_sha256(path: str | Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def verify_plan_file(path: str | Path, explicit_sha: str | None) -> None:
-    actual = file_sha256(path)
+def read_verified_plan(path: str | Path, explicit_sha: str | None) -> dict:
+    """Read the plan file once, check that exact content against the manifest or `--plan-sha256`, and parse the same bytes.
+
+    The manifest sits beside the plan, so it only catches an accidental edit: whoever can write the directory can
+    rewrite both. `--plan-sha256` with the digest a reviewer reported separately is the check that holds against that.
+    """
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        from .errors import InputError
+
+        raise InputError(f"plan is not readable JSON: {Path(path).name}: {exc.__class__.__name__}") from None
+    verify_plan_file(path, explicit_sha, data)
+    return parse_plan(data, Path(path).name)
+
+
+def verify_plan_file(path: str | Path, explicit_sha: str | None, data: bytes | None = None) -> None:
+    actual = hashlib.sha256(data).hexdigest() if data is not None else file_sha256(path)
     if explicit_sha:
         if explicit_sha.lower() != actual:
             raise PolicyError("the plan file does not match --plan-sha256; it was edited after it was reviewed")
