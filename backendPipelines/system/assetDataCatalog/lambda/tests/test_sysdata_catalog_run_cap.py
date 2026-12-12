@@ -62,6 +62,8 @@ def test_fargate_routed_items_run_first_and_have_their_own_cap():
     assert keys == ["/big0.parquet", "/big1.parquet", "/s0.csv", "/s1.csv", "/s2.csv", "/s3.csv", "/s4.csv"]
     assert [i["relativeFileKey"] for i in later] == ["/big2.parquet", "/big3.parquet", "/s5.csv",
                                                      "/table/x.parquet"]
+    assert [i["plannedRoute"] for i in chosen] == ["fargate"] * 2 + ["lambda"] * 5
+    assert all("plannedRoute" not in i for i in later)
 
 
 def test_without_the_extractor_large_files_count_as_lambda_items():
@@ -70,6 +72,7 @@ def test_without_the_extractor_large_files_count_as_lambda_items():
     chosen, later = plan.cap_run_items(items, {}, 1, 0, None)
     assert [i["relativeFileKey"] for i in chosen] == ["/big.parquet"]
     assert [i["relativeFileKey"] for i in later] == ["/s.csv"]
+    assert [i["plannedRoute"] for i in chosen] == ["lambda"]
 
 
 

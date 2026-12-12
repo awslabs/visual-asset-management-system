@@ -42,6 +42,8 @@ STATE_CURRENT = "current"
 # A file row the commit records for a file version whose extraction failed (Tasks 37 and 39 write it). The plan keeps
 # planning such a file, but after every file not yet attempted, so failing files cannot hold the head of every run.
 STATE_FAILED = "failed"
+ROUTE_LAMBDA = "lambda"
+ROUTE_FARGATE = "fargate"
 CONTAINER_FORMATS = ("mcap", "bag")
 STRONG_IDENTITIES = ("SHA256:", "SHA1:")
 
@@ -341,7 +343,8 @@ def cap_run_items(items: Sequence[Dict[str, Any]], file_rows: Dict[str, List[Dic
     An item is Fargate-routed when the extractor is on (``fargate_size_limit`` is the Lambda size limit in bytes)
     and it extracts a file larger than the limit; at most ``fargate_max`` of those run, placed first so they start
     in the Map's first wave. At most ``lambda_max`` other items run. Within each group, files whose extraction
-    failed at the same version in an earlier run come after every other file, so they cannot starve the rest."""
+    failed at the same version in an earlier run come after every other file, so they cannot starve the rest. Each
+    run item carries ``plannedRoute`` (``fargate`` or ``lambda``), the cap it was counted against."""
     def fargate_routed(item: Dict[str, Any]) -> bool:
         return (fargate_size_limit is not None and item.get("mode") == MODE_EXTRACT
                 and int(item.get("size") or 0) > fargate_size_limit)
@@ -353,7 +356,12 @@ def cap_run_items(items: Sequence[Dict[str, Any]], file_rows: Dict[str, List[Dic
     small = ordered([i for i in items if not fargate_routed(i)])
     chosen = large[:max(0, fargate_max)] + small[:max(1, lambda_max)]
     kept = {id(i) for i in chosen}
-    return chosen, [i for i in items if id(i) not in kept]
+    later = [i for i in items if id(i) not in kept]
+    # The route each run item was counted under. claimAndRoute may skip an item but never sends a ``lambda`` item
+    # to Fargate: the caps bound the run only if the routes match what they counted.
+    fargate_count = min(len(large), max(0, fargate_max))
+    return ([dict(i, plannedRoute=ROUTE_FARGATE) for i in chosen[:fargate_count]]
+            + [dict(i, plannedRoute=ROUTE_LAMBDA) for i in chosen[fargate_count:]]), later
 
 
 def bounded_skips(entries: List[Dict[str, str]]) -> List[Dict[str, Any]]:
