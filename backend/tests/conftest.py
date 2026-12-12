@@ -897,7 +897,7 @@ def _paging_token_test_key_and_binding():
     pagingToken._state.update(key=b"\x07" * 32, aead=None, aead_key=None, client=None,
                               binding={"u": "test-user", "m": "GET", "p": "/test", "q": {}})
     yield
-    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None, binding=None)
+    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None, binding=None, failure=None)
 
 
 @pytest.fixture(scope="function")

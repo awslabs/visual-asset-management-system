@@ -33,6 +33,11 @@
  * fresh deploy into subnets that are too small fails about 25 minutes in. Below the low-end figure fails;
  * below the high-end figure warns.
  *
+ * It also compares the account's IAM role headroom (`iam:GetAccountSummary`, Roles against RolesQuota,
+ * an account-wide figure) with the number of roles a fresh stack creates: a deploy that runs into the
+ * quota fails late and rolls back. The check warns and does not block when the caller may not read the
+ * summary.
+ *
  * Usage: `npm run check.quotas [-- --config-file <name>]` (or `--config-file=<name>`), with the same value
  * the deploy passes as CDK context `configFile` (default `config.json`).
  *
@@ -42,6 +47,7 @@
 
 import { execFileSync } from "child_process";
 import * as fs from "fs";
+import * as path from "path";
 import { configFileFromArgs, resolveConfigFilePath } from "../config/configFile";
 import { estimateSubnetAddresses, SubnetGroup } from "./subnetAddressEstimate";
 
@@ -466,6 +472,126 @@ export function checkImportedSubnetAddresses(
     return { status: "OK", message: `imported subnets: ${ok.join("; ")}` };
 }
 
+/**
+ * Roles a fresh stack creates when no synthesized output is available. A measured fresh deployment
+ * created about 143; the count varies with the enabled features, so this is an estimate.
+ */
+export const ESTIMATED_ROLES_PER_STACK = 150;
+
+export interface RoleCheckResult {
+    status: "OK" | "FAIL" | "WARN";
+    message: string;
+}
+
+/**
+ * Counts `AWS::IAM::Role` resources in the templates of `cdkOutDir` (the stack and its nested stacks),
+ * or undefined when the directory holds none or a template is older than the configuration file (a
+ * stale synth).
+ */
+export function countSynthesizedRoles(
+    cdkOutDir: string,
+    configMtimeMs: number
+): number | undefined {
+    try {
+        const files = fs.readdirSync(cdkOutDir).filter((f) => f.endsWith(".template.json"));
+        if (files.length === 0) return undefined;
+        let roles = 0;
+        for (const f of files) {
+            const full = path.join(cdkOutDir, f);
+            if (fs.statSync(full).mtimeMs < configMtimeMs) return undefined;
+            const resources = JSON.parse(fs.readFileSync(full, "utf8")).Resources ?? {};
+            roles += Object.values(resources).filter(
+                (r: any) => r?.Type === "AWS::IAM::Role"
+            ).length;
+        }
+        return roles > 0 ? roles : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * An account allows a fixed number of IAM roles (default 1000, adjustable), shared by every stack in it.
+ * A fresh deployment needs about ESTIMATED_ROLES_PER_STACK, or the count in the synthesized templates
+ * when they are current; one that does not fit fails late and rolls back. An existing core stack already
+ * holds its roles, so only the headroom is reported then. IAM is global, so the check is the same in
+ * every partition. A caller without `iam:GetAccountSummary` gets a warning, not a failure.
+ */
+export function checkIamRoleHeadroom(
+    config: any,
+    region: string,
+    exec: ExecFn = runAws,
+    env: NodeJS.ProcessEnv = process.env,
+    synthesizedRoles?: number
+): RoleCheckResult {
+    let summary: { Roles?: number; RolesQuota?: number };
+    try {
+        summary = JSON.parse(
+            exec("aws", [
+                "iam",
+                "get-account-summary",
+                "--region",
+                region,
+                "--query",
+                "SummaryMap",
+                "--output",
+                "json",
+            ])
+        );
+    } catch {
+        return {
+            status: "WARN",
+            message:
+                "could not read the account's IAM role count (iam:GetAccountSummary), so the role quota " +
+                `was not checked. A fresh deployment needs roughly ${ESTIMATED_ROLES_PER_STACK} IAM roles.`,
+        };
+    }
+    const used = summary?.Roles;
+    const quota = summary?.RolesQuota;
+    if (typeof used !== "number" || typeof quota !== "number") {
+        return {
+            status: "WARN",
+            message: "the IAM account summary has no Roles or RolesQuota value; not checked.",
+        };
+    }
+    const headroom = quota - used;
+    const baseStackName = config?.app?.baseStackName || env.STACK_NAME;
+    const exists =
+        config?.name && baseStackName
+            ? coreStackExists(region, `${config.name}-core-${baseStackName}-${region}`, exec)
+            : undefined;
+    if (exists === true) {
+        return {
+            status: "OK",
+            message: `IAM roles in the account: ${used} of ${quota} (${headroom} free); the core stack exists, so an update adds few roles`,
+        };
+    }
+    const needed = synthesizedRoles ?? ESTIMATED_ROLES_PER_STACK;
+    const source = synthesizedRoles !== undefined ? "from the synthesized templates" : "estimated";
+    if (needed <= headroom) {
+        return {
+            status: "OK",
+            message: `IAM roles in the account: ${used} of ${quota} (${headroom} free), a fresh stack needs about ${needed} (${source})`,
+        };
+    }
+    return {
+        status: "FAIL",
+        message:
+            `the account has ${used} of ${quota} IAM roles (${headroom} free) and a fresh stack needs ` +
+            `about ${needed} (${source}), so the deploy would fail on the role quota. Delete unused ` +
+            "roles or request an increase of the IAM 'Roles per account' quota.",
+    };
+}
+
+function configMtimeMs(): number {
+    try {
+        return fs.statSync(resolveConfigFilePath(configFileFromArgs(process.argv.slice(2))))
+            .mtimeMs;
+    } catch {
+        return Infinity;
+    }
+}
+
 function main(): void {
     const config = readConfig();
     const region: string | undefined =
@@ -541,6 +667,17 @@ function main(): void {
     if (subnetsResult.status === "OK") checked++;
     if (subnetsResult.status === "UNKNOWN") process.exitCode = 2;
     if (subnetsResult.status === "FAIL") failures.push(subnetsResult.message);
+
+    const roles = checkIamRoleHeadroom(
+        config,
+        region,
+        runAws,
+        process.env,
+        countSynthesizedRoles(path.join(__dirname, "..", "cdk.out"), configMtimeMs())
+    );
+    console.log(`  ${roles.status === "OK" ? "OK  " : roles.status} ${roles.message}`);
+    if (roles.status === "OK") checked++;
+    if (roles.status === "FAIL") failures.push(roles.message);
 
     if (failures.length > 0) {
         console.log("\nassertDeployQuotas: FAILED — the deploy would be rejected:");
