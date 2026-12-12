@@ -14,11 +14,17 @@ condition is an answer, never an error.
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from botocore.exceptions import ClientError
 
+from boto3.dynamodb.conditions import Key
+
+from common import assetLocations
+from common.bucketRegistrations import bucket_status, require_connected
 from common.resourceNames import ResourceKeys, get_table_name
+from common.s3 import bucket_region_fields
+from models.common import VAMSGeneralErrorResponse
 from customLogging.logger import safeLogger
 
 from .catalogLaunch import SYSTEM_LAUNCH_SCHEMA_VERSION, CatalogLaunchMessageModel
@@ -100,6 +106,24 @@ def query_partition_items(table: Any, database_id: str, asset_id: str) -> List[d
         "KeyConditionExpression": "#p = :p",
         "ExpressionAttributeNames": {"#p": "databaseId:assetId"},
         "ExpressionAttributeValues": {":p": partition_key(database_id, asset_id)},
+        "ConsistentRead": True,
+    }
+    while True:
+        response = table.query(**kwargs)
+        items.extend(response.get("Items", []))
+        if "LastEvaluatedKey" not in response:
+            return items
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def query_table_records(table: Any, database_id: str, asset_id: str) -> List[dict]:
+    """The ``TABLE#`` records of the asset's partition, all pages (the ``FILE#`` and ``CLAIM#`` rows of a large
+    asset are never read)."""
+    items: List[dict] = []
+    kwargs: Dict[str, Any] = {
+        "KeyConditionExpression": "#p = :p AND begins_with(recordKey, :t)",
+        "ExpressionAttributeNames": {"#p": "databaseId:assetId"},
+        "ExpressionAttributeValues": {":p": partition_key(database_id, asset_id), ":t": "TABLE#"},
         "ConsistentRead": True,
     }
     while True:
@@ -226,3 +250,104 @@ def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, d
                    f"(database {database_id}, asset {asset_id}, reason {reason})")
     _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason)
     return SENT_UNRECORDED
+
+
+# --------------------------------------------------------------------------------------------------------------
+# What the API routes read: the A1 status and an asset's bucket registration (spec 9.1)
+# --------------------------------------------------------------------------------------------------------------
+
+STATUS_NOT_ENABLED = "notEnabled"
+STATUS_BUILDING = "building"
+STATUS_READY = "ready"
+STATUS_DEREGISTERED = "deregistered"
+STATUS_FAILED = "failed"
+
+
+# A reprocess marker (`pendingReprocessRunId` with `pendingReprocessSince`, or a per-file `REPROCESS#` record) is
+# live for the longest time the launcher can still be working on its message: the queue's visibility timeout
+# (960 s) times its receive count (3) plus 900 s for a conflict defer or a slot wait, which send the message
+# again. `infra/.../catalogLauncherConstruct.ts` holds the two queue numbers and a test pins them here. After that
+# the launch has finished or been dead-lettered, and the marker is stale: A1 ignores it, and A3 replaces it. The
+# commit and the reconcile sweep also clear a marker (spec 6.5); this bound keeps a dead-lettered launch from
+# blocking reprocess until the next sweep.
+LAUNCHER_VISIBILITY_TIMEOUT_SECONDS = 960
+LAUNCHER_MAX_RECEIVE_COUNT = 3
+REPROCESS_MARKER_MARGIN_SECONDS = 900
+REPROCESS_MARKER_TTL_SECONDS = (LAUNCHER_VISIBILITY_TIMEOUT_SECONDS * LAUNCHER_MAX_RECEIVE_COUNT
+                                + REPROCESS_MARKER_MARGIN_SECONDS)
+ISO_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+REPROCESS_FILE_RECORD_PREFIX = "REPROCESS#"
+
+
+def iso_at(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime(ISO_FORMAT)
+
+
+def stale_marker_cutoff(now_epoch: float) -> str:
+    """The ISO time before which a marker's ``pendingReprocessSince`` is stale. UTC ISO 8601 with ``Z`` compares
+    as text, so a conditional write can test it."""
+    return iso_at(now_epoch - REPROCESS_MARKER_TTL_SECONDS)
+
+
+def marker_is_live(run_id: Optional[str], since: Optional[str], now_epoch: float) -> bool:
+    """Whether a marker still stands: it names a run and its time is not older than the TTL. A marker with no
+    readable time is stale (it was not written by A3, which sets both together)."""
+    if not run_id or not isinstance(since, str):
+        return False
+    return since >= stale_marker_cutoff(now_epoch)
+
+
+def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None) -> str:
+    """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins (spec 9.1, 7.6): no record is
+    ``notEnabled`` whether or not the capability is present (the record is written by asset sync, so an asset that
+    just gained the capability has none yet); ``deregistering`` or ``deregistered`` is ``deregistered``; a
+    ``failureReason`` is ``failed``; ``enabling``, or ``enabled`` with an open run, a pending whole-asset run or a
+    live reprocess marker, is ``building``; any other record is ``ready``. A stale reprocess marker is ignored
+    (see ``REPROCESS_MARKER_TTL_SECONDS``). ``capability_present`` does not change the answer: a record that
+    outlives a removed capability is reported as the record says, and asset sync deregisters it."""
+    if not asset_record:
+        return STATUS_NOT_ENABLED
+    state = asset_record.get("state")
+    if state in (STATE_DEREGISTERING, STATE_DEREGISTERED):
+        return STATUS_DEREGISTERED
+    if asset_record.get("failureReason"):
+        return STATUS_FAILED
+    if state == STATE_ENABLING:
+        return STATUS_BUILDING
+    now = datetime.now(timezone.utc).timestamp() if now_epoch is None else now_epoch
+    if state == STATE_ENABLED and (
+            asset_record.get("openRuns") or asset_record.get("pendingWholeAssetRunId")
+            or marker_is_live(asset_record.get("pendingReprocessRunId"),
+                              asset_record.get("pendingReprocessSince"), now)):
+        return STATUS_BUILDING
+    return STATUS_READY
+
+
+def derive_catalog_status(asset_record: Optional[dict], capability_present: bool,
+                          now_epoch: Optional[float] = None) -> Tuple[str, Optional[str]]:
+    """``(catalogStatus, failureReason)``. The reason is the stored pipeline code (PascalCase), never an HTTP
+    ``code``."""
+    return catalog_status(asset_record, capability_present, now_epoch), (asset_record or {}).get("failureReason")
+
+
+def asset_bucket_details(asset_row: Optional[dict], *, buckets_table: Any) -> Dict[str, Any]:
+    """The asset's bucket registration, the one place the add-on's routes read it. Call it after Tier 2, never
+    before. A registration that is not connected raises ``BucketNotConnectedError`` (the core 409); an asset row
+    without ``bucketId``, a missing registration or one without ``bucketName`` raises
+    ``VAMSGeneralErrorResponse("Error getting bucket details.")``."""
+    bucket_id = (asset_row or {}).get("bucketId")
+    if not bucket_id:
+        raise VAMSGeneralErrorResponse("Error getting bucket details.")
+    items = buckets_table.query(KeyConditionExpression=Key("bucketId").eq(bucket_id)).get("Items", [])
+    row = items[0] if items else None
+    if not row or not row.get("bucketName"):
+        raise VAMSGeneralErrorResponse("Error getting bucket details.")
+    require_connected(row)
+    return {
+        "bucketId": row["bucketId"],
+        "bucketName": row["bucketName"],
+        "baseAssetsPrefix": assetLocations.normalize_base_prefix(row.get("baseAssetsPrefix")),
+        "bucketStatus": bucket_status(row),
+        **assetLocations.layout_fields(row),
+        **bucket_region_fields(row),
+    }

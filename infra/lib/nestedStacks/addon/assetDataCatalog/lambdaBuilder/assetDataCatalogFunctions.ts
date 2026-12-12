@@ -74,6 +74,26 @@ export function dataCatalogConfigEnvironment(config: Config.Config): Record<stri
     return environment;
 }
 
+/**
+ * The compliance quarantine setting of the query function, which builds and filters query scopes (the service function counts assets and reads no quarantine state). The scope
+ * module fails closed on an unset or invalid value (503), so the variable is always set, to exactly "true" or
+ * "false", unlike the core download handlers, which read an unset variable as off. While it is "true" the
+ * compliance asset-state table name is passed too, so the guard does not resolve it through the parameter store.
+ */
+export function quarantineEnvironment(
+    config: Config.Config,
+    storageResources: storageResources
+): Record<string, string> {
+    const on = config.app.compliance.quarantineBlocksDownload;
+    return {
+        COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD: on ? "true" : "false",
+        ...(on && {
+            COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME:
+                storageResources.dynamo.complianceAssetStateStorageTable.tableName,
+        }),
+    };
+}
+
 type FunctionKind = "api" | "worker";
 
 interface BackendFunctionSpec {
@@ -104,7 +124,13 @@ function buildBackendFunction(
         vpc: inVpc ? props.vpc : undefined,
         vpcSubnets: inVpc && props.subnets ? { subnets: props.subnets } : undefined,
         recursiveLoop,
-        environment: { ...dataCatalogConfigEnvironment(config), ...props.environment },
+        environment: {
+            ...dataCatalogConfigEnvironment(config),
+            ...(name === "dataCatalogQueryService"
+                ? quarantineEnvironment(config, props.storageResources)
+                : {}),
+            ...props.environment,
+        },
     });
     kmsKeyLambdaPermissionAddToResourcePolicy(fn, props.storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fn, props.storageResources);
@@ -456,6 +482,25 @@ export function grantAssetDataCatalogFunctions(
         dynamoStatement(["dynamodb:UpdateItem"], [dynamo.datasetCatalogStateStorageTable.tableArn])
     );
     dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogService);
+    // A2 and A3 read the asset's bucket registration (`asset_bucket_details`, and the registrations the nested
+    // location lookup of a single-file reprocess reads); `grantReadData` covers the table's indexes.
+    dynamo.s3AssetBucketsStorageTable.grantReadData(fns.assetDataCatalogService);
+    // A5 reads the database record for its Tier 2 check (`DatabaseAccessManager.get_accessible_database`).
+    dynamo.databaseStorageTable.grantReadData(fns.assetDataCatalogService);
+
+    // The quarantine state the query scope reads (`dataCatalogAuthzScope.quarantined_among`): one
+    // `BatchGetItem` on the page's keys, with no query and no index. The statement is skipped while the block
+    // is off, as the environment variable then reads "false" and the scope reads nothing.
+    if (config.app.compliance.quarantineBlocksDownload) {
+        for (const fn of [fns.dataCatalogQueryService]) {
+            fn.addToRolePolicy(
+                dynamoStatement(
+                    ["dynamodb:BatchGetItem"],
+                    [dynamo.complianceAssetStateStorageTable.tableArn]
+                )
+            );
+        }
+    }
 
     dynamo.datasetCatalogStateStorageTable.grantReadWriteData(fns.assetDataCatalogFileSync);
     dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogFileSync);

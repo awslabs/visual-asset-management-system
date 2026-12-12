@@ -23,3 +23,16 @@ The add-on uses the AWS Glue Data Catalog in IAM-only mode. Accounts where AWS L
 -   [External Producers](external-producers.md)
 -   [Catalog Pipeline](catalog-pipeline.md)
 -   [MCP Tools](mcp-tools.md)
+
+## Audit
+
+Each route that answers records one audit action, with the entity type shown:
+
+| Action                         | Route                                                                       | Entity type | Kind  |
+| ------------------------------ | --------------------------------------------------------------------------- | ----------- | ----- |
+| `assetDataCatalogStatusGet`    | `GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/status`     | `asset`     | read  |
+| `assetDataCatalogSchemaGet`    | `GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/schema`     | `asset`     | read  |
+| `databaseDataCatalogSchemaGet` | `GET /addon/data-catalog/database/{databaseId}/schema`                      | `database`  | read  |
+| `assetDataCatalogReprocess`    | `POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess` | `asset`     | write |
+
+A reprocess records the run it queued (`pendingReprocessRunId` and `pendingReprocessSince`) and, in its details, the path, the result (`queued` or `alreadyQueued`) and the execution group. A failed request is recorded as `failed` by the request decorator, and a 401 or 403 adds nothing: the authorization record is the denial's record. The query routes record their own actions when their handlers ship.
