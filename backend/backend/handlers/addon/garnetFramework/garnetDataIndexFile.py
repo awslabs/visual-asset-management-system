@@ -355,11 +355,10 @@ def file_info_from_head(response: Dict[str, Any]) -> Dict[str, Any]:
     # Extract additional metadata from S3 object metadata
     s3_metadata = response.get('Metadata', {})
     for key, value in s3_metadata.items():
-        if key in SEARCHABLE_VAMS_METADATA_KEYS:
-            # A non-ASCII primary type is stored encoded (encode_metadata)
+        # A non-ASCII value is stored as RFC 2047 encoded words (encode_metadata);
+        # index its text, as sys_file.s3Metadata records it
+        if key in SEARCHABLE_VAMS_METADATA_KEYS or not is_system_metadata_key(key):
             file_info[f"s3_{key}"] = decode_metadata_value(value)
-        elif not is_system_metadata_key(key):
-            file_info[f"s3_{key}"] = value
 
     return file_info
 
