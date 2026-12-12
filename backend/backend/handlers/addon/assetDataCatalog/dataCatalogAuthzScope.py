@@ -342,16 +342,10 @@ def _authorize_database(claims_and_roles: Dict[str, Any], database_id: str, enfo
 
 def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mode: str, *, max_assets: int,
                          catalog_table, asset_table_name: str, dynamodb, enforcer=None,
-                         clock: Callable[[], float] = time.monotonic,
-                         exclude_quarantined: bool = True) -> ScopeResult:
+                         clock: Callable[[], float] = time.monotonic) -> ScopeResult:
     """The scope of a database query for this caller (spec 8.5). Raises ``DataCatalogScopeForbidden`` when the
     caller may not read the database or none of its assets, ``DataCatalogScopeTooLarge`` for an aggregate over the
-    cap or the budget, and ``DataCatalogScopeUnavailable`` when the scope cannot be decided in full.
-
-    ``exclude_quarantined`` is ``True`` for every scope a query reads. A5 (the database schema) passes ``False``:
-    it counts the assets the database catalogs, a count that moves no data, and a quarantined asset is catalogued
-    (quarantine applies to what a query returns). With ``False`` no compliance read is made and no
-    ``excluded:quarantined`` warning is raised."""
+    cap or the budget, and ``DataCatalogScopeUnavailable`` when the scope cannot be decided in full."""
     if mode not in _MODES:
         raise ValueError("mode must be aggregate, rows or files")
     if isinstance(max_assets, bool) or not isinstance(max_assets, int) or max_assets < 1:
@@ -394,7 +388,7 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
                 readable.append(asset_id)
             # Quarantine last, on the assets the caller may read, so the warning never tells a caller about an
             # asset they are denied. One batch read per page, inside the enumeration budget.
-            quarantined = quarantined_among(database_id, readable) if exclude_quarantined else frozenset()
+            quarantined = quarantined_among(database_id, readable)
             for asset_id in readable:
                 if asset_id in quarantined:
                     quarantine_dropped = True
@@ -438,6 +432,68 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
 def _database_scope(database_id: str, asset_ids: List[str]) -> CompileScope:
     keys = tuple(sorted({asset_key(database_id, asset_id) for asset_id in asset_ids}))
     return CompileScope(kind="database", db_key=db_key(database_id), asset_keys=keys)
+
+
+@dataclass(frozen=True)
+class CountResult:
+    """``count`` is the number of catalogued assets the caller may read that were seen; ``truncated`` is True when
+    the cap or the time budget stopped the count, so ``count`` is then a lower bound."""
+
+    count: int
+    truncated: bool
+
+
+def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_id: str, *, max_assets: int,
+                                    catalog_table, asset_table_name: str, dynamodb, enforcer=None,
+                                    clock: Callable[[], float] = time.monotonic) -> CountResult:
+    """How many catalogued assets of the database the caller may read (the A5 schema count).
+
+    This is a count and nothing else: it builds no compile scope, so no query can be started from it, and it
+    is a separate function so the scope builder has no switch that a query handler could copy. It applies the
+    same rules as ``build_database_scope`` to each candidate (database GET, classification, a live non-archived
+    row that carries the capability, and ``enforce(asset, GET)`` for a PARTIAL caller) and so never counts an
+    asset the caller may not read, whatever the class. It does not read the compliance state: a quarantined asset
+    is catalogued, and quarantine applies to what a query returns (spec L-33). Raises
+    ``DataCatalogScopeForbidden`` and ``DataCatalogScopeUnavailable`` as the builder does."""
+    if isinstance(max_assets, bool) or not isinstance(max_assets, int) or max_assets < 1:
+        raise ValueError("max_assets must be a positive integer")
+    if not (claims_and_roles or {}).get("tokens"):
+        raise DataCatalogScopeForbidden()
+    enforcer = _make_enforcer(claims_and_roles, enforcer)
+    scope_class = _authorize_database(claims_and_roles, database_id, enforcer)
+    decider = _CandidateDecider(database_id, enforcer) if scope_class == SCOPE_PARTIAL else None
+
+    seen: Set[str] = set()
+    count = 0
+    truncated = False
+    enumeration_start = clock()
+    first_page = True
+    with deferred_authorization_audit():
+        for page in _catalog_candidate_pages(catalog_table, database_id):
+            if not first_page and clock() - enumeration_start > ENUMERATION_BUDGET_SECONDS:
+                truncated = True
+                break
+            first_page = False
+            ids = [asset_id for asset_id in page if asset_id not in seen]
+            seen.update(ids)
+            rows = _read_rows(asset_table_name, dynamodb, database_id, ids)
+            for asset_id in ids:
+                row = rows.get(asset_id)
+                if not _is_live_row(row, database_id, asset_id):
+                    continue
+                if "#" in asset_id or "#" in database_id:
+                    continue
+                if decider is not None and not decider.allowed(row, asset_id):
+                    continue
+                count += 1
+                if count >= max_assets:
+                    truncated = True
+                    break
+            if truncated:
+                break
+    logger.info("Counted readable catalogued assets", extra={"scopeClass": scope_class, "count": count,
+                                                             "truncated": truncated})
+    return CountResult(count=count, truncated=truncated)
 
 
 def _result(scope: Optional[CompileScope], scope_class: str, asset_count: int, candidate_count: int,

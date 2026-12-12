@@ -5,11 +5,16 @@
 authorization order, the status derivation, the schema read, the reprocess pre-flight and dedupe, the disconnected
 bucket 409, the audit records and the logging rule. Tables are moto; Glue, S3 and SQS are fakes."""
 
+import calendar
 import hashlib
+import inspect
 import io
 import json
 import os
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -23,6 +28,7 @@ from backend.backend.common.eventLogSummary import event_log_summary
 from backend.backend.handlers.addon.assetDataCatalog import assetDataCatalogService as svc
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogAuthzScope as scope
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogKeys
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogPreflight as pf
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogState as st
 from backend.backend.handlers.addon.assetDataCatalog.catalogLaunch import CatalogLaunchMessageModel
 from backend.backend.models.addon import assetDataCatalog as models
@@ -34,6 +40,9 @@ REGION = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
 D, A, BUCKET = "db1", "a1", "vams-assets"
 CLAIMS = {"tokens": ["u1"], "roles": ["r"], "username": "u1"}
 NOW = "2026-11-07T12:00:00Z"
+NOW_EPOCH = calendar.timegm(time.strptime(NOW, "%Y-%m-%dT%H:%M:%SZ"))
+STALE = st.iso_at(NOW_EPOCH - st.REPROCESS_MARKER_TTL_SECONDS - 60)
+LIVE = st.iso_at(NOW_EPOCH - st.REPROCESS_MARKER_TTL_SECONDS + 60)
 CAP = "dataCatalogued"
 VALID_SCHEMA = json.dumps({"schemaVersion": 1, "tables": []}).encode()
 
@@ -81,8 +90,9 @@ def _body(response):
 # --------------------------------------------------------------------------------------------------------------
 
 class FakeEnforcer:
-    def __init__(self, tier1=True, tier2=True, classes=None):
+    def __init__(self, tier1=True, tier2=True, classes=None, denied=()):
         self.tier1, self.tier2, self.classes = tier1, tier2, classes or {}
+        self.denied = set(denied)
         self.enforce_calls = []
 
     def enforceAPI(self, event):
@@ -90,7 +100,7 @@ class FakeEnforcer:
 
     def enforce(self, obj, act):
         self.enforce_calls.append((obj, act))
-        return self.tier2
+        return self.tier2 and obj.get("assetId") not in self.denied
 
     def classify(self, object_type, act, database_ids):
         return {d: self.classes.get(d, "FULL") for d in database_ids}
@@ -106,8 +116,8 @@ class FakeBody:
     def __init__(self, data):
         self._data = data
 
-    def read(self):
-        return self._data
+    def read(self, amount=None):
+        return self._data if amount is None else self._data[:amount]
 
 
 def _client_error(code, operation="Op"):
@@ -121,18 +131,26 @@ class FakeS3:
         self.objects = dict(objects or {})
         self.calls = []
         self.heads = []
+        self.lists = 0
+        self.errors = {}  # key -> error code raised by get_object
 
     def list_objects_v2(self, **kwargs):
         self.calls.append(("list_objects_v2", kwargs))
+        self.lists += 1
         prefix = kwargs["Prefix"]
         keys = sorted(k for k in self.objects if k.startswith(prefix))
         return {"Contents": [{"Key": k} for k in keys], "IsTruncated": False}
 
     def get_object(self, **kwargs):
         self.calls.append(("get_object", kwargs))
+        if kwargs["Key"] in self.errors:
+            raise _client_error(self.errors[kwargs["Key"]], "GetObject")
         if kwargs["Key"] not in self.objects:
             raise _client_error("NoSuchKey", "GetObject")
-        return {"Body": FakeBody(self.objects[kwargs["Key"]])}
+        data = self.objects[kwargs["Key"]]
+        if "Range" in kwargs:  # bytes=0-N
+            data = data[: int(kwargs["Range"].rsplit("-", 1)[1]) + 1]
+        return {"Body": FakeBody(data)}
 
     def head_object(self, **kwargs):
         self.calls.append(("head_object", kwargs))
@@ -222,14 +240,14 @@ def world():
         nested = MagicMock()
         nested.holder.side_effect = lambda key: w.nested_holder(key)
         with patch.object(svc, "asset_table", w.assets), patch.object(svc, "buckets_table", w.buckets), \
-                patch.object(svc, "catalog_state_table", w.catalog), patch.object(svc, "dynamodb", w.ddb), \
+                patch.object(svc, "catalog_state_table", w.catalog), patch.object(svc, "dynamodb", w.ddb), patch.object(svc, "_ASSET_TABLE_NAME", w.assets.name), \
                 patch.object(svc, "glue_client", w.glue), patch.object(svc, "sqs_client", w.sqs), \
                 patch.object(svc, "s3_client_for_bucket", lambda details: w.s3), \
                 patch.object(svc, "request_to_claims", return_value=CLAIMS), \
                 patch.object(svc, "CasbinEnforcer", side_effect=lambda claims: w.enforcer), \
                 patch.object(scope, "CasbinEnforcer", side_effect=lambda claims: w.enforcer), \
                 patch.object(svc, "nested_locations_of_asset", return_value=nested), \
-                patch.object(svc, "_now_iso", return_value=NOW), \
+                patch.object(svc, "_now_epoch", return_value=NOW_EPOCH), \
                 patch.object(svc, "log_action") as audit:
             w.audit = audit
             w.nested = nested
@@ -360,7 +378,10 @@ def test_rest_event_shape_a3_post(world):
     ({"state": "enabling"}, "building"),
     ({"state": "enabled", "openRuns": [{"runId": "r"}]}, "building"),
     ({"state": "enabled", "pendingWholeAssetRunId": "r"}, "building"),
-    ({"state": "enabled", "pendingReprocessRunId": "r"}, "building"),
+    ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": LIVE}, "building"),
+    ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": STALE}, "ready"),
+    ({"state": "enabled", "pendingReprocessRunId": "r"}, "ready"),  # no time: not written by A3, so stale
+    ({"state": "unknownState"}, "ready"),
     ({"state": "enabled"}, "ready"),
 ])
 def test_a1_status_derivation(world, record, expected):
@@ -418,9 +439,8 @@ def test_a1_and_a5_do_not_read_the_bucket_row(world):
     world.record()
     broken = MagicMock()
     with patch.object(svc, "buckets_table", broken), \
-            patch.object(svc, "DatabaseAccessManager") as manager, \
-            patch.object(svc, "classify_database_asset_access", return_value={D: "FULL"}):
-        manager.get_accessible_database.return_value = D
+            patch.object(scope.DatabaseAccessManager, "get_accessible_database", staticmethod(lambda d, c: d)), \
+            patch.object(scope, "classify_database_asset_access", lambda enforcer, ids, act="GET": {D: "FULL"}):
         assert _run(_a1())["statusCode"] == 200
         assert _run(_a5())["statusCode"] == 200
     broken.query.assert_not_called()
@@ -702,15 +722,15 @@ def test_a3_send_failure_clears_pending_and_returns_500(world):
     assert response["statusCode"] == 500
     stored = world.pending()
     assert "pendingReprocessRunId" not in stored and "pendingReprocessSince" not in stored
-    # The clear is conditioned on the run id: another run's marker is left alone.
-    world.record(pendingReprocessRunId="other")
-    world.catalog.update_item(Key=st.catalog_state_key(D, A, "ASSET"), UpdateExpression="REMOVE pendingReprocessRunId")
-    assert "pendingReprocessRunId" not in world.pending()
-    svc._clear_pending_reprocess(D, A, "not-the-run")
-    world.catalog.update_item(Key=st.catalog_state_key(D, A, "ASSET"), UpdateExpression="SET pendingReprocessRunId = :r",
-                              ExpressionAttributeValues={":r": "keep"})
-    svc._clear_pending_reprocess(D, A, "not-the-run")
+
+
+def test_the_marker_release_is_conditioned_on_the_run_id(world):
+    world.asset()
+    world.record(pendingReprocessRunId="keep", pendingReprocessSince=NOW)
+    svc._release_marker(st.catalog_state_key(D, A, "ASSET"), "not-the-run")
     assert world.pending()["pendingReprocessRunId"] == "keep"
+    svc._release_marker(st.catalog_state_key(D, A, "ASSET"), "keep")
+    assert "pendingReprocessRunId" not in world.pending()
 
 
 def test_a3_without_asset_record_sends_unrecorded(world):
@@ -745,102 +765,132 @@ def test_a3_invalid_body_is_400_and_after_tier2(world):
 # A5
 # --------------------------------------------------------------------------------------------------------------
 
-def _a5_world(world, classification="FULL"):
-    world.glue.tables = {"file_index": glue_table("file_index", [("database_id", "string"), ("asset_id", "string")])}
-    manager = patch.object(svc, "DatabaseAccessManager")
-    started = manager.start()
-    started.get_accessible_database.return_value = D
-    world.manager = started
-    world.enforcer.classes = {D: classification}
-    return manager
+@pytest.fixture
+def a5(world):
+    """The database check and the classification of the scope module, with a class the test sets."""
+    classes = {"value": "FULL"}
+    with patch.object(scope.DatabaseAccessManager, "get_accessible_database", staticmethod(lambda d, c: d)) as manager, \
+            patch.object(scope, "classify_database_asset_access",
+                         lambda enforcer, ids, act="GET": {i: classes["value"] for i in ids}):
+        world.glue.tables = {"file_index": glue_table("file_index", [("database_id", "string"), ("asset_id", "string")])}
+        world.classes = classes
+        world.manager = manager
+        yield world
 
 
-def test_a5_full_counts_gsi(world):
-    manager = _a5_world(world)
-    try:
-        table = MagicMock()
-        table.query.side_effect = [{"Count": 2, "LastEvaluatedKey": {"k": 1}}, {"Count": 3}]
-        with patch.object(svc, "catalog_state_table", table):
-            body = _body(_run(_a5()))
-        assert body["catalogedAssetCount"] == 5
-        first, second = table.query.call_args_list
-        assert first.kwargs["Select"] == "COUNT" and "ExclusiveStartKey" not in first.kwargs
-        assert second.kwargs["ExclusiveStartKey"] == {"k": 1}
-        assert first.kwargs["IndexName"] == "CatalogedAssetsByDatabaseGSI"
-    finally:
-        manager.stop()
+def _cataloged(world, asset_id, **fields):
+    world.asset(asset_id=asset_id, **fields)
+    world.catalog.put_item(Item={**st.catalog_state_key(D, asset_id, "ASSET"), "databaseId": D, "assetId": asset_id,
+                                 "catalogedDatabaseId": D, "state": "enabled"})
 
 
-def test_a5_partial_counts_authorised_capped(world):
-    manager = _a5_world(world, "PARTIAL")
-    try:
-        with patch.object(svc, "build_database_scope") as build:
-            build.return_value = MagicMock(asset_count=7)
-            body = _body(_run(_a5()))
-        assert body["catalogedAssetCount"] == 7
-        assert build.call_args.kwargs["max_assets"] == 5000
-        assert build.call_args.args[:3] == (CLAIMS, D, "rows")
-    finally:
-        manager.stop()
+def _count(world):
+    return _body(_run(_a5()))["catalogedAssetCount"]
 
 
-def test_a5_partial_count_keeps_quarantined_assets(world):
-    manager = _a5_world(world, "PARTIAL")
-    try:
-        with patch.object(svc, "build_database_scope", wraps=svc.build_database_scope) as spy, \
-                patch.object(scope, "quarantined_among") as quarantined:
-            _run(_a5())
-        assert spy.call_args.kwargs["exclude_quarantined"] is False
-        quarantined.assert_not_called()
-    finally:
-        manager.stop()
+def test_a5_full_counts_only_live_assets_with_the_capability(a5):
+    for asset_id in ("a1", "a2", "a3"):
+        _cataloged(a5, asset_id)
+    _cataloged(a5, "nocap", caps=())  # a catalog row whose asset lost the capability
+    _cataloged(a5, "gone")
+    a5.assets.delete_item(Key={"databaseId": D, "assetId": "gone"})  # archived: the live row is gone
+    assert _count(a5) == 3
 
 
-def test_a5_none_403(world):
-    manager = _a5_world(world, "NONE")
-    try:
+def test_a5_partial_counts_only_what_the_caller_may_read(a5):
+    a5.classes["value"] = "PARTIAL"
+    for asset_id in ("a1", "a2", "a3", "a4"):
+        _cataloged(a5, asset_id)
+    a5.enforcer.denied = {"a2", "a4"}
+    assert _count(a5) == 2
+    a5.enforcer.denied = set(a5.enforcer.denied) | {"a1", "a3"}
+    assert _count(a5) == 0
+
+
+def test_a5_never_counts_more_than_the_caller_may_read_for_any_denied_set(a5):
+    a5.classes["value"] = "PARTIAL"
+    ids = [f"a{i}" for i in range(6)]
+    for asset_id in ids:
+        _cataloged(a5, asset_id)
+    for mask in range(1 << len(ids)):
+        denied = {asset_id for bit, asset_id in enumerate(ids) if mask >> bit & 1}
+        a5.enforcer.denied = denied
+        assert _count(a5) == len(ids) - len(denied)
+
+
+def test_a5_is_capped_at_the_deployment_limit(a5, monkeypatch):
+    monkeypatch.setenv("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY", "2")
+    for asset_id in ("a1", "a2", "a3", "a4"):
+        _cataloged(a5, asset_id)
+    assert _count(a5) == 2
+
+
+def test_a5_keeps_quarantined_assets_and_reads_no_compliance_state(a5):
+    a5.classes["value"] = "PARTIAL"
+    _cataloged(a5, "a1")
+    with patch.object(scope, "quarantined_among") as quarantined:
+        assert _count(a5) == 1
+    quarantined.assert_not_called()
+
+
+def test_a5_none_403(a5):
+    a5.classes["value"] = "NONE"
+    assert _run(_a5())["statusCode"] == 403
+
+
+def test_a5_database_get_denied_403_and_no_gsi_read(a5):
+    table = MagicMock()
+    with patch.object(scope.DatabaseAccessManager, "get_accessible_database", staticmethod(lambda d, c: None)), \
+            patch.object(svc, "catalog_state_table", table):
         assert _run(_a5())["statusCode"] == 403
-    finally:
-        manager.stop()
+    table.query.assert_not_called()
 
 
-def test_a5_database_get_denied_403(world):
-    manager = _a5_world(world)
-    try:
-        world.manager.get_accessible_database.return_value = None
-        table = MagicMock()
-        with patch.object(svc, "catalog_state_table", table):
-            assert _run(_a5())["statusCode"] == 403
-        table.query.assert_not_called()
-    finally:
-        manager.stop()
+def test_a5_checks_database_access_and_classifies_once(a5):
+    _cataloged(a5, "a1")
+    with patch.object(scope, "classify_database_asset_access", wraps=scope.classify_database_asset_access) as classify:
+        assert _count(a5) == 1
+    assert classify.call_count == 1
 
 
-def test_a5_unresolved_asset_rows_503(world):
-    manager = _a5_world(world, "PARTIAL")
-    try:
-        with patch.object(svc, "build_database_scope", side_effect=scope.DataCatalogScopeUnavailable("x")), \
-                patch.object(svc, "service_unavailable", wraps=svc.service_unavailable) as spy:
-            response = _run(_a5())
-        assert response["statusCode"] == 503 and _body(response) == {"message": "Service unavailable"}
-        assert spy.call_args.kwargs["event"]["requestContext"]["requestId"] == "r1"
-    finally:
-        manager.stop()
+def test_a5_unresolved_asset_rows_503(a5):
+    a5.classes["value"] = "PARTIAL"
+    _cataloged(a5, "a1")
+    with patch.object(scope, "batch_get_items", return_value=([], [{"databaseId": D, "assetId": "a1"}])), \
+            patch.object(svc, "service_unavailable", wraps=svc.service_unavailable) as spy:
+        response = _run(_a5())
+    assert response["statusCode"] == 503 and _body(response) == {"message": "Service unavailable"}
+    assert spy.call_args.kwargs["event"]["requestContext"]["requestId"] == "r1"
 
 
-def test_a5_lists_file_index_columns_with_fixed_descriptions(world):
-    manager = _a5_world(world)
-    try:
-        with patch.object(svc, "_count_cataloged_assets", return_value=0):
-            body = _body(_run(_a5()))
-        assert body["tables"][0]["table"] == "file_index"
-        assert body["tables"][0]["columns"][0] == {"name": "database_id", "type": "string", "nullable": True,
-                                                   "description": svc.FILE_INDEX_COLUMN_DESCRIPTIONS["database_id"]}
-        world.glue.tables = {}
-        with patch.object(svc, "_count_cataloged_assets", return_value=0):
-            assert _body(_run(_a5()))["tables"] == []
-    finally:
-        manager.stop()
+def test_a5_lists_file_index_columns_with_fixed_descriptions(a5):
+    body = _body(_run(_a5()))
+    assert body["tables"][0]["table"] == "file_index"
+    assert body["tables"][0]["columns"][0] == {"name": "database_id", "type": "string", "nullable": True,
+                                               "description": svc.FILE_INDEX_COLUMN_DESCRIPTIONS["database_id"]}
+    a5.glue.tables = {}
+    assert _body(_run(_a5()))["tables"] == []
+
+
+def test_the_scope_builder_has_no_quarantine_switch():
+    """The count is its own function: no parameter of the builder skips the compliance read."""
+    parameters = inspect.signature(scope.build_database_scope).parameters
+    assert not [name for name in parameters if "quarantin" in name.lower() or name.startswith("exclude")]
+    assert "exclude_quarantined" not in inspect.getsource(scope.build_database_scope)
+    # The count builds no CompileScope, so nothing can start a query from it.
+    assert "CompileScope" not in inspect.getsource(scope.count_readable_cataloged_assets)
+    assert "quarantined_among" not in inspect.getsource(scope.count_readable_cataloged_assets)
+
+
+def test_the_count_never_exceeds_the_scope_the_builder_would_give(a5, monkeypatch):
+    monkeypatch.setenv(scope.QUARANTINE_SETTING_ENV, "false")
+    a5.classes["value"] = "PARTIAL"
+    for asset_id in ("a1", "a2", "a3", "a4", "a5"):
+        _cataloged(a5, asset_id)
+    a5.enforcer.denied = {"a3"}
+    built = scope.build_database_scope(CLAIMS, D, "rows", max_assets=5000, catalog_table=a5.catalog,
+                                       asset_table_name="t-assets", dynamodb=a5.ddb, enforcer=a5.enforcer)
+    assert _count(a5) == built.asset_count == 4
 
 
 def test_file_index_column_descriptions_match_the_infra_column_list():
@@ -871,14 +921,9 @@ def test_each_route_records_its_action_on_success(world, event, action):
     world.record()
     world.glue.tables = {"file_index": glue_table("file_index", [("database_id", "string")])}
     world.table_row("file_index")
-    manager = patch.object(svc, "DatabaseAccessManager")
-    started = manager.start()
-    started.get_accessible_database.return_value = D
-    try:
-        with patch.object(svc, "_count_cataloged_assets", return_value=1):
-            response = _run(event)
-    finally:
-        manager.stop()
+    with patch.object(scope.DatabaseAccessManager, "get_accessible_database", staticmethod(lambda d, c: d)), \
+            patch.object(scope, "classify_database_asset_access", lambda enforcer, ids, act="GET": {D: "FULL"}):
+        response = _run(event)
     assert response["statusCode"] == 200
     assert world.audit.call_count == 1
     call = world.audit.call_args
@@ -905,12 +950,8 @@ def test_error_answers_record_no_action_in_the_handler(world):
     world.asset(caps=())
     assert _run(_a2())["statusCode"] == 400
     assert _run(_a1(asset="missing"))["statusCode"] == 404
-    manager = _a5_world(world, "PARTIAL")
-    try:
-        with patch.object(svc, "build_database_scope", side_effect=scope.DataCatalogScopeUnavailable("x")):
-            assert _run(_a5())["statusCode"] == 503
-    finally:
-        manager.stop()
+    with patch.object(svc, "count_readable_cataloged_assets", side_effect=scope.DataCatalogScopeUnavailable("x")):
+        assert _run(_a5())["statusCode"] == 503
     world.audit.assert_not_called()
 
 
@@ -936,3 +977,168 @@ def test_the_function_environment_names_the_handler_reads_are_seeded():
                  "DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY"):
         assert os.environ.get(name)
     assert io is not None
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Round 2: the schema.json read, stale markers, single-file coalescing
+# --------------------------------------------------------------------------------------------------------------
+
+SCHEMA_KEY = f"{A}/catalog/schema.json"
+
+
+def test_a2_reads_schema_json_with_the_preflight_limit(world):
+    _a2_world(world, _schema_json())
+    assert _run(_a2())["statusCode"] == 200
+    gets = [kwargs for name, kwargs in world.s3.calls if name == "get_object"]
+    assert gets and gets[0]["Range"] == f"bytes=0-{pf.SCHEMA_READ_LIMIT_BYTES - 1}"
+    assert pf.SCHEMA_READ_LIMIT_BYTES == models.MAX_SCHEMA_BYTES + 1
+
+
+def test_a2_oversize_schema_json_is_invalid_not_loaded_in_full(world):
+    _a2_world(world, b" " * (models.MAX_SCHEMA_BYTES * 4))
+    body = _body(_run(_a2()))
+    assert all(column["nullable"] is True and column["description"] == ""
+               for table in body["tables"] if table["table"] == "events" for column in table["columns"])
+    read = svc._live_schema_columns(world.s3, BUCKET, SCHEMA_KEY)
+    assert read == {}
+
+
+def test_a2_access_denied_on_schema_json_is_raised_and_logged_not_swallowed(world):
+    _a2_world(world, _schema_json())
+    world.s3.errors[SCHEMA_KEY] = "AccessDenied"
+    spy = MagicMock()
+    with patch.object(svc, "logger", spy):
+        response = _run(_a2())
+    assert response["statusCode"] == 500
+    assert "AccessDenied" in str(spy.error.call_args_list)
+    assert BUCKET not in response["body"]
+
+
+def test_a2_a_missing_schema_json_still_falls_back(world):
+    _a2_world(world, None)
+    assert _run(_a2())["statusCode"] == 200
+
+
+def test_a1_ignores_a_stale_marker_and_a2_a1_table_lists_are_documented_to_differ(world):
+    world.asset()
+    world.record(pendingReprocessRunId="old", pendingReprocessSince=STALE)
+    assert _body(_run(_a1()))["catalogStatus"] == "ready"
+    world.record(pendingReprocessRunId="old", pendingReprocessSince=LIVE)
+    assert _body(_run(_a1()))["catalogStatus"] == "building"
+
+
+def test_a3_replaces_a_stale_whole_asset_marker(world):
+    world.asset()
+    world.record(pendingReprocessRunId="old", pendingReprocessSince=STALE)
+    response = _run(_a3())
+    body = _body(response)
+    assert body["status"] == "queued" and body["runId"] != "old"
+    assert world.pending()["pendingReprocessRunId"] == body["runId"]
+    assert world.pending()["pendingReprocessSince"] == NOW
+    assert _body(_run(_a3()))["status"] == "alreadyQueued"
+
+
+def test_a3_a_live_marker_just_inside_the_window_still_coalesces(world):
+    world.asset()
+    world.record(pendingReprocessRunId="old", pendingReprocessSince=LIVE)
+    assert _body(_run(_a3())) == {"runId": "old", "status": "alreadyQueued"}
+    world.sqs.send_message.assert_not_called()
+    assert world.s3.calls == []  # coalesced before the pre-flight
+
+
+def test_a3_a_conflict_or_a_missing_file_releases_the_claim(world):
+    world.asset()
+    world.record()
+    world.s3.objects.update({"a1/catalog/schema.json": VALID_SCHEMA, "a1/catalog/notes.txt": b"x"})
+    assert _run(_a3())["statusCode"] == 400
+    assert "pendingReprocessRunId" not in world.pending()
+    del world.s3.objects["a1/catalog/notes.txt"]
+    assert _run(_a3({"relativeFileKey": "/absent.csv"}))["statusCode"] == 404
+    assert _run(_a3({"relativeFileKey": "/x.csv"}))["statusCode"] == 200  # the 404 left no marker behind
+    assert _body(_run(_a3()))["status"] == "queued"
+
+
+def _file_marker(world, relative):
+    return world.catalog.get_item(Key=svc._file_marker_key(D, A, relative)).get("Item", {})
+
+
+def test_a3_single_file_requests_coalesce_per_file(world):
+    world.asset()
+    world.record()
+    world.s3.objects.update({"a1/x.csv": b"1", "a1/y.csv": b"1"})
+    first = _body(_run(_a3({"relativeFileKey": "/x.csv"})))
+    assert first["status"] == "queued"
+    assert _file_marker(world, "/x.csv")["pendingReprocessRunId"] == first["runId"]
+    lists_before = world.s3.lists
+    assert lists_before == 1  # the first request ran the pre-flight
+    second = _body(_run(_a3({"relativeFileKey": "x.csv"})))  # another spelling of the same file
+    assert second == {"runId": first["runId"], "status": "alreadyQueued"}
+    assert world.sqs.send_message.call_count == 1
+    assert world.s3.lists == lists_before  # no second pre-flight
+    assert _body(_run(_a3({"relativeFileKey": "/y.csv"})))["status"] == "queued"  # another file is its own marker
+    assert _body(_run(_a3()))["status"] == "queued"  # and the whole asset is another again
+
+
+def test_a3_single_file_marker_goes_stale_and_is_replaced(world):
+    world.asset()
+    world.record()
+    world.s3.objects["a1/x.csv"] = b"1"
+    world.catalog.put_item(Item={**svc._file_marker_key(D, A, "/x.csv"), "pendingReprocessRunId": "old",
+                                 "pendingReprocessSince": STALE})
+    body = _body(_run(_a3({"relativeFileKey": "/x.csv"})))
+    assert body["status"] == "queued" and body["runId"] != "old"
+    assert int(_file_marker(world, "/x.csv")["expiresAt"]) > NOW_EPOCH  # the table TTL removes the record later
+
+
+def test_a3_single_file_send_failure_releases_the_file_marker(world):
+    world.asset()
+    world.record()
+    world.s3.objects["a1/x.csv"] = b"1"
+    world.sqs.send_message.side_effect = _client_error("ServiceUnavailable", "SendMessage")
+    assert _run(_a3({"relativeFileKey": "/x.csv"}))["statusCode"] == 500
+    assert "pendingReprocessRunId" not in _file_marker(world, "/x.csv")
+    world.sqs.send_message.side_effect = None
+    assert _body(_run(_a3({"relativeFileKey": "/x.csv"})))["status"] == "queued"
+
+
+def test_a3_single_file_needs_no_asset_record_for_its_marker(world):
+    world.asset()
+    world.s3.objects["a1/x.csv"] = b"1"
+    assert _body(_run(_a3({"relativeFileKey": "/x.csv"})))["status"] == "queued"
+    assert _body(_run(_a3({"relativeFileKey": "/x.csv"})))["status"] == "alreadyQueued"
+
+
+@pytest.mark.parametrize("body", [None, {"relativeFileKey": "/x.csv"}])
+def test_a3_concurrent_calls_queue_exactly_one_run(world, body):
+    world.asset()
+    world.record()
+    world.s3.objects["a1/x.csv"] = b"1"
+    barrier = threading.Barrier(6)
+    # DynamoDB applies one conditional write to an item at a time; moto does not lock, so the test does.
+    lock = threading.Lock()
+    real_update = world.catalog.update_item
+
+    def locked_update(**kwargs):
+        with lock:
+            return real_update(**kwargs)
+
+    world.catalog.update_item = locked_update
+
+    def call(_):
+        barrier.wait()
+        return _body(_run(_a3(body)))
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        answers = list(pool.map(call, range(6)))
+    assert sorted(a["status"] for a in answers) == ["alreadyQueued"] * 5 + ["queued"]
+    assert world.sqs.send_message.call_count == 1
+    assert len({a["runId"] for a in answers}) == 1
+
+
+def test_the_marker_window_covers_the_launchers_redelivery(world):
+    """960 s visibility x 3 receives plus 900 s: the numbers come from the launcher construct."""
+    text = (Path(__file__).resolve().parents[5]
+            / "infra/lib/nestedStacks/addon/assetDataCatalog/constructs/catalogLauncher-construct.ts").read_text()
+    assert f"QUEUE_MAX_RECEIVE_COUNT = {st.LAUNCHER_MAX_RECEIVE_COUNT};" in text
+    assert f"cdk.Duration.seconds({st.LAUNCHER_VISIBILITY_TIMEOUT_SECONDS})" in text
+    assert st.REPROCESS_MARKER_TTL_SECONDS == 960 * 3 + 900

@@ -7,7 +7,8 @@
  * The `assetDataCatalogService` function (routes A1, A2, A3 and A5) and the `dataCatalogQueryService`
  * function: the environment names the handlers read, the table reads the service holds beside the section 3.5
  * grants, and the compliance quarantine setting the query scope module requires (it answers 503 on an unset
- * value, so each API function carries "true" or "false", and while "true" the one `BatchGetItem` statement).
+ * value, so the query function carries "true" or "false", and while "true" the one `BatchGetItem` statement; the
+ * service function counts assets and reads no quarantine state).
  *
  * Synth cannot prove an action list is sufficient; `planning/.../evidence/iam-derivation.md` derives each
  * statement from the AWS Service Reference and the sandbox smoke exercises each grant.
@@ -127,8 +128,23 @@ describe("assetDataCatalogService table reads", () => {
     });
 });
 
-describe("the compliance quarantine setting of the two API functions", () => {
-    const BOTH: FunctionName[] = ["assetDataCatalogService", "dataCatalogQueryService"];
+describe("the compliance quarantine setting of the query function", () => {
+    // The service function counts assets (A5) and reads no quarantine state, so it holds neither the variable nor the read.
+    const BOTH: FunctionName[] = ["dataCatalogQueryService"];
+
+    test("assetDataCatalogService carries no quarantine variable and no compliance table read", () => {
+        for (const synth of [commercial, quarantineOn]) {
+            expect(
+                environmentOf(synth, "assetDataCatalogService")
+                    .COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD
+            ).toBeUndefined();
+            expect(
+                actionsOn(statementsOf(synth, "assetDataCatalogService"), (r) =>
+                    r.includes("ComplianceAssetStateStorageTable")
+                )
+            ).toEqual([]);
+        }
+    });
 
     test.each(BOTH)(
         '%s carries exactly "false" while the block is off, and no table read',

@@ -697,20 +697,57 @@ def test_the_page_read_is_sized_by_the_page_not_by_the_quarantined_set(quarantin
     assert seen == [("t-compliance", 2)]
 
 
-def test_a_scope_that_keeps_quarantined_assets_reads_no_compliance_state(quarantine, monkeypatch):
-    """A5 counts what the database catalogs: with ``exclude_quarantined=False`` the quarantined asset stays in the
-    count, no compliance read is made and no warning is raised. The default still drops it."""
+def test_the_count_keeps_quarantined_assets_reads_no_compliance_state_and_the_builder_has_no_switch(quarantine, monkeypatch):
+    """A5 counts what the caller may read among the catalogued assets. It is its own function, so no parameter of
+    the scope builder skips the quarantine read: the count keeps the quarantined asset and makes no compliance
+    read, and the builder still drops it."""
+    import inspect
     for a in ("a1", "a2", "a3"):
         quarantine.catalog_row(a)
-    kept = quarantine.build(FakeEnforcer(), exclude_quarantined=False)
-    dropped = quarantine.build(FakeEnforcer())
-    assert (kept.asset_count, kept.warnings) == (3, ())
-    assert (dropped.asset_count, dropped.warnings) == (2, (scope.QUARANTINE_EXCLUDED_WARNING,))
+
+    def count():
+        return scope.count_readable_cataloged_assets(
+            CLAIMS, D, max_assets=5000, catalog_table=quarantine.catalog, asset_table_name="t-assets",
+            dynamodb=quarantine.ddb, enforcer=FakeEnforcer())
+
+    assert (count().count, count().truncated) == (3, False)
+    built = quarantine.build(FakeEnforcer())
+    assert (built.asset_count, built.warnings) == (2, (scope.QUARANTINE_EXCLUDED_WARNING,))
     reads = MagicMock()
-    monkeypatch.setattr(scope, "batch_get_items", MagicMock(wraps=scope.batch_get_items))
     monkeypatch.setattr(scope, "quarantined_among", reads)
-    quarantine.build(FakeEnforcer(), exclude_quarantined=False)
+    count()
     reads.assert_not_called()
+    assert not [name for name in inspect.signature(scope.build_database_scope).parameters if "quarantin" in name]
+
+
+def test_the_count_is_never_larger_than_the_builders_scope_for_the_same_caller(world):
+    for a in ("a1", "a2", "a3", "a4"):
+        world.asset(a)
+    world.asset("a5", status="archived")
+    world.asset("a6", caps=())
+    enforcer = FakeEnforcer(denied=["a2"])
+    world.classes["value"] = "PARTIAL"
+    counted = scope.count_readable_cataloged_assets(
+        CLAIMS, D, max_assets=5000, catalog_table=world.catalog, asset_table_name="t-assets", dynamodb=world.ddb,
+        enforcer=enforcer)
+    built = world.build(FakeEnforcer(denied=["a2"]))
+    assert counted.count == built.asset_count == 3
+    capped = scope.count_readable_cataloged_assets(
+        CLAIMS, D, max_assets=2, catalog_table=world.catalog, asset_table_name="t-assets", dynamodb=world.ddb,
+        enforcer=FakeEnforcer(denied=["a2"]))
+    assert (capped.count, capped.truncated) == (2, True)
+
+
+def test_the_count_refuses_without_a_token_or_a_database_right(world, monkeypatch):
+    with pytest.raises(scope.DataCatalogScopeForbidden):
+        scope.count_readable_cataloged_assets(
+            {"tokens": []}, D, max_assets=5, catalog_table=world.catalog, asset_table_name="t-assets",
+            dynamodb=world.ddb, enforcer=FakeEnforcer())
+    world.classes["value"] = "NONE"
+    with pytest.raises(scope.DataCatalogScopeForbidden):
+        scope.count_readable_cataloged_assets(
+            CLAIMS, D, max_assets=5, catalog_table=world.catalog, asset_table_name="t-assets",
+            dynamodb=world.ddb, enforcer=FakeEnforcer())
 
 
 def test_quarantined_among_reads_nothing_while_the_block_is_off_or_for_no_ids(quarantine, monkeypatch):

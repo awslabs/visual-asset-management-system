@@ -11,16 +11,16 @@ has passed, and a bucket that is not connected answers the core 409 after Tier 2
 A1 and A5 read no bucket row. Raw Glue, S3 and DynamoDB error text is never returned.
 """
 
+import hashlib
 import json
 import os
+import time
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError
 from aws_lambda_powertools.utilities.typing import LambdaContext
-from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
@@ -31,11 +31,9 @@ from common.addonApiRoutes import (
     API_ADDON_DATA_CATALOG_ASSET_STATUS,
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
 )
-from common.assetScopeClassification import classify_database_asset_access
 from common.auth.apiEvent import normalize_event
 from common.catalogPaths import CatalogPathError, asset_root_key, catalog_key, location_state, LOCATION_FOLDER
-from common.databaseAccess import DatabaseAccessManager
-from common.dynamodb import asset_authorization_object, get_asset_record
+from common.dynamodb import get_asset_record
 from common.eventLogSummary import event_log_summary
 from common.fileAttribution import nested_locations_of_asset
 from common.resourceNames import ResourceKeys, get_table_name
@@ -76,23 +74,25 @@ from models.common import (
 from . import dataCatalogKeys
 from .catalogLaunch import SYSTEM_LAUNCH_SCHEMA_VERSION, CatalogLaunchMessageModel, compose_execution_group_id
 from .dataCatalogAuthzScope import (
-    CATALOGED_ASSETS_BY_DATABASE_INDEX,
-    SCOPE_FULL,
-    SCOPE_NONE,
     DataCatalogScopeForbidden,
     DataCatalogScopeUnavailable,
     authorize_asset,
-    build_database_scope,
+    count_readable_cataloged_assets,
     has_data_catalog_capability,
 )
-from .dataCatalogPreflight import run_preflight
+from .dataCatalogPreflight import SCHEMA_READ_LIMIT_BYTES, run_preflight
 from .dataCatalogQueryCompiler import allow_list_from_glue_table
 from .dataCatalogState import (
     ASSET_RECORD_KEY,
+    REPROCESS_FILE_RECORD_PREFIX,
     asset_bucket_details,
     catalog_state_key,
     catalog_state_table_name,
     derive_catalog_status,
+    iso_at,
+    marker_is_live,
+    stale_marker_cutoff,
+    REPROCESS_MARKER_TTL_SECONDS,
     get_asset_record as get_catalog_asset_record,
     query_table_records,
 )
@@ -146,9 +146,8 @@ except Exception:
 _ASSET_TABLE_NAME = asset_table.name
 
 
-def _now_iso() -> str:
-    """UTC ISO 8601 with a ``Z`` suffix (the ``pendingSince`` format)."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _now_epoch() -> float:
+    return time.time()
 
 
 def _env(name: str) -> str:
@@ -198,7 +197,7 @@ def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
         return refusal
     capability = has_data_catalog_capability(row)
     record = get_catalog_asset_record(catalog_state_table, database_id, asset_id)
-    status, failure_reason = derive_catalog_status(record, capability)
+    status, failure_reason = derive_catalog_status(record, capability, _now_epoch())
     tables = _table_summaries(query_table_records(catalog_state_table, database_id, asset_id)) if record else []
     generation = (record or {}).get("generation")
     body = DataCatalogAssetStatusResponseModel(
@@ -233,16 +232,21 @@ def _glue_columns(glue_table: Dict[str, Any]) -> List[Tuple[str, str]]:
 
 
 def _live_schema_columns(s3, bucket_name: str, key: str) -> Dict[str, Dict[str, Dict[str, Any]]]:
-    """``{table name: {column name: {nullable, description}}}`` from the live ``schema.json``. A missing or
-    invalid file gives ``{}``, so every column falls back to ``nullable: true`` and no description. Only the read
-    and the parse are inside the fallback."""
+    """``{table name: {column name: {nullable, description}}}`` from the live ``schema.json``. A missing, oversize
+    or invalid file gives ``{}``, so every column falls back to ``nullable: true`` and no description. The read is
+    bounded by the same limit as the pre-flight's (a ranged read of the largest valid file plus one byte, so a
+    larger object reads as invalid). Only a missing key and a parse failure fall back: any other S3 error, an
+    ``AccessDenied`` included, is logged and raised, since it is a deployment fault and not a schema that is
+    missing (the route answers 500, never a schema with the descriptions silently lost)."""
     try:
-        raw = s3.get_object(Bucket=bucket_name, Key=key)["Body"].read()
+        response = s3.get_object(Bucket=bucket_name, Key=key, Range=f"bytes=0-{SCHEMA_READ_LIMIT_BYTES - 1}")
+        raw = response["Body"].read(SCHEMA_READ_LIMIT_BYTES)
         schema = parse_catalog_schema_bytes(raw)
     except ClientError as error:
-        if not _is(error, "NoSuchKey", "404", "NotFound"):
-            logger.warning("schema.json could not be read", extra={"errorCode": error.response.get("Error", {}).get("Code")})
-        return {}
+        if _is(error, "NoSuchKey", "404", "NotFound", "InvalidRange"):
+            return {}
+        logger.error("schema.json could not be read", extra={"errorCode": error.response.get("Error", {}).get("Code")})
+        raise
     except DataCatalogSchemaError:
         return {}
     return {table.name: {column.name: {"nullable": column.nullable, "description": column.description or ""}
@@ -330,37 +334,59 @@ def _launch_message(database_id: str, asset_id: str, relative: str, version_id: 
     return json.dumps(message.dict())
 
 
-def _record_pending_reprocess(database_id: str, asset_id: str, run_id: str, now: str) -> Tuple[str, Optional[str]]:
-    """``("recorded", None)``, ``("pending", <run id>)`` when a whole-asset reprocess is already pending, or
-    ``("unrecorded", None)`` when the asset has no ``ASSET`` record to hold one."""
-    key = catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY)
+def _claim_marker(key: Dict[str, str], run_id: str, now_epoch: float, *, require_record: bool) -> Tuple[str, Optional[str]]:
+    """Claim a reprocess marker with one conditional write. ``("recorded", None)``: this call holds the marker.
+    ``("pending", <run id>)``: a live marker exists (a concurrent or earlier call), and nothing is to be sent.
+    ``("unrecorded", None)``: ``require_record`` and the asset has no ``ASSET`` record to hold one, or the marker
+    changed on every attempt (a spare launch is cheaper than a lost one). A marker older than
+    ``REPROCESS_MARKER_TTL_SECONDS`` is stale and is replaced by the write itself."""
+    not_held = ("(attribute_not_exists(pendingReprocessRunId) OR attribute_not_exists(pendingReprocessSince) "
+                "OR pendingReprocessSince < :cutoff)")
+    condition = (f"attribute_exists(recordKey) AND {not_held}" if require_record else not_held)
+    names = {":r": run_id, ":t": iso_at(now_epoch), ":cutoff": stale_marker_cutoff(now_epoch)}
+    update = "SET pendingReprocessRunId = :r, pendingReprocessSince = :t"
+    if not require_record:
+        update += ", expiresAt = :e"  # the table's TTL removes the stub a finished or cleared per-file marker leaves
+        names[":e"] = int(now_epoch) + 2 * REPROCESS_MARKER_TTL_SECONDS
     for _attempt in range(_RECORD_ATTEMPTS):
         try:
-            catalog_state_table.update_item(
-                Key=key, UpdateExpression="SET pendingReprocessRunId = :r, pendingReprocessSince = :t",
-                ConditionExpression="attribute_exists(recordKey) AND attribute_not_exists(pendingReprocessRunId)",
-                ExpressionAttributeValues={":r": run_id, ":t": now})
+            catalog_state_table.update_item(Key=key, UpdateExpression=update, ConditionExpression=condition,
+                                            ExpressionAttributeValues=names)
             return "recorded", None
         except ClientError as error:
             if not _is(error, "ConditionalCheckFailedException"):
                 raise
         record = catalog_state_table.get_item(Key=key, ConsistentRead=True).get("Item")
         if record is None:
-            return "unrecorded", None
-        if record.get("pendingReprocessRunId"):
+            if require_record:
+                return "unrecorded", None
+            continue
+        if marker_is_live(record.get("pendingReprocessRunId"), record.get("pendingReprocessSince"), now_epoch):
             return "pending", str(record["pendingReprocessRunId"])
-    return "unrecorded", None  # the pending run cleared on every attempt: a spare launch is cheaper than a lost one
+    return "unrecorded", None
 
 
-def _clear_pending_reprocess(database_id: str, asset_id: str, run_id: str) -> None:
+def _release_marker(key: Dict[str, str], run_id: str) -> None:
+    """Remove this run's marker, conditioned on the run id, so another run's marker is left alone."""
     try:
         catalog_state_table.update_item(
-            Key=catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY),
-            UpdateExpression="REMOVE pendingReprocessRunId, pendingReprocessSince",
+            Key=key, UpdateExpression="REMOVE pendingReprocessRunId, pendingReprocessSince",
             ConditionExpression="pendingReprocessRunId = :r", ExpressionAttributeValues={":r": run_id})
     except ClientError as error:
         if not _is(error, "ConditionalCheckFailedException"):
             logger.warning("The pending reprocess could not be cleared", extra={"runId": run_id})
+
+
+def _file_marker_key(database_id: str, asset_id: str, relative: str) -> Dict[str, str]:
+    digest = hashlib.sha1(relative.encode("utf-8")).hexdigest()  # nosec B324 - a record key, not a secret
+    return catalog_state_key(database_id, asset_id, f"{REPROCESS_FILE_RECORD_PREFIX}{digest}")
+
+
+def _already_queued(event: Dict[str, Any], database_id: str, asset_id: str, relative: str, pending_run: str):
+    body = DataCatalogReprocessResponseModel(runId=pending_run, status="alreadyQueued")
+    log_action(event, "assetDataCatalogReprocess", entity_id=asset_id, database_id=database_id, asset_id=asset_id,
+               details={"relativeFileKey": relative, "result": "alreadyQueued"})
+    return success(body=body.dict(exclude_none=True))
 
 
 def _reprocess(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str, asset_id: str):
@@ -378,97 +404,76 @@ def _reprocess(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database
     s3 = s3_client_for_bucket(details)
     nested = nested_locations_of_asset(asset_table, buckets_table, row, bucket_name, asset_table_name=_ASSET_TABLE_NAME)
 
-    preflight = run_preflight(s3, bucket_name, asset_root, _schema_is_valid, holder=nested.holder)
-    if not preflight.ok:
-        return _folder_conflict(event)
-
-    run_id = uuid.uuid4().hex
-    group_id = compose_execution_group_id(run_id)
-    queue_url = _env("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL")
     requested = request.relativeFileKey or "/"
-
-    if requested == "/":
-        now = _now_iso()
-        outcome, pending_run = _record_pending_reprocess(database_id, asset_id, run_id, now)
-        if outcome == "pending":
-            body = DataCatalogReprocessResponseModel(runId=pending_run, status="alreadyQueued")
-            log_action(event, "assetDataCatalogReprocess", entity_id=asset_id, database_id=database_id,
-                       asset_id=asset_id, details={"relativeFileKey": "/", "result": "alreadyQueued"})
-            return success(body=body.dict(exclude_none=True))
-        try:
-            sqs_client.send_message(QueueUrl=queue_url, MessageBody=_launch_message(database_id, asset_id, "/", "", run_id))
-        except Exception:
-            if outcome == "recorded":
-                _clear_pending_reprocess(database_id, asset_id, run_id)
-            raise
-        changes = {"pendingReprocessRunId": run_id, "pendingReprocessSince": now} if outcome == "recorded" else None
-        log_action(event, "assetDataCatalogReprocess", entity_id=asset_id, database_id=database_id,
-                   asset_id=asset_id, changes=changes,
-                   details={"relativeFileKey": "/", "result": "queued", "executionGroupId": group_id})
-        body = DataCatalogReprocessResponseModel(runId=run_id, executionGroupId=group_id, status="queued")
-        return success(body=body.dict(exclude_none=True))
-
-    key = assetLocations.object_key_for_request(asset_root, requested)
-    if key is None:
-        return validation_error(body={"message": RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE}, event=event)
-    relative = assetLocations.relative_path_in(asset_root, key)
-    if relative is None:
-        return validation_error(body={"message": RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE}, event=event)
-    if dataCatalogKeys.has_empty_segment(relative):
-        return validation_error(body={"message": RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE}, event=event)
-    if nested.holder(key) is not None:
-        return general_error(status_code=404, body={"message": FILE_NOT_FOUND_MESSAGE}, event=event)
-    try:
-        head = s3.head_object(Bucket=bucket_name, Key=key)
-    except ClientError as error:
-        if _is(error, "404", "NoSuchKey", "NotFound"):
+    key = None
+    relative = "/"
+    if requested != "/":
+        key = assetLocations.object_key_for_request(asset_root, requested)
+        if key is None:
+            return validation_error(body={"message": RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE}, event=event)
+        relative = assetLocations.relative_path_in(asset_root, key)
+        if relative is None:
+            return validation_error(body={"message": RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE}, event=event)
+        if dataCatalogKeys.has_empty_segment(relative):
+            return validation_error(body={"message": RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE}, event=event)
+        if nested.holder(key) is not None:
             return general_error(status_code=404, body={"message": FILE_NOT_FOUND_MESSAGE}, event=event)
+
+    # Coalesce before any bucket read: a second request for the same asset (or the same file) while the first is
+    # still in flight answers alreadyQueued, so the pre-flight, HeadObject and a workflow run are not repeated.
+    # A marker older than the launcher's redelivery window is stale and the claim replaces it.
+    run_id = uuid.uuid4().hex
+    now_epoch = _now_epoch()
+    marker_key = (catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY) if relative == "/"
+                  else _file_marker_key(database_id, asset_id, relative))
+    outcome, pending_run = _claim_marker(marker_key, run_id, now_epoch, require_record=(relative == "/"))
+    if outcome == "pending":
+        return _already_queued(event, database_id, asset_id, relative, pending_run)
+    try:
+        if not run_preflight(s3, bucket_name, asset_root, _schema_is_valid, holder=nested.holder).ok:
+            response = _folder_conflict(event)
+        else:
+            response = None
+            version_id = ""
+            if key is not None:
+                try:
+                    version_id = s3.head_object(Bucket=bucket_name, Key=key).get("VersionId") or ""
+                except ClientError as error:
+                    if not _is(error, "404", "NoSuchKey", "NotFound"):
+                        raise
+                    response = general_error(status_code=404, body={"message": FILE_NOT_FOUND_MESSAGE}, event=event)
+            if response is None:
+                sqs_client.send_message(
+                    QueueUrl=_env("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"),
+                    MessageBody=_launch_message(database_id, asset_id, relative, version_id, run_id))
+                group_id = compose_execution_group_id(run_id)
+                changes = ({"pendingReprocessRunId": run_id, "pendingReprocessSince": iso_at(now_epoch)}
+                           if outcome == "recorded" and relative == "/" else None)
+                log_action(event, "assetDataCatalogReprocess", entity_id=asset_id, database_id=database_id,
+                           asset_id=asset_id, changes=changes,
+                           details={"relativeFileKey": relative, "result": "queued", "executionGroupId": group_id})
+                body = DataCatalogReprocessResponseModel(runId=run_id, executionGroupId=group_id, status="queued")
+                return success(body=body.dict(exclude_none=True))
+    except Exception:
+        if outcome == "recorded":
+            _release_marker(marker_key, run_id)
         raise
-    sqs_client.send_message(
-        QueueUrl=queue_url,
-        MessageBody=_launch_message(database_id, asset_id, relative, head.get("VersionId") or "", run_id))
-    log_action(event, "assetDataCatalogReprocess", entity_id=asset_id, database_id=database_id, asset_id=asset_id,
-               details={"relativeFileKey": relative, "result": "queued", "executionGroupId": group_id})
-    body = DataCatalogReprocessResponseModel(runId=run_id, executionGroupId=group_id, status="queued")
-    return success(body=body.dict(exclude_none=True))
+    if outcome == "recorded":
+        _release_marker(marker_key, run_id)  # nothing was queued: the claim must not block the next request
+    return response
 
 
 # --------------------------------------------------------------------------------------------------------------
 # Database route
 # --------------------------------------------------------------------------------------------------------------
 
-def _count_cataloged_assets(database_id: str) -> int:
-    """The Count of the sparse GSI, summed over its pages: a COUNT query still stops at 1 MB evaluated."""
-    total = 0
-    kwargs: Dict[str, Any] = {
-        "IndexName": CATALOGED_ASSETS_BY_DATABASE_INDEX,
-        "KeyConditionExpression": Key("catalogedDatabaseId").eq(database_id),
-        "Select": "COUNT",
-    }
-    while True:
-        response = catalog_state_table.query(**kwargs)
-        total += int(response.get("Count", 0))
-        if "LastEvaluatedKey" not in response:
-            return total
-        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
-
-
 def _database_schema(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str):
-    if not claims_and_roles.get("tokens") or DatabaseAccessManager.get_accessible_database(database_id, claims_and_roles) is None:
-        return authorization_error(event=event)
-    enforcer = CasbinEnforcer(claims_and_roles)
-    scope_class = classify_database_asset_access(enforcer, [database_id], act="GET").get(database_id)
-    if scope_class == SCOPE_NONE:
-        return authorization_error(event=event)
-    if scope_class == SCOPE_FULL:
-        count = _count_cataloged_assets(database_id)
-    else:
-        # PARTIAL (also any class this code does not know): the assets the caller may read, up to the cap. The
-        # schema count reports what the database catalogs, so a quarantined asset stays in it.
-        count = build_database_scope(
-            claims_and_roles, database_id, "rows", max_assets=int(_env("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY")),
-            catalog_table=catalog_state_table, asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb,
-            enforcer=enforcer, exclude_quarantined=False).asset_count
+    # The count is its own function in the scope module, apart from the scope builder: it does the database check,
+    # the classification and the per-asset check itself, so the caller's database and asset rights are checked
+    # once, and it never counts an asset the caller may not read. A quarantined asset stays in it.
+    count = count_readable_cataloged_assets(
+        claims_and_roles, database_id, max_assets=int(_env("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY")),
+        catalog_table=catalog_state_table, asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb).count
     tables = []
     try:
         glue_table = glue_client.get_table(DatabaseName=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"), Name=FILE_INDEX_TABLE)["Table"]

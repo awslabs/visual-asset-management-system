@@ -75,7 +75,7 @@ export function dataCatalogConfigEnvironment(config: Config.Config): Record<stri
 }
 
 /**
- * The compliance quarantine setting of the two API functions, which build or filter a query scope. The scope
+ * The compliance quarantine setting of the query function, which builds and filters query scopes (the service function counts assets and reads no quarantine state). The scope
  * module fails closed on an unset or invalid value (503), so the variable is always set, to exactly "true" or
  * "false", unlike the core download handlers, which read an unset variable as off. While it is "true" the
  * compliance asset-state table name is passed too, so the guard does not resolve it through the parameter store.
@@ -126,7 +126,9 @@ function buildBackendFunction(
         recursiveLoop,
         environment: {
             ...dataCatalogConfigEnvironment(config),
-            ...(kind === "api" ? quarantineEnvironment(config, props.storageResources) : {}),
+            ...(name === "dataCatalogQueryService"
+                ? quarantineEnvironment(config, props.storageResources)
+                : {}),
             ...props.environment,
         },
     });
@@ -490,7 +492,7 @@ export function grantAssetDataCatalogFunctions(
     // `BatchGetItem` on the page's keys, with no query and no index. The statement is skipped while the block
     // is off, as the environment variable then reads "false" and the scope reads nothing.
     if (config.app.compliance.quarantineBlocksDownload) {
-        for (const fn of [fns.assetDataCatalogService, fns.dataCatalogQueryService]) {
+        for (const fn of [fns.dataCatalogQueryService]) {
             fn.addToRolePolicy(
                 dynamoStatement(
                     ["dynamodb:BatchGetItem"],

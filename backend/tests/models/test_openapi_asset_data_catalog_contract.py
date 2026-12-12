@@ -80,3 +80,37 @@ def test_bucket_not_connected_409_on_a2_and_a3_only(spec):
     assert "409" not in paths[API_ADDON_DATA_CATALOG_ASSET_STATUS.path]["get"]["responses"]
     assert "409" not in paths[API_ADDON_DATA_CATALOG_DATABASE_SCHEMA.path]["get"]["responses"]
     assert "BucketNotConnected" in spec["components"]["responses"]  # control
+
+
+def test_every_operation_has_the_authorizer_and_id_patterns(spec):
+    for route in ROUTES:
+        item = spec["paths"][route.path]
+        for method in route.methods:
+            assert item[method.lower()]["security"] == [{"DefaultCognitoAuthorizer": []}]
+        by_name = {parameter["name"]: parameter["schema"] for parameter in item["parameters"]}
+        assert by_name["databaseId"] == {"$ref": "#/components/schemas/id_regex"}
+        if "{assetId}" in route.path:
+            assert by_name["assetId"] == {"$ref": "#/components/schemas/asset_id_regex"}
+        else:
+            assert "assetId" not in by_name
+
+
+def test_every_reference_in_the_spec_resolves(spec):
+    references = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "$ref":
+                    references.add(value)
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(spec)
+    assert references  # control: the walk found some
+    for reference in references:
+        target = spec
+        for part in reference[2:].split("/"):
+            target = target[part]
