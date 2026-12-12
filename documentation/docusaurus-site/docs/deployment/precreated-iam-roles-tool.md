@@ -364,8 +364,8 @@ The live proof of the tool itself against real AWS accounts is **not done yet** 
 -   Amazon OpenSearch Service (Provisioned) and vector search.
 -   Pre-created or scoped CDK bootstrap roles, and a restricted deploy principal.
 -   A permissions boundary on the roles the tool creates, beyond what the offline tests check.
--   The exact ARNs that `finalize` builds were read from a deployed commercial stack (Cognito user pool, OpenSearch Serverless collection, CloudFront distribution, WAF web ACLs, Bedrock guardrail) and checked with the IAM policy simulator. A customer managed key, an Amazon OpenSearch Service domain and an Amazon ECR repository follow the documented `Ref` values and were not read from a deployed stack.
 -   Pipelines other than those the manual proof ran, and the add-ons.
+-   The exact ARNs that `finalize` builds were read from a deployed commercial stack (Cognito user pool, OpenSearch Serverless collection, CloudFront distribution, WAF web ACLs, Bedrock guardrail) and checked with the IAM policy simulator. A customer managed key, an Amazon OpenSearch Service domain and an Amazon ECR repository follow the documented `Ref` values and were not read from a deployed stack.
 -   Rolling back to the previous VAMS version after an update.
 -   Teardown with the removal plan against a live account.
 
