@@ -378,6 +378,17 @@ def _long_folder_keys(char, count):
     return [{"key": "/%s/%04d.txt" % (folder, i), "versionId": BULK_VERSION_ID} for i in range(count)]
 
 
+def _only_these_keys_exist(m, monkeypatch, existing):
+    """HeadObject answers 404 for every key outside ``existing``, as S3 does for a missing file."""
+    from botocore.exceptions import ClientError
+
+    def _head(Bucket, Key, **kwargs):
+        if Key not in existing:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        return {"ContentType": "text/plain", "ContentLength": 10}
+    monkeypatch.setattr(m.s3.head_object, "side_effect", _head)
+
+
 @pytest.mark.unit
 class TestBulkResponseOverTheBudgetIsRefused:
     """A bulk response the Lambda limit could not carry is refused with a message, not sent (#2056)."""
@@ -408,10 +419,12 @@ class TestBulkResponseOverTheBudgetIsRefused:
         # The message names no key
         assert char * 8 not in str(refusal.value)
 
-    def test_an_over_budget_request_is_refused_before_any_url_is_signed(self, bulk_download):
-        from models.assetsV3 import MAX_KEYS_PER_DOWNLOAD_REQUEST
+    def test_an_over_budget_estimate_is_refused_before_any_url_is_signed(self, bulk_download, monkeypatch):
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES
         from models.common import VAMSGeneralErrorResponse
-        keys = _long_folder_keys("\u4e2d", MAX_KEYS_PER_DOWNLOAD_REQUEST)
+        monkeypatch.setattr(bulk_download, "estimate_bulk_response_bytes",
+                            lambda keys: MAX_DOWNLOAD_RESPONSE_BYTES + 1)
+        keys = _long_folder_keys("a", 10)
         bulk_download.s3.generate_presigned_url.reset_mock()
         with pytest.raises(VAMSGeneralErrorResponse) as refusal:
             bulk_download.download_asset_files_bulk(
@@ -427,6 +440,32 @@ class TestBulkResponseOverTheBudgetIsRefused:
         response = bulk_download.download_asset_files_bulk("db1", "asset1", request)
         estimate = bulk_download.estimate_bulk_response_bytes(request.keys)
         assert 0 < estimate <= bulk_download.bulk_response_bytes(response)
+
+    def test_the_estimate_never_exceeds_the_measured_size_when_keys_do_not_sign(
+            self, bulk_download, monkeypatch):
+        # #2690: a key that does not exist gets no URL, so the estimate must not count one for it
+        keys = _long_folder_keys("\u4e2d", 100)
+        signed = {BULK_ASSET_FOLDER + keys[0]["key"].lstrip("/")}
+        _only_these_keys_exist(bulk_download, monkeypatch, signed)
+        request = _parse_download({"downloadType": "assetFile", "keys": keys})
+        response = bulk_download.download_asset_files_bulk("db1", "asset1", request)
+        assert [f.success for f in response.files].count(True) == 1
+        estimate = bulk_download.estimate_bulk_response_bytes(request.keys)
+        assert 0 < estimate <= bulk_download.bulk_response_bytes(response)
+
+    def test_a_full_request_of_long_keys_that_do_not_sign_is_answered(self, bulk_download, monkeypatch):
+        # #2690: before the fix, the estimate counted a URL for every key and refused this request
+        # before signing, although only three keys sign and the response fits the budget
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES, MAX_KEYS_PER_DOWNLOAD_REQUEST
+        keys = _long_folder_keys("\u4e2d", MAX_KEYS_PER_DOWNLOAD_REQUEST)
+        signed = {BULK_ASSET_FOLDER + k["key"].lstrip("/") for k in keys[:3]}
+        _only_these_keys_exist(bulk_download, monkeypatch, signed)
+        response = bulk_download.download_asset_files_bulk(
+            "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert len(response.files) == MAX_KEYS_PER_DOWNLOAD_REQUEST
+        assert [f.success for f in response.files].count(True) == 3
+        assert all(f.downloadUrl is None and f.error for f in response.files if not f.success)
+        assert bulk_download.bulk_response_bytes(response) <= MAX_DOWNLOAD_RESPONSE_BYTES
 
     def test_the_exact_check_after_signing_still_fires_when_the_estimate_lets_it_through(
             self, bulk_download, monkeypatch):
