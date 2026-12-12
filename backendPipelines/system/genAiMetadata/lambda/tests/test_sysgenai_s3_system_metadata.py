@@ -13,6 +13,7 @@ document are no place for them: the file indexer leaves them out of search (back
 keeps. sys_file follows the same rule, and the bound on recorded keys counts the user's keys only.
 """
 
+import base64
 import importlib.util
 import json
 import os
@@ -83,6 +84,30 @@ def _run(metadata):
     return mod, s3.json_at("aux", MANIFEST_KEY)
 
 
+def _b_word(text):
+    """One RFC 2047 B word of ``text``, built here so a test does not depend on the code under test."""
+    return "=?UTF-8?B?" + base64.b64encode(text.encode("utf-8")).decode("ascii") + "?="
+
+
+def _q_word(text):
+    """One RFC 2047 Q word of ``text``, the form Amazon S3 returns for a short non-ASCII value."""
+    return "=?UTF-8?Q?" + "".join("=%02X" % b for b in text.encode("utf-8")) + "?="
+
+
+def _s3_long_form(text):
+    """``text`` as Amazon S3 returns a long non-ASCII value: space-separated B words of at most 24 bytes,
+    split between characters."""
+    words, chunk = [], b""
+    for char in text:
+        encoded = char.encode("utf-8")
+        if len(chunk) + len(encoded) > 24:
+            words.append(chunk)
+            chunk = b""
+        chunk += encoded
+    words.append(chunk)
+    return " ".join("=?UTF-8?B?" + base64.b64encode(word).decode("ascii") + "?=" for word in words)
+
+
 def _backend_keys():
     spec = importlib.util.spec_from_file_location("backend_s3MetadataKeys_for_sysgenai", BACKEND_KEYS_PATH)
     module = importlib.util.module_from_spec(spec)
@@ -144,3 +169,50 @@ class TestTheRuleMirrorsTheBackend:
         for key in defined:
             searchable = key in keys.SEARCHABLE_VAMS_METADATA_KEYS
             assert mod.is_system_metadata_key(key) == (keys.is_system_metadata_key(key) and not searchable), key
+
+
+# Values for comparing the copied decoder with the backend's: ASCII, encoded non-ASCII in each form S3 returns,
+# encoded ASCII (left as it is), malformed words, an unknown charset, a word after plain text, and a non-string.
+DECODE_CORPUS = ["", "plant A", "caf\u00e9", _b_word("\u8bbe\u8ba1\u56fe"), _q_word("\u8bbe\u8ba1\u56fe"),
+                 _s3_long_form("\u957f" * 60), "=?UTF-8?B?YWJj?=", "=?UTF-8?Q?a=ZZ?=", "=?UTF-8?B?5Lit",
+                 "=?x-unknown?Q?=C3=A9?=", "x =?UTF-8?B?5Lit?=", None]
+
+
+@pytest.mark.unit
+class TestEncodedValuesAreRecordedAsText:
+    """#2593: S3 returns a non-ASCII value as RFC 2047 encoded words; s3Metadata records the text."""
+
+    def test_a_non_ascii_primary_type_is_recorded_as_its_text(self):
+        _mod, manifest = _run({**VAMS_KEYS, "vams-primarytype": _q_word("\u8bbe\u8ba1\u56fe")})
+        assert manifest["attributes"]["sys_file"]["s3Metadata"] == {"vams-primarytype": "\u8bbe\u8ba1\u56fe"}
+
+    def test_b_and_long_s3_forms_are_decoded(self):
+        mod = h.load_handler("constructPipeline")
+        recorded = mod.s3_user_metadata({"Metadata": {"site": _b_word("\u5de5\u5382 A"),
+                                                      "note": _s3_long_form("\u957f" * 60)}})
+        assert recorded == {"site": "\u5de5\u5382 A", "note": "\u957f" * 60}
+
+    def test_a_long_value_is_cut_on_its_text_not_inside_an_encoded_word(self):
+        # 200 CJK characters are about 800 characters encoded; the cut keeps 200 characters of text.
+        mod = h.load_handler("constructPipeline")
+        text = "\u957f" * (mod.S3_METADATA_VALUE_MAX_CHARS + 100)
+        metadata = {"note": _s3_long_form(text), "short": _s3_long_form("\u957f" * 200)}
+        recorded = mod.s3_user_metadata({"Metadata": metadata})
+        assert recorded["note"] == text[:mod.S3_METADATA_VALUE_MAX_CHARS]
+        assert recorded["short"] == "\u957f" * 200
+        assert "=?" not in "".join(recorded.values())
+
+    def test_ascii_and_malformed_values_are_recorded_as_stored(self):
+        mod = h.load_handler("constructPipeline")
+        metadata = {"plain": "plant A", "ascii-word": "=?UTF-8?B?YWJj?=", "bad": "=?UTF-8?Q?a=ZZ?="}
+        assert mod.s3_user_metadata({"Metadata": metadata}) == metadata
+
+    def test_a_value_that_decodes_to_blank_is_left_out(self):
+        mod = h.load_handler("constructPipeline")
+        assert mod.s3_user_metadata({"Metadata": {"blank": _b_word("\u3000"), "site": "s"}}) == {"site": "s"}
+
+    @pytest.mark.parametrize("value", DECODE_CORPUS)
+    def test_the_copied_decoder_equals_the_backend(self, value):
+        keys = _backend_keys()
+        mod = h.load_handler("constructPipeline")
+        assert mod.decode_metadata_value(value) == keys.decode_metadata_value(value)

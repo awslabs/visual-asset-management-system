@@ -215,7 +215,7 @@ class TestExistingRulesStillFire:
     def test_relative_file_path_traversal_still_fires(self):
         valid, message = validate_relative_file_path("key", "/dir/../etc/passwd")
         assert valid is False
-        assert "'.' in sequence" in message
+        assert "'..' path segment" in message
 
     def test_relative_file_path_shape_still_fires(self):
         valid, message = validate_relative_file_path("key", "no-leading-slash.txt")
@@ -225,14 +225,7 @@ class TestExistingRulesStillFire:
     def test_download_key_array_traversal_still_fires(self):
         valid, message = validate_download_key_array("keys", ["/dir/../other.txt"])
         assert valid is False
-        assert message == "keys is invalid. Cannot contain '..'."
-
-    def test_download_key_array_refuses_two_dots_that_are_no_path_segment(self):
-        # The rule refuses any '..', and the message says so rather than naming a path segment
-        valid, message = validate_download_key_array("keys", ["a..b/model.glb"])
-        assert valid is False
-        assert message == "keys is invalid. Cannot contain '..'."
-        assert "segment" not in message
+        assert message == "keys is invalid. Cannot contain a '..' path segment."
 
     def test_download_key_array_empty_entry_still_fires(self):
         valid, message = validate_download_key_array("keys", ["   "])
@@ -247,7 +240,7 @@ class TestExistingRulesStillFire:
     def test_asset_path_traversal_still_fires(self):
         valid, message = validate_asset_path("path", "asset1/../other/file.txt", False)
         assert valid is False
-        assert "'.' in sequence" in message
+        assert "'..' path segment" in message
 
     def test_asset_folder_path_double_slash_still_fires(self):
         valid, message = validate_asset_path("path", "asset1//dir/", True)
@@ -266,7 +259,7 @@ class TestExistingRulesStillFire:
     def test_auxiliary_preview_traversal_still_fires(self):
         valid, message = validate_asset_auxiliarypreview_path("path", "model.e57/preview/../x.bin")
         assert valid is False
-        assert "'.' in sequence" in message
+        assert "'..' path segment" in message
 
     @pytest.mark.parametrize("validator,args", [
         (validate_relative_file_path, ("/scans/pump.glb",)),

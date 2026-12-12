@@ -228,6 +228,23 @@ class TestPrefixHelpersStayInTheLocation:
         for key in SIBLING_FOLDER_KEYS:
             assert _live(af.test_client, key), key
 
+    @pytest.mark.parametrize("prefix,location", [
+        ("", None), ("/", None), ("", "p1/model.glb"), ("/", "proj/a/"), ("proj/a/", "/"), ("proj/a/", ""),
+        ("//", None)])
+    def test_an_empty_or_root_prefix_is_refused_before_anything_is_listed(self, af, prefix, location):
+        with patch.object(af, "s3_client") as s3_client:
+            with pytest.raises(af.S3PrefixDeleteIncomplete) as refused:
+                af.delete_s3_prefix_all_versions(BUCKET, prefix, location=location)
+        assert refused.value.deleted_keys == [] and refused.value.failed_keys == []
+        assert s3_client.mock_calls == []
+        for key in (OWN_KEY, OWN_PREVIEW, COMPANION, *NEIGHBOURS):
+            assert _live(af.test_client, key), key
+
+    def test_a_folder_prefix_of_a_location_is_still_deleted(self, af):
+        deleted = af.delete_s3_prefix_all_versions(
+            BUCKET, "proj/a/sub/", location=FOLDER_LOCATION, folder="/sub/")
+        assert deleted == ["proj/a/sub/y.txt"]
+
     def test_archive_of_a_single_file_location_archives_the_asset_keys_only(self, af):
         archived = af.archive_s3_prefix(BUCKET, FILE_LOCATION, "db1", "a1", location=FILE_LOCATION)
         assert sorted(archived) == sorted([OWN_KEY, OWN_PREVIEW, COMPANION, SHADOWED])
