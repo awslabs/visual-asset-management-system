@@ -1,0 +1,2168 @@
+[
+    {
+        "logicalId": "AddonNestedStackEmptyLambda207EF9F5",
+        "physicalId": "vams-core-corpus-us-east--AddonNestedStackEmptyLam-nZQPdLCvMW0V",
+        "stack": "vams-core-corpus-us-east-1-AddonBuilderNestedStackAddonBuilderNestedStackResource37394-1EZ5DBZ57WZT0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "ComplianceSchemaDefaultsComplianceDefaultSchemaSeedFunctionF3F0F1B4",
+        "physicalId": "vams-core-corpus-us-east--ComplianceSchemaDefaults-Yq1aTAKkut4R",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "ComplianceSchemaDefaultsComplianceDefaultSchemaSeedProviderframeworkonEventA44346BE",
+        "physicalId": "vams-core-corpus-us-east--ComplianceSchemaDefaults-Spdvrpu2KIm9",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "ComplianceWorkflowCompletionDLQ66EB7FE2",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-ApiBui-ComplianceWorkflowCompletionDLQ66-S5Jh5Y8xVMpU",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "ComplianceWorkflowCompletionRuleE1F57188",
+        "physicalId": "vams-corpus-us-east-1-orchestration|vams-core-corpus-us-east--ComplianceWorkflowComplet-aAkBalPjThUc",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Events::Rule"
+    },
+    {
+        "logicalId": "LargeObjectCopyEngineFunctionNameParameterDF711721",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/lambdaFunctions/largeObjectCopyEngine",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "LargeObjectCopyPartsStateMachineEB022F0F",
+        "physicalId": "arn:aws:states:us-east-1:111111111111:stateMachine:LargeObjectCopyParts-vams-core-corpus-us-east-1",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::StepFunctions::StateMachine"
+    },
+    {
+        "logicalId": "LargeObjectCopyPartsStateMachineLogGroup695E5C1C",
+        "physicalId": "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopyParts15fa08fae5",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "LargeObjectCopyReconcileDLQEA5E24A5",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-ApiBui-LargeObjectCopyReconcileDLQEA5E24-WunOnRnp5QxI",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "LargeObjectCopyStateMachine5D98A0DF",
+        "physicalId": "arn:aws:states:us-east-1:111111111111:stateMachine:LargeObjectCopy-vams-core-corpus-us-east-1",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::StepFunctions::StateMachine"
+    },
+    {
+        "logicalId": "LargeObjectCopyStateMachineLogGroup3118C85A",
+        "physicalId": "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopyef80d8dd74",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "LargeObjectCopyStatusChangeRule6061315E",
+        "physicalId": "vams-core-corpus-us-east-1-AeObjectCopyStatusChangeRule-3881B549",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Events::Rule"
+    },
+    {
+        "logicalId": "PipelineExecutionRegisterDLQ984FC54D",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-ApiBui-PipelineExecutionRegisterDLQ984FC-vSxkHRSq8HAh",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "PipelineExecutionRegisterRule65B74332",
+        "physicalId": "vams-corpus-us-east-1-orchestration|vams-core-corpus-us-east--PipelineExecutionRegister-oOweKwBKJZ3x",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Events::Rule"
+    },
+    {
+        "logicalId": "ResourceNameParamImportGlobalPipelineWorkflow3CE39ADC",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/lambdaFunctions/importGlobalPipelineWorkflow",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamWorkflowExecutionRoleArnE0DC7A52",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/integration/workflowExecutionRoleArn",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "WorkflowExecutionStatusChangeDLQA53AA841",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-ApiBui-WorkflowExecutionStatusChangeDLQA-FY3o86bQYbvD",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "WorkflowExecutionStatusChangeRule16BF3DA1",
+        "physicalId": "vams-core-corpus-us-east-1-AowExecutionStatusChangeRule-6A93BE9C",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Events::Rule"
+    },
+    {
+        "logicalId": "WorkflowFileUploadTriggerRule47374971",
+        "physicalId": "vams-corpus-us-east-1-orchestration|vams-core-corpus-us-east--WorkflowFileUploadTrigger-wWc2VyfsJ9ui",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Events::Rule"
+    },
+    {
+        "logicalId": "WorkflowTriggerDispatchDLQADD8A3E8",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-ApiBui-WorkflowTriggerDispatchDLQADD8A3E-rcq0GJlMqxmc",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "WorkflowTriggerDispatchQueueF94A0D6C",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-ApiBui-WorkflowTriggerDispatchQueueF94A0-2GSNvpgrpBoG",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "assetHistory8ECCEC7E",
+        "physicalId": "vams-core-corpus-us-east-1-Ap-assetHistory8ECCEC7E-rFaRMWIiE9Zd",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "authConstraintsService325D2668",
+        "physicalId": "vams-core-corpus-us-east--authConstraintsService32-Ohwp8p5neCLU",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "authConstraintsTemplateServiceE3606031",
+        "physicalId": "vams-core-corpus-us-east--authConstraintsTemplateS-q90r5EGZhSWW",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceAuditServiceE8CF2FBA",
+        "physicalId": "vams-core-corpus-us-east--complianceAuditServiceE8-QYuOBhaLKsnY",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceCascadeExecutor980E031E",
+        "physicalId": "vams-core-corpus-us-east--complianceCascadeExecuto-u1jw4TRRLiDz",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceCascadeService0568C117",
+        "physicalId": "vams-core-corpus-us-east--complianceCascadeService-DCCpLwkl9nZV",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceEvaluateServiceB576FFC3",
+        "physicalId": "vams-core-corpus-us-east--complianceEvaluateServic-mnuHV1F5quFP",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceJobsB443305A",
+        "physicalId": "vams-core-corpus-us-east-1--complianceJobsB443305A-O5fBmrnKMdlj",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceQuarantineServiceBEBEC985",
+        "physicalId": "vams-core-corpus-us-east--complianceQuarantineServ-aabxB5d2vlMu",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceSchemaBindingService4D055B1E",
+        "physicalId": "vams-core-corpus-us-east--complianceSchemaBindingS-kOxOnc8jViih",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceSchemaServiceEA23309A",
+        "physicalId": "vams-core-corpus-us-east--complianceSchemaServiceE-MlhEKA68leYX",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceTrigger1CAB1E42",
+        "physicalId": "vams-core-corpus-us-east--complianceTrigger1CAB1E4-SK7Vm1wnNyFO",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "complianceWorkflowCallbackB41B4A25",
+        "physicalId": "vams-core-corpus-us-east--complianceWorkflowCallba-I08DlnGNJya4",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "createTag0C0317C5",
+        "physicalId": "vams-core-corpus-us-east-1-ApiBu-createTag0C0317C5-VbgCB5JHjLRr",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "createTagTypesC35037BE",
+        "physicalId": "vams-core-corpus-us-east-1--createTagTypesC35037BE-UxbavsTufX81",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "executeWorkflowEBA1E005",
+        "physicalId": "vams-core-corpus-us-east-1-executeWorkflowEBA1E005-620XX85EashF",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "executionDetailsACE50B76",
+        "physicalId": "vams-core-corpus-us-east--executionDetailsACE50B76-RMmbEwhfyb2D",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "executionLogsA44D4759",
+        "physicalId": "vams-core-corpus-us-east-1-A-executionLogsA44D4759-S0Pd4h21fLs5",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "executionPermanentDeleteBC656C14",
+        "physicalId": "vams-core-corpus-us-east--executionPermanentDelete-N0D2b6xHMpSZ",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "executionService802B651E",
+        "physicalId": "vams-core-corpus-us-east--executionService802B651E-BON7eT4Buymn",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "handleExecutionError230C68F1",
+        "physicalId": "vams-core-corpus-us-east--handleExecutionError230C-WZBnKrcRTGdf",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "importGlobalPipelineWorkflow15C3C6ED",
+        "physicalId": "vams-core-corpus-us-east--importGlobalPipelineWork-S0u8fogngoq3",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "interimPipelineTracking3A5565D3",
+        "physicalId": "vams-core-corpus-us-east--interimPipelineTracking3-2wXOi1oOMu3A",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "largeObjectCopy474657F0",
+        "physicalId": "vams-core-corpus-us-east-1-largeObjectCopy474657F0-QrzTOt5yrn6N",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "pipelineService6B6DA41B",
+        "physicalId": "vams-core-corpus-us-east-1-pipelineService6B6DA41B-7GQ5MG6AF7f3",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "pipelineTemplateService2C8DCDBD",
+        "physicalId": "vams-core-corpus-us-east--pipelineTemplateService2-zbYCVJciRx0Z",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "processWorkflowExecutionOutput1652F2D3",
+        "physicalId": "vams-core-corpus-us-east--processWorkflowExecution-RoS1w7TkTjOj",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "registerPipelineExecution8554225F",
+        "physicalId": "vams-core-corpus-us-east--registerPipelineExecutio-06sZf91URSh0",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "tagServiceF1971874",
+        "physicalId": "vams-core-corpus-us-east-1-ApiB-tagServiceF1971874-1zTHC3m0jfvz",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "tagTypeService5995376F",
+        "physicalId": "vams-core-corpus-us-east-1--tagTypeService5995376F-fctCvxIzPzbW",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "vamsPipelineWorkflows4284D403",
+        "physicalId": "/aws/vendedlogs/vamsPipelineWorkflows3c154c8f3a",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "workflowServiceAF499A9D",
+        "physicalId": "vams-core-corpus-us-east-1-workflowServiceAF499A9D-wgS8X6zUGrbX",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "workflowTriggerDispatch4E54B60D",
+        "physicalId": "vams-core-corpus-us-east--workflowTriggerDispatch4-sz3J7gWdAJWT",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "workflowTriggerServiceBDE3E320",
+        "physicalId": "vams-core-corpus-us-east--workflowTriggerServiceBD-Ori0iS29EfDI",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "zipDownloadService7DC8E1C9",
+        "physicalId": "vams-core-corpus-us-east--zipDownloadService7DC8E1-aTYCOtF9Bsww",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder2NestedStackApiBuilder2NestedStackResourceBACAD6B-K2A66GA23GLO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "auditLogService2879206B",
+        "physicalId": "vams-core-corpus-us-east-1-auditLogService2879206B-lhjDppuNzc4a",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilder3NestedStackApiBuilder3NestedStackResource4772241-1IBGMR4ZV70GD",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "AWS679f53fac002430cb0da5b7982bd22872D164C4C",
+        "physicalId": "vams-core-corpus-us-east--AWS679f53fac002430cb0da5-PbRt8UAxnOq8",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "LargeFileProcessingDLQ06F664A0",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-ApiBuilde-LargeFileProcessingDLQ06F664A0-VCCQWuxqED8W",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "LargeFileProcessingQueue753F641B",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-vams-core-corpus-us-east-1-sqsUploadLargeFile-queue",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "addCommentEB3D090B",
+        "physicalId": "vams-core-corpus-us-east-1-ApiB-addCommentEB3D090B-5zhnGep6hvhq",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "apiKeyService4857EE06",
+        "physicalId": "vams-core-corpus-us-east-1-A-apiKeyService4857EE06-dyT1ZMf4Vbc7",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "assetExportService13403B91",
+        "physicalId": "vams-core-corpus-us-east--assetExportService13403B-Gl0zlaXGwMYY",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "assetFilesE576747D",
+        "physicalId": "vams-core-corpus-us-east-1-ApiB-assetFilesE576747D-CluQNUx4wSNM",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "assetLinksService43913C69",
+        "physicalId": "vams-core-corpus-us-east--assetLinksService43913C6-M7wIHSVbFxwz",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "assetService8A8A8240",
+        "physicalId": "vams-core-corpus-us-east-1-Ap-assetService8A8A8240-D5WUf9lV5Oft",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "assetVersions29D4B809",
+        "physicalId": "vams-core-corpus-us-east-1-A-assetVersions29D4B809-ktjldsKv1ukE",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "authLoginProfile2EE3045D",
+        "physicalId": "vams-core-corpus-us-east--authLoginProfile2EE3045D-tmJIwy4xI9RF",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "checkSubscriptionService78BBE655",
+        "physicalId": "vams-core-corpus-us-east--checkSubscriptionService-0BbkAVnm9vX8",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "cognitoUserServiceE053D86A",
+        "physicalId": "vams-core-corpus-us-east--cognitoUserServiceE053D8-0WEHBU03VpTS",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "commentServiceB6E77226",
+        "physicalId": "vams-core-corpus-us-east-1--commentServiceB6E77226-kA1puKkBmEhZ",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "configServiceDF16F4CE",
+        "physicalId": "vams-core-corpus-us-east-1-A-configServiceDF16F4CE-1sabFemdea97",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "createAsset291A1357",
+        "physicalId": "vams-core-corpus-us-east-1-Api-createAsset291A1357-txrC2lyMUG5N",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "createAssetLinkBA382DDD",
+        "physicalId": "vams-core-corpus-us-east-1-createAssetLinkBA382DDD-UNc6DdnF11cq",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "createDatabase71188D94",
+        "physicalId": "vams-core-corpus-us-east-1--createDatabase71188D94-qLQC8QvvXj5y",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "createRoleDF5918CC",
+        "physicalId": "vams-core-corpus-us-east-1-ApiB-createRoleDF5918CC-MYb1Q3LOBpNT",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "databaseServiceB9ADF164",
+        "physicalId": "vams-core-corpus-us-east-1-databaseServiceB9ADF164-f1Ne0bPQ2EjM",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "downloadAsset7F67BC19",
+        "physicalId": "vams-core-corpus-us-east-1-A-downloadAsset7F67BC19-l5JKE1xul8n8",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "editComment3D13983E",
+        "physicalId": "vams-core-corpus-us-east-1-Api-editComment3D13983E-7X0OraLqZq5e",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "ingestAssetCB5D8EEA",
+        "physicalId": "vams-core-corpus-us-east-1-Api-ingestAssetCB5D8EEA-vDfUYraC2h68",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "metadataSchemaService0D19E13D",
+        "physicalId": "vams-core-corpus-us-east--metadataSchemaService0D1-kcFTLnpDlg52",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "metadataServiceC5AC8239",
+        "physicalId": "vams-core-corpus-us-east-1-metadataServiceC5AC8239-wLSVLZ4MT2cb",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "roleService981FA5AE",
+        "physicalId": "vams-core-corpus-us-east-1-Api-roleService981FA5AE-mvWt08d2MFtk",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "routes71820D1B",
+        "physicalId": "vams-core-corpus-us-east-1-ApiBuild-routes71820D1B-ha90HhcEEN5O",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "sendEmailB8798357",
+        "physicalId": "vams-core-corpus-us-east-1-ApiBu-sendEmailB8798357-xxOl8AjTXQmG",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "sqsUploadFileLarge2F2D2B87",
+        "physicalId": "vams-core-corpus-us-east--sqsUploadFileLarge2F2D2B-e59RKbejpPrz",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "streamAsset9D530984",
+        "physicalId": "vams-core-corpus-us-east-1-Api-streamAsset9D530984-VTFRWxYebrwx",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "streamAuxiliaryPreviewAssetE6F1AA85",
+        "physicalId": "vams-core-corpus-us-east--streamAuxiliaryPreviewAs-uFPvnyCeEQIM",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "subscriptionService2E35C2AA",
+        "physicalId": "vams-core-corpus-us-east--subscriptionService2E35C-X2n03ZUZsXCK",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "unsubscribeService88120909",
+        "physicalId": "vams-core-corpus-us-east--unsubscribeService881209-ovapdO05AKRg",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "uploadFile9F8E5DBC",
+        "physicalId": "vams-core-corpus-us-east-1-ApiB-uploadFile9F8E5DBC-txTDqIM7sbNl",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "userRolesService2F6EDDF5",
+        "physicalId": "vams-core-corpus-us-east--userRolesService2F6EDDF5-u0laGIhhziAm",
+        "stack": "vams-core-corpus-us-east-1-ApiBuilderNestedStackApiBuilderNestedStackResource15E67DFC-D9VUL5FS2HCT",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "ApiCloudWatchRoleDecisionProviderHandlerFA31DE32",
+        "physicalId": "vams-core-corpus-us-east--ApiCloudWatchRoleDecisio-DMUKFqR7qk7a",
+        "stack": "vams-core-corpus-us-east-1",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "ApiCloudWatchRoleDecisionProviderframeworkonEventD31492E5",
+        "physicalId": "vams-core-corpus-us-east--ApiCloudWatchRoleDecisio-IFYsuVob0QIM",
+        "stack": "vams-core-corpus-us-east-1",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "AWS679f53fac002430cb0da5b7982bd22872D164C4C",
+        "physicalId": "vams-core-corpus-us-east--AWS679f53fac002430cb0da5-9OX2fzk8Y3fj",
+        "stack": "vams-core-corpus-us-east-1-AuthBuilderNestedStackAuthBuilderNestedStackResourceA809043-C2B47S32YR0B",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "CognitoCOGNITOIDENTITYPOOLID619FBE31",
+        "physicalId": "CFN-CognitoCOGNITOIDENTITYPOOLID619FBE31-lzVTT2sQuxIR",
+        "stack": "vams-core-corpus-us-east-1-AuthBuilderNestedStackAuthBuilderNestedStackResourceA809043-C2B47S32YR0B",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "CognitoCOGNITOUSERPOOLID9B5E6E50",
+        "physicalId": "CFN-CognitoCOGNITOUSERPOOLID9B5E6E50-s4ppXmqignHw",
+        "stack": "vams-core-corpus-us-east-1-AuthBuilderNestedStackAuthBuilderNestedStackResourceA809043-C2B47S32YR0B",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "CognitoCOGNITOWEBCLIENTID6A018A8C",
+        "physicalId": "CFN-CognitoCOGNITOWEBCLIENTID6A018A8C-ZGzNy7ZVq2hB",
+        "stack": "vams-core-corpus-us-east-1-AuthBuilderNestedStackAuthBuilderNestedStackResourceA809043-C2B47S32YR0B",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "Cognitopretokengenv2766E879C",
+        "physicalId": "vams-core-corpus-us-east--Cognitopretokengenv2766E-dIsnFJlvXRJa",
+        "stack": "vams-core-corpus-us-east-1-AuthBuilderNestedStackAuthBuilderNestedStackResourceA809043-C2B47S32YR0B",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "AWS679f53fac002430cb0da5b7982bd22872D164C4C",
+        "physicalId": "vams-core-corpus-us-east--AWS679f53fac002430cb0da5-MZfwYovUaRir",
+        "stack": "vams-core-corpus-us-east-1-CustomFeatureEnabledConfigNestedStackCustomFeatureEnabledCo-AGDPVNV10SVO",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "LateCoreResourceNamelocationapiKeyArn59441AC1",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/location/apiKeyArn",
+        "stack": "vams-core-corpus-us-east-1-LocationServiceNestedStackLocationServiceNestedStackResourc-1C5MXLU4LHSBV",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "LocationServiceApiKeyARNSSM13787B91",
+        "physicalId": "/vams-corpus-us-east-1/location/apiKeyArn",
+        "stack": "vams-core-corpus-us-east-1-LocationServiceNestedStackLocationServiceNestedStackResourc-1C5MXLU4LHSBV",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "Conversion3dBasicRegistrationProviderframeworkonEventFD1ACEAB",
+        "physicalId": "vams-core-corpus-us-east--Conversion3dBasicRegistr-6zokGYrNYkIG",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-Conversion3dBasicPipelineNestedStackConver-7SV8W1IPALN1",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536",
+        "physicalId": "vams-core-corpus-us-east--CustomCDKBucketDeploymen-1DzhInQvzl2S",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-Conversion3dBasicPipelineNestedStackConver-7SV8W1IPALN1",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "vamsExecute3dBasicConversion4F197703",
+        "physicalId": "vams-core-corpus-us-east--vamsExecute3dBasicConver-fm2GIR2ulE5M",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-Conversion3dBasicPipelineNestedStackConver-7SV8W1IPALN1",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "PipelineNestedStackEmptyLambda51BD43AE",
+        "physicalId": "vams-core-corpus-us-east--PipelineNestedStackEmpty-RBWPsz8xVijH",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderNestedStackPipelineBuilderNestedStackResourc-B6H1AUKJK53D",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536",
+        "physicalId": "vams-core-corpus-us-east--CustomCDKBucketDeploymen-vBB0xVnGOJIw",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataNestedStackNestedStackS-12JQQ3QECJU9K",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiAssetSummaryRegistrationProviderframeworkonEvent95A6F167",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiAssetSummaryR-mBbIC4SlsnCG",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataNestedStackNestedStackS-12JQQ3QECJU9K",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiAssetSummaryStateMachine021B83E6",
+        "physicalId": "arn:aws:states:us-east-1:111111111111:stateMachine:SystemGenAiAssetSummaryStateMachine021B83E6-UVHvNJxAAogw",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataNestedStackNestedStackS-12JQQ3QECJU9K",
+        "type": "AWS::StepFunctions::StateMachine"
+    },
+    {
+        "logicalId": "SystemGenAiAssetSummaryStateMachineLogGroupDB3F4350",
+        "physicalId": "/aws/vendedlogs/VAMSStateMachine-SystemGenAiAssetSummary36ae146efa",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataNestedStackNestedStackS-12JQQ3QECJU9K",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "SystemGenAiAssetSummarySystemGenAiAssetSummaryOpenPipelineF9378BDD",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiAssetSummaryS-59NQJCIZsp8B",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataNestedStackNestedStackS-12JQQ3QECJU9K",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiAssetSummarySystemGenAiAssetSummaryPipelineEndCA0B2CF7",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiAssetSummaryS-54oEWSm0j3rk",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataNestedStackNestedStackS-12JQQ3QECJU9K",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiAssetSummarySystemGenAiAssetSummarySummarizeAssetA687A473",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiAssetSummaryS-puscgZLKtazU",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataNestedStackNestedStackS-12JQQ3QECJU9K",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiAssetSummaryVamsExecuteSystemGenAiAssetSummary16B2AB32",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiAssetSummaryV-jHyBvHep7jlZ",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataNestedStackNestedStackS-12JQQ3QECJU9K",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536",
+        "physicalId": "vams-core-corpus-us-east--CustomCDKBucketDeploymen-AeETyqXhEkIG",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataBlenderRender491BB9DE",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataBlend-AFAnK5PtW7po",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataConstructPipeline8E2A3005",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataConst-Qu6opM6TXHix",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataGenerateEmbeddingEED37FBE",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataGener-KmjSafiF3H5z",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataGenerateMetadata2A7639D4",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataGener-MNG5FGIVm4S4",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataMediaExtract27B2400F",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataMedia-RrgsIS29pooq",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataOpenPipeline92D46F9E",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataOpenP-EHrj9y4wvPck",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataPipelineEnd99F4F054",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataPipel-G515Q9fLUHlF",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataProcessingStateMachine6910EBBB",
+        "physicalId": "arn:aws:states:us-east-1:111111111111:stateMachine:SystemGenAiMetadataProcessingStateMachine6910EBBB-WqQcxDECoqpA",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::StepFunctions::StateMachine"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataProcessingStateMachineLogGroup50FC3409",
+        "physicalId": "/aws/vendedlogs/VAMSStateMachine-SystemGenAiMetadatabb64d803b9",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataRegistrationProviderframeworkonEvent6337778F",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataRegis-J5cvRXxEJhqr",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataRender3d9E2CAD27",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataRende-ThCaA4YTfUEj",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "SystemGenAiMetadataSegmentAnalyzeD8CB4870",
+        "physicalId": "vams-core-corpus-us-east--SystemGenAiMetadataSegme-Wq79Y8X0Vrgy",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "VamsExecuteSystemGenAiMetadataPipelineA834A78A",
+        "physicalId": "vams-core-corpus-us-east--VamsExecuteSystemGenAiMe-fY2bB0Dmm97y",
+        "stack": "vams-core-corpus-us-east-1-PipelineBuilderN-SystemGenAiMetadataPipelineNestedStackSyst-2454BIP1KH55",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "ResourceNameChunk07B3396A1",
+        "physicalId": "/vams-corpus-us-east-1/resourceNamesChunks/0",
+        "stack": "vams-core-corpus-us-east-1",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameChunk1179C7DB5",
+        "physicalId": "/vams-corpus-us-east-1/resourceNamesChunks/1",
+        "stack": "vams-core-corpus-us-east-1",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameChunk213470639",
+        "physicalId": "/vams-corpus-us-east-1/resourceNamesChunks/2",
+        "stack": "vams-core-corpus-us-east-1",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameChunk36BA07C57",
+        "physicalId": "/vams-corpus-us-east-1/resourceNamesChunks/3",
+        "stack": "vams-core-corpus-us-east-1",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameChunk4239DF32D",
+        "physicalId": "/vams-corpus-us-east-1/resourceNamesChunks/4",
+        "stack": "vams-core-corpus-us-east-1",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameChunk540A54773",
+        "physicalId": "/vams-corpus-us-east-1/resourceNamesChunks/5",
+        "stack": "vams-core-corpus-us-east-1",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameChunk610B5DAEC",
+        "physicalId": "/vams-corpus-us-east-1/resourceNamesChunks/6",
+        "stack": "vams-core-corpus-us-east-1",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamcloudwatchLogGroupsauditActionsCE3C718E",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/cloudwatchLogGroups/auditActions",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamcloudwatchLogGroupsauditAuthChangesEDCA8A4D",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/cloudwatchLogGroups/auditAuthChanges",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamcloudwatchLogGroupsauditAuthOtherB934405A",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/cloudwatchLogGroups/auditAuthOther",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamcloudwatchLogGroupsauditAuthentication29ADD743",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/cloudwatchLogGroups/auditAuthentication",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamcloudwatchLogGroupsauditAuthorizationB9132121",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/cloudwatchLogGroups/auditAuthorization",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamcloudwatchLogGroupsauditErrors90C73549",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/cloudwatchLogGroups/auditErrors",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamcloudwatchLogGroupsauditFileDownload5700F621",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/cloudwatchLogGroups/auditFileDownload",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamcloudwatchLogGroupsauditFileDownloadStreamed10660908",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/cloudwatchLogGroups/auditFileDownloadStreamed",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamcloudwatchLogGroupsauditFileUploadC0729527",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/cloudwatchLogGroups/auditFileUpload",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesapiKeyStorage8290FFB5",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/apiKeyStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesappFeatureEnabledStorage7453C911",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/appFeatureEnabledStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetFileMetadataStorageEF568EBC",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetFileMetadataStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetFileMetadataVersionsStorageB7ECAC75",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetFileMetadataVersionsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetFileVersionHistoryStorage4B5B3A5D",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetFileVersionHistoryStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetFileVersionsStorage4578B72D",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetFileVersionsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetHistoryStorage6E477A9C",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetHistoryStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetLinksMetadataStorageE360072A",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetLinksMetadataStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetLinksStorageV21C8BD78E",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetLinksStorageV2",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetStorage5FCD9D13",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetUploadsStorage8CBA7337",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetUploadsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesassetVersionsStorage05CBD8E1",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/assetVersionsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesauditLogQueriesStorage24B761EB",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/auditLogQueriesStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesauthEntitiesStorage2773B210",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/authEntitiesStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablescommentStorageE027A781",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/commentStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablescomplianceAssetStateStorage29623040",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/complianceAssetStateStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablescomplianceAuditStorageF0561AAC",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/complianceAuditStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablescomplianceCascadeStorage70E2A685",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/complianceCascadeStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablescomplianceEvaluationStorageFAB4BDC3",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/complianceEvaluationStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablescomplianceSchemaStorage0C2A0690",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/complianceSchemaStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesconstraintsStorage1BD873AD",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/constraintsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesdatabaseMetadataStorageC5F2ABA9",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/databaseMetadataStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesdatabaseStorage433EE81B",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/databaseStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesdatasetCatalogStateStorage013871C4",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/datasetCatalogStateStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesdatasetQueryStorage45A21D07",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/datasetQueryStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesfileAttributeStorage50713243",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/fileAttributeStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslargeObjectCopyJobsStorage2E177635",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/largeObjectCopyJobsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslegacyassetFileVersionsStorageV1C608FDB8",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/legacy/assetFileVersionsStorageV1",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslegacyassetLinksStorageEAA2C185",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/legacy/assetLinksStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslegacyassetVersionsStorageV1B07FDB2B",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/legacy/assetVersionsStorageV1",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslegacycommentStorageV1382D6580",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/legacy/commentStorageV1",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslegacymetadataSchemaStorage0D17D11B",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/legacy/metadataSchemaStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslegacymetadataStorage5A1D53AF",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/legacy/metadataStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslegacysubscriptionsStorageV13D92933C",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/legacy/subscriptionsStorageV1",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslegacytagStorageAE5FF7BF",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/legacy/tagStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableslegacytagTypeStorage458A0E70",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/legacy/tagTypeStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesmetadataSchemaStorageV205BD49AB",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/metadataSchemaStorageV2",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineExecutionInputConfigurationStorage3E353EDD",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineExecutionInputConfigurationStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineExecutionInputFilesStorage3F34022F",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineExecutionInputFilesStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineExecutionInputMetadataStorage06F90681",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineExecutionInputMetadataStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineExecutionLogsStorageA64CA1A4",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineExecutionLogsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineExecutionOutputFilesStorage6C50DDFD",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineExecutionOutputFilesStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineExecutionOutputMetadataStorage7F00CDC8",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineExecutionOutputMetadataStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineExecutionOutputResultsStorageF19198D8",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineExecutionOutputResultsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineExecutionsStorage2149E679",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineExecutionsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineStorageE162BF43",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineStorageV28E2A1EDA",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineStorageV2",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineTemplateTagSchemaStorage6A198B53",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineTemplateTagSchemaStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablespipelineTemplatesStorageB177B4D5",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/pipelineTemplatesStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesrolesStorage228B01D1",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/rolesStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTabless3AssetBucketsStorageCDF34C37",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/s3AssetBucketsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablessubscriptionsStorage1CCAACF1",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/subscriptionsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablessyncTrackingOutboundStorageD4D984C3",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/syncTrackingOutboundStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablestagStorageEA3BE329",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/tagStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablestagTypeStorage59A7D134",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/tagTypeStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesuserRolesStorage9EBC8850",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/userRolesStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesuserStorage8909499D",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/userStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesvectorEmbeddingsStorage56EE940C",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/vectorEmbeddingsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesworkflowExecutionConfigurationStorage5084736F",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/workflowExecutionConfigurationStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesworkflowExecutionInputsStorage124AD4E8",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/workflowExecutionInputsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesworkflowExecutionLocksStorage4A0B98DE",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/workflowExecutionLocksStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesworkflowExecutionsStorage2348534F",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/workflowExecutionsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesworkflowExecutionsStorageV2713C6896",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/workflowExecutionsStorageV2",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesworkflowStorageC52D56AF",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/workflowStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesworkflowStorageV2128DED29",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/workflowStorageV2",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTablesworkflowTriggersStorageD8CFBE03",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/workflowTriggersStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamdynamoTableszipDownloadRequestsStorageC6537F56",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/dynamoTables/zipDownloadRequestsStorage",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamintegrationorchestrationBusArn00D5B159",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/integration/orchestrationBusArn",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamintegrationorchestrationEventSourcePrefix6C7C6BB4",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/integration/orchestrationEventSourcePrefix",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParams3BucketsartefactsCEF56B93",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/s3Buckets/artefacts",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParams3BucketsassetAuxiliary2592B68D",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/s3Buckets/assetAuxiliary",
+        "stack": "vams-core-corpus-us-east-1-ResourceNamesBuilderNestedStackResourceNamesBuilderNestedSt-1AGPDKM51VIOJ",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "RestApiGatewayAmplifyConfigAmplifyConfigLambda69538A5B",
+        "physicalId": "vams-core-corpus-us-east--RestApiGatewayAmplifyCon-VBv6dS3Cga7i",
+        "stack": "vams-core-corpus-us-east-1-RestApiNestedStackRestApiNestedStackResourceC9BCE4F1-Y7ZJ1IQ51WZ5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "RestApiGatewayVAMSRESTAPIAccessLogs9EE4DE02",
+        "physicalId": "vams-core-corpus-us-east-1-RestApiNestedStackRestApiNestedStackResourceC9BCE4F1-Y7ZJ1IQ51WZ5-RestApiGatewayVAMSRESTAPIAccessLogs9EE4DE02-21Ssdn8yk1SQ",
+        "stack": "vams-core-corpus-us-east-1-RestApiNestedStackRestApiNestedStackResourceC9BCE4F1-Y7ZJ1IQ51WZ5",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "RestApiGatewayVersionVamsVersionLambda69AD4B74",
+        "physicalId": "vams-core-corpus-us-east--RestApiGatewayVersionVam-53PzT18mc6B8",
+        "stack": "vams-core-corpus-us-east-1-RestApiNestedStackRestApiNestedStackResourceC9BCE4F1-Y7ZJ1IQ51WZ5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "RestApiGatewayapiGatewayAuthorizerRest9AB602A3",
+        "physicalId": "vams-core-corpus-us-east--RestApiGatewayapiGateway-ZM6GZ2dyH4Be",
+        "stack": "vams-core-corpus-us-east-1-RestApiNestedStackRestApiNestedStackResourceC9BCE4F1-Y7ZJ1IQ51WZ5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "AOSSOSSDeploySchemaProviderframeworkonEventB6003D48",
+        "physicalId": "vams-core-corpus-us-east--AOSSOSSDeploySchemaProvi-K7YFdI8ZJHEW",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "AOSSOpensearchServerlessDeploySchemaC9299B56",
+        "physicalId": "vams-core-corpus-us-east--AOSSOpensearchServerless-HMvO6plxE4uG",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "AssetIndexerSqsDLQE4D4CACF",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-SearchBuilder-AssetIndexerSqsDLQE4D4CACF-l2x4WCxGMvVq",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "AssetIndexerSqsQueue13459530",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-corpus-us-east-1-assetIndexer",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "FileIndexerSqsDLQ008F51AE",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-SearchBuilderN-FileIndexerSqsDLQ008F51AE-oC3snEXHRsCz",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "FileIndexerSqsQueue5F294ECC",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-corpus-us-east-1-fileIndexer",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "LateCoreResourceNameopenSearchassetIndexName6655065C",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/openSearch/assetIndexName",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "LateCoreResourceNameopenSearchendpoint0A9F1130",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/openSearch/endpoint",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "LateCoreResourceNameopenSearchfileIndexName8AAF685C",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/openSearch/fileIndexName",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamCrOsReindexer37AF042D",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/lambdaFunctions/crOsReindexer",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "ResourceNameParamVectorReindexerFC4F8D8B",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/lambdaFunctions/vectorReindexer",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "VectorIndexingSystemWorkflowLaunchDLQAA0DB009",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-Search-VectorIndexingSystemWorkflowLaunc-ugSuPunCLthr",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "VectorIndexingSystemWorkflowLaunchQueue49D54D8C",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-Search-VectorIndexingSystemWorkflowLaunc-bxSxfIypY7gI",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "VectorIndexingVectorEmbeddingReadyRule76031045",
+        "physicalId": "vams-corpus-us-east-1-orchestration|vams-core-corpus-us-east--VectorIndexingVectorEmbed-TFQOQ3bV6kH0",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Events::Rule"
+    },
+    {
+        "logicalId": "VectorIndexingVectorEmbeddingReadyRuleDLQ8539AF40",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-Search-VectorIndexingVectorEmbeddingRead-aCQGKIUpl5xZ",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "VectorIndexingVectorIndexerDLQ43D88FAB",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-Search-VectorIndexingVectorIndexerDLQ43D-xLMWLQ3xm93s",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "VectorIndexingVectorIndexerQueue61252D31",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-Search-VectorIndexingVectorIndexerQueue6-cnXWyZut1Nu9",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "VectorIndexingVectorReindexerAsyncDLQB60B9EFF",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-Search-VectorIndexingVectorReindexerAsyn-7aRERdGSVCxp",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "VectorIndexingsystemWorkflowLauncher46522329",
+        "physicalId": "vams-core-corpus-us-east--VectorIndexingsystemWork-j0AwN25VBG6D",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "VectorIndexingvectorIndexer522F4BF2",
+        "physicalId": "vams-core-corpus-us-east--VectorIndexingvectorInde-kBpTDxGfh2fl",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "VectorIndexingvectorReindexer805C9493",
+        "physicalId": "vams-core-corpus-us-east--VectorIndexingvectorRein-0EvAbZQb6q91",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "assetIndexer244CEBFD",
+        "physicalId": "vams-core-corpus-us-east-1-Se-assetIndexer244CEBFD-7SR2w7qvWHQB",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "crOsReindexer518D309B",
+        "physicalId": "vams-core-corpus-us-east-1-S-crOsReindexer518D309B-Whu8ui6NaSla",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "fileIndexerB97C04BF",
+        "physicalId": "vams-core-corpus-us-east-1-Sea-fileIndexerB97C04BF-umd2jh7LOKSC",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "searchF2A83B93",
+        "physicalId": "vams-core-corpus-us-east-1-SearchBu-searchF2A83B93-V0UQbnRWQ7en",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "vectorSearchServiceF281F924",
+        "physicalId": "vams-core-corpus-us-east--vectorSearchServiceF281F-lXOohfhGyzUa",
+        "stack": "vams-core-corpus-us-east-1-SearchBuilderNestedStackSearchBuilderNestedStackResource8DB-GE6MCSCFN8L5",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C5308MiB4096MiBEFCFB1E0",
+        "physicalId": "vams-core-corpus-us-east--CustomCDKBucketDeploymen-oxDQy4uVwptr",
+        "stack": "vams-core-corpus-us-east-1-StaticWebNestedStackStaticWebNestedStackResourceA50496C2-1KL54QFE3DDLD",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "CustomS3AutoDeleteObjectsCustomResourceProviderHandler9D90184F",
+        "physicalId": "vams-core-corpus-us-east--CustomS3AutoDeleteObject-3pzpSsjpMpFY",
+        "stack": "vams-core-corpus-us-east-1-StaticWebNestedStackStaticWebNestedStackResourceA50496C2-1KL54QFE3DDLD",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "LateCoreResourceNamewebdeployedUrl5E60E16E",
+        "physicalId": "/vams-corpus-us-east-1/resourceNames/web/deployedUrl",
+        "stack": "vams-core-corpus-us-east-1-StaticWebNestedStackStaticWebNestedStackResourceA50496C2-1KL54QFE3DDLD",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "WebAppAccessLogsBucket12129F91",
+        "physicalId": "vams-core-corpus-us-east--webappaccesslogsbucket12-8ru7t7cat3n7",
+        "stack": "vams-core-corpus-us-east-1-StaticWebNestedStackStaticWebNestedStackResourceA50496C2-1KL54QFE3DDLD",
+        "type": "AWS::S3::Bucket"
+    },
+    {
+        "logicalId": "WebAppBucket8F6FA179",
+        "physicalId": "vams-core-corpus-us-east-1-st-webappbucket8f6fa179-scnpuguyh4cw",
+        "stack": "vams-core-corpus-us-east-1-StaticWebNestedStackStaticWebNestedStackResourceA50496C2-1KL54QFE3DDLD",
+        "type": "AWS::S3::Bucket"
+    },
+    {
+        "logicalId": "WebUrlDeploymentParamSSM6A807902",
+        "physicalId": "/vams-corpus-us-east-1/web/deployedUrl",
+        "stack": "vams-core-corpus-us-east-1-StaticWebNestedStackStaticWebNestedStackResourceA50496C2-1KL54QFE3DDLD",
+        "type": "AWS::SSM::Parameter"
+    },
+    {
+        "logicalId": "apiOriginVerifyRotationF86DC85D",
+        "physicalId": "vams-core-corpus-us-east--apiOriginVerifyRotationF-zTQuLWBH01mZ",
+        "stack": "vams-core-corpus-us-east-1-StaticWebNestedStackStaticWebNestedStackResourceA50496C2-1KL54QFE3DDLD",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "AccessLogsBucket83982689",
+        "physicalId": "vams-core-corpus-us-east--accesslogsbucket83982689-vyo80xiifuwb",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::S3::Bucket"
+    },
+    {
+        "logicalId": "ActionsAuditLogGroup58BDB6A4",
+        "physicalId": "/aws/vendedlogs/VAMSAuditActions-87923c3b34",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "ApiKeyStorageTableC0EE205D",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-ApiKeyStorageTableC0EE205D-1EHBDFQ3DS7QZ",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AppFeatureEnabledStorageTableE3B8CA5B",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AppFeatureEnabledStorageTableE3B8CA5B-14IKJ32T7GQGB",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "ArtefactsBucketE018A141",
+        "physicalId": "vams-core-corpus-us-east-1-artefactsbuckete018a141-uk5mxev4l1uu",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::S3::Bucket"
+    },
+    {
+        "logicalId": "AssetAuxiliaryBucket81B76230",
+        "physicalId": "vams-core-corpus-us-east--assetauxiliarybucket81b7-eeab6hawzg6c",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::S3::Bucket"
+    },
+    {
+        "logicalId": "AssetBucket1D025086",
+        "physicalId": "vams-core-corpus-us-east-1-sto-assetbucket1d025086-7mosjg2r03fk",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::S3::Bucket"
+    },
+    {
+        "logicalId": "AssetFileMetadataStorageTableV29E304C91",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetFileMetadataStorageTableV29E304C91-DY757PEKCSKH",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetFileMetadataVersionsStorageTableBE8629C8",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetFileMetadataVersionsStorageTableBE8629C8-UMSNITPW3TR9",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetFileVersionHistoryStorageTable96D2064A",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetFileVersionHistoryStorageTable96D2064A-6VVKF4QOVMYN",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetFileVersionsStorageTable81C68184",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetFileVersionsStorageTable81C68184-1EYYVDV4YO81Q",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetFileVersionsStorageTableV2C5D30717",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetFileVersionsStorageTableV2C5D30717-QRTRCQM1UAZU",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetHistoryStorageTable06CEC8D4",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetHistoryStorageTable06CEC8D4-I6XGZZVX1VYV",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetIndexerSnsTopicC7EBF843",
+        "physicalId": "arn:aws:sns:us-east-1:111111111111:vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetIndexerSnsTopicC7EBF843-I3elXjrbncct",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SNS::Topic"
+    },
+    {
+        "logicalId": "AssetLinksMetadataStorageTable2BEBF5DF",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetLinksMetadataStorageTable2BEBF5DF-U0RWMXONO0U5",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetLinksStorageTable70BE6FEF",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetLinksStorageTable70BE6FEF-YBOP6RDWB803",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetLinksStorageTableV229D93F61E",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetLinksStorageTableV229D93F61E-6W19AA3V49EC",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetLocationIndexMarkerProviderframeworkonEvent2908DA57",
+        "physicalId": "vams-core-corpus-us-east--AssetLocationIndexMarker-V6Yie5f9HLE0",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "AssetStorageTable53D33AD8",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetStorageTable53D33AD8-1ODC7IW3H78JS",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetUploadsStorageTable3286DFF2",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetUploadsStorageTable3286DFF2-1FQEWTPGLHE5E",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetVersionsStorageTableF2B32D53",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetVersionsStorageTableF2B32D53-1BLARF69X86BI",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AssetVersionsStorageTableV255D42575",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AssetVersionsStorageTableV255D42575-1DNSJY7W2AAK2",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AuditLogQueriesStorageTable7427CB64",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AuditLogQueriesStorageTable7427CB64-F1WR58LZZ8L5",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AuthChangesAuditLogGroup4335AFAF",
+        "physicalId": "/aws/vendedlogs/VAMSAuditAuthChanges-a92207ce27",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "AuthEntitiesTableF0764978",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-AuthEntitiesTableF0764978-XJC915CW7650",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "AuthOtherAuditLogGroup5B381FC4",
+        "physicalId": "/aws/vendedlogs/VAMSAuditAuthOther-86e1483db1",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "AuthenticationAuditLogGroupEBDB1102",
+        "physicalId": "/aws/vendedlogs/VAMSAuditAuthentication-5331b771b3",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "AuthorizationAuditLogGroup39F855AA",
+        "physicalId": "/aws/vendedlogs/VAMSAuditAuthorization-46440b022e",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "BucketNotificationsHandler050a0587b7544547bf325f094a3db8347ECC3691",
+        "physicalId": "vams-core-corpus-us-east--BucketNotificationsHandl-37xfaLNGWNm6",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "CommentStorageTable7CA075BD",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-CommentStorageTable7CA075BD-1QKWW6Z2BJIII",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "CommentStorageTableV2DE28C52B",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-CommentStorageTableV2DE28C52B-F8YDGXMNRBTX",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "ComplianceAssetStateStorageTableDBC793CF",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-ComplianceAssetStateStorageTableDBC793CF-1GSSORKO1E3PJ",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "ComplianceAuditStorageTableCBF061FE",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-ComplianceAuditStorageTableCBF061FE-14V43WNVI56OA",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "ComplianceCascadeStorageTableD29BA88B",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-ComplianceCascadeStorageTableD29BA88B-DXJW4YUY3RV3",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "ComplianceEvaluationStorageTable58C07FFA",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-ComplianceEvaluationStorageTable58C07FFA-GUT4XL9FH52S",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "ComplianceJobDLQ8F9AD097",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-StorageResource-ComplianceJobDLQ8F9AD097-6j9PIApo683n",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "ComplianceJobQueue26F14374",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-StorageResour-ComplianceJobQueue26F14374-e4aBouWjv9tG",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "ComplianceSchemaStorageTable28EAB903",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-ComplianceSchemaStorageTable28EAB903-1083O8I751TY0",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "ComplianceTriggerDLQ831C99B7",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-StorageReso-ComplianceTriggerDLQ831C99B7-Zk80PNsshhIV",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "ComplianceTriggerQueueEADD2510",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-StorageRe-ComplianceTriggerQueueEADD2510-8kOfKFXZF1SN",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "ConstraintsStorageTable2EE67F13",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-ConstraintsStorageTable2EE67F13-RO678TXE0KY2",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536",
+        "physicalId": "vams-core-corpus-us-east--CustomCDKBucketDeploymen-76XPGHJyjsaA",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "DatabaseIndexerSnsTopic9F52BE03",
+        "physicalId": "arn:aws:sns:us-east-1:111111111111:vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-DatabaseIndexerSnsTopic9F52BE03-sguAaYivygdX",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SNS::Topic"
+    },
+    {
+        "logicalId": "DatabaseMetadataStorageTableV2C3C58B14",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-DatabaseMetadataStorageTableV2C3C58B14-JX6DUEWXFWYP",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "DatabaseStorageTableDBD3FB36",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-DatabaseStorageTableDBD3FB36-1XNOF4WK96FGX",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "DatasetCatalogStateStorageTable2EB5DFC8",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-DatasetCatalogStateStorageTable2EB5DFC8-4WNF0NUYH5DN",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "DatasetQueryStorageTableD7B4CA31",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-DatasetQueryStorageTableD7B4CA31-P7UF1XGZBI2T",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "ErrorsAuditLogGroupA851FF18",
+        "physicalId": "/aws/vendedlogs/VAMSAuditErrors-fe63a9965f",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "EventEmailSubscriptionTopic33E4DFDD",
+        "physicalId": "arn:aws:sns:us-east-1:111111111111:vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-EventEmailSubscriptionTopic33E4DFDD-kCs6jT4anR2k",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SNS::Topic"
+    },
+    {
+        "logicalId": "FileAttributeStorageTableV28983992C",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-FileAttributeStorageTableV28983992C-1MS9SEFEURDGW",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "FileDownloadAuditLogGroupE17D12B8",
+        "physicalId": "/aws/vendedlogs/VAMSAuditFileDownload-16db647c19",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "FileDownloadStreamedAuditLogGroup713BD1BB",
+        "physicalId": "/aws/vendedlogs/VAMSAuditFileDownloadStreamed-453ba3beba",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "FileIndexerSnsTopic6EAE60F4",
+        "physicalId": "arn:aws:sns:us-east-1:111111111111:vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-FileIndexerSnsTopic6EAE60F4-O0T2iiUp2F9H",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SNS::Topic"
+    },
+    {
+        "logicalId": "FileUploadAuditLogGroup23A3F85B",
+        "physicalId": "/aws/vendedlogs/VAMSAuditFileUpload-3dcdb46ae0",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "LargeObjectCopyJobsStorageTable8B53B56F",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-LargeObjectCopyJobsStorageTable8B53B56F-M3VCPWK9ZSK7",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "MetadataSchemaStorageTableD7C756BB",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-MetadataSchemaStorageTableD7C756BB-CUNDJL5AA6B5",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "MetadataSchemaStorageTableV281360BA1",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-MetadataSchemaStorageTableV281360BA1-COVFLWZDYTKJ",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "MetadataStorageTable8114119D",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-MetadataStorageTable8114119D-18OTN7NN1NZ6V",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "OrchestrationBus5687FC3C",
+        "physicalId": "vams-corpus-us-east-1-orchestration",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Events::EventBus"
+    },
+    {
+        "logicalId": "OrchestrationBusAuditLogGroup2B56FF84",
+        "physicalId": "/aws/vendedlogs/VAMSOrchestrationBusAudit-d453fb526b",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Logs::LogGroup"
+    },
+    {
+        "logicalId": "OrchestrationBusAuditRuleECF60EDC",
+        "physicalId": "vams-corpus-us-east-1-orchestration|vams-core-corpus-us-east--OrchestrationBusAuditRule-NYMVY6VDBpWm",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Events::Rule"
+    },
+    {
+        "logicalId": "PipelineExecutionInputConfigurationStorageTable1E594744",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineExecutionInputConfigurationStorageTable1E594744-DCUYJQFGFDZE",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineExecutionInputFilesStorageTable0B4E325A",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineExecutionInputFilesStorageTable0B4E325A-1NHITQA6AH47H",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineExecutionInputMetadataStorageTableB7CBA97E",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineExecutionInputMetadataStorageTableB7CBA97E-1TJVPQ7Q02KDC",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineExecutionLogsStorageTableF0E75D71",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineExecutionLogsStorageTableF0E75D71-OKW7C1DHV5T1",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineExecutionOutputFilesStorageTableF77452C8",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineExecutionOutputFilesStorageTableF77452C8-R793Q4O5ZLOB",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineExecutionOutputMetadataStorageTable78C4DEBA",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineExecutionOutputMetadataStorageTable78C4DEBA-H5B5FISEX9JE",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineExecutionOutputResultsStorageTable04B3C266",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineExecutionOutputResultsStorageTable04B3C266-GDLI0MXX82FC",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineExecutionsStorageTable1542E221",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineExecutionsStorageTable1542E221-1ABV1YV2EZIP8",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineStorageTable7327C85A",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineStorageTable7327C85A-1MCYBE47YUH5V",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineStorageTableV2B2C59345",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineStorageTableV2B2C59345-S7U3QTSGPH6G",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineTemplateTagSchemaStorageTable376AB22D",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineTemplateTagSchemaStorageTable376AB22D-25OEIRVE3PYK",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PipelineTemplatesStorageTable3710097C",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-PipelineTemplatesStorageTable3710097C-4LITM9CYXZ1",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "PopulateS3AssetBucketsTableLambdaF805932E",
+        "physicalId": "vams-core-corpus-us-east--PopulateS3AssetBucketsTa-vxBAvGRcZKng",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "PopulateS3AssetBucketsTableProviderframeworkonEvent7AD8C3A8",
+        "physicalId": "vams-core-corpus-us-east--PopulateS3AssetBucketsTa-aw6o4L9ElMt6",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "RolesStorageTable367C5B77",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-RolesStorageTable367C5B77-WNPQFXTMLXPM",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "S3AssetBucketsStorageTable237D6353",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-S3AssetBucketsStorageTable237D6353-1BAPZH83576PH",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "SubscriptionsStorageTable031C543B",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-SubscriptionsStorageTable031C543B-1W7TJN36LLJSZ",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "SubscriptionsStorageTableV2A63EB21D",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-SubscriptionsStorageTableV2A63EB21D-LMDOTQXVLZYZ",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "SyncTrackingOutboundStorageTable32739CA0",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-SyncTrackingOutboundStorageTable32739CA0-1GDVK3ZL38U58",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "TagStorageTable985EC4E9",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-TagStorageTable985EC4E9-11CINAH7S25N4",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "TagStorageTableV260AB7BD9",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-TagStorageTableV260AB7BD9-IN88BYHRPGMK",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "TagTypeStorageTableED47C827",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-TagTypeStorageTableED47C827-1OVKHD9Y9HYFJ",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "TagTypeStorageTableV2E04CE524",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-TagTypeStorageTableV2E04CE524-1JZOIRAPA8DFA",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "UserRolesStorageTableD3B8AD97",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-UserRolesStorageTableD3B8AD97-ZYLY06ASI2JO",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "UserStorageTable42BB8693",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-UserStorageTable42BB8693-1QJLD48ZJXG3F",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "VectorEmbeddingsStorageTable808EF2FC",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-VectorEmbeddingsStorageTable808EF2FC-1PAHB9XGSLXJW",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "WorkflowExecutionConfigurationStorageTable23597A82",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-WorkflowExecutionConfigurationStorageTable23597A82-4O68QJ2FUERB",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "WorkflowExecutionInputsStorageTableB2E3D9FE",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-WorkflowExecutionInputsStorageTableB2E3D9FE-1D8SALF7D6IK3",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "WorkflowExecutionLocksStorageTable14093E85",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-WorkflowExecutionLocksStorageTable14093E85-1L4WC7LNBEOVM",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "WorkflowExecutionsStorageTableA623A84A",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-WorkflowExecutionsStorageTableA623A84A-17UXIMR3VA6IT",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "WorkflowExecutionsStorageTableV2EC4E2686",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-WorkflowExecutionsStorageTableV2EC4E2686-J9WD5U0FSD5P",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "WorkflowStorageTable68920EBC",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-WorkflowStorageTable68920EBC-VB2YPB9EZKFY",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "WorkflowStorageTableV2EA3F28EF",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-WorkflowStorageTableV2EA3F28EF-1GY0T1KA3659Y",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "WorkflowTriggersStorageTable55E3481B",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-WorkflowTriggersStorageTable55E3481B-SJQQS156Y98U",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "ZipDownloadRequestsStorageTable019BB517",
+        "physicalId": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-ZipDownloadRequestsStorageTable019BB517-OL0E2E0DZ0YF",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::DynamoDB::Table"
+    },
+    {
+        "logicalId": "assetIndexerSnsQueuing936BAC82",
+        "physicalId": "vams-core-corpus-us-east--assetIndexerSnsQueuing93-NSOw4ZpKTRLP",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "bucketSyncCreatedDLQvamscorecorpususeast1StorageResourcesBuilderAssetBucketFE93B610",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-Storag-bucketSyncCreatedDLQvamscorecorpus-E0UOgVeMJDD3",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "bucketSyncCreatedvamscorecorpususeast1StorageResourcesBuilderAssetBucket1A5D1449",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-corpus-us-east-1-bucketSyncCreated--0",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "bucketSyncDeletedDLQvamscorecorpususeast1StorageResourcesBuilderAssetBucket981ADF8E",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-Storag-bucketSyncDeletedDLQvamscorecorpus-4ZBObqP5PoAT",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "bucketSyncDeletedvamscorecorpususeast1StorageResourcesBuilderAssetBucketB8A75570",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-corpus-us-east-1-bucketSyncDeleted--1",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "bucketSyncRejectedQueueAFC9D9DD",
+        "physicalId": "https://sqs.us-east-1.amazonaws.com/111111111111/vams-core-corpus-us-east-1-StorageR-bucketSyncRejectedQueueAFC9D9DD-HEjHa3lY4Lal",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SQS::Queue"
+    },
+    {
+        "logicalId": "crAssetLocationIndexMarkerEC77853B",
+        "physicalId": "vams-core-corpus-us-east--crAssetLocationIndexMark-pj6tlCb96pqK",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "databaseIndexerSnsQueuing198F01A9",
+        "physicalId": "vams-core-corpus-us-east--databaseIndexerSnsQueuin-b1jN6D4Q4WG7",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "corpususeast1S3ObjectCreatedTopic0F03BABF8",
+        "physicalId": "arn:aws:sns:us-east-1:111111111111:vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-corpususeast1S3ObjectCreatedTopic0F03BABF8-OAIjtE9FxDUl",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SNS::Topic"
+    },
+    {
+        "logicalId": "corpususeast1S3ObjectRemovedTopic10285400D",
+        "physicalId": "arn:aws:sns:us-east-1:111111111111:vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0-corpususeast1S3ObjectRemovedTopic10285400D-6VHvcLoSpl7E",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::SNS::Topic"
+    },
+    {
+        "logicalId": "fileIndexerSnsQueuing77AE052C",
+        "physicalId": "vams-core-corpus-us-east--fileIndexerSnsQueuing77A-2c9G7ZvTd9LU",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "sqsBucketSynccreated0846D0080",
+        "physicalId": "vams-core-corpus-us-east--sqsBucketSynccreated0846-ainI8ZFtY9L0",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    },
+    {
+        "logicalId": "sqsBucketSyncdeleted1749B135D",
+        "physicalId": "vams-core-corpus-us-east--sqsBucketSyncdeleted1749-IvV3r5ixiS11",
+        "stack": "vams-core-corpus-us-east-1-StorageResourcesBuilderNestedStackStorageResourcesBuilderNe-1RLZH1HXOYKK0",
+        "type": "AWS::Lambda::Function"
+    }
+]

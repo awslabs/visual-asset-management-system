@@ -586,7 +586,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "security",
         advanced: true,
-        help: "Advanced. Use custom VAMS stack IAM role mappings from config/policy/iamRoleConfig.json.",
+        help: "Advanced. Use custom VAMS stack IAM role mappings from config/policy/iamRoleConfig.json. The vams-iam-roles tool (docs: Deployment > IAM roles tool) builds the role plan and mapping from cdk.out.",
     },
 
     // ===== Networking (VPC) =====

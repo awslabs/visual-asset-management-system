@@ -167,15 +167,14 @@ Example JSON pattern for scoped + GLOBAL pipelines:
 },
 {
   "name": "{{ROLE_NAME}}-pipelines-global",
-  "description": "View and execute GLOBAL pipelines",
+  "description": "View GLOBAL pipelines (running them needs the Tier 1 execute route)",
   "objectType": "pipeline",
   "criteriaAnd": [
     {"field": "databaseId", "operator": "equals", "value": "GLOBAL"}
   ],
   "criteriaOr": [],
   "groupPermissions": [
-    {"action": "GET", "type": "allow"},
-    {"action": "POST", "type": "allow"}
+    {"action": "GET", "type": "allow"}
   ]
 }
 ```

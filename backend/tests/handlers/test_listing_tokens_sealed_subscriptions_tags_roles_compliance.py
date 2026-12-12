@@ -608,7 +608,8 @@ SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test" 
 @pytest.fixture
 def secret_client(monkeypatch):
     """The process reads its key from this Secrets Manager stand-in, as a cold Lambda would."""
-    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None)
+    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None, failure=None)
+    monkeypatch.setattr(pagingToken, "KEY_FAILURE_RETRY_SECONDS", 0.0)
     monkeypatch.setenv(pagingToken.SECRET_ARN_ENV, SECRET_ARN)
     client = MagicMock()
     client.get_secret_value.return_value = {"SecretString": "k" * 64}
@@ -696,7 +697,7 @@ class _TokenChecks:
         assert secret_client.get_secret_value.call_count == 1
 
     def test_an_unreadable_key_is_a_500_naming_nothing_and_the_next_request_tries_again(
-            self, secret_client):
+            self, secret_client, monkeypatch):
         secret_client.get_secret_value.side_effect = [
             RuntimeError(f"AccessDeniedException on {SECRET_ARN}"), {"SecretString": "k" * 64}]
         status, body = self.listing.call("alice")
@@ -704,6 +705,7 @@ class _TokenChecks:
         text = json.dumps(body)
         assert SECRET_ARN not in text and "AccessDenied" not in text and "secret" not in text.lower()
         assert pagingToken._state["key"] is None
+        monkeypatch.setattr(pagingToken, "KEY_FAILURE_RETRY_SECONDS", 0.0)
         status, body = self.listing.call("alice")
         assert status == 200 and self.listing.page(body)[1], body
         assert secret_client.get_secret_value.call_count == 2
