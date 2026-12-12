@@ -235,7 +235,7 @@ describe("the model id format, for every model id", () => {
 });
 
 describe("cross-Region inference-profile prefixes", () => {
-    test.each(["eu.", "apac.", "au.", "jp.", "in."])(
+    test.each(["eu.", "apac.", "au.", "jp.", "in.", "ca."])(
         "a %s profile is accepted in the commercial partition",
         (prefix) => {
             const mutate = (c: any) => {
@@ -252,6 +252,8 @@ describe("cross-Region inference-profile prefixes", () => {
         ["GovCloud", govCloud, "au."],
         ["GovCloud", govCloud, "jp."],
         ["GovCloud", govCloud, "in."],
+        ["GovCloud", govCloud, "ca."],
+        ["the EU Sovereign Cloud", euSovereign, "ca."],
         ["GovCloud", govCloud, "apac."],
         ["the EU Sovereign Cloud", euSovereign, "eu."],
         ["the EU Sovereign Cloud", euSovereign, "global."],
@@ -528,7 +530,7 @@ describe("a model that refuses a temperature", () => {
         );
     });
 
-    test.each([[HAIKU_55], [SONNET_55]])(
+    test.each([[HAIKU_55], [SONNET_55], ["ca.anthropic.claude-haiku-5-5"]])(
         "an absent temperature resolves to null (none sent) with %s as the analysis model",
         (model) => {
             const mutate = (c: any) => {
