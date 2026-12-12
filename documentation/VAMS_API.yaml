@@ -20831,7 +20831,7 @@ components:
                 primaryTypeOther:
                     type: string
                     maxLength: 30
-                    description: "Custom primary type when primaryType is 'other'"
+                    description: "Custom primary type when primaryType is 'other'. A value holding a control character, or '=?' followed later by '?=' (the RFC 2047 encoded-word form), is refused with 400."
             required:
                 - filePath
                 - primaryType
