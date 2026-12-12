@@ -138,7 +138,7 @@ If one role passes two roles that are both unmapped, their ARNs are identical in
 
 ## The report and `[object Object]`
 
-The report of VAMS 2.7.0 and earlier printed `[object Object]` as the first resource of the `cloudformation:DescribeStacks` statement of the asset bucket registration function. VAMS 2.8.0 prints a token for the pseudo parameter `AWS::StackId` there (`${Token[AWS.StackId.n]}`). That is how the report prints a pseudo parameter that is not a construct reference. The synthesized template is the same as before, so it is only what the report shows; the bundle lists it as `pseudo-parameter`. A tool that reads the report alone resolves it to the stack ID of the nested stack that holds the function.
+Without a VPC, the report of VAMS 2.7.0 and earlier printed `[object Object]` as the first resource of the `cloudformation:DescribeStacks` statement of the asset bucket registration function, and with a VPC it printed a reference to the function's nested stack. VAMS 2.8.0 prints a token for the pseudo parameter `AWS::StackId` there (`${Token[AWS.StackId.n]}`). That is how the report prints a pseudo parameter that is not a construct reference. The synthesized template is the same as before, so it is only what the report shows; the bundle lists it as `pseudo-parameter`. A tool that reads the report alone resolves it to the stack ID of the nested stack that holds the function.
 
 ## For VAMS developers
 
