@@ -106,7 +106,7 @@ describe("countSynthesizedRoles", () => {
             path.join(dir, name),
             JSON.stringify({
                 Resources: Object.fromEntries(types.map((t, i) => [`r${i}`, { Type: t }])),
-            }),
+            })
         );
 
     it("counts roles in the stack and nested templates", () => {

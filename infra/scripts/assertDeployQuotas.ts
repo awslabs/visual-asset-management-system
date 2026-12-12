@@ -108,7 +108,7 @@ function appliedQuota(region: string, serviceCode: string, quotaCode: string): n
                 "--output",
                 "text",
             ],
-            { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+            { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
         ).trim();
         const value = Number(out);
         return Number.isFinite(value) ? value : undefined;
@@ -146,7 +146,7 @@ interface TrailSummary {
 function describeTrails(
     region: string,
     includeShadow: boolean,
-    exec: ExecFn,
+    exec: ExecFn
 ): TrailSummary[] | undefined {
     try {
         const out = exec("aws", [
@@ -172,7 +172,7 @@ const trailKey = (t: TrailSummary) => t.TrailARN ?? t.Name ?? "";
  */
 function regionTrails(
     region: string,
-    exec: ExecFn,
+    exec: ExecFn
 ): { home: string[]; shadow: string[] } | undefined {
     const own = describeTrails(region, false, exec);
     if (own === undefined) return undefined;
@@ -221,7 +221,7 @@ export function checkCloudTrailTrails(
     config: any,
     region: string,
     exec: ExecFn = runAws,
-    env: NodeJS.ProcessEnv = process.env,
+    env: NodeJS.ProcessEnv = process.env
 ): TrailCheckResult {
     if (config?.app?.addStackCloudTrailLogs === false) {
         return {
@@ -273,7 +273,7 @@ export function checkCloudTrailTrails(
             message:
                 `CloudTrail trails in ${region}: ${count} of ${limit} homed here, plus ${shadowCount} ` +
                 `multi-Region or organization trail(s) homed elsewhere (${trails.shadow.join(
-                    ", ",
+                    ", "
                 )}). ` +
                 "If AWS counts those against this Region the stack's trail cannot be created; check " +
                 "manually, or set app.addStackCloudTrailLogs to false.",
@@ -343,7 +343,7 @@ export function checkImportedSubnetAddresses(
     config: any,
     region: string,
     exec: ExecFn = runAws,
-    env: NodeJS.ProcessEnv = process.env,
+    env: NodeJS.ProcessEnv = process.env
 ): SubnetCheckResult {
     const vpc = config?.app?.useGlobalVpc;
     const vpcId = String(vpc?.optionalExternalVpcId ?? "").trim();
@@ -356,7 +356,7 @@ export function checkImportedSubnetAddresses(
     }
     const estimate = estimateSubnetAddresses(config);
     const groups = (["isolated", "private", "public"] as SubnetGroup[]).filter(
-        (g) => listedSubnetIds(vpc, g).length > 0 && estimate[g].low > 0,
+        (g) => listedSubnetIds(vpc, g).length > 0 && estimate[g].low > 0
     );
     if (groups.length === 0) {
         return {
@@ -388,7 +388,7 @@ export function checkImportedSubnetAddresses(
             subnets = JSON.parse(out).Subnets ?? [];
         } catch (error) {
             const stderr = String(
-                (error as { stderr?: unknown })?.stderr ?? (error as Error)?.message,
+                (error as { stderr?: unknown })?.stderr ?? (error as Error)?.message
             );
             if (/InvalidSubnetID\.NotFound/i.test(stderr)) {
                 // A wrong id is a configuration error, not a missing permission.
@@ -396,14 +396,14 @@ export function checkImportedSubnetAddresses(
                 unknown.push(
                     `imported ${group} subnet id(s) not found in ${region}` +
                         (named.length > 0 ? ` (${Array.from(new Set(named)).join(", ")})` : "") +
-                        `: check ${SUBNET_ID_KEYS[group]} and env.region`,
+                        `: check ${SUBNET_ID_KEYS[group]} and env.region`
                 );
                 continue;
             }
             // Keep going: a FAIL already found for another group must not be dropped (exit 1 beats exit 2).
             unknown.push(
                 `could not describe the imported ${group} subnets. Grant ec2:DescribeSubnets or check ` +
-                    `manually that each has at least ${need.low} free addresses (${need.high} recommended)`,
+                    `manually that each has at least ${need.low} free addresses (${need.high} recommended)`
             );
             continue;
         }
@@ -416,19 +416,19 @@ export function checkImportedSubnetAddresses(
         if (below.length > 0) {
             failing.push(
                 `imported ${group} subnet(s) with too few free addresses (${describe(below)}; ` +
-                    `${need.low} needed, ${need.high} recommended)`,
+                    `${need.low} needed, ${need.high} recommended)`
             );
         }
         if (between.length > 0) {
             warning.push(
                 `imported ${group} subnet(s) below the recommended free addresses (${describe(
-                    between,
-                )}; ` + `${need.low} needed, ${need.high} recommended)`,
+                    between
+                )}; ` + `${need.low} needed, ${need.high} recommended)`
             );
         }
         if (below.length === 0 && between.length === 0) {
             ok.push(
-                `${group}: ${subnets.length} checked, each has at least ${need.high} free addresses`,
+                `${group}: ${subnets.length} checked, each has at least ${need.high} free addresses`
             );
         }
     }
@@ -491,7 +491,7 @@ export interface RoleCheckResult {
 export function countSynthesizedRoles(
     cdkOutDir: string,
     configMtimeMs: number,
-    coreStackName?: string,
+    coreStackName?: string
 ): number | undefined {
     try {
         const files = fs.readdirSync(cdkOutDir).filter((f) => f.endsWith(".template.json"));
@@ -503,7 +503,7 @@ export function countSynthesizedRoles(
             if (fs.statSync(full).mtimeMs < configMtimeMs) return undefined;
             const resources = JSON.parse(fs.readFileSync(full, "utf8")).Resources ?? {};
             roles += Object.values(resources).filter(
-                (r: any) => r?.Type === "AWS::IAM::Role",
+                (r: any) => r?.Type === "AWS::IAM::Role"
             ).length;
         }
         return roles > 0 ? roles : undefined;
@@ -526,7 +526,7 @@ export function checkIamRoleHeadroom(
     region: string,
     exec: ExecFn = runAws,
     env: NodeJS.ProcessEnv = process.env,
-    synthesizedRoles?: number,
+    synthesizedRoles?: number
 ): RoleCheckResult {
     let summary: { Roles?: number; RolesQuota?: number };
     try {
@@ -540,7 +540,7 @@ export function checkIamRoleHeadroom(
                 "SummaryMap",
                 "--output",
                 "json",
-            ]),
+            ])
         );
     } catch {
         return {
@@ -646,7 +646,7 @@ function main(): void {
             // masquerade as a clean gate.
             console.log(
                 `  UNKNOWN ${check.quotaName} (${check.quotaCode}) — could not read the quota. ` +
-                    `Grant servicequotas:GetServiceQuota or check manually.`,
+                    `Grant servicequotas:GetServiceQuota or check manually.`
             );
             process.exitCode = 2;
             continue;
@@ -655,12 +655,12 @@ function main(): void {
         const ok = check.configured <= limit;
         console.log(
             `  ${ok ? "OK  " : "FAIL"} ${check.configPath} = ${check.configured}${check.units}, ` +
-                `quota ${check.quotaCode} = ${limit}${check.units}`,
+                `quota ${check.quotaCode} = ${limit}${check.units}`
         );
         if (!ok) {
             failures.push(
                 `${check.configPath} is ${check.configured}${check.units} but this Region's ` +
-                    `"${check.quotaName}" quota is ${limit}${check.units}. ${check.remedy}.`,
+                    `"${check.quotaName}" quota is ${limit}${check.units}. ${check.remedy}.`
             );
         }
     }
@@ -675,7 +675,7 @@ function main(): void {
     console.log(
         `  ${subnetsResult.status === "OK" ? "OK  " : subnetsResult.status} ${
             subnetsResult.message
-        }`,
+        }`
     );
     if (subnetsResult.status === "OK") checked++;
     if (subnetsResult.status === "UNKNOWN") process.exitCode = 2;
@@ -690,9 +690,11 @@ function main(): void {
             path.join(__dirname, "..", "cdk.out"),
             configMtimeMs(),
             config?.name && (config?.app?.baseStackName || process.env.STACK_NAME)
-                ? `${config.name}-core-${config?.app?.baseStackName || process.env.STACK_NAME}-${region}`
-                : undefined,
-        ),
+                ? `${config.name}-core-${
+                      config?.app?.baseStackName || process.env.STACK_NAME
+                  }-${region}`
+                : undefined
+        )
     );
     console.log(`  ${roles.status === "OK" ? "OK  " : roles.status} ${roles.message}`);
     if (roles.status === "OK") checked++;
