@@ -104,7 +104,7 @@ export function catalogRunItemsMax(concurrency: number): number {
 /** A Task state's own bound: its function's timeout plus the margin, so `States.Timeout` can be caught. */
 function stateTimeout(fn: lambda.Function): sfn.Timeout {
     return sfn.Timeout.duration(
-        Duration.seconds(fn.timeout!.toSeconds() + STATE_TIMEOUT_MARGIN_SECONDS)
+        Duration.seconds((fn.timeout?.toSeconds() ?? 900) + STATE_TIMEOUT_MARGIN_SECONDS)
     );
 }
 

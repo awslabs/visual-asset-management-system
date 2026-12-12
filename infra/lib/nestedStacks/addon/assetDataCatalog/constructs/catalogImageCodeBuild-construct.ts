@@ -83,7 +83,9 @@ export class CatalogImageCodeBuildConstruct extends Construct {
             path: CATALOG_LAMBDA_DIR,
             exclude: SOURCE_EXCLUDES,
         });
-        this.imageTag = contentImageTag(sourceAsset.assetHash);
+        // Content-addressed, supplied to the build and consumed by every image reference from this one literal.
+        const imageTag = contentImageTag(sourceAsset.assetHash);
+        this.imageTag = imageTag;
 
         const project = new codebuild.Project(this, "CodeBuild-AssetDataCatalog", {
             description: "Build the Asset Data Catalog pipeline container image and push to ECR",
@@ -93,7 +95,9 @@ export class CatalogImageCodeBuildConstruct extends Construct {
                 privileged: true,
                 environmentVariables: {
                     ECR_REPO_URI: { value: this.repository.repositoryUri },
-                    IMAGE_TAG: { value: this.imageTag },
+                    IMAGE_TAG: {
+                        value: imageTag,
+                    },
                     AWS_ACCOUNT_ID: { value: stack.account },
                     AWS_DEFAULT_REGION: { value: stack.region },
                 },
