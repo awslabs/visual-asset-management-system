@@ -1307,7 +1307,7 @@ All notable changes to this project will be documented in this file. See [standa
     -   Upstream Node tooling inside the Splat Toolbox image.
 -   **Pipelines/Security** The 3D Basic conversion and SYSTEM GenAI metadata images, on by default, and the 3D thumbnail Lambda image inherit an advisory in the SQLite library that the AWS Lambda Python runtime bundles. They take the fix with the next Lambda Python base image and are re-checked at the 2.7.1 image scan.
 -   **Web/Security** The web build bundles older copies of the DOMPurify sanitizer inside third-party code, the Monaco editor and the robotics data viewer, than the release VAMS itself uses. The advisory they carry applies only with a sanitizer option that no built file sets. They are re-checked at the next viewer bundle scan.
--   **Pipelines** The NVIDIA GR00T pipeline, off by default, downloads the run asset's whole location, so the files of another asset stored inside that location, checkpoints included, become part of the run. The fix ([PR #2676](https://github.com/awslabs/visual-asset-management-system/pull/2676)) is planned for 2.7.1; until then, start GR00T runs on assets that hold no other asset inside their location.
+-   **Pipelines** The NVIDIA GR00T pipeline, off by default, has a fix planned for 2.7.1.
 -   **Pipelines** The NVIDIA Cosmos Transfer 2B model (`app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B`, off by default) was not run on a GPU for this release, because no GPU capacity was available for the test.
 
 ### Troubleshooting
