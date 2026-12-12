@@ -59,6 +59,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Execution and role specs match the pages** — The execution detail denied deep link spec expects the page's own 403 and 404 text rather than the API's message, and the seeded role notice spec selects the role named exactly `admin` rather than the first role whose name or description contains it. (issue #2607)
 -   **GenAI metadata records S3 user metadata as text** — The SYSTEM GenAI metadata pipeline decodes a non-ASCII S3 user-metadata value (returned by Amazon S3 as RFC 2047 encoded words) before recording it in `sys_file.s3Metadata`, and cuts it to 500 characters of the decoded text, so no value is stored encoded or cut inside an encoded word. (issue #2593)
 -   **File names with two dots work in the file routes** — File keys and paths refuse `..` only as a whole path segment, including backslash-separated and percent-encoded forms; names such as `a..b.txt`, `..hidden` and `dir..x/file.txt` are accepted by the download, file information, copy, move, archive and delete routes.
+-   **File indexers index S3 user metadata as text** — The search file indexer and the Garnet file indexer decode a non-ASCII S3 user-metadata value (returned by Amazon S3 as RFC 2047 encoded words) before indexing it, as they already did for the primary type, so a search for the text finds the file. A file indexed before this change keeps the encoded form until it is indexed again. (issue #2698)
 
 **Other changes:**
 
