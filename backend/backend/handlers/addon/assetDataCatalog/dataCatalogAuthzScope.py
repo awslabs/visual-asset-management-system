@@ -9,23 +9,43 @@ builds the one ``CompileScope`` the compiler accepts, or refuses.
 
 - Asset scope: the caller's asset GET on the stored row (``authorize_asset``) and the live capability.
 - Database scope: database GET, then the classification of the caller's asset GET lines (FULL, PARTIAL or NONE).
-  Candidates come from the catalog-state GSI, their asset rows from ``batch_get_items``; a row is kept when it is
-  live, not archived and carries ``dataCatalogued``. FULL keeps every such row without ``enforce``; PARTIAL also
+  Candidates come from the catalog-state GSI, their asset rows from ``batch_get_items`` (eventually consistent, so
+  a capability removal or an archive reaches a database scope within seconds, not instantly); a row is kept when it
+  is live, not archived and carries ``dataCatalogued``. FULL keeps every such row without ``enforce``; PARTIAL also
   runs ``enforce(asset, GET)`` per row (memoised on the policy fields). While the compliance quarantine block is
-  on, quarantined assets without an exception are left out.
-- Fail closed: a key ``batch_get_items`` could not resolve, a quarantine state that could not be read, or a
-  candidate denied while the caller's policy could not be read raises ``DataCatalogScopeUnavailable`` (503).
-  An empty key list is never a scope: ``ScopeResult.scope`` is ``None`` when no asset is readable, and the handler
-  answers an empty result before it compiles anything. The whole-database scope (``all_assets_in_database``) is
-  built only for a FULL caller above the cap, and never as a fallback for a failure.
+  on, quarantined assets without an exception are left out (one batch read of the compliance rows per page).
+- Fail closed: a key ``batch_get_items`` could not resolve, a quarantine state that could not be read or whose
+  setting is not configured, or a candidate denied while the caller's policy could not be read raises
+  ``DataCatalogScopeUnavailable`` (503). The scope shrinks only with a warning (``truncated:assets``,
+  ``excluded:quarantined``). An empty key list is never a scope: ``ScopeResult.scope`` is ``None`` when no asset is
+  readable, and the handler answers an empty result before it compiles anything. The whole-database scope
+  (``all_assets_in_database``) is built only for a FULL caller above the cap, and never as a fallback for a failure.
 - No existence leak: a missing, archived, capability-less, moved or denied asset is dropped without a distinct
   answer. A quarantine warning is raised only for an asset the caller may read, so it never tells a caller about an
   asset they are denied.
 - Logs carry counts and milliseconds, never an id or a key.
+
+CONTRACT FOR THE QUERY HANDLERS (P7b):
+
+1. A whole-database scope names no asset key, so its SQL can read quarantined, just-archived and capability-removed
+   assets, and a key-list scope can go stale the same way. Every page of rows and every file resolution (A8, A9)
+   MUST go through ``authorize_page`` before a byte or a value leaves the API, and the handler returns only
+   ``PageResult.rows``. It is the single entry point; the lower-level ``filter_page_assets`` and
+   ``recheck_stored_scope`` are exported for it and for tests.
+2. A stored ``scopeClass`` is never trusted. ``recheck_stored_scope`` returns the caller's CURRENT class and
+   ``authorize_page`` uses it, with the stored class able only to tighten FULL to PARTIAL.
+3. Aggregates cannot be post-filtered, so a database aggregate is refused above the cap (``DataCatalogScopeTooLarge``)
+   and its scope always names keys.
+4. The function must be configured with ``COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD`` set to exactly "true" or "false"
+   (never unset), and, when "true", the compliance asset-state table name and ``dynamodb:BatchGetItem`` on that
+   table. An unset or invalid value answers 503 and logs the missing setting.
+5. The audit of a denial is written once per denied candidate (batched by ``deferred_authorization_audit``): a known
+   cost bounded by the cap, the 5 s budget and the page size.
 """
 
 import hashlib
 import json
+import os
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
@@ -51,8 +71,10 @@ logger = safeLogger(child=True)
 ENUMERATION_BUDGET_SECONDS = 5.0
 # One GSI page. It bounds the work between two budget checks, so the budget can be overshot by one page only.
 ENUMERATION_PAGE_LIMIT = 500
-# The compliance asset-state table's index on (complianceState, databaseId); the core quarantine list reads it too.
-COMPLIANCE_STATE_INDEX = "ComplianceStateIndex"
+# The setting the compliance quarantine block is read from (``app.compliance.quarantineBlocksDownload``). The
+# function that builds or filters a scope must receive it as exactly "true" or "false"; anything else, an unset
+# variable included, is a configuration error and the module fails closed (503) rather than reading it as off.
+QUARANTINE_SETTING_ENV = "COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD"
 CATALOGED_ASSETS_BY_DATABASE_INDEX = "CatalogedAssetsByDatabaseGSI"
 QUARANTINE_EXCLUDED_WARNING = "excluded:quarantined"
 TRUNCATED_ASSETS_WARNING = "truncated:assets"
@@ -159,32 +181,45 @@ def build_asset_scope(database_id: str, asset_id: str, *, generation: Optional[i
 # Quarantine
 # --------------------------------------------------------------------------------------------------------------
 
-def quarantined_asset_ids(database_id: str) -> FrozenSet[str]:
-    """The ids of the database's assets that are quarantined without a granted exception; ``frozenset()`` without a
-    read while the quarantine block is off. A read that fails raises ``DataCatalogScopeUnavailable``: an unread
-    quarantine state is never treated as none."""
-    table = quarantineGuard.compliance_asset_state_table
-    if not quarantineGuard.quarantine_blocks_download or table is None:
+def _quarantine_block_on() -> bool:
+    """Whether the compliance quarantine block is on. The setting must be present: an unset or unreadable value
+    raises ``DataCatalogScopeUnavailable`` (a 503 that names the missing configuration in the log), never a
+    silent "off". The core download handlers read an unset variable as off because their infra sets it only when
+    the block is on; the query functions are wired with an explicit "true" or "false"."""
+    raw = os.environ.get(QUARANTINE_SETTING_ENV)
+    value = raw.strip().lower() if isinstance(raw, str) else None
+    if value not in ("true", "false"):
+        logger.error("The compliance quarantine setting is not configured for this function",
+                     extra={"setting": QUARANTINE_SETTING_ENV})
+        raise DataCatalogScopeUnavailable("quarantine setting not configured")
+    return value == "true"
+
+
+def quarantined_among(database_id: str, asset_ids: Iterable[str]) -> FrozenSet[str]:
+    """The ids among ``asset_ids`` that are quarantined without a granted exception: one ``batch_get_items`` on the
+    compliance asset-state table for exactly these ids (the rows ``check_quarantine_block`` reads), so the cost is
+    the size of the page or candidate batch and never the number of quarantined assets in the database.
+    ``frozenset()`` without a read while the block is off or for no ids. A read that fails or leaves a key
+    unresolved raises ``DataCatalogScopeUnavailable``: an unread quarantine state is never treated as none."""
+    ids = list(dict.fromkeys(asset_ids))
+    if not _quarantine_block_on() or not ids:
         return frozenset()
-    ids: Set[str] = set()
+    table_name = quarantineGuard.compliance_asset_state_table_name
+    if not table_name:
+        logger.error("The compliance asset-state table is not resolved for this function")
+        raise DataCatalogScopeUnavailable("compliance state table not configured")
+    keys = [{"databaseId": database_id, "assetId": asset_id} for asset_id in ids]
     try:
-        kwargs: Dict[str, Any] = {
-            "IndexName": COMPLIANCE_STATE_INDEX,
-            "KeyConditionExpression": Key("complianceState").eq("quarantined") & Key("databaseId").eq(database_id),
-            "ProjectionExpression": "assetId, exceptionGranted",
-        }
-        while True:
-            response = table.query(**kwargs)
-            for item in response.get("Items", []):
-                if not item.get("exceptionGranted"):
-                    ids.add(item["assetId"])
-            if "LastEvaluatedKey" not in response:
-                break
-            kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
-    except (ClientError, KeyError) as error:
+        rows, unresolved = batch_get_items(quarantineGuard.dynamodb, table_name, keys)
+    except ClientError as error:
         logger.warning("Quarantine state could not be read", extra={"errorType": type(error).__name__})
         raise DataCatalogScopeUnavailable("quarantine state unavailable") from error
-    return frozenset(ids)
+    if unresolved:
+        logger.warning("Quarantine state left unresolved", extra={"unresolvedCount": len(unresolved)})
+        raise DataCatalogScopeUnavailable("quarantine state unresolved")
+    return frozenset(row["assetId"] for row in rows
+                     if isinstance(row, dict) and row.get("complianceState") == "quarantined"
+                     and not row.get("exceptionGranted") and "assetId" in row)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -307,7 +342,7 @@ def _authorize_database(claims_and_roles: Dict[str, Any], database_id: str, enfo
 
 def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mode: str, *, max_assets: int,
                          catalog_table, asset_table_name: str, dynamodb, enforcer=None,
-                         clock: Callable[[], float] = time.monotonic, exclude_quarantined: bool = True) -> ScopeResult:
+                         clock: Callable[[], float] = time.monotonic) -> ScopeResult:
     """The scope of a database query for this caller (spec 8.5). Raises ``DataCatalogScopeForbidden`` when the
     caller may not read the database or none of its assets, ``DataCatalogScopeTooLarge`` for an aggregate over the
     cap or the budget, and ``DataCatalogScopeUnavailable`` when the scope cannot be decided in full."""
@@ -315,11 +350,12 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
         raise ValueError("mode must be aggregate, rows or files")
     if isinstance(max_assets, bool) or not isinstance(max_assets, int) or max_assets < 1:
         raise ValueError("max_assets must be a positive integer")
+    if not (claims_and_roles or {}).get("tokens"):
+        raise DataCatalogScopeForbidden()  # before an enforcer exists: the real one cannot be built without a token
     enforcer = _make_enforcer(claims_and_roles, enforcer)
     scope_class = _authorize_database(claims_and_roles, database_id, enforcer)
 
     started = time.perf_counter()
-    quarantined = quarantined_asset_ids(database_id) if exclude_quarantined else frozenset()
     decider = _CandidateDecider(database_id, enforcer) if scope_class == SCOPE_PARTIAL else None
 
     kept: List[str] = []
@@ -340,6 +376,7 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
             ids = [asset_id for asset_id in page if asset_id not in seen]
             seen.update(ids)
             rows = _read_rows(asset_table_name, dynamodb, database_id, ids)
+            readable = []
             for asset_id in ids:
                 row = rows.get(asset_id)
                 if not _is_live_row(row, database_id, asset_id):
@@ -348,7 +385,11 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
                     continue  # an id that cannot be keyed is never kept
                 if decider is not None and not decider.allowed(row, asset_id):
                     continue
-                # Quarantine last, so the warning tells a caller only about an asset they may read.
+                readable.append(asset_id)
+            # Quarantine last, on the assets the caller may read, so the warning never tells a caller about an
+            # asset they are denied. One batch read per page, inside the enumeration budget.
+            quarantined = quarantined_among(database_id, readable)
+            for asset_id in readable:
                 if asset_id in quarantined:
                     quarantine_dropped = True
                     continue
@@ -416,51 +457,66 @@ def _result(scope: Optional[CompileScope], scope_class: str, asset_count: int, c
 # Per page and stored scope
 # --------------------------------------------------------------------------------------------------------------
 
-def filter_page_assets(database_id: str, asset_ids: Iterable[str], scope_class: str, claims_and_roles: Dict[str, Any],
-                       *, asset_table_name: str, dynamodb, enforcer=None) -> Tuple[Set[str], bool, bool]:
-    """The ids of one page's assets the caller may still see: live, not archived, carrying the capability, allowed
-    by ``enforce`` when ``scope_class`` is PARTIAL, and not quarantined. Returns ``(allowed, dropped, quarantined)``:
-    whether any asset was dropped by the liveness, archive, capability or ``enforce`` checks, and whether an asset
-    the caller may read was dropped because it is quarantined. A scope class other than FULL is decided as
-    PARTIAL, so an unknown value never skips ``enforce``."""
+def _filter_page(database_id: str, asset_ids: Iterable[str], live_class: str, claims_and_roles: Dict[str, Any],
+                 stored_scope_class: Optional[str], *, asset_table_name: str, dynamodb,
+                 enforcer) -> Tuple[Set[str], bool, bool]:
     distinct = list(dict.fromkeys(asset_ids))
     if not distinct:
         return set(), False, False
-    quarantined = quarantined_asset_ids(database_id)
+    # The stricter of the stored and the current class: a stored class can only tighten, never loosen.
+    effective = SCOPE_FULL if (live_class == SCOPE_FULL and stored_scope_class in (None, SCOPE_FULL)) else SCOPE_PARTIAL
     rows = _read_rows(asset_table_name, dynamodb, database_id, distinct)
-    decider = None
-    if scope_class != SCOPE_FULL:
-        decider = _CandidateDecider(database_id, _make_enforcer(claims_and_roles, enforcer))
-    allowed: Set[str] = set()
+    decider = _CandidateDecider(database_id, enforcer) if effective != SCOPE_FULL else None
+    readable: List[str] = []
     dropped = False
-    quarantine_dropped = False
     with deferred_authorization_audit():
         for asset_id in distinct:
             row = rows.get(asset_id)
             if not _is_live_row(row, database_id, asset_id) or (decider is not None and not decider.allowed(row, asset_id)):
                 dropped = True
                 continue
-            if asset_id in quarantined:
-                quarantine_dropped = True
-                continue
-            allowed.add(asset_id)
-    return allowed, dropped, quarantine_dropped
+            readable.append(asset_id)
+    quarantined = quarantined_among(database_id, readable)
+    allowed = {asset_id for asset_id in readable if asset_id not in quarantined}
+    return allowed, dropped, len(allowed) != len(readable)
+
+
+def filter_page_assets(database_id: str, asset_ids: Iterable[str], claims_and_roles: Dict[str, Any], *,
+                       asset_table_name: str, dynamodb, enforcer=None,
+                       stored_scope_class: Optional[str] = None) -> Tuple[Set[str], bool, bool]:
+    """The ids of one page's assets the caller may see NOW: the caller's current class is computed here, on every
+    call (a stored class is never trusted; ``stored_scope_class`` can only tighten FULL to PARTIAL). Live, not
+    archived, carrying the capability, allowed by ``enforce`` unless the current class is FULL, and not quarantined.
+    Returns ``(allowed, dropped, quarantined)``: whether any asset was dropped by the liveness, archive,
+    capability or ``enforce`` checks, and whether an asset the caller may read was dropped because it is
+    quarantined. Raises ``DataCatalogScopeForbidden`` when the current class is NONE or there is no token. Handlers
+    call ``authorize_page``, which wraps this."""
+    if not (claims_and_roles or {}).get("tokens"):
+        raise DataCatalogScopeForbidden()
+    enforcer = _make_enforcer(claims_and_roles, enforcer)
+    live_class = classify_database_asset_access(enforcer, [database_id], act="GET").get(database_id, SCOPE_PARTIAL)
+    if live_class == SCOPE_NONE:
+        raise DataCatalogScopeForbidden()
+    return _filter_page(database_id, asset_ids, live_class, claims_and_roles, stored_scope_class,
+                        asset_table_name=asset_table_name, dynamodb=dynamodb, enforcer=enforcer)
 
 
 def recheck_stored_scope(query_record: Dict[str, Any], claims_and_roles: Dict[str, Any], *, asset_table,
-                         enforcer=None) -> bool:
-    """Tier 2 again on a stored query's scope (A7 to A9): an asset scope re-reads the live row and needs the asset
-    GET, a live row and the capability; a database scope needs the database GET and a class other than NONE. A
-    refusal is ``False`` for every reason alike; a read that fails raises ``DataCatalogScopeUnavailable``."""
+                         enforcer=None) -> Optional[str]:
+    """Tier 2 again on a stored query's scope (A7 to A9). Returns ``None`` when the caller is refused (for every
+    reason alike), else the CURRENT class: ``"asset"`` for an asset scope (live row, asset GET, capability) or
+    FULL or PARTIAL for a database scope (database GET and the caller's classification now). Never read
+    ``scopeClass`` from the query record instead of this result. A read that fails raises
+    ``DataCatalogScopeUnavailable``."""
     database_id = query_record.get("databaseId")
     asset_id = query_record.get("assetId")
     if not isinstance(database_id, str) or not database_id:
-        return False
+        return None
     if not (claims_and_roles or {}).get("tokens"):
-        return False
+        return None
     if asset_id is not None:
         if not isinstance(asset_id, str):
-            return False
+            return None
         try:
             row = asset_table.get_item(Key={"databaseId": database_id, "assetId": asset_id},
                                        ConsistentRead=True).get("Item")
@@ -468,10 +524,68 @@ def recheck_stored_scope(query_record: Dict[str, Any], claims_and_roles: Dict[st
             logger.warning("Asset row could not be read", extra={"errorType": type(error).__name__})
             raise DataCatalogScopeUnavailable("asset row unavailable") from error
         if not authorize_asset(row, database_id, asset_id, "GET", claims_and_roles, enforcer=enforcer):
-            return False
-        return _is_live_row(row, database_id, asset_id)
+            return None
+        return SCOPE_ASSET if _is_live_row(row, database_id, asset_id) else None
     try:
-        _authorize_database(claims_and_roles, database_id, _make_enforcer(claims_and_roles, enforcer))
+        return _authorize_database(claims_and_roles, database_id, _make_enforcer(claims_and_roles, enforcer))
     except DataCatalogScopeForbidden:
-        return False
-    return True
+        return None
+
+
+@dataclass(frozen=True)
+class PageResult:
+    rows: Tuple[Dict[str, Any], ...]
+    scope_class: str
+    dropped: bool
+    quarantine_dropped: bool
+
+
+HIDDEN_ASSET_ID_FIELD = "asset_id"
+HIDDEN_DATABASE_ID_FIELD = "database_id"
+
+
+def authorize_page(query_record: Dict[str, Any], rows: Iterable[Dict[str, Any]], claims_and_roles: Dict[str, Any], *,
+                   asset_table, asset_table_name: str, dynamodb, enforcer=None,
+                   strip_hidden: bool = True) -> PageResult:
+    """THE ENTRY POINT for every result page (A8) and every file resolution (A9). A handler must pass each page of
+    rows (or of files) through this function before a byte or a value of it leaves the API, and return only
+    ``PageResult.rows``. Nothing else makes a whole-database scope safe: its SQL names no key, so it can still read
+    quarantined, just-archived and capability-removed assets, and a stored FULL class may be stale.
+
+    It re-runs Tier 2 on the stored scope (``recheck_stored_scope``; ``DataCatalogScopeForbidden`` when refused),
+    takes the caller's CURRENT class, and for a database scope keeps a row only when it carries the hidden
+    ``asset_id`` and ``database_id`` (the compiler adds them to every rows and files query over a database scope),
+    the database is the record's, and the asset passes the page filter. A row without them is dropped (fail
+    closed), so an aggregate, which cannot be filtered, is never served through a database scope here. For an asset
+    scope the rows belong to the one asset; they are returned only while it is readable and not quarantined.
+    ``strip_hidden`` removes the two hidden fields from the rows returned."""
+    current = recheck_stored_scope(query_record, claims_and_roles, asset_table=asset_table, enforcer=enforcer)
+    if current is None:
+        raise DataCatalogScopeForbidden()
+    rows = list(rows)
+    database_id = query_record["databaseId"]
+    enforcer = _make_enforcer(claims_and_roles, enforcer)
+    if current == SCOPE_ASSET:
+        if not rows:
+            return PageResult((), current, False, False)
+        if quarantined_among(database_id, [query_record["assetId"]]):
+            return PageResult((), current, False, True)
+        return PageResult(tuple(_strip(row, strip_hidden) for row in rows), current, False, False)
+    candidates = []
+    for row in rows:
+        asset_id = row.get(HIDDEN_ASSET_ID_FIELD) if isinstance(row, dict) else None
+        if isinstance(asset_id, str) and row.get(HIDDEN_DATABASE_ID_FIELD) == database_id:
+            candidates.append(asset_id)
+    allowed, dropped, quarantine_dropped = _filter_page(
+        database_id, candidates, current, claims_and_roles, query_record.get("scopeClass"),
+        asset_table_name=asset_table_name, dynamodb=dynamodb, enforcer=enforcer)
+    kept = tuple(_strip(row, strip_hidden) for row in rows
+                 if isinstance(row, dict) and row.get(HIDDEN_DATABASE_ID_FIELD) == database_id
+                 and row.get(HIDDEN_ASSET_ID_FIELD) in allowed)
+    return PageResult(kept, current, dropped or len(candidates) != len(rows), quarantine_dropped)
+
+
+def _strip(row: Dict[str, Any], strip_hidden: bool) -> Dict[str, Any]:
+    if not strip_hidden:
+        return row
+    return {k: v for k, v in row.items() if k not in (HIDDEN_ASSET_ID_FIELD, HIDDEN_DATABASE_ID_FIELD)}

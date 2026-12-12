@@ -135,8 +135,12 @@ class World:
             asset_table_name="t-assets", dynamodb=self.ddb, enforcer=enforcer, **kwargs)
 
     def page(self, ids, scope_class, enforcer, database_id=D):
-        return scope.filter_page_assets(database_id, ids, scope_class, CLAIMS, asset_table_name="t-assets",
-                                        dynamodb=self.ddb, enforcer=enforcer)
+        """``scope_class`` is the caller's CURRENT class (FULL or PARTIAL); any other value is a STORED class that
+        can only tighten a current FULL."""
+        known = scope_class in ("FULL", "PARTIAL")
+        self.classes["value"] = scope_class if known else "FULL"
+        return scope.filter_page_assets(database_id, ids, CLAIMS, asset_table_name="t-assets", dynamodb=self.ddb,
+                                        enforcer=enforcer, stored_scope_class=None if known else scope_class)
 
 
 @pytest.fixture(autouse=True)
@@ -154,8 +158,9 @@ def world(monkeypatch):
         classes = {"value": scope.SCOPE_FULL}
         monkeypatch.setattr(scope, "classify_database_asset_access",
                             lambda enforcer, ids, act="GET": {i: classes["value"] for i in ids})
-        monkeypatch.setattr(scope.quarantineGuard, "quarantine_blocks_download", False)
-        monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table", compliance)
+        monkeypatch.setenv(scope.QUARANTINE_SETTING_ENV, "false")
+        monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table_name", "t-compliance")
+        monkeypatch.setattr(scope.quarantineGuard, "dynamodb", ddb)
         w = World(ddb, assets, catalog, compliance)
         w.classes = classes
         yield w
@@ -614,13 +619,13 @@ def test_a_row_that_names_another_asset_is_never_kept(world, monkeypatch):
 def test_recheck_stored_scope_asset(world):
     world.asset("a1")
     record = {"databaseId": D, "assetId": "a1"}
-    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is True
-    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer(denied=["a1"])) is False
-    assert scope.recheck_stored_scope(record, {"tokens": []}, asset_table=world.assets, enforcer=FakeEnforcer()) is False
+    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) in ("asset", "FULL")
+    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer(denied=["a1"])) is None
+    assert scope.recheck_stored_scope(record, {"tokens": []}, asset_table=world.assets, enforcer=FakeEnforcer()) is None
     world.archive("a1")
-    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is False
+    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is None
     gone = {"databaseId": D, "assetId": "ghost"}
-    assert scope.recheck_stored_scope(gone, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is False
+    assert scope.recheck_stored_scope(gone, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is None
 
 
 def test_recheck_stored_scope_needs_the_capability_and_a_live_row(world):
@@ -628,17 +633,17 @@ def test_recheck_stored_scope_needs_the_capability_and_a_live_row(world):
     world.asset("a2", status="archived")
     for asset_id in ("a1", "a2"):
         record = {"databaseId": D, "assetId": asset_id}
-        assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is False
+        assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is None
 
 
 def test_recheck_stored_scope_database(world, monkeypatch):
     record = {"databaseId": D}
-    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is True
+    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) in ("asset", "FULL")
     world.classes["value"] = "NONE"
-    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is False
+    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is None
     world.classes["value"] = "FULL"
     monkeypatch.setattr(scope.DatabaseAccessManager, "get_accessible_database", staticmethod(lambda d, c: None))
-    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is False
+    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is None
 
 
 def test_recheck_stored_scope_read_failure_is_unavailable(world):
@@ -650,14 +655,14 @@ def test_recheck_stored_scope_read_failure_is_unavailable(world):
 
 @pytest.mark.parametrize("record", [{}, {"databaseId": ""}, {"databaseId": 5}, {"databaseId": D, "assetId": 5}])
 def test_recheck_stored_scope_malformed_record_is_denied(world, record):
-    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is False
+    assert scope.recheck_stored_scope(record, CLAIMS, asset_table=world.assets, enforcer=FakeEnforcer()) is None
 
 
 # ---- quarantine ---------------------------------------------------------------------------------------------------
 
 @pytest.fixture
 def quarantine(world, monkeypatch):
-    monkeypatch.setattr(scope.quarantineGuard, "quarantine_blocks_download", True)
+    monkeypatch.setenv(scope.QUARANTINE_SETTING_ENV, "true")
     world.quarantine("a1")
     world.quarantine("a2", exception=True)
     world.quarantine("a3", state="compliant")
@@ -667,37 +672,64 @@ def quarantine(world, monkeypatch):
     return world
 
 
-def test_quarantined_ids_read_the_state_index(quarantine, monkeypatch):
-    assert scope.quarantined_asset_ids("d1") == frozenset({"a1"})
-    assert scope.quarantined_asset_ids("d2") == frozenset({"a4"})
-    assert scope.quarantined_asset_ids("d") == frozenset()  # a similar id is another partition
+def test_quarantined_among_reads_exactly_the_given_ids(quarantine):
+    assert scope.quarantined_among("d1", ["a1", "a2", "a3", "nope"]) == frozenset({"a1"})
+    assert scope.quarantined_among("d2", ["a4", "a1"]) == frozenset({"a4"})
+    assert scope.quarantined_among("d", ["a1"]) == frozenset()  # a similar database id is another partition
 
 
-def test_quarantined_ids_page_the_index(quarantine, monkeypatch):
-    for i in range(30):
-        quarantine.quarantine(f"q{i:02d}")
-    calls = []
-    real = quarantine.compliance
+def test_the_page_read_is_sized_by_the_page_not_by_the_quarantined_set(quarantine, monkeypatch):
+    """M1: 300 quarantined assets in the database; a page of two ids reads two keys, and no index is queried."""
+    for i in range(300):
+        quarantine.quarantine(f"q{i:03d}")
+    seen = []
+    real = scope.batch_get_items
 
-    class Paged:
-        def query(self, **kwargs):
-            calls.append(kwargs.get("ExclusiveStartKey"))
-            kwargs["Limit"] = 7
-            return real.query(**kwargs)
+    def spy(resource, table, keys, **kwargs):
+        keys = list(keys)
+        seen.append((table, len(keys)))
+        return real(resource, table, keys, **kwargs)
 
-    monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table", Paged())
-    ids = scope.quarantined_asset_ids("d1")
-    assert len(ids) == 31 and len(calls) > 1 and calls[0] is None
+    monkeypatch.setattr(scope, "batch_get_items", spy)
+    monkeypatch.setattr(quarantine.compliance, "query", MagicMock(side_effect=AssertionError("no index query")),
+                        raising=False)
+    assert scope.quarantined_among("d1", ["a1", "a2"]) == frozenset({"a1"})
+    assert seen == [("t-compliance", 2)]
 
 
-def test_quarantined_ids_empty_without_a_read_while_the_block_is_off(world, monkeypatch):
-    table = MagicMock()
-    monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table", table)
-    assert scope.quarantined_asset_ids("d1") == frozenset()
-    table.query.assert_not_called()
-    monkeypatch.setattr(scope.quarantineGuard, "quarantine_blocks_download", True)
-    monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table", None)
-    assert scope.quarantined_asset_ids("d1") == frozenset()
+def test_quarantined_among_reads_nothing_while_the_block_is_off_or_for_no_ids(quarantine, monkeypatch):
+    reads = MagicMock()
+    monkeypatch.setattr(scope, "batch_get_items", reads)
+    assert scope.quarantined_among("d1", []) == frozenset()
+    monkeypatch.setenv(scope.QUARANTINE_SETTING_ENV, "false")
+    assert scope.quarantined_among("d1", ["a1"]) == frozenset()
+    reads.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [None, "", "yes", "1", "maybe"])
+def test_an_unset_or_invalid_quarantine_setting_fails_closed(world, monkeypatch, value):
+    """M2: the setting is never silently off."""
+    world.asset("a1")
+    if value is None:
+        monkeypatch.delenv(scope.QUARANTINE_SETTING_ENV, raising=False)
+    else:
+        monkeypatch.setenv(scope.QUARANTINE_SETTING_ENV, value)
+    with pytest.raises(scope.DataCatalogScopeUnavailable):
+        world.build(FakeEnforcer())
+    with pytest.raises(scope.DataCatalogScopeUnavailable):
+        world.page(["a1"], "FULL", FakeEnforcer())
+    with pytest.raises(scope.DataCatalogScopeUnavailable):
+        scope.quarantined_among(D, ["a1"])
+
+
+def test_a_missing_compliance_table_name_while_on_fails_closed(quarantine, monkeypatch):
+    monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table_name", None)
+    with pytest.raises(scope.DataCatalogScopeUnavailable):
+        quarantine.build(FakeEnforcer())
+
+
+def test_the_quarantine_setting_is_a_documented_name():
+    assert scope.QUARANTINE_SETTING_ENV == "COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD"
 
 
 @pytest.mark.parametrize("cls", ["FULL", "PARTIAL"])
@@ -706,7 +738,7 @@ def test_full_and_partial_leave_quarantined_assets_out_with_warning(quarantine, 
     result = quarantine.build(FakeEnforcer())
     assert result.scope.asset_keys == _keys(D, "a2", "a3")
     assert result.asset_count == 2 and result.warnings.count("excluded:quarantined") == 1
-    monkeypatch.setattr(scope.quarantineGuard, "quarantine_blocks_download", False)
+    monkeypatch.setenv(scope.QUARANTINE_SETTING_ENV, "false")
     control = quarantine.build(FakeEnforcer())
     assert asset_key(D, "a1") in control.scope.asset_keys and "excluded:quarantined" not in control.warnings
 
@@ -716,18 +748,6 @@ def test_quarantined_assets_do_not_count_toward_the_cap(quarantine):
     quarantine.asset("a0")
     result = quarantine.build(FakeEnforcer(), max_assets=2)
     assert result.scope.asset_keys == _keys(D, "a2", "a3") and not result.scope.all_assets_in_database
-
-
-def test_exclude_quarantined_false_keeps_them(quarantine):
-    result = quarantine.build(FakeEnforcer(), exclude_quarantined=False)
-    assert asset_key(D, "a1") in result.scope.asset_keys and "excluded:quarantined" not in result.warnings
-
-
-def test_exclude_quarantined_false_reads_no_state(quarantine, monkeypatch):
-    table = MagicMock()
-    monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table", table)
-    quarantine.build(FakeEnforcer(), exclude_quarantined=False)
-    table.query.assert_not_called()
 
 
 def test_filter_page_assets_drops_quarantined(quarantine):
@@ -751,26 +771,34 @@ def test_a_quarantined_archived_asset_is_not_a_quarantine_drop(quarantine):
 
 
 def test_quarantine_read_failure_fails_closed(quarantine, monkeypatch):
-    broken = MagicMock()
-    broken.query.side_effect = ClientError({"Error": {"Code": "InternalServerError", "Message": "x"}}, "Query")
-    monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table", broken)
+    def boom(*a, **k):
+        raise ClientError({"Error": {"Code": "InternalServerError", "Message": "x"}}, "BatchGetItem")
+
+    monkeypatch.setattr(scope.quarantineGuard, "dynamodb", MagicMock(batch_get_item=boom))
     with pytest.raises(scope.DataCatalogScopeUnavailable):
         quarantine.build(FakeEnforcer())
     with pytest.raises(scope.DataCatalogScopeUnavailable):
         quarantine.page(["a2"], "FULL", FakeEnforcer())
 
 
-def test_a_quarantine_read_failure_with_the_exclusion_off_does_not_matter(quarantine, monkeypatch):
-    broken = MagicMock()
-    broken.query.side_effect = ClientError({"Error": {"Code": "InternalServerError", "Message": "x"}}, "Query")
-    monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table", broken)
-    assert quarantine.build(FakeEnforcer(), exclude_quarantined=False).asset_count == 3
+def test_unresolved_quarantine_keys_fail_closed(quarantine, monkeypatch):
+    real = scope.batch_get_items
+
+    def partial(resource, table, keys, **kwargs):
+        if table == "t-compliance":
+            return [], [{"databaseId": D, "assetId": "a2"}]
+        return real(resource, table, keys, **kwargs)
+
+    monkeypatch.setattr(scope, "batch_get_items", partial)
+    with pytest.raises(scope.DataCatalogScopeUnavailable):
+        quarantine.build(FakeEnforcer())
+    with pytest.raises(scope.DataCatalogScopeUnavailable):
+        quarantine.page(["a2"], "FULL", FakeEnforcer())
 
 
 def test_query_block_message_names_the_refused_action():
     assert scope.QUARANTINE_QUERY_BLOCK_MESSAGE == "Asset is quarantined and cannot be queried"
     assert scope.QUARANTINE_QUERY_BLOCK_MESSAGE != scope.quarantineGuard.QUARANTINE_BLOCK_MESSAGE
-    assert scope.COMPLIANCE_STATE_INDEX == "ComplianceStateIndex"
     assert scope.ENUMERATION_BUDGET_SECONDS == 5.0
 
 
