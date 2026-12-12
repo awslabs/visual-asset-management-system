@@ -204,6 +204,8 @@ CLASSIFIED = [
     pytest.param({"message": "API keys cannot be created or updated with a temporary session key"}, None,
                  FORBIDDEN_HANDLER, id="handler-temporary-session-key"),
     pytest.param({"message": "Forbidden: role lacks"}, None, FORBIDDEN_HANDLER, id="handler-forbidden-prefix"),
+    pytest.param({"message": "Access to the asset's storage location was denied. Contact an administrator."},
+                 None, FORBIDDEN_HANDLER, id="handler-storage-location-denied"),
     pytest.param({"message": "Forbidden", "extra": 1}, None, FORBIDDEN_HANDLER, id="handler-forbidden-extra"),
     pytest.param(CLOUDFRONT_BLOCK_PAGE, None, FORBIDDEN_WAF, id="cloudfront-block-page"),
     pytest.param("<html><body><h1>403 Forbidden</h1></body></html>", None, FORBIDDEN_UNKNOWN,
@@ -440,6 +442,17 @@ class TestAnsweredOnce:
             client.get("/database", include_auth=True, raise_http_errors=raise_http_errors)
 
         assert str(excinfo.value) == "Access forbidden. Not Authorized"
+        assert (len(wire.sends), wire.refreshes) == (1, 0)
+
+    def test_a_storage_location_denial_is_answered_once_without_a_refresh(self, monkeypatch):
+        client = _client()
+        message = "Access to the asset's storage location was denied. Contact an administrator."
+        wire = _Wire(monkeypatch, client, _response({"message": message}))
+
+        with pytest.raises(PermissionDeniedError) as excinfo:
+            client.get("/database/d/assets/a", include_auth=True)
+
+        assert str(excinfo.value) == f"Access forbidden. {message}"
         assert (len(wire.sends), wire.refreshes) == (1, 0)
 
     @pytest.mark.parametrize("body", [RESOURCE_POLICY_DENY, RESOURCE_POLICY_DENY_TEMPLATED],
