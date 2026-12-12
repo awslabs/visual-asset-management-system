@@ -43,11 +43,29 @@ function fakeExec(opts: {
 }
 
 describe("checkIamRoleHeadroom", () => {
-    it("fails early when a fresh stack does not fit", () => {
+    it("fails early when a current synth shows a fresh stack does not fit", () => {
         const { exec } = fakeExec({ roles: 1383, quota: 1500 });
-        const r = checkIamRoleHeadroom(CONFIG, REGION, exec, {});
+        const r = checkIamRoleHeadroom(CONFIG, REGION, exec, {}, 150);
         expect(r.status).toBe("FAIL");
         expect(r.message).toContain("1383 of 1500");
+    });
+
+    it("warns, and does not fail, when only the estimate does not fit", () => {
+        const { exec } = fakeExec({ roles: 1383, quota: 1500 });
+        const r = checkIamRoleHeadroom(CONFIG, REGION, exec, {});
+        expect(r.status).toBe("WARN");
+        expect(r.message).toContain("1383 of 1500");
+        expect(r.message).toContain("estimated");
+    });
+
+    it("warns with custom stack roles even when the synth count does not fit", () => {
+        const custom = {
+            ...CONFIG,
+            app: { ...CONFIG.app, iamRoleConfig: { useCustomVamsStackRoles: true } },
+        };
+        const { exec } = fakeExec({ roles: 950, quota: 1000 });
+        expect(checkIamRoleHeadroom(custom, REGION, exec, {}).status).toBe("WARN");
+        expect(checkIamRoleHeadroom(custom, REGION, exec, {}, 150).status).toBe("WARN");
     });
 
     it("passes when there is room", () => {
@@ -59,6 +77,7 @@ describe("checkIamRoleHeadroom", () => {
         const { exec } = fakeExec({ roles: 900, quota: 1000 });
         expect(checkIamRoleHeadroom(CONFIG, REGION, exec, {}, 90).status).toBe("OK");
         expect(checkIamRoleHeadroom(CONFIG, REGION, exec, {}, 101).status).toBe("FAIL");
+        expect(checkIamRoleHeadroom(CONFIG, REGION, exec, {}).status).toBe("WARN");
     });
 
     it("does not fail an update of an existing stack", () => {
@@ -87,7 +106,7 @@ describe("countSynthesizedRoles", () => {
             path.join(dir, name),
             JSON.stringify({
                 Resources: Object.fromEntries(types.map((t, i) => [`r${i}`, { Type: t }])),
-            })
+            }),
         );
 
     it("counts roles in the stack and nested templates", () => {
@@ -101,6 +120,14 @@ describe("countSynthesizedRoles", () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cdkout-"));
         write(dir, "a.template.json", ["AWS::IAM::Role"]);
         expect(countSynthesizedRoles(dir, Date.now() + 100000)).toBeUndefined();
+    });
+
+    it("ignores a synth that does not hold this configuration's core stack", () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cdkout-"));
+        write(dir, "other-core-x-us-east-1.template.json", ["AWS::IAM::Role"]);
+        expect(countSynthesizedRoles(dir, 0, "vams-core-demo-us-east-1")).toBeUndefined();
+        write(dir, "vams-core-demo-us-east-1.template.json", ["AWS::IAM::Role"]);
+        expect(countSynthesizedRoles(dir, 0, "vams-core-demo-us-east-1")).toBe(2);
     });
 
     it("returns undefined for a missing directory", () => {
