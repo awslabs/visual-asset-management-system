@@ -93,7 +93,7 @@ You must set the `AWS_REGION` environment variable when bootstrapping AWS GovClo
 Replace `ACCOUNT_ID` with your 12-digit AWS account ID and `REGION` with your target deployment Region.
 
 :::note[Restricted IAM role creation]
-If your organization creates IAM roles centrally and the deployment may not create them, follow [Deploy with pre-created IAM roles](precreated-iam-roles.md) for the bootstrap roles and the application roles before you deploy.
+If your organization creates IAM roles centrally and the deployment may not create them, follow [Deploy with pre-created IAM roles](precreated-iam-roles.md) for the bootstrap roles and the application roles before you deploy. The [IAM roles tool](precreated-iam-roles-tool.md) automates the role plan for the IAM team.
 :::
 
 :::warning[Importing an external VPC]
@@ -395,5 +395,6 @@ Some resources (Amazon S3 buckets, Amazon DynamoDB tables) may not be automatica
 
 -   [Configuration Reference](configuration-reference.md) -- Comprehensive list of all configuration options.
 -   [Deploy with pre-created IAM roles](precreated-iam-roles.md) -- Deploy when your IAM team must create every role.
+-   [IAM roles tool](precreated-iam-roles-tool.md) -- Plan, create and check those roles from a `cdk.out` folder.
 -   [Permissions Guide](../user-guide/permissions.md) -- Set up roles and access control.
 -   [Developer Guide](../developer/setup.md) -- Architecture details and custom development.

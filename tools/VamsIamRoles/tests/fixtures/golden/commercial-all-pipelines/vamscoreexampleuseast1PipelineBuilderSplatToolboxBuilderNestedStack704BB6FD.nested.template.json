@@ -1,0 +1,82 @@
+{
+  "Resources": {
+    "SplatToolboxCodeBuildCodeBuildsplattoolboxCE38FD0F": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/CodeBuild-splat-toolbox/Resource"
+      },
+      "Type": "AWS::CodeBuild::Project"
+    },
+    "SplatToolboxCodeBuildEcrReposplattoolbox4795A7B1": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/EcrRepo-splat-toolbox/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_136"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_163"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_51"
+            }
+          ]
+        }
+      },
+      "Type": "AWS::ECR::Repository"
+    },
+    "SplatToolboxPipelineBatchPipelineSplatToolboxBatchJobQueueB6156BA5": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/BatchPipeline_SplatToolbox/BatchJobQueue"
+      },
+      "Type": "AWS::Batch::JobQueue"
+    },
+    "SplatToolboxPipelineconstructPipelineA2D56711": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/constructPipeline/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_115"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_116"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_117"
+            }
+          ]
+        }
+      },
+      "Type": "AWS::Lambda::Function"
+    },
+    "SplatToolboxPipelinepipelineEnd39BC2685": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/pipelineEnd/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_115"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_116"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_117"
+            }
+          ]
+        }
+      },
+      "Type": "AWS::Lambda::Function"
+    }
+  }
+}
