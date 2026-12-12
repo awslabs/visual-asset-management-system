@@ -13,11 +13,19 @@
  * - The roles passed to other services are named in discovery and in mapped mode.
  * - No token text, no `[object Object]`, and no `*` the report did not have.
  * - The same input gives the same bytes.
+ * - Writing the bundle changes no template: discovery and mapped templates equal a synth of the same
+ *   configuration with the capture skipped.
  */
 
 import * as crypto from "crypto";
+import * as iamRoleBundle from "../../lib/helper/iamRoleBundle";
 import { IamRoleBundle } from "../../lib/helper/iamRoleBundle";
-import { SynthResult, TemplateName, synthTemplate } from "../support/templateSynth";
+import {
+    SynthResult,
+    TemplateName,
+    comparableSynth,
+    synthTemplate,
+} from "../support/templateSynth";
 
 // Up to eight full-app synths.
 jest.setTimeout(1_800_000);
@@ -174,7 +182,7 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
         }
     });
 
-    test("D1: each role has one bundle statement for each report statement, with its effect", () => {
+    test("each role has one bundle statement for each report statement, with its effect", () => {
         for (const synth of [discovery, mapped]) {
             const bundle = bundleOf(synth);
             for (const role of synth.policyReport!.roles) {
@@ -190,7 +198,7 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
         }
     });
 
-    test("D1: the Deny that the Lambda network interface aspect adds is in the bundle", () => {
+    test("the Deny that the Lambda network interface aspect adds is in the bundle", () => {
         const deny = (synth: SynthResult) =>
             bundleOf(synth).statements.filter((s) => s.resolved.some((r) => r.effect === "Deny"));
         const reportDenies = discovery.policyReport!.roles.flatMap((r) =>
@@ -200,7 +208,7 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
         expect(deny(mapped)).toHaveLength(reportDenies.length);
     });
 
-    test("D1: a role CDK creates during synthesis is in the bundle with its statements", () => {
+    test("a role CDK creates during synthesis is in the bundle with its statements", () => {
         const late = discovery.policyReport!.roles.filter((r) =>
             /Custom::S3AutoDeleteObjectsCustomResourceProvider\/Role$/.test(r.roleConstructPath)
         );
@@ -213,7 +221,7 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
         }
     });
 
-    test("D2, D3: every statement keeps its effect, and conditions hold no CloudFormation intrinsic", () => {
+    test("every statement keeps its effect, and conditions hold no CloudFormation intrinsic", () => {
         for (const synth of [discovery, mapped]) {
             for (const statement of bundleOf(synth).statements) {
                 expect(statement.resolved.length).toBeGreaterThan(0);
@@ -227,7 +235,7 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
         }
     });
 
-    test("D4: the nameless role ARN is never a resolved resource", () => {
+    test("the nameless role ARN is never a resolved resource", () => {
         for (const synth of [discovery, mapped]) {
             for (const statement of bundleOf(synth).statements) {
                 for (const entry of statement.resolved) {
@@ -295,4 +303,90 @@ describe("IAM role bundle, bytes and switch", () => {
     function bundleOf(s: SynthResult): IamRoleBundle {
         return s.iamRoleBundle!;
     }
+});
+
+/**
+ * The same configuration synthesized with `captureIamRoleBundle` skipped: the templates the app gives
+ * without the bundle. The spy is process-local, so this synth never uses the shared disk cache.
+ */
+function synthWithoutCapture(
+    cell: Cell,
+    generateReportOnly: boolean,
+    precreatedRoles: Record<string, string>
+): SynthResult {
+    const spy = jest.spyOn(iamRoleBundle, "captureIamRoleBundle").mockReturnValue(undefined);
+    try {
+        return synthTemplate(cell.template, {
+            mutate: (c) => {
+                cell.mutate?.(c);
+                c.app.iamRoleConfig = {
+                    ...(c.app.iamRoleConfig ?? {}),
+                    useCustomVamsStackRoles: true,
+                };
+                c.iamRoleCustomizationJSON = {
+                    vamsStacks: { generateReportOnly, precreatedRoles },
+                };
+            },
+            mutateKey: `${cell.name}::bundle::${
+                generateReportOnly ? "report" : "prevent"
+            }::no-capture`,
+            sharedCache: false,
+        });
+    } finally {
+        spy.mockRestore();
+    }
+}
+
+/** Each template, resource or other section that differs between two synths, after `comparableSynth`. */
+function templateDifferences(a: SynthResult, b: SynthResult): string[] {
+    const comparable = (value: unknown) => comparableSynth(JSON.stringify(value ?? null));
+    const out: string[] = [];
+    for (const stack of new Set([...Object.keys(a.templates), ...Object.keys(b.templates)])) {
+        const left = a.templates[stack];
+        const right = b.templates[stack];
+        if (!left || !right) {
+            out.push(`${stack}: in one synth only`);
+            continue;
+        }
+        const ids = new Set([
+            ...Object.keys(left.Resources ?? {}),
+            ...Object.keys(right.Resources ?? {}),
+        ]);
+        for (const id of ids) {
+            if (comparable(left.Resources?.[id]) !== comparable(right.Resources?.[id])) {
+                out.push(`${stack}/${id}`);
+            }
+        }
+        if (
+            comparable({ ...left, Resources: undefined }) !==
+            comparable({ ...right, Resources: undefined })
+        ) {
+            out.push(`${stack}: outside Resources`);
+        }
+    }
+    return out.sort();
+}
+
+describe.each([CELLS[0], CELLS[1]])("IAM role bundle changes no template, $name", (cell) => {
+    test("discovery templates equal a synth with the capture skipped", () => {
+        const withBundle = synthCell(cell, true, {});
+        expect(withBundle.iamRoleBundle?.mode).toBe("discovery");
+        const without = synthWithoutCapture(cell, true, {});
+        expect(without.iamRoleBundleText).toBeUndefined();
+        expect(Object.keys(without.templates).length).toBeGreaterThan(1);
+        expect(templateDifferences(withBundle, without)).toEqual([]);
+    });
+
+    test("mapped templates equal a synth with the capture skipped", () => {
+        const mapping: Record<string, string> = {};
+        for (const role of synthCell(cell, true, {}).policyReport?.roles ?? []) {
+            if (role.missing)
+                mapping[role.roleConstructPath] = precreatedName(role.roleConstructPath);
+        }
+        const withBundle = synthCell(cell, false, mapping);
+        expect(withBundle.iamRoleBundle?.mode).toBe("mapped");
+        const without = synthWithoutCapture(cell, false, mapping);
+        expect(without.iamRoleBundleText).toBeUndefined();
+        expect(templateDifferences(withBundle, without)).toEqual([]);
+    });
 });

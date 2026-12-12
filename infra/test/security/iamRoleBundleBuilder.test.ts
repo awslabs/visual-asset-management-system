@@ -121,7 +121,7 @@ describe("IAM role bundle builder", () => {
                 (u) => u.ref === "S/Generated/Resource" && u.kind === "generated-physical-name"
             )
         )!;
-        // D2: no evaluable resource, and the effect and actions are still on the statement.
+        // No evaluable resource, and the effect and actions are still on the statement.
         expect(generatedStatement.resolved).toEqual([
             expect.objectContaining({ effect: "Allow", resources: [] }),
         ]);
@@ -138,7 +138,7 @@ describe("IAM role bundle builder", () => {
         expect(pass.resolved[0].conditions).toEqual({
             StringEquals: { "iam:PassedToService": "states.amazonaws.com" },
         });
-        // D4: the ARN with no role name is not a resolved resource.
+        // The ARN with no role name is not a resolved resource.
         expect(pass.resolved[0].resources).toEqual([]);
         expect(pass.unresolved).toContainEqual({
             kind: "role-name-not-mapped",
@@ -228,7 +228,7 @@ describe("IAM role bundle builder", () => {
         expect(keys).toEqual([...keys].sort());
     });
 
-    test("D3: condition values are evaluated or listed, never emitted as intrinsics", () => {
+    test("condition values are evaluated or listed, never emitted as intrinsics", () => {
         const app = newTestApp();
         iam.Role.customizeRoles(app, { preventSynthesis: false, usePrecreatedRoles: {} });
         const stack = new cdk.Stack(app, "S", {
@@ -271,7 +271,7 @@ describe("IAM role bundle builder", () => {
         expect(JSON.stringify(conditions)).not.toMatch(/"(Ref|Fn::[A-Za-z]+)"/);
     });
 
-    test("D5: log groups, event buses and secrets are evaluated or listed with a kind", () => {
+    test("log groups, event buses and secrets are evaluated or listed with a kind", () => {
         const app = newTestApp();
         iam.Role.customizeRoles(app, { preventSynthesis: false, usePrecreatedRoles: {} });
         const stack = new cdk.Stack(app, "S", {
@@ -299,7 +299,7 @@ describe("IAM role bundle builder", () => {
         expect(JSON.stringify(bundle)).not.toContain("unsupported-resource-type");
     });
 
-    test("D6: the CDK private fields the builder reads are still there", () => {
+    test("the CDK private fields the builder reads are still there", () => {
         const app = buildApp(true);
         const synthesizer: any = app.node.tryFindChild("PolicySynthesizer");
         expect(synthesizer).toBeDefined();
@@ -311,7 +311,7 @@ describe("IAM role bundle builder", () => {
         expect("missing" in entry).toBe(true);
     });
 
-    test("D1: statements and roles CDK adds during synthesis are merged and checked", () => {
+    test("statements and roles CDK adds during synthesis are merged and checked", () => {
         const app = buildApp(true);
         const bundle = captureIamRoleBundle(app, configFor(true, true))!;
         const before = bundle.statements.filter((x) => x.rolePath === "S/Worker").length;
@@ -349,7 +349,7 @@ describe("IAM role bundle builder", () => {
         expect(merged.status).toBe("complete");
     });
 
-    test("D1: the bundle is partial when it cannot be sure", () => {
+    test("the bundle is partial when it cannot be sure", () => {
         const app = buildApp(true);
         const bundle = captureIamRoleBundle(app, configFor(true, true))!;
         const synthesizer: any = app.node.tryFindChild("PolicySynthesizer");
