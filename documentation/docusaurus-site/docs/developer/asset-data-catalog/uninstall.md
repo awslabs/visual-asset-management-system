@@ -25,6 +25,7 @@ Each earlier disable of the add-on left one retained query results bucket. Find 
 -   **Results bucket.** Delete it with the other retained buckets in core Step 2.
 -   **Log groups.** The add-on's two named log groups and the log group of each of its six Lambda functions are created by the stack or by Lambda. Core Step 4 selects log groups from the AWS CloudFormation record of the deleted stack and its nested stacks, never by name prefix.
 -   **Alarms.** The five alarms are named `{name}-{baseStackName}-assetDataCatalog...` (see [Resources](resources.md#amazon-cloudwatch-alarms)) and are deleted with the stack. A copy left by a failed deletion blocks re-creation on the next deploy; delete it with `aws cloudwatch delete-alarms`.
+-   **Catalog pipeline.** The state machine, its functions and, with the Fargate extractor, the Batch compute environment, queue and job definition are deleted with the stack. The pipeline, workflow and template records are archived, not deleted, and are restored when the add-on is enabled again. The container image stays in the deployment's CDK asset repository with the other images.
 -   **Parameter.** The Systems Manager parameter is deleted with the stack. Core Step 6 removes it if a deletion fails partway.
 -   **Glue database and workgroup.** Both are deleted with the stack. A failed deletion can leave them behind, and the next deploy then fails because their names are fixed. Check for them, and delete any that remain:
 

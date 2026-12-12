@@ -10,22 +10,26 @@ This page is a stub for the Asset Data Catalog add-on, which is in development a
 
 :::
 
-This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, six Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes and five alarms. The functions are handler shells in this release: the API routes check the caller's route permission (403 without it) and then answer 404, and the two subscriber mappings are created disabled, so the subscriber queues are inert: they receive the file and asset events and hold them until the messages expire (the queue default of four days), and nothing reads them. The stack catalogs nothing yet.
+This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, six Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes, five alarms, and the catalog pipeline (a Step Functions state machine, ten Lambda functions and its VAMS registration; with `catalog.useFargateExtractor`, an AWS Batch compute environment, job queue and job definition). The functions are handler shells in this release: the API routes check the caller's route permission (403 without it) and then answer 404, and the two subscriber mappings are created disabled, so the subscriber queues are inert: they receive the file and asset events and hold them until the messages expire (the queue default of four days), and nothing reads them. The stack catalogs nothing yet.
 
 ## Resources the add-on deploys
 
-| Resource                                         | Removal on teardown    | Custom name (redeploy collision)                   | Details                                                           |
-| ------------------------------------------------ | ---------------------- | -------------------------------------------------- | ----------------------------------------------------------------- |
-| **AWS Glue database** and the `file_index` table | Deleted with the stack | Yes, `vams_data_catalog_{h}`                       | [AWS Glue Data Catalog](#aws-glue-data-catalog)                   |
-| **Amazon Athena workgroup**                      | Deleted with the stack | Yes, `vams-data-catalog-{h}`                       | [Amazon Athena](#amazon-athena)                                   |
-| **Amazon S3 bucket** for query results           | Retained               | No (auto-named)                                    | [Amazon S3 bucket](#amazon-s3-bucket)                             |
-| **AWS IAM role** `VamsAwsCustomResourceRole`     | Deleted with the stack | No (auto-named)                                    | [AWS IAM roles](#aws-iam-roles)                                   |
-| **AWS Systems Manager parameter** (1)            | Deleted with the stack | Yes, under the deployment's `resourceNames` prefix | [AWS Systems Manager parameters](#aws-systems-manager-parameters) |
-| **Amazon CloudWatch log groups** (1 or 2)        | Deleted with the stack | Yes, vended log group names                        | [Amazon CloudWatch log groups](#amazon-cloudwatch-log-groups)     |
-| **AWS Lambda functions** (6)                     | Deleted with the stack | No (auto-named)                                    | [AWS Lambda functions](#aws-lambda-functions)                     |
-| **Amazon SQS queues** (6)                        | Deleted with the stack | No (auto-named)                                    | [Amazon SQS queues](#amazon-sqs-queues)                           |
-| **Amazon EventBridge rules** (2)                 | Deleted with the stack | No (auto-named)                                    | [Amazon EventBridge rules](#amazon-eventbridge-rules)             |
-| **Amazon CloudWatch alarms** (5)                 | Deleted with the stack | Yes, `{name}-{baseStackName}-assetDataCatalog...`  | [Amazon CloudWatch alarms](#amazon-cloudwatch-alarms)             |
+| Resource                                                                                      | Removal on teardown     | Custom name (redeploy collision)                                          | Details                                                           |
+| --------------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| **AWS Glue database** and the `file_index` table                                              | Deleted with the stack  | Yes, `vams_data_catalog_{h}`                                              | [AWS Glue Data Catalog](#aws-glue-data-catalog)                   |
+| **Amazon Athena workgroup**                                                                   | Deleted with the stack  | Yes, `vams-data-catalog-{h}`                                              | [Amazon Athena](#amazon-athena)                                   |
+| **Amazon S3 bucket** for query results                                                        | Retained                | No (auto-named)                                                           | [Amazon S3 bucket](#amazon-s3-bucket)                             |
+| **AWS IAM role** `VamsAwsCustomResourceRole`                                                  | Deleted with the stack  | No (auto-named)                                                           | [AWS IAM roles](#aws-iam-roles)                                   |
+| **AWS Systems Manager parameter** (1)                                                         | Deleted with the stack  | Yes, under the deployment's `resourceNames` prefix                        | [AWS Systems Manager parameters](#aws-systems-manager-parameters) |
+| **Amazon CloudWatch log groups** (1 or 2)                                                     | Deleted with the stack  | Yes, vended log group names                                               | [Amazon CloudWatch log groups](#amazon-cloudwatch-log-groups)     |
+| **AWS Lambda functions** (6)                                                                  | Deleted with the stack  | No (auto-named)                                                           | [AWS Lambda functions](#aws-lambda-functions)                     |
+| **Amazon SQS queues** (6)                                                                     | Deleted with the stack  | No (auto-named)                                                           | [Amazon SQS queues](#amazon-sqs-queues)                           |
+| **Amazon EventBridge rules** (2)                                                              | Deleted with the stack  | No (auto-named)                                                           | [Amazon EventBridge rules](#amazon-eventbridge-rules)             |
+| **Amazon CloudWatch alarms** (5)                                                              | Deleted with the stack  | Yes, `{name}-{baseStackName}-assetDataCatalog...`                         | [Amazon CloudWatch alarms](#amazon-cloudwatch-alarms)             |
+| **AWS Step Functions state machine** (1)                                                      | Deleted with the stack  | No (auto-named)                                                           | [Catalog pipeline](#catalog-pipeline)                             |
+| **AWS Lambda functions** of the pipeline (10)                                                 | Deleted with the stack  | No (auto-named)                                                           | [Catalog pipeline](#catalog-pipeline)                             |
+| **AWS Batch** compute environment, queue, job definition (with `catalog.useFargateExtractor`) | Deleted with the stack  | Yes, job definition `AssetDataCatalogExtract{name}_{baseStackName}{hash}` | [Catalog pipeline](#catalog-pipeline)                             |
+| **VAMS pipeline, workflow and template records**                                              | Archived with the stack | Yes, the id `system-asset-data-catalog`                                   | [Catalog pipeline](#catalog-pipeline)                             |
 
 `{h}` is a 12-character hash of the core stack name and the account. It does not change for a deployment, so a re-enabled add-on reuses the same names.
 
@@ -78,6 +82,20 @@ All functions use the backend code archive and the common layer, run for the API
 -   `catalogLauncher`, built with the launcher queue, starts one catalog run per launch message. Its queue and dead-letter queue are described below.
 
 Each function carries the `DATA_CATALOG_*` configuration values (one per key of the add-on's block except `enabled`) and the names of the Glue database, the workgroup and the launcher and asset-sync queue URLs. The functions hold no grants on the Glue database, Athena or the asset buckets yet.
+
+### Catalog pipeline
+
+The state machine runs the catalog steps (see [Catalog pipeline](catalog-pipeline.md)). It logs every transition to the state-machine log group without execution data, traces with AWS X-Ray, and times out after 20,700 seconds. Its Distributed Map reads the run's plan from, and writes its results to, the run's prefix of the auxiliary bucket.
+
+Ten Lambda functions run the steps: six from the pipeline's code archive with the common layer (the workflow entry, `openPipeline`, the claim, the Fargate result, the report and the pipeline end) and four from one container image (the gate, the schema step, the extract step and the commit), at 2,048 to 4,096 MB with up to 10,240 MiB of temporary storage. None has provisioned or reserved concurrency, and none has a fixed name. The image is built with Docker at deploy; there is no AWS CodeBuild option for it.
+
+Each function has its own role. The gate reads the asset buckets' versioning, encryption and listing and the run's template, the asset and bucket tables, and writes the asset's catalog-state record. The schema step lists and reads the asset's object versions, writes its plan files to the auxiliary bucket and updates the catalog-state record. `openPipeline` starts the state machine and registers the run on the orchestration bus; the workflow entry reads the run manifest and invokes `openPipeline`; these two and the pipeline end report on the workflow's task token, scoped to the account and Region. The five steps whose handlers come with later releases (claim, extract, Fargate result, commit, report) can write only inside each asset's `catalog/` folder and to the run's prefixes; only the commit holds Glue table and partition actions on the add-on's database and sends to the asset queue.
+
+With `catalog.useFargateExtractor` (off by default; requires `app.useGlobalVpc.enabled`), files above `catalog.maxLambdaExtractFileSizeMb` are extracted by an AWS Batch job on Fargate (4 vCPU, 16 GiB, 200 GiB of storage, at most 4.5 hours, retried only when its task fails to start) in the isolated subnets. Its job role has the same `catalog/` write scope and no Glue, queue or task-token action.
+
+The stack registers the pipeline, the workflow and the default template in VAMS on every deploy. Turning the add-on off archives them; turning it on again restores them.
+
+**Idle cost.** None of the pipeline's resources bills while no run is active: the functions, the state machine and the Batch compute environment (which scales to zero vCPUs) charge per use. The container image is stored in the deployment's CDK asset repository.
 
 ### Amazon SQS queues
 
