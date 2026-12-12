@@ -883,8 +883,15 @@ Rules:
 -   **Match the app's message convention**: a short header naming the outcome (`"Archive failed"`,
     `"Pipeline archived"` — mirroring `"Search failed"` / `"Search cleared"`), with the entity name
     and the backend's message in the `description`. Do not put the entity name in the header.
--   **Never leave a mutation's `catch` as `console.error` only, and never use `alert()`.** A silent
-    failure is indistinguishable from success; a native `alert()` is a blocking modal.
+-   **Never leave a mutation's `catch` as `console.error` only.** A silent failure is
+    indistinguishable from success.
+-   **Never use `alert()`, `confirm()` or `prompt()` anywhere in `web/src`.** A native dialog is a
+    blocking modal: report a failure with a toast, and keep an inline message too where it has
+    context (a toast raised inside the asset page's full-screen viewer is not on screen). ESLint's
+    built-in `no-alert` rule, an error for `web/src/**` in the root `eslint.config.mjs`, reports all
+    three; the existing `confirm()` prompts in the orchestration pages carry a line-level
+    `eslint-disable-next-line no-alert` comment that gives the reason; they are the only
+    exceptions, and no new call is added.
 -   **Always confirm success when the surface disappears.** A form that closes or a page that navigates
     away on save gives no other feedback.
 -   **Keep an inline message too where it has context** — a dialog-scoped failure, or a validation

@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect } from "react";
 import { MaterialLibraryItem } from "./NeedleUSDMaterialLibrary";
+import { useToast } from "../../../features/orchestration/components/ToastProvider";
 
 interface MaterialState {
     color: string;
@@ -44,6 +45,14 @@ const NeedleUSDMaterialEditor: React.FC<NeedleUSDMaterialEditorProps> = ({
     });
     const [updateTrigger, setUpdateTrigger] = useState(0);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+    // The refusal of a delete stays beside the button too: in the asset page's full-screen mode only
+    // the viewer is on screen, and the toast stack is rendered outside it (web/CLAUDE.md 6.5).
+    const [deleteRefusal, setDeleteRefusal] = useState<string | null>(null);
+    const toast = useToast();
+
+    useEffect(() => {
+        setDeleteRefusal(null);
+    }, [materialLibraryItem?.id]);
 
     const THREE = (window as any).THREE;
 
@@ -79,9 +88,9 @@ const NeedleUSDMaterialEditor: React.FC<NeedleUSDMaterialEditorProps> = ({
         if (!materialLibraryItem) return;
 
         if (materialLibraryItem.usedBy.size > 0) {
-            alert(
-                `Cannot delete material "${materialLibraryItem.name}" because it is used by ${materialLibraryItem.usedBy.size} object(s). Please assign a different material to those objects first.`
-            );
+            const description = `"${materialLibraryItem.name}" is used by ${materialLibraryItem.usedBy.size} object(s). Assign a different material to those objects first.`;
+            toast.error("Material not deleted", { description });
+            setDeleteRefusal(description);
             setShowDeleteConfirm(false);
             return;
         }
@@ -483,7 +492,10 @@ const NeedleUSDMaterialEditor: React.FC<NeedleUSDMaterialEditorProps> = ({
                 {/* Delete Material */}
                 {!showDeleteConfirm ? (
                     <button
-                        onClick={() => setShowDeleteConfirm(true)}
+                        onClick={() => {
+                            setDeleteRefusal(null);
+                            setShowDeleteConfirm(true);
+                        }}
                         style={{
                             width: "100%",
                             background: "#F44336",
@@ -541,6 +553,22 @@ const NeedleUSDMaterialEditor: React.FC<NeedleUSDMaterialEditorProps> = ({
                         >
                             ✕ Cancel
                         </button>
+                    </div>
+                )}
+                {deleteRefusal && (
+                    <div
+                        role="alert"
+                        style={{
+                            marginTop: "8px",
+                            padding: "8px",
+                            backgroundColor: "rgba(244, 67, 54, 0.2)",
+                            borderRadius: "4px",
+                            border: "1px solid rgba(244, 67, 54, 0.5)",
+                            color: "white",
+                            fontSize: "0.8em",
+                        }}
+                    >
+                        Material not deleted: {deleteRefusal}
                     </div>
                 )}
             </div>

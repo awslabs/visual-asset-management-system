@@ -57,6 +57,9 @@ export default tseslint.config(
             "react/no-unescaped-entities": "warn",
             "react/no-children-prop": "warn",
             "react/jsx-key": "warn",
+            // Native dialogs are not used in the web app: show a toast, and an inline message
+            // where it has context. See web/CLAUDE.md section 6.5.
+            "no-alert": "error",
         },
     },
     {
