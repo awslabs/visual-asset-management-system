@@ -308,9 +308,13 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
     """
     asset_bucket, asset_base_key = get_distributable_asset_context(databaseId, assetId)
 
-    # Refuse an over-budget request before any URL is signed. The exact check after signing stays as
-    # the backstop; this one only saves the signing work. It counts only what the response carries
-    # for every key, so it cannot refuse a request that would fit, even when some keys do not sign.
+    # Refuse a request whose file list alone is over the budget before any URL is signed. The exact
+    # check after signing stays as the backstop. This one counts only what the response carries for
+    # every key, so it cannot refuse a request that would fit, even when some keys do not sign.
+    # shortcut: within the 1,024-byte key limit and the 1,500-key cap, only keys of control characters
+    # reach the budget from the file list alone; any other over-budget request is signed in full and
+    # refused by the exact check. Upgrade if signing work on doomed requests matters (check eligibility
+    # for all keys first, estimate with the URL share of the eligible keys, then sign).
     if estimate_bulk_response_bytes(request_model.keys) > MAX_DOWNLOAD_RESPONSE_BYTES:
         logger.warning("Bulk download request over the response budget; request refused",
                        extra={'keyCount': len(request_model.keys)})
