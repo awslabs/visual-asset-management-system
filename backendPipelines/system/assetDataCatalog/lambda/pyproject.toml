@@ -11,6 +11,13 @@ dependencies = [
     "boto3==1.43.126",
     "botocore==1.43.126",
     "jsonschema==4.26.0",
+    "pyarrow==26.0.1",
+    "mcap==1.7.0",
+    "mcap-ros1-support==0.9.1",
+    "mcap-ros2-support==0.7.0",
+    "mcap-protobuf-support==0.6.0",
+    "protobuf==7.36.2",
+    "rosbags==0.11.11",
 ]
 
 # The image installs the committed, hashed requirements.txt with pip, which is exported from uv.lock;

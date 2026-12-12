@@ -1,0 +1,64 @@
+#  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#  SPDX-License-Identifier: Apache-2.0
+
+"""The vendored pre-flight in use with the pipeline's own schema validator (spec 5.5)."""
+
+import io
+import json
+import os
+
+import pytest
+
+from sysdata_catalog_harness import LAMBDA_DIR, REPO_ROOT, load_local
+
+preflight = load_local("dataCatalogPreflight")
+schema = load_local("catalogSchema")
+
+pytestmark = pytest.mark.unit
+
+ROOT = "db/asset1/"
+PREFIX = ROOT + "catalog/"
+CORPUS_PATH = os.path.join(REPO_ROOT, "backend", "tests", "handlers", "addon", "assetDataCatalog", "fixtures",
+                           "catalog_schema_corpus.json")
+with open(CORPUS_PATH, "r", encoding="utf-8") as _handle:
+    MINIMAL = next(case["document"] for case in json.load(_handle) if case["id"] == "minimal")
+
+
+class FakeS3:
+    def __init__(self, objects):
+        self.objects = objects
+
+    def list_objects_v2(self, **kwargs):
+        keys = sorted(key for key in self.objects if key.startswith(kwargs["Prefix"]))
+        return {"Contents": [{"Key": key} for key in keys], "IsTruncated": False}
+
+    def get_object(self, **kwargs):
+        return {"Body": io.BytesIO(self.objects[kwargs["Key"]])}
+
+
+def validator(data):
+    try:
+        schema.parse_catalog_schema(data)
+        return True
+    except schema.CatalogSchemaInvalid:
+        return False
+
+
+def test_the_pipeline_loads_the_vendored_copy():
+    assert os.path.normcase(os.path.abspath(preflight.__file__)) == os.path.normcase(
+        os.path.join(LAMBDA_DIR, "dataCatalogPreflight.py"))
+    assert os.sep + "backend" + os.sep + "backend" not in preflight.__file__
+
+
+def test_the_catalog_schema_validator_drives_the_verdict():
+    good = FakeS3({PREFIX + "schema.json": json.dumps(MINIMAL).encode("utf-8")})
+    assert preflight.run_preflight(good, "b", ROOT, validator).ok
+    bad = FakeS3({PREFIX + "schema.json": b"{"})
+    assert preflight.run_preflight(bad, "b", ROOT, validator).reason == "catalogFolderConflict"
+    empty_schema = FakeS3({PREFIX + "schema.json": b'{"schemaVersion": 1, "tables": []}',
+                           PREFIX + "tables/file_index/r1/part-all-00000.parquet": b"x"})
+    assert preflight.run_preflight(empty_schema, "b", ROOT, validator).ok
+
+
+def test_the_zero_byte_schema_file_is_refused_by_the_validator():
+    assert preflight.run_preflight(FakeS3({PREFIX + "schema.json": b""}), "b", ROOT, validator).ok is False

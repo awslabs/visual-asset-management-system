@@ -458,6 +458,24 @@ All rights reserved.
 | botocore                 | 1.43.45 | Apache-2.0 | Low-level AWS SDK for Python                                                                                |
 | python (slim base image) | 3.11    | PSF-2.0    | Container base image; the zip, tar and gzip writers use only the Python standard library (`zlib`, `struct`) |
 
+### System Asset Data Catalog Catalog Pipeline
+
+**System Asset Data Catalog Catalog Pipeline Dependencies** (`backendPipelines/system/assetDataCatalog/lambda/requirements.txt`, the hashed export of `uv.lock`)
+
+| Name                  | Version  | License      | Notes                                           |
+| :-------------------- | :------- | :----------- | :---------------------------------------------- |
+| aws-lambda-powertools | 3.2.0    | MIT-0        | Lambda logging                                  |
+| boto3                 | 1.43.126 | Apache-2.0   | AWS SDK for Python                              |
+| botocore              | 1.43.126 | Apache-2.0   | Low-level AWS SDK for Python                    |
+| jsonschema            | 4.26.0   | MIT          | Validates `schema.json` against its JSON Schema |
+| pyarrow               | 26.0.1   | Apache-2.0   | Reads Parquet footers to infer column types     |
+| mcap                  | 1.7.0    | MIT          | Reads MCAP summaries and records                |
+| mcap-ros1-support     | 0.9.1    | MIT          | ROS 1 message support for MCAP                  |
+| mcap-ros2-support     | 0.7.0    | MIT          | ROS 2 message support for MCAP                  |
+| mcap-protobuf-support | 0.6.0    | MIT          | Protobuf message support for MCAP               |
+| protobuf              | 7.36.2   | BSD-3-Clause | Parses protobuf descriptors in MCAP schemas     |
+| rosbags               | 0.11.11  | Apache-2.0   | ROS 1 bag support                               |
+
 ### GenAI CAD STEP Agent Pipeline
 
 **GenAI CAD STEP Agent Pipeline Dependencies**

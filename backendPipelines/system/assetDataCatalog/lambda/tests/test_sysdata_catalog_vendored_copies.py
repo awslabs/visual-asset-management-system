@@ -25,3 +25,10 @@ def test_glue_types_copy_is_byte_identical():
     copy = os.path.join(LAMBDA_DIR, "dataCatalogGlueTypes.py")
     assert os.path.isfile(canonical) and os.path.isfile(copy)
     assert _md5(canonical) == _md5(copy)
+
+
+def test_preflight_copy_is_byte_identical():
+    canonical = os.path.join(CANONICAL_DIR, "dataCatalogPreflight.py")
+    copy = os.path.join(LAMBDA_DIR, "dataCatalogPreflight.py")
+    assert os.path.isfile(canonical) and os.path.isfile(copy)
+    assert _md5(canonical) == _md5(copy)
