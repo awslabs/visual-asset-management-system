@@ -1379,8 +1379,9 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             result['NextToken'] = next_token
             result['note'] = (
                 "The user role listing is still being prepared after an upgrade, so this list is "
-                "incomplete. Run the command again with --starting-token set to the NextToken of this "
-                "result to read the rest.")
+                "incomplete. Run the command again without --auto-paginate and with --starting-token "
+                "set to the NextToken of this result to read the next page (--auto-paginate cannot "
+                "be combined with --starting-token).")
         
     else:
         # Manual pagination mode: single API call

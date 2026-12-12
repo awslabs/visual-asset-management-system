@@ -206,6 +206,7 @@ class TestUserRoleListCommand:
             assert [i['userId'] for i in body['Items']] == ['user1@example.com']
             assert body['incomplete'] is True
             assert body['NextToken'] == 'token-page-2'
+            assert 'without --auto-paginate' in body['note']
 
     def test_list_auto_paginate_first_page_not_ready_is_an_error(self, cli_runner, user_role_command_mocks):
         from vamscli.utils.exceptions import UserRolesListingNotReadyError

@@ -224,7 +224,9 @@ class ApiClient {
                 throw await parseErrorResponse(response);
             }
             if (response.status === 503 && unavailableRetries < (options?.retryUnavailable ?? 0)) {
-                await delay(parseRetryAfterMs(response.headers.get("Retry-After")));
+                const waitMs = parseRetryAfterMs(response.headers.get("Retry-After"));
+                // Up to 10 percent extra so tabs that hit the same 503 do not all ask again at once.
+                await delay(waitMs + Math.random() * waitMs * 0.1);
                 return this.request(method, path, options, retried, unavailableRetries + 1);
             }
             if (response.status === 401 || response.status === 403) {
