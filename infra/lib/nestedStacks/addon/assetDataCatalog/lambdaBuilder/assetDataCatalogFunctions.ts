@@ -453,6 +453,7 @@ export function grantAssetDataCatalogFunctions(
                 "athena:StartQueryExecution",
                 "athena:GetQueryExecution",
                 "athena:GetQueryResults",
+                "athena:GetQueryRuntimeStatistics",
                 "athena:StopQueryExecution",
             ],
             resources: [
@@ -476,6 +477,11 @@ export function grantAssetDataCatalogFunctions(
     dynamo.datasetQueryStorageTable.grantReadWriteData(fns.dataCatalogQueryService);
     dynamo.datasetCatalogStateStorageTable.grantReadData(fns.dataCatalogQueryService);
     dynamo.assetStorageTable.grantReadData(fns.dataCatalogQueryService);
+    // A4 reads the asset's bucket registration (`asset_bucket_details`, before a slot is taken) and A6 and the
+    // stored-scope re-check of A7 read the database record (`DatabaseAccessManager.get_accessible_database`).
+    // Reads only: `grantReadData` covers the tables' indexes.
+    dynamo.s3AssetBucketsStorageTable.grantReadData(fns.dataCatalogQueryService);
+    dynamo.databaseStorageTable.grantReadData(fns.dataCatalogQueryService);
 
     dynamo.datasetCatalogStateStorageTable.grantReadData(fns.assetDataCatalogService);
     fns.assetDataCatalogService.addToRolePolicy(

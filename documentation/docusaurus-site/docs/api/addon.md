@@ -1322,9 +1322,10 @@ The Asset Data Catalog add-on keeps a queryable catalog of an opted-in asset's t
 | `400` | A path identifier is malformed, the body is invalid, or one of the codes below.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `403` | The caller lacks API-tier or object-tier access, or the web ACL blocked the request (`blockedBy: "waf"`).                                                                                                                                                                                                                                                                                                                                                                              |
 | `404` | `Asset not found` for an asset that does not exist or is archived, or, on a single-file reprocess, `File not found`. The object-tier check runs on the stored record first, as it does on the core asset routes: a role denied by an attribute of an asset (a tag, for example) gets `403` for that asset and `404` for an id that does not exist, so such a role can tell the two apart. A role with no access to the route, or to the database, gets the same `403` whatever the id. |
-| `409` | The asset's bucket registration is disconnected or retired (asset schema and reprocess only).                                                                                                                                                                                                                                                                                                                                                                                          |
+| `409` | The asset's bucket registration is disconnected or retired (asset schema, reprocess and asset query start only).                                                                                                                                                                                                                                                                                                                                                                       |
 | `500` | Unexpected server error. Raw Glue, S3 and DynamoDB text is never returned.                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `503` | The caller's readable assets could not be decided in full (database schema); retry.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `429` | A query start found no free slot, or the user's hourly scan budget is used up (`Retry-After` is set).                                                                                                                                                                                                                                                                                                                                                                                  |
+| `503` | The caller's readable assets could not be decided in full, or a query start, status or cancel could not reach a dependency in time; retry.                                                                                                                                                                                                                                                                                                                                             |
 
 Error bodies that carry a `code` use these UPPER_SNAKE values:
 
@@ -1383,6 +1384,44 @@ Path rules for a single file: a path with an empty folder name (such as `//x.csv
 
 Needs `GET` on the database and on at least one asset in it. Returns the `file_index` columns, each with a fixed description, and `catalogedAssetCount`: the catalogued assets that are live (not archived) and that the caller may read, counted up to the deployment's per-query asset cap and within five seconds, so on a very large database the count is a lower bound. It never counts an asset the caller may not read. A quarantined asset stays in the count.
 
+### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries
+
+Needs `GET` on the asset and the capability. The body is a query in the [query DSL](../developer/asset-data-catalog/user-guide.md#querying-dsl-reference) for one table of the asset or `file_index`. The call returns at once and never waits for Athena.
+
+```json
+{ "queryId": "<32 hex>", "status": "QUEUED", "catalogStatus": "ready", "warnings": [] }
+```
+
+Refusals, in the order they are made: `403` (route or asset `GET`), `404 Asset not found`, `400 DATA_CATALOG_NOT_ENABLED_FOR_ASSET` (no capability, or a deregistered catalog), `400` with the message "Asset is quarantined and cannot be queried" and no `code` (while the compliance quarantine block is on, unless an exception was granted), `409` for a disconnected bucket, `400 DATA_CATALOG_QUERY_INVALID` (an invalid body or an unknown table), `429 DATA_CATALOG_BYTES_BUDGET_EXCEEDED`, `429 DATA_CATALOG_CONCURRENCY_LIMIT`. A `429` carries `Retry-After` and `retryAfterSeconds` (5 for the slot limit, the seconds to the next hour for the budget). `503` (`Service unavailable`) means a dependency could not answer in time and nothing is left held. `catalogStatus` is `building` with the warning `catalog:building` while the asset's catalog is being built.
+
+### POST /addon/data-catalog/database/{databaseId}/queries
+
+Needs `GET` on the database and on at least one asset in it. Accepts the `file_index` table only. The answer is the one above without `catalogStatus`. A caller who reads no catalogued asset gets `200` with `status: "SUCCEEDED"` and no rows; nothing runs. An `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery` answers `400 DATA_CATALOG_SCOPE_TOO_LARGE`. Quarantined assets are left out with the warning `excluded:quarantined`; a bucket that is not connected does not change the answer.
+
+### GET /addon/data-catalog/queries/{queryId}
+
+Only the user who started the query can read it; every other caller, an unknown id and an expired record get `404 DATA_CATALOG_QUERY_NOT_FOUND`. The caller's permissions on the stored scope are checked again (`403` once they are gone).
+
+```json
+{
+    "queryId": "<32 hex>",
+    "status": "FAILED",
+    "scope": { "databaseId": "my-database", "assetId": "my-asset", "assetCount": 1 },
+    "mode": "rows",
+    "dataScannedInBytes": 10737418240,
+    "code": "DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED",
+    "message": "The query exceeded the bytes-scanned limit.",
+    "createdAt": "2026-12-12T09:00:00Z",
+    "completedAt": "2026-12-12T09:00:07Z"
+}
+```
+
+`status` is `RUNNING` while any part runs (Athena's `QUEUED` is reported as `RUNNING`), then `SUCCEEDED`, `FAILED` or `CANCELLED`. `code` is set only for the bytes-scanned cutoff. A query past `query.maxQueryRuntimeSeconds` is `CANCELLED` with the message "The query exceeded the maximum runtime." and no code. Any other failure reads "The query failed." with no code; Athena's own reason is never returned. Poll with a back-off of 1, 2 and 4 seconds, then every 10.
+
+### DELETE /addon/data-catalog/queries/{queryId}
+
+Same ownership and permission checks as the status route. Stops every running part and returns `{"queryId": "...", "status": "CANCELLED"}`; a query that had already finished keeps its end state and the answer shows it. A cancelled query is still billed for the data it scanned and counts toward the hourly budget.
+
 ### Read-only roles
 
-A read-only role reaches the status, schema and database schema routes. Reprocess needs write access to the asset and is denied to it.
+A read-only role reaches the status, schema and database schema routes, starts queries and reads their status. Reprocess and cancelling a query need write access and are denied to it.

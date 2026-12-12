@@ -152,6 +152,7 @@ describe("the query role", () => {
         expect(athena[0].actions.sort()).toEqual([
             "athena:GetQueryExecution",
             "athena:GetQueryResults",
+            "athena:GetQueryRuntimeStatistics",
             "athena:StartQueryExecution",
             "athena:StopQueryExecution",
         ]);

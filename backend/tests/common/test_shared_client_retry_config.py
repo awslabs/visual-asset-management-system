@@ -113,6 +113,11 @@ DELIBERATE_DEPARTURES = {
     ("handlers/osVectorSearch/systemWorkflowLauncher.py", "invoke_config"),
     # The same executeWorkflowV2 Invoke, issued per catalog launch message (not idempotent).
     ("handlers/addon/assetDataCatalog/catalogLauncher.py", "invoke_config"),
+    # The query lifecycle handler answers inside the API's 29 s: its Athena read client makes one retry with
+    # short timeouts (the request budget bounds the calls), and its start client never retries so an Athena
+    # TooManyRequestsException is answered as the 429 it is.
+    ("handlers/addon/assetDataCatalog/dataCatalogQueryService.py", "_athena_read_config"),
+    ("handlers/addon/assetDataCatalog/dataCatalogQueryService.py", "_athena_start_config"),
     # The reindexer's asynchronous self-invoke re-queues from a cursor; a retried duplicate would enqueue
     # the same files twice.
     ("handlers/osVectorSearch/vectorReindexer.py", "invoke_config"),

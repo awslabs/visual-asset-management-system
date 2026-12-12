@@ -62,6 +62,7 @@ from common.apiRouteTypes import DELETE, GET, POST, PUT
 from common.auditActionTypes import (
     GROUP_AUTH_CHANGES,
     GROUP_AUTH_OTHER,
+    KIND_SEARCH,
     AuditLogGroup,
     AuditSpec,
     RouteMethod,
@@ -172,22 +173,25 @@ ADDON_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     **route_entries(API_ADDON_MIRIS_VIEWER_KEY, {
         POST: spec("mirisViewerKeyMint", "file", group=GROUP_AUTH_OTHER, legacy_type="mirisViewerKeyMint"),
     }),
-    # Asset Data Catalog: the asset and database routes. The query routes stay exempt until their handlers record.
+    # Asset Data Catalog: the asset and database routes, and the query lifecycle routes (A4, A6, A7). The results
+    # and resolve routes stay exempt until their handler records.
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_STATUS, {GET: read("assetDataCatalogStatusGet", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_SCHEMA, {GET: read("assetDataCatalogSchemaGet", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_REPROCESS, {POST: spec("assetDataCatalogReprocess", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_DATABASE_SCHEMA, {GET: read("databaseDataCatalogSchemaGet", "database")}),
+    **route_entries(API_ADDON_DATA_CATALOG_ASSET_QUERIES, {
+        POST: spec("assetDataCatalogQueryStart", "search", kind=KIND_SEARCH)}),
+    **route_entries(API_ADDON_DATA_CATALOG_DATABASE_QUERIES, {
+        POST: spec("databaseDataCatalogQueryStart", "search", kind=KIND_SEARCH)}),
+    **route_entries(API_ADDON_DATA_CATALOG_QUERY, {
+        GET: read("dataCatalogQueryGet", "search"), DELETE: spec("dataCatalogQueryCancel", "search")}),
 }
 
-# Asset Data Catalog query route-methods: handler shells until the tasks that implement each handler move the
-# entries into ADDON_AUDIT_ROUTE_ACTIONS (A1, A2, A3 and A5 are recorded above).
+# Asset Data Catalog query route-methods whose handler is still a shell (A8 and A9): the task that implements each
+# handler moves its entry into ADDON_AUDIT_ROUTE_ACTIONS (A1 to A7 are recorded above).
 _DATA_CATALOG_SHELL_REASON = "handler shell; the task that implements the handler records it"
 
 ADDON_AUDIT_EXEMPT: Dict[RouteMethod, str] = {
-    (API_ADDON_DATA_CATALOG_ASSET_QUERIES.path, POST): _DATA_CATALOG_SHELL_REASON,
-    (API_ADDON_DATA_CATALOG_DATABASE_QUERIES.path, POST): _DATA_CATALOG_SHELL_REASON,
-    (API_ADDON_DATA_CATALOG_QUERY.path, GET): _DATA_CATALOG_SHELL_REASON,
-    (API_ADDON_DATA_CATALOG_QUERY.path, DELETE): _DATA_CATALOG_SHELL_REASON,
     (API_ADDON_DATA_CATALOG_QUERY_RESULTS.path, GET): _DATA_CATALOG_SHELL_REASON,
     (API_ADDON_DATA_CATALOG_QUERY_RESOLVE.path, POST): _DATA_CATALOG_SHELL_REASON,
 }
