@@ -589,12 +589,12 @@ export class SplatToolboxConstruct extends Construct {
                     reason:
                         "The state machine's default policy carries wildcards for KMS data keys, S3 " +
                         "actions, Lambda version suffixes and Batch job definitions, plus batch:DescribeJobs " +
-                        "(no resource-level permissions) and batch:TerminateJob on '*', which cancel the " +
-                        "running Batch job when the execution stops. Batch job ids are generated at submit " +
-                        "time and Batch resolves them in the caller's own account and Region. The " +
-                        "TerminateJob breadth is intentional so the policy also applies to pipelines " +
-                        "outside VAMS's own workflows; tighter per-workflow scoping is planned for a " +
-                        "later revision.",
+                        "(no resource-level permissions) and batch:TerminateJob on '*'. This state " +
+                        "machine grants TerminateJob to itself for its own .sync Batch task: when an " +
+                        "execution stops, Step Functions cancels the Batch job that execution submitted, " +
+                        "and only that job. Batch job ids are generated at submit time, so no narrower " +
+                        "resource is known when the policy is written, and Batch resolves them in the " +
+                        "caller's own account and Region.",
                     appliesTo: [
                         "Resource::*",
                         "Action::kms:GenerateDataKey*",
