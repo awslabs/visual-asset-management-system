@@ -156,14 +156,14 @@ class TestOneEnforcerPerRequest:
         assert _CountingEnforcer.calls == len(rows), "every row must still be decided"
         assert len(payload["Items"]) == 40
 
-    def test_roles_of_one_user_are_grouped_in_scan_order(self):
+    def test_roles_of_one_user_are_grouped_in_role_name_order(self):
         rows = [_row("u-a", "viewer", "2026-01-01"), _row("u-b", "admin", "2026-01-02"),
                 _row("u-a", "editor", "2026-01-03")]
         payload = _list(rows, max_items=10)
 
         assert payload["Items"] == [
-            {"userId": "u-a", "roleName": ["viewer", "editor"], "createdOn": "2026-01-01"},
             {"userId": "u-b", "roleName": ["admin"], "createdOn": "2026-01-02"},
+            {"userId": "u-a", "roleName": ["editor", "viewer"], "createdOn": "2026-01-03"},
         ]
 
     def test_a_denied_row_is_left_out(self):

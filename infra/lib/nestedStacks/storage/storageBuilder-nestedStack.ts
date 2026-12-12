@@ -2409,6 +2409,24 @@ export function storageResourcesBuilder(
         },
     });
 
+    // User listing GSI. Every user-role row carries a constant partition attribute
+    // (allListPartition = "userRole") and a per-user sort attribute (userListKey =
+    // "<createdOn>#<userId>", the same on all of a user's rows), so GET /user-roles is a single
+    // QUERY per page. A row written without them is left out of the index; the listing Lambda
+    // adds the attributes to such rows (backend/common/userRoleListing.py).
+    userRolesStorageTable.addGlobalSecondaryIndex({
+        indexName: "UserRolesByCreatedOnGSI",
+        partitionKey: {
+            name: "allListPartition",
+            type: dynamodb.AttributeType.STRING,
+        },
+        sortKey: {
+            name: "userListKey",
+            type: dynamodb.AttributeType.STRING,
+        },
+        projectionType: dynamodb.ProjectionType.ALL,
+    });
+
     const userStorageTable = new dynamodb.Table(scope, "UserStorageTable", {
         ...dynamodbDefaultProps,
         partitionKey: {

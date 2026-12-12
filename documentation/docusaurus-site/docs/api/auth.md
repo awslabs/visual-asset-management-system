@@ -618,7 +618,7 @@ GET /user-roles
 
 #### Response
 
-`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
+`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. A page is read from an index, so its cost follows `maxItems` and not the number of users; a page can hold fewer than `maxItems` users, or none, while `NextToken` is present when the caller may not read many of the rows that were checked, so keep following `NextToken`. A user's `createdOn` is the one on the user's listing key, the earliest role assignment's, whichever of the user's roles the caller may read. Right after an upgrade from a release without the index, a large table answers `503` (try again shortly) for a few requests while rows are prepared; a listing is never returned with users missing. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
 
 ```json
 {
