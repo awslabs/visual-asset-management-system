@@ -2159,14 +2159,14 @@ global_settings:
           reason: field name, sign-in field names in documentation text
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/enable.md
-          line_start: 506
-          line_end: 506
+          line_start: 523
+          line_end: 523
           value_sha1_prefix: "8df157cc"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/enable.md
-          line_start: 507
-          line_end: 507
+          line_start: 524
+          line_end: 524
           value_sha1_prefix: "26fdfb1e"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
