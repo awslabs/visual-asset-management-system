@@ -120,6 +120,7 @@ class TestHandlerForwardsPrefix:
             "inputFiles": [{"bucket": "abkt", "key": "xid/data/episode_0.parquet",
                             "assetId": "xid", "databaseId": "db", "assetRootS3Key": "xid/"}],
             "outputs": {"bucket": "abkt", "files": "pipelines/p1/JOB/output/E1/files/"},
+            "assetNestedLocations": [{"bucket": "abkt", "assetRootS3Key": "xid/", "locations": []}],
         }
         invoke = MagicMock(return_value={"StatusCode": 200})
         with patch.object(mod, "s3_client", self._s3_for(manifest)), \

@@ -1448,14 +1448,15 @@ test.describe("Executions board — skipped trigger launches", () => {
 // #1270: a 403 on the details read is the API's authorization decision, so a deep link to an
 // execution the role may not read shows the error at once rather than after a re-send. The details
 // response is served here (for an id no environment holds), so the spec runs against any deployment
-// and any role; the live denial for a restricted role is covered by the sandbox smoke.
+// and any role; the live denial for a restricted role is covered by the sandbox smoke. The page
+// shows its own text for each status (`executionLoadErrorMessage`), not the API's message.
 test.describe("Execution detail — denied deep link", () => {
     const DENIED_ID = "e2e-denied-1270";
     const DENIED_DETAILS = new RegExp(`/workflows/executions/${DENIED_ID}/details(\\?|$)`);
 
-    for (const [status, message] of [
-        [403, "Not Authorized"],
-        [404, "Execution not found"],
+    for (const [status, message, shown] of [
+        [403, "Not Authorized", "Your role does not allow viewing this execution."],
+        [404, "Execution not found", "This execution does not exist or the link is not valid."],
     ] as const) {
         test(`a ${status} shows the error at once after one request`, async ({ page }) => {
             const errors = collectPageErrors(page);
@@ -1474,7 +1475,7 @@ test.describe("Execution detail — denied deep link", () => {
             await expect(page.getByText("Error Loading Execution")).toBeVisible({
                 timeout: 5_000,
             });
-            await expect(page.getByText(message)).toBeVisible();
+            await expect(page.getByText(shown)).toBeVisible();
             const elapsed = Date.now() - started;
             // Give a re-send time to happen: the query client's retry waits one second.
             await page.waitForTimeout(1_500);
