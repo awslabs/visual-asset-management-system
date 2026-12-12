@@ -1,0 +1,244 @@
+"""Reads a `cdk.out` directory: the IAM policy report, manifest, tree and templates.
+
+Only documented keys of the report are read. A report or cloud assembly the tool does not know is
+refused (exit 2) instead of guessed at: adding a supported version is one entry in SUPPORTED_ASSEMBLY
+plus a golden bundle under tests/fixtures.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .errors import InputError, UsageError
+
+REPORT_FILE = "iam-policy-report.json"
+MISSING_ROLE_NAME = "missing role"
+SERVICE_LINKED_PREFIX = "AWSServiceRole"
+
+# Cloud assembly schema versions (manifest.json `version`) whose report format the tool has a recorded
+# golden bundle for, keyed by the major number. aws-cdk-lib must be a 2.x release: its construct tree
+# writes the `aws-cdk-lib.*` fqn the tool reads the library version from.
+SUPPORTED_ASSEMBLY = {"55": "tests/fixtures/golden/commercial"}
+SUPPORTED_CDK_LIB_MAJOR = "2"
+
+REQUIRED_ROLE_KEYS = (
+    "roleConstructPath",
+    "roleName",
+    "assumeRolePolicy",
+    "managedPolicyArns",
+    "identityPolicyStatements",
+    "managedPolicyStatements",
+)
+
+ROLE_TO_CREATE = "create"
+ROLE_SERVICE_LINKED = "service-linked"
+ROLE_NAMED = "named"
+
+PARTITION_BY_REGION_PREFIX = (("us-gov-", "aws-us-gov"), ("eusc-", "aws-eusc"), ("cn-", "aws-cn"))
+PARTITIONS = ("aws", "aws-us-gov", "aws-eusc", "aws-cn")
+
+
+_COMMERCIAL_REGION = re.compile(r"^(us|eu|ap|sa|ca|me|af|il|mx)-[a-z]+-\d+$")
+
+
+def partition_for_region(region: str, override: str | None = None) -> str:
+    """The partition of a Region, or of the override when it agrees with the Region.
+
+    A Region the tool does not know (for example the isolated partitions) is an error unless the caller
+    names a partition; a named partition must match a Region the tool does know.
+    """
+    known = None
+    for prefix, partition in PARTITION_BY_REGION_PREFIX:
+        if region.startswith(prefix):
+            known = partition
+    if known is None and _COMMERCIAL_REGION.match(region):
+        known = "aws"
+    if override:
+        if override not in PARTITIONS:
+            raise UsageError(f"--partition must be one of {', '.join(PARTITIONS)}")
+        if known is not None and override != known:
+            raise UsageError(f"--partition {override} does not match Region {region}, which is in partition {known}")
+        return override
+    if known is None:
+        raise InputError(f"Region {region!r} is in no partition this tool knows ({', '.join(PARTITIONS)}); name one with --partition")
+    return known
+
+
+@dataclass
+class StackInfo:
+    name: str
+    account: str
+    region: str
+
+
+@dataclass
+class ReportRole:
+    path: str
+    name: str
+    kind: str
+    trust: list
+    managed_policy_arns: list
+    identity_statements: list
+    managed_statements: list
+
+    @property
+    def stack(self) -> str:
+        return self.path.split("/", 1)[0]
+
+
+@dataclass
+class TemplateResource:
+    logical_id: str
+    type: str
+    properties: dict
+    stack_file: str
+
+
+@dataclass
+class Bundle:
+    path: Path
+    assembly_version: str
+    cdk_lib_version: str
+    stacks: dict[str, StackInfo]
+    roles: list[ReportRole]
+    resources: dict[str, TemplateResource] = field(default_factory=dict)  # by aws:cdk:path
+    iam_roles_in_templates: int = 0
+    token_count: int = 0
+    vams_version: str = ""
+
+    @property
+    def account(self) -> str:
+        return sorted({s.account for s in self.stacks.values()})[0]
+
+    def stack_for(self, construct_path: str) -> StackInfo:
+        first = construct_path.split("/", 1)[0]
+        if first in self.stacks:
+            return self.stacks[first]
+        return self.primary_stack
+
+    @property
+    def primary_stack(self) -> StackInfo:
+        for name in sorted(self.stacks):
+            if "-core-" in name or name.startswith("vams-core"):
+                return self.stacks[name]
+        return self.stacks[sorted(self.stacks)[0]]
+
+
+def _load_json(path: Path, what: str) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise InputError(f"{what} not found: {path.name} (is this a cdk.out directory of a VAMS synth?)") from None
+    except (OSError, ValueError) as exc:
+        raise InputError(f"{what} is not readable JSON: {path.name}: {exc.__class__.__name__}") from None
+
+
+def _parse_env(environment: str) -> tuple[str, str]:
+    match = re.fullmatch(r"aws://(\d{12})/([a-z0-9-]+)", environment or "")
+    if not match:
+        raise InputError(f"stack environment is not a concrete account and Region: {environment!r}")
+    return match.group(1), match.group(2)
+
+
+def _cdk_lib_version(tree: Any) -> str:
+    stack = [tree.get("tree", tree)] if isinstance(tree, dict) else []
+    while stack:
+        node = stack.pop()
+        info = node.get("constructInfo") or {}
+        if str(info.get("fqn", "")).startswith("aws-cdk-lib"):
+            return str(info.get("version", ""))
+        stack.extend(reversed(list((node.get("children") or {}).values())))
+    return ""
+
+
+def _classify(role: dict) -> str:
+    name = role["roleName"]
+    if name == MISSING_ROLE_NAME:
+        return ROLE_TO_CREATE
+    if name.startswith(SERVICE_LINKED_PREFIX) and not role["assumeRolePolicy"]:
+        return ROLE_SERVICE_LINKED
+    return ROLE_NAMED
+
+
+def _read_report(directory: Path) -> list[ReportRole]:
+    data = _load_json(directory / REPORT_FILE, "IAM policy report")
+    roles = data.get("roles") if isinstance(data, dict) else None
+    if not isinstance(roles, list):
+        raise InputError("IAM policy report has no roles list: unsupported report format")
+    out: list[ReportRole] = []
+    for position, role in enumerate(roles):
+        if not isinstance(role, dict):
+            raise InputError(f"IAM policy report role {position} is not an object: unsupported report format")
+        missing = [key for key in REQUIRED_ROLE_KEYS if key not in role]
+        if missing:
+            raise InputError(f"IAM policy report role {position} lacks key(s) {', '.join(missing)}: unsupported report format")
+        if not isinstance(role["roleConstructPath"], str) or not isinstance(role["roleName"], str):
+            raise InputError(f"IAM policy report role {position}: roleConstructPath and roleName must be strings")
+        for key in ("assumeRolePolicy", "managedPolicyArns", "identityPolicyStatements", "managedPolicyStatements"):
+            if not isinstance(role[key], list):
+                raise InputError(f"IAM policy report role {position}: {key} must be a list: unsupported report format")
+        out.append(
+            ReportRole(
+                path=role["roleConstructPath"],
+                name=role["roleName"],
+                kind=_classify(role),
+                trust=role["assumeRolePolicy"],
+                managed_policy_arns=role["managedPolicyArns"],
+                identity_statements=role["identityPolicyStatements"],
+                managed_statements=role["managedPolicyStatements"],
+            )
+        )
+    paths = [r.path for r in out]
+    if len(set(paths)) != len(paths):
+        raise InputError("IAM policy report lists a construct path twice")
+    return out
+
+
+def read_bundle(cdk_out: str | Path) -> Bundle:
+    directory = Path(cdk_out)
+    if not directory.is_dir():
+        raise InputError(f"not a directory: {directory}")
+    manifest = _load_json(directory / "manifest.json", "manifest")
+    tree = _load_json(directory / "tree.json", "construct tree")
+    assembly_version = str(manifest.get("version", ""))
+    major = assembly_version.split(".")[0]
+    if major not in SUPPORTED_ASSEMBLY:
+        raise InputError(
+            f"unsupported cloud assembly version {assembly_version!r} (supported majors: {', '.join(sorted(SUPPORTED_ASSEMBLY))}); "
+            "use the tool release that matches your VAMS version"
+        )
+    cdk_lib = _cdk_lib_version(tree)
+    if cdk_lib.split(".")[0] != SUPPORTED_CDK_LIB_MAJOR:
+        raise InputError(f"unsupported or unknown aws-cdk-lib version {cdk_lib!r} (supported: {SUPPORTED_CDK_LIB_MAJOR}.x)")
+
+    stacks: dict[str, StackInfo] = {}
+    for key, artifact in sorted((manifest.get("artifacts") or {}).items()):
+        if artifact.get("type") == "aws:cloudformation:stack":
+            account, region = _parse_env(artifact.get("environment", ""))
+            stacks[key] = StackInfo(key, account, region)
+    if not stacks:
+        raise InputError("manifest lists no CloudFormation stack")
+    if len({s.account for s in stacks.values()}) != 1:
+        raise InputError("the stacks of this bundle target more than one account")
+
+    roles = _read_report(directory)
+    bundle = Bundle(directory, assembly_version, cdk_lib, stacks, roles)
+    bundle.token_count = len(re.findall(r"\$\{Token\[[^\]]+\]\}", json.dumps([r.__dict__ for r in roles])))
+    for template in sorted(directory.glob("*.template.json")):
+        data = _load_json(template, "template")
+        described = re.search(r"\(version:(\d+\.\d+\.\d+)\)", str(data.get("Description", "")))
+        if described and not bundle.vams_version:
+            bundle.vams_version = described.group(1)
+        for logical_id, resource in sorted((data.get("Resources") or {}).items()):
+            if resource.get("Type") == "AWS::IAM::Role":
+                bundle.iam_roles_in_templates += 1
+            cdk_path = (resource.get("Metadata") or {}).get("aws:cdk:path")
+            if cdk_path:
+                bundle.resources[cdk_path] = TemplateResource(
+                    logical_id, resource.get("Type", ""), resource.get("Properties") or {}, template.name
+                )
+    return bundle

@@ -10,6 +10,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **Tools** New standalone `vams-iam-roles` tool (`tools/VamsIamRoles`, Python 3.12 or later, standard library only) turns the `cdk.out` folder of a VAMS synth into a plan of pre-created IAM roles: `inspect` validates the bundle, `plan` resolves the discovery report's references and CDK tokens into ARNs and writes the plan, the `precreatedRoles` mapping and a review file, and `diff` compares two plans (exit 10 for additions, 11 for removals or a trust change). ([#2615](https://github.com/awslabs/visual-asset-management-system/issues/2615))
+    -   Note: a trust document that is wide or points outside the account is refused (exit 5) and nothing is written; the Cognito unauthenticated role gets a never-matching placeholder pool id until the first deploy. The tool needs no AWS credentials in this release.
+
 ### Bug Fixes
 
 -   **CDK** The subnet sizes of a VPC that VAMS creates are set with `app.useGlobalVpc.isolatedSubnetCidrMask`, `privateSubnetCidrMask` and `publicSubnetCidrMask` (defaults /23, /26, /26, so an upgrade changes nothing), for pipelines that outgrow the default private subnets. `getConfig()` rejects a mask outside /16 to /28, subnets that do not fit `vpcCidrRange` (naming the smallest range that fits), a non-default mask with an imported VPC, and a public mask longer than /27 with the ALB in the public subnets. Note: changing the mask of a deployed subnet group replaces its subnets; set the masks before enabling the first private-subnet pipeline. ([#2581](https://github.com/awslabs/visual-asset-management-system/issues/2581))

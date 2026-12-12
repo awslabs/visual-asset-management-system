@@ -833,3 +833,67 @@ jobs:
             - name: Run VamsMCP pytest tests
               working-directory: tools/VamsMCP
               run: pytest -q --tb=short
+
+    # The vams-iam-roles suite (tools/VamsIamRoles): offline, standard library only, so there is no
+    # dependency set to lock and nothing to install. It runs on the tool's minimum Python (3.12) and on
+    # 3.13 here, and on Windows and macOS in the job below.
+    vamsiamroles-test:
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - name: Checkout repo
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/checkout@v4
+
+            - name: Setup Python Version (minimum)
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.12.16
+
+            - name: Run vams-iam-roles tests (Python 3.12)
+              working-directory: tools/VamsIamRoles
+              run: python -m unittest discover -s tests -v
+
+            - name: Setup Python Version (current)
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.13.17
+
+            - name: Run vams-iam-roles tests (Python 3.13)
+              working-directory: tools/VamsIamRoles
+              run: python -m unittest discover -s tests -v
+
+    # The same suite on Windows and macOS: IAM teams run the tool on any desktop system, its output is
+    # compared byte for byte, and no other job in this workflow runs off Ubuntu. Python 3.12 releases have
+    # no Windows or macOS build in the setup-python manifest, so this job runs 3.13
+    # (infra/test/ci/ciWorkflow.test.ts records the releases and allows this job only).
+    vamsiamroles-desktop-test:
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 15
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [windows-latest, macos-latest]
+        steps:
+            - name: Checkout repo
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/checkout@v4
+
+            - name: Setup Python Version
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.13.17
+
+            - name: Run vams-iam-roles tests
+              working-directory: tools/VamsIamRoles
+              run: python -m unittest discover -s tests -v

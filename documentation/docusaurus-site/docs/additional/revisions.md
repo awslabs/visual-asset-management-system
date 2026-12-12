@@ -45,6 +45,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Added:**
 
+-   **IAM roles tool** — The standalone `vams-iam-roles` tool (`tools/VamsIamRoles`) turns the `cdk.out` folder of a VAMS synth into a plan of pre-created IAM roles for deployments that set `app.iamRoleConfig.useCustomVamsStackRoles`. `inspect` validates the bundle, `plan` resolves references and CDK tokens into ARNs and writes the plan, the `precreatedRoles` mapping and a review file, and `diff` compares two plans. A trust document that is wide or outside the account is refused. ([#2615](https://github.com/awslabs/visual-asset-management-system/issues/2615))
+
 **Key fixes:**
 
 -   **Configurable subnet sizes for the VAMS-created VPC** — `app.useGlobalVpc.isolatedSubnetCidrMask`, `privateSubnetCidrMask` and `publicSubnetCidrMask` (defaults /23, /26, /26, so an upgrade changes nothing) size the subnets of a VPC that VAMS creates, for pipelines that outgrow the default private subnets. `getConfig()` rejects a mask outside /16 to /28, subnets that do not fit `vpcCidrRange` (naming the smallest range that fits), a non-default mask with an imported VPC, and a public mask longer than /27 with the ALB in the public subnets. Changing the mask of a deployed subnet group replaces its subnets; set the masks before enabling the first private-subnet pipeline. (issue #2581)
