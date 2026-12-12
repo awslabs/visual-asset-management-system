@@ -140,7 +140,7 @@ class TestCommentListingToken:
 
     def test_the_listing_without_a_token_reads_no_key(self, comments, monkeypatch):
         """The listing issues no token, so a request without one needs no Secrets Manager read."""
-        pagingToken._state.update(key=None, aead=None, aead_key=None, client=None)
+        pagingToken._state.update(key=None, aead=None, aead_key=None, client=None, failure=None)
         client = MagicMock()
         with patch("boto3.client", return_value=client):
             resp = commentService.lambda_handler(_comment_event(ASSET_OWN), None)

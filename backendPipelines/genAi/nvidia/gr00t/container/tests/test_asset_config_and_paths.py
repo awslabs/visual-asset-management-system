@@ -114,7 +114,13 @@ def _stage_run(monkeypatch, tmp_path, asset_file_config=None, lambda_config=None
         "databaseId": "dbM",
         "gr00tConfig": json.dumps(lambda_config or {}),
         "mode": mode,
+        # The step's manifest lists no asset stored inside this one.
+        "inputManifestS3Location": "s3://abkt/pipelines/E1/manifest.json",
+        "inputAssetRootBucket": "abkt",
+        "inputAssetRootS3Key": "xidM/",
     })
+    monkeypatch.setattr(container.manifest_io, "_get_json", lambda location: {
+        "assetNestedLocations": [{"bucket": "abkt", "assetRootS3Key": "xidM/", "locations": []}]})
     monkeypatch.setattr(container, "ensure_models_cached", lambda **kwargs: None)
     monkeypatch.setattr(container, "download_asset_from_s3", lambda *args, **kwargs: None)
     monkeypatch.setattr(container, "backup_cache_to_s3", lambda **kwargs: None)

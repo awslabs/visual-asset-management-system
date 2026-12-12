@@ -31,6 +31,8 @@ from concurrent.futures import ThreadPoolExecutor, wait as wait_for_futures
 import boto3
 from botocore.config import Config
 from common.timestamps import utc_now
+from common.bucketOwnerMismatch import (
+    BUCKET_OWNER_MISMATCH_MESSAGE, reset_bucket_owner_mismatch, should_answer_owner_mismatch)
 from typing import Dict, Any, Callable, Iterator, Optional, List, Set, Tuple
 from handlers.auth import request_to_claims, AUTH_METHOD_API_KEY
 from common.auth.viewerAddress import viewer_ip_for_audit
@@ -1901,6 +1903,14 @@ def audit_request(event: Dict[str, Any], lambda_context: Any = None, *,
             logger.exception(f"Failed to flush the request audit records: {e}")
 
 
+def _bucket_owner_mismatch_response(event: Any) -> Any:
+    """The one 403 for a request whose S3 call was refused on the bucket-owner check. The failed
+    action is already recorded with the status the route answered, so the audit trail keeps the
+    cause; the caller gets a fixed message that names no bucket and no account."""
+    from models.common import general_error
+    return general_error(status_code=403, body={'message': BUCKET_OWNER_MISMATCH_MESSAGE}, event=event)
+
+
 def audited_handler(handler: Callable) -> Callable:
     """
     Decorate a Lambda entrypoint ``handler(event, context)`` to run inside :func:`audit_request`.
@@ -1915,6 +1925,8 @@ def audited_handler(handler: Callable) -> Callable:
     @functools.wraps(handler)
     def wrapper(event, context=None, *args, **kwargs):
         outermost = _audit_context.get() is None
+        if outermost:
+            reset_bucket_owner_mismatch()
         with audit_request(event, context) as ctx:
             try:
                 response = handler(event, context, *args, **kwargs)
@@ -1926,6 +1938,8 @@ def audited_handler(handler: Callable) -> Callable:
                 status = _response_status(response)
                 if status is not None and status >= 400:
                     _record_route_failure(ctx, event, status)
+                    if should_answer_owner_mismatch(status):
+                        response = _bucket_owner_mismatch_response(event)
             return response
 
     return wrapper

@@ -4,10 +4,11 @@ VAMS includes a set of standalone utility scripts for administration, maintenanc
 
 ## Available Utilities
 
-| Utility                                           | Script                              | Description                                                               |
-| :------------------------------------------------ | :---------------------------------- | :------------------------------------------------------------------------ |
-| [Reindex](reindex.md)                             | `reindex_utility.py`                | Re-indexes Amazon OpenSearch and downstream indexers for assets and files |
-| [Asset topic separation](#asset-topic-separation) | `asset_topic_separation_utility.py` | Gives each asset whose notification topic name collides its own topic     |
+| Utility                                                         | Script                                  | Description                                                                                                                                  |
+| :-------------------------------------------------------------- | :-------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Reindex](reindex.md)                                           | `reindex_utility.py`                    | Re-indexes Amazon OpenSearch and downstream indexers for assets and files                                                                    |
+| [Asset topic separation](#asset-topic-separation)               | `asset_topic_separation_utility.py`     | Gives each asset whose notification topic name collides its own topic                                                                        |
+| [IAM roles tool](../../deployment/precreated-iam-roles-tool.md) | `tools/VamsIamRoles` (`vams-iam-roles`) | Plans, creates and checks pre-created IAM roles from a `cdk.out` folder (a separate Python package, not in `deploymentDataMigration/tools/`) |
 
 ## Asset topic separation
 
