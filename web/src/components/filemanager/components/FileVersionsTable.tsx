@@ -57,6 +57,11 @@ interface FileVersion {
 const DOWNLOAD_API_ROUTE = "/database/{databaseId}/assets/{assetId}/download";
 const REVERT_API_ROUTE = "/database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}";
 
+// A version id is 32 characters with no spaces. It and its badges may break between any two
+// characters, so the Version column leaves the Actions column room for its icons
+// (WEB_FRONTEND.md, "Table width"; components/zipDownloads/ZipDownloadsTable.tsx).
+const BREAK_ANYWHERE: React.CSSProperties = { overflowWrap: "anywhere" };
+
 interface FileVersionsTableProps {
     databaseId: string;
     assetId: string;
@@ -187,9 +192,8 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                   canCallRoute("POST", DOWNLOAD_API_ROUTE),
                   `Your role does not allow downloading from this ${Synonyms.asset}.`
               );
-    // Cloudscape shows a disabled button's reason only on the normal, primary and icon variants, so a
-    // control refused for a reason is drawn as a normal button and the reason is read on hover or
-    // focus; an available control stays a link.
+    // Cloudscape shows a disabled button's reason on the normal, primary and icon variants. The row
+    // actions are icon buttons, so a control refused for a reason shows it on hover or focus.
     const revertDisabledReason = routeDisabledReason(
         routesLoading,
         routesFailed,
@@ -362,7 +366,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
             id: "version",
             header: "Version",
             cell: (item: FileVersion) => (
-                <div className="version-cell">
+                <div className="version-cell" style={BREAK_ANYWHERE}>
                     <span className="version-id">{item.versionId}</span>
                     {item.isLatest && (
                         <span style={{ marginLeft: "12px" }}>
@@ -554,34 +558,39 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
         {
             id: "actions",
             header: "Actions",
+            // Several row actions are icon buttons (WEB_FRONTEND.md, "Table width"), so the column
+            // fits a laptop width without a minimum width. An icon button's name is its ariaLabel,
+            // and it shows a disabled action's reason as a text button does.
             cell: (item: FileVersion) => (
-                <SpaceBetween direction="horizontal" size="xs">
+                <SpaceBetween direction="horizontal" size="xxs">
                     <Button
-                        variant={!item.isArchived && downloadDisabledReason ? "normal" : "link"}
-                        onClick={() => handleDownloadVersion(item.versionId)}
+                        variant="icon"
+                        iconName="download"
+                        ariaLabel={`Download version ${item.versionId}`}
                         disabled={item.isArchived || !!downloadDisabledReason}
                         disabledReason={item.isArchived ? undefined : downloadDisabledReason}
-                    >
-                        Download
-                    </Button>
+                        onClick={() => handleDownloadVersion(item.versionId)}
+                    />
+                    {/* View is for a version other than the current one. */}
                     {currentVersionId !== item.versionId && (
                         <Button
-                            variant="link"
-                            onClick={() => handleViewVersion(item.versionId)}
+                            variant="icon"
+                            iconName="external"
+                            ariaLabel={`View version ${item.versionId}`}
                             disabled={item.isArchived}
-                        >
-                            View
-                        </Button>
+                            onClick={() => handleViewVersion(item.versionId)}
+                        />
                     )}
+                    {/* Revert To is for a version that is not the latest and is not archived. */}
                     {!item.isLatest && !item.isArchived && (
                         <Button
-                            variant={revertDisabledReason ? "normal" : "link"}
-                            onClick={() => handleRevertVersion(item.versionId)}
+                            variant="icon"
+                            iconName="undo"
+                            ariaLabel={`Revert to version ${item.versionId}`}
                             disabled={!!revertDisabledReason}
                             disabledReason={revertDisabledReason}
-                        >
-                            Revert To
-                        </Button>
+                            onClick={() => handleRevertVersion(item.versionId)}
+                        />
                     )}
                 </SpaceBetween>
             ),
@@ -621,6 +630,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                             items={currentVersions}
                             loadingText="Loading versions"
                             sortingDisabled
+                            wrapLines
                             empty={
                                 <Box textAlign="center" color="inherit">
                                     <div>No versions found</div>

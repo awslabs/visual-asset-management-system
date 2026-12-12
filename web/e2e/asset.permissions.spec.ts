@@ -177,11 +177,17 @@ test.describe("File versions: Revert To and Download follow their routes (#2146,
         });
         const revert = page.getByRole("button", { name: "Revert To" });
         await expect(revert.first()).toBeVisible({ timeout: 30_000 });
-        for (const button of await revert.all()) {
+        // Each locator must find its buttons: a locator that matches nothing loops over
+        // nothing, and passes without checking a single one.
+        const revertButtons = await revert.all();
+        expect(revertButtons.length).toBeGreaterThan(0);
+        for (const button of revertButtons) {
             expect(await actionDisabledReason(button)).toMatch(/does not allow reverting/i);
         }
-        const download = page.getByRole("button", { name: "Download", exact: true });
-        for (const button of await download.all()) {
+        const download = page.getByRole("button", { name: /^Download version / });
+        const downloadButtons = await download.all();
+        expect(downloadButtons.length).toBeGreaterThan(0);
+        for (const button of downloadButtons) {
             expect(await actionDisabledReason(button)).toMatch(/does not allow downloading/i);
         }
     });
