@@ -65,6 +65,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **List files refuses an oversized page** — The file list answers `400` with `File list too large; request a smaller pageSize` when a page's response would pass the 6 MB Lambda response limit (a `pageSize` of 1000 over files with very long non-ASCII names), instead of the opaque `502` API Gateway returns for an oversized response.
 -   **Staged uploads expire** — The VAMS-created asset bucket expires staged upload objects under `temp-uploads/` 30 days after creation, with their noncurrent versions one day later and the expired delete markers, so an upload that was never completed or whose completion failed no longer leaves its staged object behind. An external asset bucket is unchanged.
 -   **Dependency update: dompurify and ws** — `dompurify` 3.5.1 (`web/`, the Cesium 3D Tileset viewer install and the documentation site) and `ws` 8.23.1 (`web/` test tooling and the documentation site's dev server) are resolved in the lockfiles.
+-   **Permissions skill example grants GET only on GLOBAL pipelines** — The `/generate-permissions` skill's scoped + GLOBAL pipelines example allows only `GET` on GLOBAL pipelines, so a template copied from it no longer lets its role create GLOBAL pipelines. (issue #2703)
 
 **Known issues:**
 
