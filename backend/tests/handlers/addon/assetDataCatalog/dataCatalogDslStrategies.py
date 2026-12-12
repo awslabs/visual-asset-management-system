@@ -185,7 +185,7 @@ GOLDEN_CASES: List[GoldenCase] = [
            "groupBy": [{"column": "s"}],
            "orderBy": [{"alias": "total", "direction": "desc", "nulls": "last"}]},
           'SELECT substr("s", 1, 2048) AS "c0", sum("i") AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
-          'GROUP BY 1 ORDER BY "c1" DESC NULLS LAST, "c0" LIMIT 50' % (GLUE_DATABASE, T.glue_table)),
+          'GROUP BY "s" ORDER BY "c1" DESC NULLS LAST, "c0" LIMIT 50' % (GLUE_DATABASE, T.glue_table)),
     _case("group:mapkey",
           {"table": "t", "mode": "aggregate", "select": [_col("m", mapKey="k"), {"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "m", "mapKey": "k"}]},
@@ -201,7 +201,7 @@ GOLDEN_CASES: List[GoldenCase] = [
            "select": [_col("s"), _col("m", mapKey="k"), _col("mi", mapKey="x"), {"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "mi", "mapKey": "x"}, {"column": "s"}, {"column": "m", "mapKey": "k"}]},
           'SELECT substr("s", 1, 2048) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1", element_at("mi", ?) AS "c2", '
-          'count(*) AS "c3" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) GROUP BY 3, 1, 2 LIMIT 1000'
+          'count(*) AS "c3" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) GROUP BY 3, "s", 2 LIMIT 1000'
           % (GLUE_DATABASE, T.glue_table), ("'k'", "'x'")),
     _case("group:where-on-the-same-key-order-by-alias-and-limit",
           {"table": "t", "mode": "aggregate", "limit": 1, "where": _cmp("m", "eq", "v", mapKey="k"),
@@ -216,6 +216,25 @@ GOLDEN_CASES: List[GoldenCase] = [
            "orderBy": [{"ref": {"column": "m", "mapKey": "k"}, "direction": "asc", "nulls": "last"}]},
           'SELECT count(*) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           'GROUP BY 2 ORDER BY "c1" ASC NULLS LAST, "c0" LIMIT 1000' % (GLUE_DATABASE, T.glue_table), ("'k'",)),
+    # The cases below pin the text of round 5 (review H1, H2, M1). They check the SQL text only; that Athena accepts
+    # these forms is verified by the live probes of S0d (GB5-*), not by any test in this repository.
+    _case("group:order-by-a-plain-string-ref-matches-its-group-expression",
+          {"table": "t", "mode": "aggregate", "select": [_col("s"), {"kind": "aggregate", "fn": "count", "as": "n"}],
+           "groupBy": [{"column": "s"}], "orderBy": [{"ref": {"column": "s"}, "direction": "asc"}]},
+          'SELECT substr("s", 1, 2048) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'GROUP BY "s" ORDER BY "s" ASC, "c0", "c1" LIMIT 1000' % (GLUE_DATABASE, T.glue_table)),
+    _case("group:a-map-key-selected-twice-groups-by-every-position",
+          {"table": "t", "mode": "aggregate",
+           "select": [_col("m", mapKey="k"), {**_col("m", mapKey="k"), "as": "again"}, {"kind": "aggregate", "fn": "count", "as": "n"}],
+           "groupBy": [{"column": "m", "mapKey": "k"}]},
+          'SELECT substr(element_at("m", ?), 1, 2048) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1", '
+          'count(*) AS "c2" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) GROUP BY 1, 2 LIMIT 1000'
+          % (GLUE_DATABASE, T.glue_table), ("'k'", "'k'")),
+    _case("group:a-long-string-is-grouped-by-the-column-not-its-truncation",
+          {"table": "t", "mode": "aggregate", "select": [_col("s"), {"kind": "aggregate", "fn": "count", "as": "n"}],
+           "groupBy": [{"column": "s"}]},
+          'SELECT substr("s", 1, 2048) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'GROUP BY "s" LIMIT 1000' % (GLUE_DATABASE, T.glue_table)),
     _case("group:an-unprojected-plain-column-keeps-its-expression",
           {"table": "t", "mode": "aggregate", "select": [{"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "s"}]},
