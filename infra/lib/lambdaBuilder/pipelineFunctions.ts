@@ -186,6 +186,10 @@ export function buildPipelineServiceV2Function(
             effect: iam.Effect.ALLOW,
             actions: ["iam:PassRole"],
             resources: [newPipelineLambdaRole.roleArn],
+            // The role is only ever handed to the Lambda function created by lambda:CreateFunction.
+            conditions: {
+                StringEquals: { "iam:PassedToService": Service("LAMBDA").PrincipalString },
+            },
         })
     );
     fun.addToRolePolicy(
