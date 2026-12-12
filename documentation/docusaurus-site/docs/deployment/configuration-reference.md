@@ -1945,10 +1945,12 @@ When `useCustomVamsStackRoles` is `true`, VAMS calls `iam.Role.customizeRoles` a
 **Recommended workflow:**
 
 1. Set `useCustomVamsStackRoles` to `true` and `generateReportOnly` to `true` in the `vamsStacks` section.
-2. Run `cd infra && npx cdk synth`. VAMS writes `cdk.out/iam-policy-report.txt` (and `.json`) listing every role it would create, each with its trust policy and required permissions.
+2. Run `cd infra && npx cdk synth`. VAMS writes `cdk.out/iam-policy-report.txt` (and `.json`) listing every role it would create, each with its trust policy and required permissions. VAMS 2.8.0 and later also write `cdk.out/vams-iam-role-bundle.json`, which names each role passed to another service and lists each resource value the report leaves as a token; see the [IAM role bundle schema](../developer/iam-role-bundle-schema.md).
 3. Hand the report to whoever pre-creates IAM roles in your organization. They create the roles outside of VAMS.
 4. Populate `precreatedRoles` with a `"<construct path>": "<pre-created role name>"` entry for every role in the report, then set `generateReportOnly` to `false`.
 5. Synthesize and deploy. Once every role is mapped, the synthesized templates reference the existing roles and contain no `AWS::IAM::Role` resources.
+
+The [IAM roles tool](precreated-iam-roles-tool.md) (`vams-iam-roles`) turns the report into a plan, the `precreatedRoles` mapping and a review file, and can create and check the roles. [Deploy with pre-created IAM roles](precreated-iam-roles.md) is the full procedure.
 
 :::warning[Map every role]
 With `generateReportOnly` set to `false`, synthesis fails if any role the constructs need is not present in `precreatedRoles`. Re-run the report whenever you enable a new VAMS feature or pipeline, since new features introduce new roles.
@@ -1972,7 +1974,7 @@ A pre-created Lambda role carries the statements of the current report only, so 
 
 #### `iamRoleConfig.json` format
 
-The `precreatedRoles` field is a JSON object (a map), **not** an array. Each key is the **construct path** of a role exactly as it appears in the generated `iam-policy-report.txt` (the value shown in parentheses after `<missing role>`), and each value is the **name** of the IAM role you pre-created in your account. The key is a path string, not an ARN; the value is a plain role name, not an ARN. AWS CDK builds the role ARN as `arn:<partition>:iam::<account>:role/<name>`, so IAM role paths are not supported: create the pre-created roles at the root path (`/`).
+The `precreatedRoles` field is a JSON object (a map), **not** an array. Each key is the **construct path** of a role exactly as it appears in the generated `iam-policy-report.txt` (the value shown in parentheses after `<missing role>`), and each value is the **name** of the IAM role you pre-created in your account. The key is a path string, not an ARN; the value is a plain role name, not an ARN. AWS CDK builds the role ARN as `arn:<partition>:iam::<account>:role/<name>`, so IAM role paths are not supported: create the pre-created roles at the root path (`/`). The `plan.mapping.json` file of the [IAM roles tool](precreated-iam-roles-tool.md) writes this map for you.
 
 The report lists each role like this:
 

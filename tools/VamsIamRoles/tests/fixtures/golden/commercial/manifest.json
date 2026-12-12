@@ -1,0 +1,25 @@
+{
+  "artifacts": {
+    "vams-core-example-us-east-1": {
+      "displayName": "vams-core-example-us-east-1",
+      "environment": "aws://111111111111/us-east-1",
+      "type": "aws:cloudformation:stack"
+    },
+    "vams-origin-verify-example-us-east-1": {
+      "displayName": "vams-origin-verify-example-us-east-1",
+      "environment": "aws://111111111111/us-east-1",
+      "type": "aws:cloudformation:stack"
+    },
+    "vams-waf-example-us-east-1": {
+      "displayName": "vams-waf-example-us-east-1",
+      "environment": "aws://111111111111/us-east-1",
+      "type": "aws:cloudformation:stack"
+    },
+    "vams-waf-regional-example-us-east-1": {
+      "displayName": "vams-waf-regional-example-us-east-1",
+      "environment": "aws://111111111111/us-east-1",
+      "type": "aws:cloudformation:stack"
+    }
+  },
+  "version": "55.0.0"
+}
