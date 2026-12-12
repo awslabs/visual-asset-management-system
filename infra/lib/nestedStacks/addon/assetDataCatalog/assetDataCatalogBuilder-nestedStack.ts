@@ -1,7 +1,8 @@
 /*
  * Asset Data Catalog add-on nested stack: the data plane (Glue database and file index table, Athena
  * workgroup, query results bucket and the vended log groups) and the compute around it (five backend
- * functions, the catalog launcher, the two subscriber queues, two schedules, nine routes and five alarms).
+ * functions, the catalog launcher, the catalog pipeline, the two subscriber queues, two schedules, nine routes
+ * and five alarms).
  *
  * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  * SPDX-License-Identifier: Apache-2.0
@@ -45,6 +46,7 @@ import {
     assetDataCatalogStateMachineLogGroupName,
     assetDataCatalogWorkGroupName,
 } from "./assetDataCatalogNames";
+import { AssetDataCatalogConstruct } from "./catalogPipeline/assetDataCatalog-construct";
 import { CatalogLauncherConstruct } from "./constructs/catalogLauncher-construct";
 import {
     AssetDataCatalogFunctionProps,
@@ -110,6 +112,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
     public readonly kmsKey?: kms.IKey;
     public readonly stateMachineLogGroup: logs.LogGroup;
     public readonly fargateExtractLogGroup?: logs.LogGroup;
+    /** The catalog system pipeline (state machine, functions, registration). */
+    public catalogPipeline!: AssetDataCatalogConstruct;
 
     constructor(parent: Construct, name: string, props: AssetDataCatalogBuilderNestedStackProps) {
         super(parent, name);
@@ -362,6 +366,23 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 ...commonEnvironment,
                 EXECUTION_DETAILS_FUNCTION_NAME: props.executionDetailsFunctionName,
             },
+        });
+
+        // The catalog system pipeline: built here, after the log groups and the asset sync queue exist.
+        this.catalogPipeline = new AssetDataCatalogConstruct(this, "AssetDataCatalogPipeline", {
+            config,
+            storageResources: storage,
+            lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+            vpc: props.vpc,
+            isolatedSubnets: props.isolatedSubnets,
+            vpceSecurityGroup: props.vpceSecurityGroup,
+            kmsKey: this.kmsKey,
+            importGlobalPipelineWorkflowV2FunctionName:
+                props.importGlobalPipelineWorkflowV2FunctionName,
+            glueDatabaseName: this.glueDatabaseName,
+            assetSyncQueue,
+            stateMachineLogGroup: this.stateMachineLogGroup,
+            fargateExtractLogGroup: this.fargateExtractLogGroup,
         });
 
         grantAssetDataCatalogFunctions(this, {

@@ -380,7 +380,10 @@ def lambda_handler(state, context=None):
         planS3Key=plan_prefix + ITEMS_NAME, mapResultPrefix=plan_prefix + MAP_RESULTS_FOLDER,
         hintRefreshS3Key=plan_prefix + HINT_REFRESH_NAME, listingSkipsS3Key=plan_prefix + LISTING_SKIPS_NAME,
         inferenceSkipsS3Key=plan_prefix + INFERENCE_SKIPS_NAME,
-        planBucket=aux_bucket, planKey=plan_key + ITEMS_NAME)
+        planBucket=aux_bucket, planKey=plan_key + ITEMS_NAME,
+        # Bucket-relative: the state machine's ItemReader takes a key and its ResultWriter a prefix in the
+        # auxiliary bucket it names statically, so neither can take the s3:// URIs above.
+        mapResultKeyPrefix=plan_key + MAP_RESULTS_FOLDER)
 
     if resolution.status == catalogResolve.STATUS_SCHEMA_MISSING:
         # A user schema was removed: the last registration stays, and nothing is planned.
