@@ -45,6 +45,8 @@ const SOURCE_EXCLUDES = [".git", "*.pyc", "__pycache__", ".venv", "node_modules"
  */
 export class CatalogImageCodeBuildConstruct extends Construct {
     public readonly repository: ecr.Repository;
+    /** The repository for `DockerImageCode.fromEcr`: a reference, so the pull grant stays the conditioned one. */
+    public readonly lambdaImageRepository: ecr.IRepository;
     /** Content-addressed tag the build pushes and every image consumer names. */
     public readonly imageTag: string;
     public readonly imageBuild: cdk.CustomResource;
@@ -78,6 +80,30 @@ export class CatalogImageCodeBuildConstruct extends Construct {
             imageScanOnPush: true,
             lifecycleRules: [{ maxImageCount: 10, description: "Keep the last 10 catalog images" }],
         });
+        // The Lambda service pulls the image for functions of this account and Region only. CDK's own grant from
+        // `DockerImageCode.fromEcr` names the service principal with no condition, so the image functions take
+        // `lambdaImageRepository` (a reference, whose grant adds nothing) and this statement is the only one.
+        this.repository.addToResourcePolicy(
+            new iam.PolicyStatement({
+                sid: "LambdaPullFromThisAccount",
+                principals: [new iam.ServicePrincipal("lambda.amazonaws.com")],
+                actions: ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+                conditions: {
+                    StringEquals: { "aws:SourceAccount": stack.account },
+                    ArnLike: {
+                        "aws:SourceArn": `arn:${stack.partition}:lambda:${stack.region}:${stack.account}:function:*`,
+                    },
+                },
+            })
+        );
+        this.lambdaImageRepository = ecr.Repository.fromRepositoryAttributes(
+            this,
+            "EcrRepoRef-AssetDataCatalog",
+            {
+                repositoryArn: this.repository.repositoryArn,
+                repositoryName: this.repository.repositoryName,
+            }
+        );
 
         const sourceAsset = new s3assets.Asset(this, "Source-AssetDataCatalog", {
             path: CATALOG_LAMBDA_DIR,
@@ -108,7 +134,8 @@ export class CatalogImageCodeBuildConstruct extends Construct {
                 path: sourceAsset.s3ObjectKey,
             }),
             buildSpec: codebuild.BuildSpec.fromSourceFilename("buildspec.yml"),
-            timeout: Duration.hours(1),
+            // Inside the provider's 55 min wait, which is inside CloudFormation's 1 h custom-resource timeout.
+            timeout: Duration.minutes(45),
             cache: codebuild.Cache.local(
                 codebuild.LocalCacheMode.DOCKER_LAYER,
                 codebuild.LocalCacheMode.CUSTOM
@@ -152,16 +179,19 @@ export class CatalogImageCodeBuildConstruct extends Construct {
                 resources: [project.projectArn],
             })
         );
-        // The wait outlasts the project's own 1 h build timeout, so a timed-out build is reported by its status.
+        // The wait (55 min) outlasts the project's own 45 min build timeout, so a timed-out build is reported by its
+        // status, and ends before CloudFormation's 1 h custom-resource timeout, so the provider, not CloudFormation,
+        // reports a build that never finishes.
         const provider = new cr.Provider(this, "BuildProvider-AssetDataCatalog", {
             onEventHandler: startBuildFunction,
             isCompleteHandler: waitForBuildFunction,
             queryInterval: Duration.seconds(30),
-            totalTimeout: Duration.hours(2),
+            totalTimeout: Duration.minutes(55),
         });
         // The repository URI re-fires the build when the repository is replaced (a rename or the `-kms` flip).
         this.imageBuild = new cdk.CustomResource(this, "BuildTriggerCR-AssetDataCatalog", {
             serviceToken: provider.serviceToken,
+            serviceTimeout: Duration.minutes(60),
             properties: {
                 ProjectName: project.projectName,
                 SourceHash: sourceAsset.assetHash,

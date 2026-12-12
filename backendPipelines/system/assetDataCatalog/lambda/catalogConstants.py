@@ -86,9 +86,10 @@ OPEN_RUNS_MAX = 20
 # claims; the expiry is what lets a retry take the files again, after at most 6 h instead of 11.5 h.
 CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = 20700
 CLAIM_TTL_SECONDS = CATALOG_STATE_MACHINE_TIMEOUT_SECONDS + 900
-# The most Map items one run plans when the deployment passes no DATA_CATALOG_RUN_ITEMS_MAX (the CDK always passes
-# one, derived from catalog.distributedMapMaxConcurrency; this default is its value at the default concurrency of 10).
-RUN_ITEMS_MAX_DEFAULT = 138
+# The most Lambda-routed Map items one run plans when the deployment passes no DATA_CATALOG_RUN_ITEMS_MAX (the CDK
+# always passes one, derived from catalog.distributedMapMaxConcurrency; this default is its value at the default
+# concurrency of 10 without the Fargate extractor: 10 slots x 13 waves of 1,020 s inside the Map's 14,085 s).
+RUN_ITEMS_MAX_DEFAULT = 130
 # The report's reason for a file planned for a later run because this run reached its item cap (never a failure).
 SKIP_LEFT_FOR_LATER_RUN = "leftForLaterRun"
 COMMIT_LEASE_SECONDS = 960

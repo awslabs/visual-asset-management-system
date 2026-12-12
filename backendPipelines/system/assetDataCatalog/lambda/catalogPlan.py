@@ -39,6 +39,9 @@ REASON_REPROCESS = "reprocess"
 REASON_CATALOG_EDIT = "catalogEdit"
 FILE_RECORD_PREFIX = "FILE#"
 STATE_CURRENT = "current"
+# A file row the commit records for a file version whose extraction failed (Tasks 37 and 39 write it). The plan keeps
+# planning such a file, but after every file not yet attempted, so failing files cannot hold the head of every run.
+STATE_FAILED = "failed"
 CONTAINER_FORMATS = ("mcap", "bag")
 STRONG_IDENTITIES = ("SHA256:", "SHA1:")
 
@@ -321,6 +324,36 @@ def _plan_file(file: PlanFile, document: Dict[str, Any], schema_hash: str, file_
         item["mode"] = MODE_IN_PLACE_CHECK
         item["tableNames"] = [table["name"]]
     return "item", item, None
+
+
+def _failed_before(item: Dict[str, Any], file_rows: Dict[str, List[Dict[str, Any]]]) -> bool:
+    """Whether this file version's extraction failed in an earlier run (a ``failed`` row at its version)."""
+    return any(row.get("state") == STATE_FAILED and row.get("versionId") == item.get("versionId")
+               for row in file_rows.get(item.get("relativeFileKey", ""), []))
+
+
+def cap_run_items(items: Sequence[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]], lambda_max: int,
+                  fargate_max: int, fargate_size_limit: Optional[int]) -> Tuple[List[Dict[str, Any]],
+                                                                                  List[Dict[str, Any]]]:
+    """``(run_items, later)``: the items this run plans and the items left for a later run, both in plan order
+    within their group.
+
+    An item is Fargate-routed when the extractor is on (``fargate_size_limit`` is the Lambda size limit in bytes)
+    and it extracts a file larger than the limit; at most ``fargate_max`` of those run, placed first so they start
+    in the Map's first wave. At most ``lambda_max`` other items run. Within each group, files whose extraction
+    failed at the same version in an earlier run come after every other file, so they cannot starve the rest."""
+    def fargate_routed(item: Dict[str, Any]) -> bool:
+        return (fargate_size_limit is not None and item.get("mode") == MODE_EXTRACT
+                and int(item.get("size") or 0) > fargate_size_limit)
+
+    def ordered(group: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [i for i in group if not _failed_before(i, file_rows)] + [i for i in group if _failed_before(i, file_rows)]
+
+    large = ordered([i for i in items if fargate_routed(i)])
+    small = ordered([i for i in items if not fargate_routed(i)])
+    chosen = large[:max(0, fargate_max)] + small[:max(1, lambda_max)]
+    kept = {id(i) for i in chosen}
+    return chosen, [i for i in items if id(i) not in kept]
 
 
 def bounded_skips(entries: List[Dict[str, str]]) -> List[Dict[str, Any]]:

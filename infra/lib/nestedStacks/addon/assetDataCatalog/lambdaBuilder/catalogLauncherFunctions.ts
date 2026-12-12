@@ -15,11 +15,11 @@ import * as Config from "../../../../../config/config";
 import { LAMBDA_PYTHON_RUNTIME } from "../../../../../config/config";
 import {
     globalLambdaEnvironmentsAndPermissions,
-    kmsKeyLambdaPermissionAddToResourcePolicy,
     setupSecurityAndLoggingEnvironmentAndPermissions,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
+import { grantCatalogKms } from "./assetDataCatalogFunctions";
 
 /** The environment of the catalog launcher: the eleven names `catalogLauncher.py` reads. */
 export interface CatalogLauncherEnvironment {
@@ -91,7 +91,8 @@ export function buildCatalogLauncherFunction(
         recursiveLoop: dataCatalogRecursiveLoop(config),
         environment: { ...environment },
     });
-    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
+    // Its queue (consume and the wait and defer re-sends) and its table reads; no handler calls AWS KMS itself.
+    grantCatalogKms(fun, storageResources.encryption.kmsKey, ["dynamodb", "sqs"]);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     // The function has no S3 access and its one table grant names exact actions on the table ARN, so it

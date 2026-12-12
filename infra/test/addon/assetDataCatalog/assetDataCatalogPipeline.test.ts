@@ -178,7 +178,7 @@ describe("the machine has the spec 7.2 states", () => {
 });
 
 describe("the timeout chain nests", () => {
-    test("[attempt, state, machine, task] = [16200, 19800, 20700, 21600]", () => {
+    test("[attempt, state, machine, task] = [6300, 7200, 20700, 21600]", () => {
         const def = asl(fargate);
         const job = def.States.ExtractMap.ItemProcessor.States.FargateExtractJob;
         const jobDefs = inAddon(fargate.ofType("AWS::Batch::JobDefinition"));
@@ -188,7 +188,7 @@ describe("the timeout chain nests", () => {
         const machineTimeout = def.TimeoutSeconds;
         const bundle = JSON.parse(fs.readFileSync(path.join(BUNDLE, "pipeline.json"), "utf-8"));
         const task = Number(bundle.executionConfig.taskTimeout);
-        expect([attempt, state, machineTimeout, task]).toEqual([16200, 19800, 20700, 21600]);
+        expect([attempt, state, machineTimeout, task]).toEqual([6300, 7200, 20700, 21600]);
         expect(attempt).toBeLessThanOrEqual(state);
         expect(state + 900).toBeLessThanOrEqual(machineTimeout);
         expect(machineTimeout).toBeLessThan(task);
@@ -304,10 +304,15 @@ describe("ExtractMap runs standard children", () => {
         const resolveEnv = catalogFunction(s, "resolveSchema.lambda_handler").properties.Environment
             .Variables;
         expect(map.ItemReader.ReaderConfig.MaxItems).toBe(
-            Number(resolveEnv.DATA_CATALOG_RUN_ITEMS_MAX)
+            Number(resolveEnv.DATA_CATALOG_RUN_ITEMS_MAX) +
+                Number(resolveEnv.DATA_CATALOG_RUN_FARGATE_ITEMS_MAX)
         );
         expect(child.ExtractFileTask.Catch).toEqual([
-            { ErrorEquals: ["States.Timeout"], ResultPath: "$.error", Next: "ExtractTimeoutPass" },
+            {
+                ErrorEquals: ["States.Timeout", "Sandbox.Timedout"],
+                ResultPath: "$.error",
+                Next: "ExtractTimeoutPass",
+            },
             { ErrorEquals: ["States.ALL"], ResultPath: "$.error", Next: "ExtractErrorPass" },
         ]);
         expect(child.ClaimAndRouteTask.Catch).toEqual([
@@ -672,8 +677,8 @@ describe("least privilege of the five functions whose handlers exist", () => {
 });
 
 describe("the item cap bounds the Map below the machine timeout", () => {
-    test("the cap, the budget and the Python default agree", () => {
-        const def = asl(commercial);
+    /** The worst case of a run: every state at its bound, every item at its full timeouts, no slack. */
+    function worstCase(def: any, env: Record<string, string>) {
         const s = def.States;
         const top = [
             "CatalogGateTask",
@@ -694,24 +699,55 @@ describe("the item cap bounds the Map below the machine timeout", () => {
         }
         const nonMap = tops.reduce((a: number, b: number) => a + b, 0) + wait;
         const child = s.ExtractMap.ItemProcessor.States;
-        const perItem =
+        const lambdaItem =
             child.ClaimAndRouteTask.TimeoutSeconds + child.ExtractFileTask.TimeoutSeconds;
-        const cap = s.ExtractMap.ItemReader.ReaderConfig.MaxItems;
-        const waves = Math.ceil(cap / s.ExtractMap.MaxConcurrency);
-        // Every Lambda-routed item at its full timeouts, then every other state at its own: inside the machine.
-        expect(nonMap + waves * perItem).toBeLessThanOrEqual(def.TimeoutSeconds + perItem);
-        expect(nonMap + (cap / s.ExtractMap.MaxConcurrency) * perItem).toBeLessThanOrEqual(
-            def.TimeoutSeconds
-        );
-        expect(cap).toBe(138);
+        const concurrency = s.ExtractMap.MaxConcurrency;
+        const lambdaItems = Number(env.DATA_CATALOG_RUN_ITEMS_MAX);
+        const fargateItems = Number(env.DATA_CATALOG_RUN_FARGATE_ITEMS_MAX);
+        expect(s.ExtractMap.ItemReader.ReaderConfig.MaxItems).toBe(lambdaItems + fargateItems);
+        // At most one Fargate-routed item per slot, in the first wave.
+        expect(fargateItems).toBeLessThanOrEqual(concurrency);
+        const fargateWave =
+            fargateItems > 0
+                ? child.ClaimAndRouteTask.TimeoutSeconds +
+                  child.FargateExtractJob.TimeoutSeconds +
+                  child.CollectFargateResultTask.TimeoutSeconds
+                : 0;
+        const map = fargateWave + Math.ceil(lambdaItems / concurrency) * lambdaItem;
+        return { total: nonMap + map, nonMap, map, lambdaItems, fargateItems };
+    }
+
+    test("the cap, the budget and the Python default agree", () => {
+        const def = asl(commercial);
+        const env = catalogFunction(commercial, "resolveSchema.lambda_handler").properties
+            .Environment.Variables;
+        const w = worstCase(def, env);
+        // No slack: the worst case is inside the machine timeout.
+        expect(w.total).toBeLessThanOrEqual(def.TimeoutSeconds);
+        expect([w.lambdaItems, w.fargateItems]).toEqual([130, 0]);
+        // Control: one more wave would not fit.
+        expect(w.total + 1020).toBeGreaterThan(def.TimeoutSeconds);
         const constants = fs.readFileSync(
             path.join(REPO, "backendPipelines/system/assetDataCatalog/lambda/catalogConstants.py"),
             "utf-8"
         );
-        expect(/^RUN_ITEMS_MAX_DEFAULT = (\d+)$/m.exec(constants)?.[1]).toBe(String(cap));
+        expect(/^RUN_ITEMS_MAX_DEFAULT = (\d+)$/m.exec(constants)?.[1]).toBe(String(w.lambdaItems));
         expect(/^CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = (\d+)$/m.exec(constants)?.[1]).toBe(
             String(def.TimeoutSeconds)
         );
+    });
+
+    test("with the Fargate extractor: a second cap, and the worst case still fits", () => {
+        const def = asl(fargate);
+        const env = catalogFunction(fargate, "resolveSchema.lambda_handler").properties.Environment
+            .Variables;
+        const w = worstCase(def, env);
+        expect([w.lambdaItems, w.fargateItems]).toEqual([60, 10]);
+        expect(w.total).toBeLessThanOrEqual(def.TimeoutSeconds);
+        expect(w.total + 1020).toBeGreaterThan(def.TimeoutSeconds);
+        // The Batch state bound and the job's attempt both fit one Fargate item inside the Map's budget.
+        const job = def.States.ExtractMap.ItemProcessor.States.FargateExtractJob;
+        expect(job.TimeoutSeconds).toBe(7200);
     });
 
     test("the cap follows the Map concurrency", () => {
@@ -720,7 +756,11 @@ describe("the item cap bounds the Map below the machine timeout", () => {
                 (c.app.addons.useAssetDataCatalog.catalog.distributedMapMaxConcurrency = 100),
             mutateKey: "catalogConcurrency100",
         });
-        expect(asl(wide).States.ExtractMap.ItemReader.ReaderConfig.MaxItems).toBe(1380);
+        const env = catalogFunction(wide, "resolveSchema.lambda_handler").properties.Environment
+            .Variables;
+        const w = worstCase(asl(wide), env);
+        expect(w.lambdaItems).toBe(1300);
+        expect(w.total).toBeLessThanOrEqual(asl(wide).TimeoutSeconds);
     });
 });
 
@@ -962,6 +1002,60 @@ describe("the deployment key and Parameter Store", () => {
         }
         // Control: the key statements were read.
         expect(viaService).toBeGreaterThanOrEqual(8);
+        // Encrypt and ReEncrypt only through DynamoDB (its documented set), never for S3, SQS or EventBridge use.
+        for (const [name, sts] of roles) {
+            for (const st of sts) {
+                if (!st.actions.some((a) => a === "kms:Encrypt" || a === "kms:ReEncrypt*"))
+                    continue;
+                expect([name, st.raw.Condition?.StringLike?.["kms:ViaService"]]).toEqual([
+                    name,
+                    ["dynamodb.*"],
+                ]);
+            }
+        }
+        for (const name of [
+            "vamsExecuteAssetDataCatalogPipeline.lambda_handler",
+            "openPipeline.lambda_handler",
+            "stateMachine",
+        ]) {
+            const sts = roles.find(([n]) => n === name)![1];
+            expect([name, sts.some((st) => st.actions.includes("kms:Encrypt"))]).toEqual([
+                name,
+                false,
+            ]);
+        }
+    });
+});
+
+describe("the Batch grants of the machine role are scoped to the extractor", () => {
+    test("TerminateJob only on jobs with this deployment's catalog tags; SubmitJob only on its job definition and queue", () => {
+        const roleId = machine(fargate).properties.RoleArn["Fn::GetAtt"][0];
+        const all = inAddon([...fargate.ofType("AWS::IAM::Policy")])
+            .filter((p) => JSON.stringify(p.properties.Roles ?? []).includes(`"${roleId}"`))
+            .flatMap((p) => p.properties.PolicyDocument.Statement as any[]);
+        const terminate = all.filter((st) =>
+            ([] as string[]).concat(st.Action).includes("batch:TerminateJob")
+        );
+        expect(terminate).toHaveLength(1);
+        expect(terminate[0].Condition.StringEquals["aws:ResourceTag/vams:pipeline"]).toBe(
+            "assetDataCatalog"
+        );
+        expect(terminate[0].Condition.StringEquals["aws:ResourceTag/vams:stackname"]).toBeDefined();
+        const submitDeny = all.filter(
+            (st) =>
+                st.Effect === "Deny" &&
+                ([] as string[]).concat(st.Action).includes("batch:SubmitJob")
+        );
+        expect(submitDeny).toHaveLength(1);
+        const notResources = []
+            .concat(submitDeny[0].NotResource)
+            .map((r) => SynthResult.flatten(r));
+        expect(notResources.some((r) => /job-definition\/AssetDataCatalogExtract/.test(r))).toBe(
+            true
+        );
+        expect(
+            notResources.some((r) => /job-definition\/AssetDataCatalogExtract.*:\*$/.test(r))
+        ).toBe(true);
     });
 });
 
@@ -1007,6 +1101,19 @@ describe("the image builds in AWS CodeBuild with catalog.useCodeBuild", () => {
         const jobDef = inAddon(s.ofType("AWS::Batch::JobDefinition"))[0];
         expect(JSON.stringify(jobDef.properties.ContainerProperties.Image)).toContain(
             repos[0].logicalId
+        );
+        // The Lambda service principal pulls only for functions of this account (confused-deputy guard).
+        const lambdaPulls = (repos[0].properties.RepositoryPolicyText.Statement as any[]).filter(
+            (st) => JSON.stringify(st.Principal ?? {}).includes("lambda.amazonaws.com")
+        );
+        expect(lambdaPulls).toHaveLength(1);
+        expect([].concat(lambdaPulls[0].Action).sort()).toEqual([
+            "ecr:BatchGetImage",
+            "ecr:GetDownloadUrlForLayer",
+        ]);
+        expect(lambdaPulls[0].Condition.StringEquals["aws:SourceAccount"]).toBeDefined();
+        expect(SynthResult.flatten(lambdaPulls[0].Condition.ArnLike["aws:SourceArn"])).toMatch(
+            /:lambda:.*:function:\*$/
         );
         // Off by default: no project, the local image asset.
         expect(inAddon(commercial.ofType("AWS::CodeBuild::Project"))).toHaveLength(0);

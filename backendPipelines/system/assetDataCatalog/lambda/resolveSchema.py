@@ -46,6 +46,12 @@ STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
 # The most Map items one run plans (the state machine's ItemReader caps at the same value). The CDK derives it from the
 # Map concurrency so the Map ends well inside the 20,700 s machine timeout; files past it are left for a later run.
 RUN_ITEMS_MAX = max(1, int(os.environ.get("DATA_CATALOG_RUN_ITEMS_MAX") or RUN_ITEMS_MAX_DEFAULT))
+# With the Fargate extractor: the most Fargate-routed items (files above the Lambda size limit) one run plans; they
+# take the Map's first wave. 0 without the extractor.
+RUN_FARGATE_ITEMS_MAX = max(0, int(os.environ.get("DATA_CATALOG_RUN_FARGATE_ITEMS_MAX") or 0))
+FARGATE_SIZE_LIMIT_BYTES = (
+    int(os.environ.get("DATA_CATALOG_CATALOG_MAX_LAMBDA_EXTRACT_FILE_SIZE_MB") or 2048) * 1024 * 1024
+    if os.environ.get("DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR") == "true" else None)
 
 s3 = catalogClients.client("s3")
 state_table = catalogClients.table(STATE_TABLE_NAME)
@@ -417,8 +423,9 @@ def lambda_handler(state, context=None):
         carry_from = dataCatalogKeys.schema_hash(previous) if classification.additive_only and previous else None
 
         lookup = S3ReuseLookup(s3, bucket, root, state_table, asset_table)
+        file_rows = _file_rows(database_id, asset_id)
         plan = catalogPlan.build_plan(
-            files, planning, planning_hash, _file_rows(database_id, asset_id), reason,
+            files, planning, planning_hash, file_rows, reason,
             state["relativeFileKey"] if single_file else None, lookup,
             additive_carry_from=carry_from, context={"databaseId": database_id, "assetId": asset_id},
             tables_to_deregister=exclusivity.tables_to_deregister, column_changes=classification.column_changes)
@@ -434,9 +441,11 @@ def lambda_handler(state, context=None):
         "skippedTotal": resolution.skipped_total + sum(entry.get("moreSkipped", 1) for entry in plan.skipped),
         "unmatched": unmatched[:UNMATCHED_MAX], "unmatchedTotal": len(unmatched)})
 
-    # The run plans at most RUN_ITEMS_MAX items, in plan order; the rest are left for a later run, never failed. The
-    # list names the first LISTING_SKIPS_MAX of them, with the total.
-    items, later = plan.items[:RUN_ITEMS_MAX], plan.items[RUN_ITEMS_MAX:]
+    # The run plans at most RUN_ITEMS_MAX Lambda-routed and RUN_FARGATE_ITEMS_MAX Fargate-routed items, files that
+    # failed before last; the rest are left for a later run, never failed. The list names the first
+    # LISTING_SKIPS_MAX of them, with the total.
+    items, later = catalogPlan.cap_run_items(plan.items, file_rows, RUN_ITEMS_MAX, RUN_FARGATE_ITEMS_MAX,
+                                             FARGATE_SIZE_LIMIT_BYTES)
     _put_json(aux_bucket, plan_key + LATER_RUN_NAME, {
         "skipped": [{"relativeFileKey": item["relativeFileKey"], "reason": SKIP_LEFT_FOR_LATER_RUN}
                     for item in later[:LISTING_SKIPS_MAX]],

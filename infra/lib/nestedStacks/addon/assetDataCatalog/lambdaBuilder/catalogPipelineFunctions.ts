@@ -35,7 +35,11 @@ import {
     dataCatalogConfigEnvironment,
     dynamoStatement,
     grantAssetDataCatalogGlue,
+    grantCatalogKms,
 } from "./assetDataCatalogFunctions";
+
+export type { CatalogKmsService } from "./assetDataCatalogFunctions";
+export { grantCatalogKms } from "./assetDataCatalogFunctions";
 
 /** The zip functions' Lambda timeout. vamsExecute keeps the Lambda maximum, 900 s. */
 const ZIP_TIMEOUT = Duration.seconds(900);
@@ -74,7 +78,7 @@ export function catalogPipelineEnvironment(
     config: Config.Config,
     storage: storageResources,
     glueDatabaseName: string,
-    runItemsMax: number
+    runItems: { lambda: number; fargate: number }
 ): Record<string, string> {
     const dynamo = storage.dynamo;
     return {
@@ -85,55 +89,12 @@ export function catalogPipelineEnvironment(
         WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME: dynamo.workflowExecutionsStorageTableV2.tableName,
         ASSET_DATA_CATALOG_GLUE_DATABASE: glueDatabaseName,
         ASSET_AUXILIARY_BUCKET_NAME: storage.s3.assetAuxiliaryBucket.bucketName,
-        // The most Map items one run plans (resolveSchema); the state machine's ItemReader caps at the same value.
-        DATA_CATALOG_RUN_ITEMS_MAX: String(runItemsMax),
+        // The most Lambda- and Fargate-routed Map items one run plans (resolveSchema); the ItemReader caps at their sum.
+        DATA_CATALOG_RUN_ITEMS_MAX: String(runItems.lambda),
+        DATA_CATALOG_RUN_FARGATE_ITEMS_MAX: String(runItems.fargate),
         // Conditional CopyObject is confirmed in aws only (UA-09); the restricted partitions copy unconditionally.
         DATA_CATALOG_CONDITIONAL_COPY_SUPPORTED: config.env.partition === "aws" ? "true" : "false",
     };
-}
-
-/** The AWS services a catalog principal reaches data encrypted with the deployment key through. */
-export type CatalogKmsService = "dynamodb" | "s3" | "sqs" | "events";
-
-/**
- * The deployment key, only through the services a principal uses it by (`kms:ViaService`), and grants only for AWS
- * resources (`kms:GrantIsForAWSResource`, the grant DynamoDB creates for a table under a customer managed key). No
- * pipeline handler calls AWS KMS directly, so no statement allows a direct call, and none lists keys or aliases
- * (those actions have no resource type).
- */
-export function grantCatalogKms(
-    grantee: iam.IGrantable,
-    kmsKey: kms.IKey | undefined,
-    services: CatalogKmsService[]
-): void {
-    if (!kmsKey || services.length === 0) return;
-    const principal = grantee.grantPrincipal;
-    principal.addToPrincipalPolicy(
-        new iam.PolicyStatement({
-            effect: iam.Effect.ALLOW,
-            actions: [
-                "kms:Decrypt",
-                "kms:Encrypt",
-                "kms:ReEncrypt*",
-                "kms:GenerateDataKey*",
-                "kms:DescribeKey",
-            ],
-            resources: [kmsKey.keyArn],
-            conditions: {
-                StringLike: { "kms:ViaService": services.map((service) => `${service}.*`) },
-            },
-        })
-    );
-    if (services.includes("dynamodb")) {
-        principal.addToPrincipalPolicy(
-            new iam.PolicyStatement({
-                effect: iam.Effect.ALLOW,
-                actions: ["kms:CreateGrant"],
-                resources: [kmsKey.keyArn],
-                conditions: { Bool: { "kms:GrantIsForAWSResource": "true" } },
-            })
-        );
-    }
 }
 
 /** What every catalog function builder takes. */

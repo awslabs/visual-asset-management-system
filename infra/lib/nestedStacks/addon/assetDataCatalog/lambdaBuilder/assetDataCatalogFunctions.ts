@@ -11,6 +11,7 @@ import { Duration, Size, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as ecr_assets from "aws-cdk-lib/aws-ecr-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -25,7 +26,6 @@ import {
     addIamNagSuppressions,
     globalLambdaEnvironmentsAndPermissions,
     grantCatalogAccessToAllAssetBuckets,
-    kmsKeyLambdaPermissionAddToResourcePolicy,
     setupSecurityAndLoggingEnvironmentAndPermissions,
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
@@ -38,6 +38,70 @@ import {
     storageResources,
 } from "../../../storage/storageBuilder-nestedStack";
 import { dataCatalogRecursiveLoop } from "./catalogLauncherFunctions";
+
+/** The AWS services an Asset Data Catalog principal reaches data encrypted with the deployment key through. */
+export type CatalogKmsService = "dynamodb" | "s3" | "sqs" | "events" | "athena";
+
+/**
+ * The deployment key, only through the services a principal uses it by (`kms:ViaService`). No add-on handler calls
+ * AWS KMS directly, so no statement allows a direct call, and none lists keys or aliases (those actions have no
+ * resource type).
+ *
+ * - Amazon S3 (SSE-KMS objects), Amazon SQS (KMS queues), Amazon EventBridge (the CMK bus) and Amazon Athena (its
+ *   SSE_KMS results) use `kms:Decrypt`, `kms:GenerateDataKey*` and `kms:DescribeKey`.
+ * - Amazon DynamoDB under a customer managed key documents `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`,
+ *   `kms:GenerateDataKey*`, `kms:DescribeKey` and `kms:CreateGrant` ("Authorizing use of your KMS key"); those come
+ *   only through DynamoDB, and `kms:CreateGrant` only with `kms:GrantIsForAWSResource`.
+ */
+export function grantCatalogKms(
+    grantee: iam.IGrantable,
+    kmsKey: kms.IKey | undefined,
+    services: CatalogKmsService[]
+): void {
+    if (!kmsKey || services.length === 0) return;
+    const principal = grantee.grantPrincipal;
+    const via = (list: CatalogKmsService[]) => ({
+        StringLike: { "kms:ViaService": list.map((service) => `${service}.*`) },
+    });
+    const others = services.filter((service) => service !== "dynamodb");
+    if (others.length > 0) {
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"],
+                resources: [kmsKey.keyArn],
+                conditions: via(others),
+            })
+        );
+    }
+    if (services.includes("dynamodb")) {
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: [
+                    "kms:Decrypt",
+                    "kms:Encrypt",
+                    "kms:ReEncrypt*",
+                    "kms:GenerateDataKey*",
+                    "kms:DescribeKey",
+                ],
+                resources: [kmsKey.keyArn],
+                conditions: via(["dynamodb"]),
+            })
+        );
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["kms:CreateGrant"],
+                resources: [kmsKey.keyArn],
+                conditions: {
+                    Bool: { "kms:GrantIsForAWSResource": "true" },
+                    ...via(["dynamodb"]),
+                },
+            })
+        );
+    }
+}
 
 /** What every builder takes. `environment` is merged over the configuration environment. */
 export interface AssetDataCatalogFunctionProps {
@@ -133,7 +197,15 @@ function buildBackendFunction(
             ...props.environment,
         },
     });
-    kmsKeyLambdaPermissionAddToResourcePolicy(fn, props.storageResources.encryption.kmsKey);
+    // The tables, the asset and results buckets and the add-on queues; the query function also reads and writes
+    // Athena's SSE_KMS results. No handler calls AWS KMS itself.
+    grantCatalogKms(
+        fn,
+        props.storageResources.encryption.kmsKey,
+        name === "dataCatalogQueryService"
+            ? ["dynamodb", "s3", "sqs", "athena"]
+            : ["dynamodb", "s3", "sqs"]
+    );
     setupSecurityAndLoggingEnvironmentAndPermissions(fn, props.storageResources);
     globalLambdaEnvironmentsAndPermissions(fn, config);
     // Covers the AWSLambdaVPCAccessExecutionRole managed policy the VPC ENI aspect adds.
@@ -358,7 +430,7 @@ export function reconcileSweepDynamoStatements(
 
 /**
  * What `grantAssetDataCatalogFunctions` needs: the stack's resources and the five functions. Every function
- * already holds the core shared-key statement (`kmsKeyLambdaPermissionAddToResourcePolicy`), so no KMS grant
+ * already holds the deployment key through the services it uses (`grantCatalogKms`), so no KMS grant
  * is added here.
  */
 export interface AssetDataCatalogGrantProps {

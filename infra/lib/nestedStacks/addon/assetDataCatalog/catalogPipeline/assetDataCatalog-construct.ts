@@ -6,8 +6,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import * as fs from "fs";
 import * as path from "path";
-import { Duration, Stack } from "aws-cdk-lib";
+import { Annotations, Duration, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
@@ -64,12 +65,14 @@ import {
 } from "../lambdaBuilder/catalogPipelineFunctions";
 
 /**
- * The timeout chain (spec 7.2, `infra/lib/nestedStacks/pipelines/CLAUDE.md` "A Batch State Bounds Its Own Queue
- * Wait"): one extraction may run 4.5 h (the job attempt) and wait 1 h in the queue (the state's own bound); the
- * machine allows 15 minutes more for the Lambda states; the bundle's `taskTimeout` (21,600 s) stays above it.
+ * The timeout chain (`infra/lib/nestedStacks/pipelines/CLAUDE.md` "A Batch State Bounds Its Own Queue Wait"): one
+ * Fargate extraction may run 1 h 45 min (the job attempt, 6,300 s) and wait 15 min in the queue (the state's own
+ * bound, 7,200 s), so one Fargate-routed item fits inside the Map's budget with the Lambda items of its run
+ * (supervisor ruling 2026-12-12, replacing the spec's 4.5 h / 1 h). The machine stays 20,700 s and the bundle's
+ * `taskTimeout` 21,600 s.
  */
-export const CATALOG_EXTRACT_ATTEMPT_SECONDS = 16200;
-export const CATALOG_EXTRACT_STATE_SECONDS = 19800;
+export const CATALOG_EXTRACT_ATTEMPT_SECONDS = 6300;
+export const CATALOG_EXTRACT_STATE_SECONDS = 7200;
 export const CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = 20700;
 /** Attempts of an extraction job whose task failed to start (L-14). */
 export const CATALOG_EXTRACT_ATTEMPTS = 3;
@@ -85,20 +88,38 @@ export const CATALOG_MAP_BUDGET_SECONDS =
     CATALOG_STATE_MACHINE_TIMEOUT_SECONDS - CATALOG_NON_MAP_SECONDS;
 /** The longest one Lambda-routed item can hold a Map slot: the claim (90 s) then the extraction (930 s). */
 export const CATALOG_ITEM_LAMBDA_SECONDS = 90 + 930;
+/** The longest one Fargate-routed item can hold a Map slot: the claim, the Batch state's bound, the result step. */
+export const CATALOG_ITEM_FARGATE_SECONDS = 90 + CATALOG_EXTRACT_STATE_SECONDS + 90;
 
 /**
- * The most Map items one run plans (resolveSchema's `DATA_CATALOG_RUN_ITEMS_MAX`, the ItemReader's `MaxItems`):
- * as many Lambda-routed items as `concurrency` slots finish inside the Map's budget even when every item takes its
- * full timeouts, so a run whose items all go through Lambda cannot reach the machine timeout (which would end it
- * TIMED_OUT, skipping every Catch). 138 at the default concurrency of 10, 1,380 at 100. Files past it are left for a
- * later run (`leftForLaterRun`), never failed. The state at the cap stays far below 256 KiB: the items are in the
- * auxiliary bucket, and the Map's result is a small manifest.
+ * The most Map items one run plans: `lambda` Lambda-routed items (resolveSchema's `DATA_CATALOG_RUN_ITEMS_MAX`)
+ * and, with the Fargate extractor, `fargate` Fargate-routed items (`DATA_CATALOG_RUN_FARGATE_ITEMS_MAX`); the
+ * ItemReader's `MaxItems` is their sum. Worst case, every item takes its full timeouts: the Fargate-routed items,
+ * at most one per slot, run in the first wave (resolveSchema plans them first), and the Lambda-routed items run in
+ * `ceil(lambda / concurrency)` waves of 1,020 s after them, so
+ *
+ *     fargate > 0 ? 7,380 : 0  +  ceil(lambda / concurrency) x 1,020  <=  14,085 (the Map's budget).
+ *
+ * Without the extractor: 10 x floor(14,085 / 1,020) = 130 at concurrency 10 (13 waves, 13,260 s). With it: 10
+ * Fargate-routed items and 10 x floor((14,085 - 7,380) / 1,020) = 60 Lambda-routed items (7,380 + 6 x 1,020 =
+ * 13,500 s). A run therefore cannot reach the machine timeout (which would end it TIMED_OUT, skipping every Catch).
+ * Files past the caps are left for a later run (`leftForLaterRun`), never failed. The Lambda service-error retriers
+ * of each Lambda state (up to 126 s of waits) come out of the margin (825 s, or 585 s with the extractor).
  */
-export function catalogRunItemsMax(concurrency: number): number {
-    return Math.max(
-        1,
-        Math.floor((concurrency * CATALOG_MAP_BUDGET_SECONDS) / CATALOG_ITEM_LAMBDA_SECONDS)
-    );
+export function catalogRunItemsMax(
+    concurrency: number,
+    fargateExtractor: boolean
+): { lambda: number; fargate: number } {
+    const lambdaBudget = fargateExtractor
+        ? CATALOG_MAP_BUDGET_SECONDS - CATALOG_ITEM_FARGATE_SECONDS
+        : CATALOG_MAP_BUDGET_SECONDS;
+    const waves = Math.floor(lambdaBudget / CATALOG_ITEM_LAMBDA_SECONDS);
+    if (waves < 1) {
+        throw new Error(
+            "The catalog Map budget does not fit one Lambda wave after the Fargate wave."
+        );
+    }
+    return { lambda: concurrency * waves, fargate: fargateExtractor ? concurrency : 0 };
 }
 
 /** A Task state's own bound: its function's timeout plus the margin, so `States.Timeout` can be caught. */
@@ -114,7 +135,7 @@ const DISTRIBUTED_MAP_NAG_REASON =
 
 /** Reason for the state machine role's own wildcards. */
 const STATE_MACHINE_ROLE_NAG_REASON =
-    "The CloudWatch Logs delivery actions the ALL-level execution log needs and the X-Ray trace actions publish no resource type; the Distributed Map's item and result grants name the auxiliary bucket's objects, and a Deny on every other key limits them to its pipelines/ prefix, where each run's keys are named at run time; with the Fargate extractor, batch:DescribeJobs has no resource type and the .sync job's id is generated at submit, so TerminateJob names this account's job/*.";
+    "The CloudWatch Logs delivery actions the ALL-level execution log needs and the X-Ray trace actions publish no resource type; the Distributed Map's item and result grants name the auxiliary bucket's objects, and a Deny on every other key limits them to its pipelines/ prefix, where each run's keys are named at run time; with the Fargate extractor, batch:DescribeJobs has no resource type, the .sync job's id is generated at submit, so TerminateJob names job/* limited to this deployment's catalog jobs by their vams:pipeline and vams:stackname tags, and CDK's SubmitJob grant on job-definition/* is limited by a Deny to the extractor's own job definition and queue.";
 
 export interface AssetDataCatalogConstructProps {
     config: Config.Config;
@@ -153,12 +174,16 @@ export class AssetDataCatalogConstruct extends Construct {
         const aux = storage.s3.assetAuxiliaryBucket;
         const stack = Stack.of(this);
 
-        const runItemsMax = catalogRunItemsMax(catalog.distributedMapMaxConcurrency);
+        const runItems = catalogRunItemsMax(
+            catalog.distributedMapMaxConcurrency,
+            catalog.useFargateExtractor
+        );
+        const runItemsMax = runItems.lambda + runItems.fargate;
         const environment = catalogPipelineEnvironment(
             config,
             storage,
             props.glueDatabaseName,
-            runItemsMax
+            runItems
         );
 
         // The image: built in AWS CodeBuild into a VAMS-owned repository with catalog.useCodeBuild, otherwise a
@@ -172,7 +197,7 @@ export class AssetDataCatalogConstruct extends Construct {
             : undefined;
         const imageCode = (handler: string) =>
             codeBuild
-                ? lambda.DockerImageCode.fromEcr(codeBuild.repository, {
+                ? lambda.DockerImageCode.fromEcr(codeBuild.lambdaImageRepository, {
                       tagOrDigest: codeBuild.imageTag,
                       cmd: [handler],
                   })
@@ -275,8 +300,10 @@ export class AssetDataCatalogConstruct extends Construct {
         const claimTask = invoke("ClaimAndRouteTask", fns.ClaimAndRouteTask);
         claimTask.addCatch(extractErrorPass, catchError);
         const extractFileTask = invoke("ExtractFileTask", fns.ExtractFileTask);
+        // A call that never answers raises States.Timeout at the state's bound; a function that reaches its own
+        // 900 s limit answers Sandbox.Timedout first. Both are one timeout to the report.
         extractFileTask.addCatch(extractTimeoutPass, {
-            errors: [sfn.Errors.TIMEOUT],
+            errors: [sfn.Errors.TIMEOUT, "Sandbox.Timedout"],
             resultPath: "$.error",
         });
         extractFileTask.addCatch(extractErrorPass, catchError);
@@ -406,11 +433,41 @@ export class AssetDataCatalogConstruct extends Construct {
                     resources: ["*"],
                 })
             );
+            // TerminateJob names a job id generated at submit, so it takes job/* and is limited to this
+            // deployment's catalog jobs by their tags (the job resource supports aws:ResourceTag).
+            const jobTags = pipelineJobTags(config, ADDON_PIPELINE_TAG_VALUES.assetDataCatalog);
             this.stateMachine.addToRolePolicy(
                 new iam.PolicyStatement({
                     effect: iam.Effect.ALLOW,
                     actions: ["batch:TerminateJob"],
                     resources: [
+                        stack.formatArn({ service: "batch", resource: "job", resourceName: "*" }),
+                    ],
+                    conditions: {
+                        StringEquals: Object.fromEntries(
+                            Object.entries(jobTags).map(([key, value]) => [
+                                `aws:ResourceTag/${key}`,
+                                value,
+                            ])
+                        ),
+                    },
+                })
+            );
+            // CDK's SubmitJob grant names job-definition/*; this Deny keeps it to the extractor's own job
+            // definition (any revision) and queue.
+            const jobDefinitionArn = stack.formatArn({
+                service: "batch",
+                resource: "job-definition",
+                resourceName: batchPipeline.batchJobDefinitionPhysicalName,
+            });
+            this.stateMachine.addToRolePolicy(
+                new iam.PolicyStatement({
+                    effect: iam.Effect.DENY,
+                    actions: ["batch:SubmitJob"],
+                    notResources: [
+                        jobDefinitionArn,
+                        `${jobDefinitionArn}:*`,
+                        batchPipeline.batchJobQueue.jobQueueArn,
                         stack.formatArn({ service: "batch", resource: "job", resourceName: "*" }),
                     ],
                 })
@@ -504,6 +561,13 @@ export class AssetDataCatalogConstruct extends Construct {
     ): BatchFargatePipelineConstruct {
         const config = props.config;
         const storage = props.storageResources;
+        // The batch entry module ships with the extraction task (plan Task 37); until it exists the image's entry
+        // point refuses batch mode with a clear message, and synth warns.
+        if (!fs.existsSync(path.join(CATALOG_LAMBDA_DIR, "fargateExtract.py"))) {
+            Annotations.of(this).addWarning(
+                "addons.useAssetDataCatalog.catalog.useFargateExtractor is on, but the extractor module (fargateExtract.py) is not in this release; every Fargate-routed file fails until it ships."
+            );
+        }
         if (!props.vpceSecurityGroup) {
             throw new Error(
                 "addons.useAssetDataCatalog.catalog.useFargateExtractor needs the VPC endpoint security group"
