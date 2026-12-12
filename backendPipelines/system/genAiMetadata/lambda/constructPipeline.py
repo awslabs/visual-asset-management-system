@@ -1,9 +1,12 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
+import base64
+import binascii
 import datetime
 import hashlib
 import os
+import re
 import boto3
 from botocore.config import Config
 from customLogging.logger import safeLogger
@@ -47,6 +50,15 @@ S3_METADATA_VALUE_MAX_CHARS = 500
 S3_SYSTEM_METADATA_KEYS = frozenset({"assetid", "databaseid", "uploadid"})
 S3_SYSTEM_METADATA_PREFIX = "vams-"
 S3_SEARCHABLE_SYSTEM_METADATA_KEYS = frozenset({"vams-primarytype"})
+
+# S3 user metadata is US-ASCII, so a non-ASCII value comes back as RFC 2047 encoded words: one Q word for a
+# short value, several space-separated B words for a long one. A value is decoded before it is recorded and
+# before the S3_METADATA_VALUE_MAX_CHARS cut, so s3Metadata holds the text and the cut never lands inside an
+# encoded word. Mirrors decode_metadata_value in backend/backend/common/s3MetadataKeys.py (this Lambda cannot
+# import the backend); tests/test_sysgenai_s3_system_metadata.py compares the two.
+_ENCODED_WORD = re.compile(r"=\?([A-Za-z0-9_.:-]+)\?(?:([Bb])\?([A-Za-z0-9+/]*={0,2})|([Qq])\?([!->@-~]*))\?=")
+_ENCODED_WORDS = re.compile(rf"{_ENCODED_WORD.pattern}(?:[ \t]+{_ENCODED_WORD.pattern})*")
+_Q_STRAY_EQUALS = re.compile(r"=(?![0-9A-Fa-f]{2})")
 
 # Template values copied into the state for the branch handlers that read them from their event; the
 # defaults match the default template's tag values.
@@ -140,6 +152,33 @@ def _iso_timestamp(value):
         return str(value)
 
 
+def _encoded_word_bytes(word) -> bytes:
+    if word.group(2):
+        return base64.b64decode(word.group(3), validate=True)
+    if _Q_STRAY_EQUALS.search(word.group(5)):
+        raise ValueError("malformed Q escape")
+    return binascii.a2b_qp(word.group(5).encode("ascii"), header=True)
+
+
+def decode_metadata_value(value):
+    """The text an S3 user metadata value carries: a run of well-formed B or Q encoded words of non-ASCII text is
+    decoded; any other value is returned as it is."""
+    if not isinstance(value, str) or not _ENCODED_WORDS.fullmatch(value):
+        return value
+    try:
+        runs = []
+        for word in _ENCODED_WORD.finditer(value):
+            charset, data = word.group(1).lower(), _encoded_word_bytes(word)
+            if runs and runs[-1][0] == charset:
+                runs[-1][1] += data
+            else:
+                runs.append([charset, data])
+        text = "".join(data.decode(charset) for charset, data in runs)
+    except (ValueError, UnicodeDecodeError, LookupError):
+        return value
+    return value if text.isascii() else text
+
+
 def is_system_metadata_key(key) -> bool:
     """Whether an object user-metadata key is one VAMS writes for itself (S3_SYSTEM_METADATA_KEYS, or the
     S3_SYSTEM_METADATA_PREFIX outside S3_SEARCHABLE_SYSTEM_METADATA_KEYS). S3 returns the keys lowercase."""
@@ -152,14 +191,18 @@ def is_system_metadata_key(key) -> bool:
 def s3_user_metadata(head):
     """The object's user metadata as a bounded, sorted dict (``x-amz-meta-`` keys without the prefix,
     which is how S3 returns them), without the keys VAMS writes for itself (is_system_metadata_key);
-    ``{}`` when the object carries none."""
+    ``{}`` when the object carries none. Each value is decoded (decode_metadata_value) before it is cut to
+    S3_METADATA_VALUE_MAX_CHARS characters."""
     metadata = head.get("Metadata") or {}
     recorded = {}
     for key in sorted(key for key in metadata if not is_system_metadata_key(key))[:S3_METADATA_MAX_KEYS]:
         value = metadata[key]
-        if value is None or not str(value).strip():
+        if value is None:
             continue
-        recorded[str(key)] = str(value)[:S3_METADATA_VALUE_MAX_CHARS]
+        text = decode_metadata_value(str(value))
+        if not text.strip():
+            continue
+        recorded[str(key)] = text[:S3_METADATA_VALUE_MAX_CHARS]
     return recorded
 
 

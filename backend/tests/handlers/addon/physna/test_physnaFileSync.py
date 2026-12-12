@@ -594,6 +594,68 @@ class TestFileVersionTracking:
 
 
 @pytest.mark.unit
+class TestSyncSizeGate:
+    """A file over the memory-bound ceiling is skipped before the transfer and acknowledged."""
+
+    def _run(self, monkeypatch, size, physna_uuid=None):
+        from backend.backend.handlers.addon.physna import physnaFileSync
+
+        monkeypatch.setattr(physnaFileSync, "_get_s3_version_id", lambda b, k: "v-1")
+        monkeypatch.setattr(physnaFileSync, "_get_s3_content_length", lambda b, k: size)
+        monkeypatch.setattr(physnaFileSync, "lookup_physna_asset_id", lambda c, t, p: physna_uuid)
+        monkeypatch.setattr(physnaFileSync, "get_physna_asset", lambda c, t, u: {"id": u, "metadata": {}})
+        monkeypatch.setattr(
+            physnaFileSync, "_build_metadata_payload", lambda db, aid, rel, file_version, asset_details=None: {}
+        )
+        client = MagicMock()
+        upload_response = MagicMock()
+        upload_response.status = 201
+        upload_response.data = json.dumps({"id": "uuid-new"}).encode("utf-8")
+        client.request.return_value = upload_response
+        with patch.object(physnaFileSync, "_delete_physna_asset_by_uuid") as delete_stale, \
+             patch.object(physnaFileSync, "_update_physna_metadata"), \
+             patch.object(physnaFileSync, "_record_file_sync") as record, \
+             patch.object(physnaFileSync._s3, "download_file") as s3_download, \
+             patch("builtins.open", MagicMock()) as mock_open:
+            mock_open.return_value.__enter__.return_value.read.return_value = b"stuff"
+            ok = physnaFileSync._upload_file_to_physna(
+                "db-1", "asset-1", "/part.step", "bucket", "bucket/key", client=client
+            )
+        return physnaFileSync, ok, s3_download, delete_stale, record, client
+
+    def test_over_limit_file_is_skipped_without_download_or_delete(self, monkeypatch):
+        from backend.backend.handlers.addon.physna import physnaFileSync
+
+        limit = physnaFileSync.PHYSNA_MAX_SYNC_FILE_BYTES
+        pfs, ok, s3_download, delete_stale, record, client = self._run(
+            monkeypatch, limit + 1, physna_uuid="uuid-old"
+        )
+
+        assert ok is True  # acknowledged: the message is not redelivered to the dead-letter queue
+        s3_download.assert_not_called()
+        delete_stale.assert_not_called()  # an existing Physna copy is left alone
+        client.request.assert_not_called()
+        assert record.call_args.args[4] == pfs.SYNC_STATUS_SKIPPED
+
+    def test_file_at_the_limit_is_transferred(self, monkeypatch):
+        from backend.backend.handlers.addon.physna import physnaFileSync
+
+        pfs, ok, s3_download, _delete, record, _client = self._run(
+            monkeypatch, physnaFileSync.PHYSNA_MAX_SYNC_FILE_BYTES
+        )
+
+        assert ok is True
+        s3_download.assert_called_once()
+        assert record.call_args.args[4] == pfs.SYNC_STATUS_SUCCESS
+
+    def test_unknown_size_is_transferred_as_before(self, monkeypatch):
+        _pfs, ok, s3_download, _delete, _record, _client = self._run(monkeypatch, None)
+
+        assert ok is True
+        s3_download.assert_called_once()
+
+
+@pytest.mark.unit
 class TestS3MissingObjectReconciliation:
     """When the S3 object we're supposed to upload has already been deleted,
     the sync handler must reconcile Physna (delete the stale copy if present)
