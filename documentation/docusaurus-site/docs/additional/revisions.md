@@ -56,21 +56,94 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Isaac Sim connector transfer errors say why** — A refused upload or download names the reason vamscli reports for each failed file, such as `Access forbidden. Not Authorized`, beside the file's key. (issue #2609)
 -   **Workflow logging migration step says why a workflow failed** — The `workflowStateMachineLogging` step reports the service's message with a `failed` workflow and, for a state machine whose role Step Functions cannot assume (a role an IAM role-name change deleted), the role and the repair: save the workflow again with its pipeline list. (issue #2606)
 -   **Lighter user roles listing** — `GET /user-roles` builds one authorization enforcer per request and groups user-role rows by user in a dictionary, so the grouping after the table read grows linearly with the number of rows. The response and its paging are unchanged. (issue #2565)
--   **Physna sync skips files over the size ceiling** — The Physna sync checks a file's size before it downloads it. A file over 2.4 GiB (the ceiling that function memory allows) is recorded as `skipped` in sync tracking and acknowledged, instead of running out of memory and being redelivered to the dead-letter queue. Smaller files sync as before.
--   **Guardrail interventions leave a log marker; SNS route documented** — A file or embedding that the Amazon Bedrock guardrail blocks is still reported skipped, and the GenAI metadata pipeline also logs one warning with `event` `guardrail_intervention`, the error code and the results file name, so a metric filter can alarm on interventions. The networking page names the Amazon SNS route that the notification and compliance functions need with `useForAllLambdas = true` and `addVpcEndpoints = false`.
--   **Guardrail marker keys at the top level; fuller SNS route list** — The `guardrail_intervention` warning record carries `event`, `code` and `step` as top-level keys of the JSON log line, so the metric filter `{ $.event = "guardrail_intervention" }` matches it. The networking page's Amazon SNS route list also names the indexing, subscription and asset deletion functions. (issue #2680)
--   **Backend validators, delete warnings and archive reporting** — A template delete warning names a referencing workflow only to a caller who may read it and counts the others (the delete is unchanged). A bulk download request that is over the response budget from its keys alone is refused before any URL is signed. Cognito password reset, user update and user delete refuse the reserved system user ID, as create does. A failed asset archive reports how many delete markers could not be removed, and the archive error response carries that text. The permanent prefix delete refuses an empty or root prefix.
 
 **Other changes:**
-
--   **Nag suppression reasons for broad workflow and pipeline grants** — The AwsSolutions-IAM5 suppression reasons for the workflow and pipeline Step Functions, Amazon CloudWatch Logs, AWS Lambda, AWS Batch and Amazon SageMaker grants state which patterns are intentionally broad (so the policy also applies to pipelines outside VAMS's own workflows), that they stay scoped to the account, Region and partition, and that `batch:TerminateJob` is granted on the job ARNs of the account and Region. Tighter per-workflow scoping is planned for a later revision. Only the reason text changes; the synthesized IAM policies are identical.
--   **Dependency security update: css-what** — `css-what` 8.1.0, forced with an npm `overrides` entry, resolves three security advisories (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff) in the documentation site and the VNTANA viewer install bundle build in `web/customInstalls/vntana`. The documentation site requires Node.js 22.12 or later. (issue #2631)
 
 **Known issues:**
 
 ### 2.7.0
 
 **Release date:** 2026-12-18
+
+**Major changes in brief:**
+
+**Web app**
+
+-   Redesigned upload control: add files and folders, one drop zone, preview before upload
+-   Redesigned Assets and Files page with combined keyword and natural-language search (where enabled)
+-   Compare mode: view files and versions side by side, including a text diff
+-   New viewers: TIFF/TGA, the GeoTIFF Map Viewer (georeferenced TIFFs as a raster overlay on the map) and robotics data (MCAP, ROS bags, PX4 logs); the Image Viewer adds BMP/WebP, and MDL materials open as text
+-   Map view shows georeferenced TIFF files (GeoTIFF and COG) as raster overlays
+-   USD files open in the updated Three.js viewer, and the splat viewers open more Gaussian splat formats
+-   New pages for Compliance, Audit Log Search, Download as Zip and EDH Workstations
+-   Executions lists show each run's outputs, skipped runs and system runs
+-   API key management moved to the profile menu, and subscriptions are managed on the asset page
+
+**Add-ons, connectors and extensibility**
+
+-   EDH VDI Workstations add-on: Amazon DCV desktops launched from VAMS, including an Isaac Sim desktop recipe
+-   Miris Spatial Streaming add-on: stream USD files in the browser through Miris, with a pipeline that uploads USD assets to Miris (commercial AWS)
+-   Isaac Sim connector: browse VAMS databases, assets and files in Isaac Sim's Content window and open USD files in place
+-   Fork extension points for an organization's own APIs, pages, infrastructure and tools
+-   API reachable through the web app's URL, an optional custom API domain, and multiple config files per checkout
+
+**Natural-language search**
+
+-   Search files by meaning from the web app, CLI and MCP server
+-   Each file's vector embedding combines its asset and file metadata, its AI-generated description and its extracted text, so a 3D model is found by what it looks like and a document by what it says
+-   Long documents are embedded in chunks, so a topic deep inside a manual is found; videos can optionally be searched in time windows
+-   Results respect VAMS permissions, and search works with or without OpenSearch
+-   On by default in commercial AWS, opt-in in GovCloud
+
+**GenAI metadata pipeline**
+
+-   One system pipeline replaces the two older GenAI metadata pipelines and runs automatically on every upload
+-   Covers most common file types: images, video, audio, PDF and Office documents, text and data files, 3D meshes, USD, CAD, point clouds, Gaussian splats, IFC/BIM, 3D Tiles, GIS and GeoTIFF
+-   Zip and tar archives get a listing of their contents, and files with unknown extensions are recognized by their content
+-   Writes technical attributes (dimensions, counts, units, dates, codecs, coordinate systems), AI descriptions (title, description, keywords, category, materials, objects) and a map location from GPS or geo data
+-   Admins can edit its classification vocabulary, and an Amazon Bedrock guardrail is on by default
+-   Existing files can be analyzed in bulk after the upgrade
+
+**Workflows and pipelines**
+
+-   System pipelines: protected pipelines that VAMS features run behind the scenes
+-   Runs can write back more than 1,000 output files, and outputs over 1 GiB copy reliably
+-   New concurrency locks for workflows: limit a workflow to one run at a time per asset, per file or per file version, enforced even when launches race
+-   Pipelines in other accounts or stacks can plug into workflows, and VAMS tracks and can stop the SageMaker jobs they start
+
+**New and upgraded pipelines**
+
+-   GenAI CAD STEP agent: create or modify a CAD part from a prompt
+-   Image to 3D: turn one photo into a printable mesh, with optional print-readiness steps (six models or a Blender agent)
+-   Video SOP/BOM extraction: procedures and bills of materials from narrated videos
+-   COG conversion: turns georeferenced TIFFs into Cloud Optimized GeoTIFFs for map display
+-   3D Basic Conversion: adds OpenUSD, COLLADA, 3MF, OFF and FBX, unit and up-axis options, and an optional tier for models about 12x larger
+-   Isaac Lab: moves to Isaac Lab 3.0 on Isaac Sim 6.2 (Newton physics by default) and can stage the asset's own files into a run
+
+**Previews**
+
+-   3D thumbnails: Gaussian splats, 3MF/COLLADA/OFF/PTS, more complete renders, better framing, multi-GB files, Omniverse/Isaac Sim USD colours
+-   New media previews for images, TIFF/TGA and video
+
+**Governance and security**
+
+-   Compliance: rule schemas, automatic checks, quarantine and an audit trail
+-   Audit log search (web, CLI, MCP), with access per audit log group and an Audit Reader role template
+-   New audit record format: who did what, to which data, with what result
+-   Bucket permissions: roles can be limited to the asset buckets they see and can put databases on
+
+**Files and storage**
+
+-   Download as Zip: files, folders or whole assets, up to 5 TiB
+-   Asset buckets in other AWS Regions
+-   Each registered bucket can use its own S3 prefix layout for assets (by asset, or by database then asset), so several databases can share one bucket
+-   Optional S3 Transfer Acceleration for long-distance uploads and downloads (commercial AWS)
+
+**MCP server**
+
+-   Reworked for agents, with more tools and tool sets
+-   Remote hosting for HTTP clients such as Amazon Quick, with each call made as the signed-in user
+-   The CLI and the MCP server install from wheels built from this repository, and the MCP server no longer installs the CLI for you
 
 **Major changes:**
 
@@ -266,7 +339,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
     -   **Isaac Sim headless scripts** — `vams-isaacsim-python` on Isaac Sim desktops runs headless Isaac Sim scripts with Kit's data, cache and logs in the user's own directory, so the RTX shader database and OmniGraph nodes load. (issue #1362)
     -   **Isaac Sim recipe AWS CLI step** — The recipe's AWS CLI step succeeds on a host that already holds AWS CLI v2 outside `/usr/local/bin`. (issue #1363)
     -   **Web, CLI and MCP** — Workstations and Workstation Admin pages in the **Virtual Workstations** and **Admin - Workstations** navigation sections, the `vamscli edh` command group and EDH MCP tools behind the read, write and destructive gates; `vamscli --help` and the MCP server list them only for a deployment that enables the add-on. (issue #536)
-    -   **Documentation** — The EDH Workstations pages in the Developer Guide's Add-ons section: overview, enablement, user guide, resources, uninstall, CLI commands and CLI troubleshooting, with architecture diagrams of the add-on and of EDH's own platform. (issue #536)
+    -   **Documentation** — The EDH Workstations pages in the Developer Guide's Add-ons section: overview, enablement, user guide, resources, uninstall, CLI commands and CLI troubleshooting, with architecture diagrams of the add-on and of EDH's own platform. The enablement page also says to change the EDH administrator password right after the install, to keep the installer output private, and how to find the public address each `--client-ip` range must contain. (issue #536)
 -   **Reserved temporary session key prefix** — An API key whose name starts with `temporary-session-` is a temporary session key, minted on a user's behalf by a VAMS component. (issue #536)
 -   **Further add-on lanes** — Core code that names no add-on splices in add-on lanes for sensitive log keys (with a fork lane beside it), the CDK configuration module, default constraints seeded for an add-on's object types only while the add-on is enabled (a type of an optional add-on feature, such as EDH container jobs, only while that feature is on as well). (issue #536)
     -   **Disabled add-ons stay out of sight** — A deployment that has not enabled an add-on shows nothing of it: the access control constraint editor offers none of its object types or routes, the allowed-route checks neither evaluate nor audit its routes, its pages are not reachable, and `vamscli --help` and the MCP server list none of its commands or tools. A new constraint naming one of its object types is refused; constraints stored earlier are kept, open in the constraint editor with a notice that their type is not offered, and take effect again once it is enabled. (issue #536)
@@ -400,7 +473,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Provisioned OpenSearch log publishing** — Provisioned OpenSearch log publishing no longer uses an account-level CloudWatch Logs resource policy. ([#1287](https://github.com/awslabs/visual-asset-management-system/issues/1287))
 -   **Default role and constraint seeds are stable** — The seeds of the default roles, constraints and system users no longer carry the synth time, so cdk diff shows no change for them and a deploy no longer overwrites them unless the shipped defaults change. (issue #915)
 -   **ALB certificate ARN validation** — Configuration validation refuses an ALB certificate ARN that still holds template placeholders or is not an ACM certificate in the deployment's partition and Region. (issue #1932)
--   **Every API route through the ALB URL** — On an Application Load Balancer deployment, `https://{web-domain}/api/{route}` redirects to the same stage URL as on CloudFront; every route other than `/api/amplify-config` and `/api/version` had answered `403`. Authenticated and non-`GET` requests go to the base URL that `/api/amplify-config` returns, because a followed 302 does not carry a `POST` body or, in a browser, the `Authorization` header. (issue #2650)
+-   **Every API route through the ALB URL** — On an Application Load Balancer deployment, `https://{web-domain}/api/{route}` redirects to the same stage URL as on CloudFront; every route other than `/api/amplify-config` and `/api/version` had answered `403`. Authenticated and non-`GET` requests go to the base URL that `/api/amplify-config` returns, because a followed 302 does not carry a `POST` body or, in a browser, the `Authorization` header. The [frontend developer guide](../developer/frontend.md) names both requests the web app sends to its own origin: `GET /api/amplify-config` at startup and `GET /api/version`, which the page footer reads to show the backend version. (issue #2650)
 -   **Pre-created roles need no policy writes from custom resources** — With pre-created VAMS stack roles, deploy-time custom resources no longer attach IAM policies to a role; their permissions appear in the IAM policy report. (issue #2180)
 -   **No execution data in state machine logs** — Step Functions state machine logs no longer include execution data (state input and output), so workflow task tokens are not written to CloudWatch Logs; the v2.6 to v2.7 migration's `workflowStateMachineLogging` step updates workflows saved by 2.6. (issue #345)
 -   **Permission template import refuses a missing role** — Importing a permission template that names a role that does not exist is refused with a 400 that names the role, and nothing is written; create the role first. A roles lookup that fails returns a 500 instead of importing. (issue #432)
@@ -894,7 +967,11 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Asset link metadata follows the role's grants** — The asset-link metadata editor offers Add Row only to a role allowed POST on its route, Edit, Clear and Bulk Edit only to one allowed PUT, and row delete only to one allowed DELETE, and is read-only for a role allowed none of them, instead of offering a save the API refuses. (issue #2510)
 -   **Physna Sync endpoint host check** — The Physna Sync `apiBaseEndpoint` and `authTokenEndpoint` share the Miris API base URL's host check: trailing dots are removed from the host name, and names with no dot, `.localdomain` names and unspecified, shared, IPv6 link-local, IPv4-mapped, IPv4-compatible and NAT64 addresses are refused as well. The EDH Workstations API endpoint check uses the same host name normalization and still accepts private addresses. It also refuses unspecified and IPv6 link-local addresses, host names that start `0.`, loopback, link-local and unspecified addresses written as IPv4-mapped, IPv4-translated, IPv4-compatible or NAT64 (`64:ff9b::/96`, and that layout in `64:ff9b:1::/48`) IPv6 addresses, and the loopback names of a default hosts file: `localhost4`, `localhost6`, `ip6-localhost`, `ip6-loopback`, and each of these or `localhost` followed by `.localdomain`, `.localdomain4` or `.localdomain6`. (PR #2498)
 -   **No CSP refusal on the Potree viewer page** — The Potree viewer no longer makes the browser log a Content Security Policy refusal for an inline `oncontextmenu` handler: the VAMS Potree patch blocks the context menu on annotation labels with an event listener instead. (issue #2556)
--   **Web ALB listener TLS in GovCloud and EU Sovereign** — The web application's Application Load Balancer HTTPS listener accepts only TLS 1.3 and TLS 1.2 in AWS GovCloud (US) and the AWS European Sovereign Cloud, as in the commercial partition: GovCloud uses the FIPS policy `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09` whether or not `app.useFips` is set, and the AWS European Sovereign Cloud uses `ELBSecurityPolicy-TLS13-1-2-2021-06`. A client that supports only TLS 1.1 or TLS 1.0 can no longer connect to the web application there, and in GovCloud neither can one that offers no TLS 1.3 AES-GCM cipher or TLS 1.2 ECDHE AES-GCM cipher. (PR #2647)
+-   **Web ALB listener TLS in GovCloud and EU Sovereign** — The web application's Application Load Balancer HTTPS listener accepts only TLS 1.3 and TLS 1.2 in AWS GovCloud (US) and the AWS European Sovereign Cloud, as in the commercial partition: GovCloud uses the FIPS policy `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09` whether or not `app.useFips` is set, and the AWS European Sovereign Cloud uses `ELBSecurityPolicy-TLS13-1-2-2021-06`. A client that supports only TLS 1.1 or TLS 1.0 can no longer connect to the web application there, and in GovCloud neither can one that offers no TLS 1.3 AES-GCM cipher or TLS 1.2 ECDHE AES-GCM cipher. (PR #2647, PR #2660)
+-   **Physna sync skips files over the size ceiling** — The Physna sync checks a file's size before it downloads it. A file over 2.4 GiB (the ceiling that function memory allows) is recorded as `skipped` in sync tracking and acknowledged, instead of running out of memory and being redelivered to the dead-letter queue. Smaller files sync as before. (PR #2675)
+-   **Backend validators, delete warnings and archive reporting** — A template delete warning names a referencing workflow only to a caller who may read it and counts the others (the delete is unchanged). A bulk download request that is over the response budget from its keys alone is refused before any URL is signed. Cognito password reset, user update and user delete refuse the reserved system user ID, as create does. A failed asset archive reports how many delete markers could not be removed, and the archive error response carries that text. The permanent prefix delete refuses an empty or root prefix. (PR #2678)
+-   **Guardrail interventions leave a log marker; SNS route documented** — A file or embedding that the Amazon Bedrock guardrail blocks is still reported skipped, and the GenAI metadata pipeline also logs one warning with `event` `guardrail_intervention`, the error code and the results file name, so a metric filter can alarm on interventions. The networking page names the Amazon SNS route that the notification and compliance functions need with `useForAllLambdas = true` and `addVpcEndpoints = false`. (PR #2674)
+-   **Guardrail marker keys at the top level; fuller SNS route list** — The `guardrail_intervention` warning record carries `event`, `code` and `step` as top-level keys of the JSON log line, so the metric filter `{ $.event = "guardrail_intervention" }` matches it. The networking page's Amazon SNS route list also names the indexing, subscription and asset deletion functions. (issue #2680, PR #2682)
 
 **Documentation:**
 
@@ -956,6 +1033,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Dependency security update: cross-spawn and websocket-driver** — `cross-spawn` 7.1.1 and `websocket-driver` 0.8.2 resolve security advisories in the documentation site's build and development server. (PR #2422)
 -   **Dependency security update: minimatch and websocket-driver** — `minimatch` 11.0.10 and `websocket-driver` 0.8.3 resolve security advisories (GHSA-3924-r96c-gp9w, GHSA-mxfr-rg9v-vp3c, GHSA-pgmr-8h6h-x8vv) in the `infra/` and `web/` test tooling and the documentation site's development server. (issue #2414)
 -   **Dependency security update: ray** — `ray` 2.57.0 resolves a security advisory (GHSA-3pfc-79r8-p8r7) in the NVIDIA GR00T fine-tuning pipeline image. (issue #2601, PR #2605)
+-   **Dependency security update: css-what** — `css-what` 8.1.0, forced with an npm `overrides` entry, resolves three security advisories (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff) in the documentation site and the VNTANA viewer install bundle build in `web/customInstalls/vntana`. The documentation site requires Node.js 22.12 or later. (issue #2631)
 -   **Array limits in the API specification** — `VAMS_API.yaml` gives arrays the API bounds a `maxItems`: on a request array, the most entries the API accepts; on a response array, the most one response carries. Arrays the API does not bound carry none. (issue #940)
 -   **Authorization checks evaluate only their object type's lines** — The per-user enforcer evaluates, for each check, only the policy lines for the requested object's type; a line that is not tied to one literal object type is still evaluated for every type, so no decision changes. Constraints added for one object type no longer slow the checks on other types, such as the per-item checks of list endpoints. (issue #827)
 -   **`.vamsignore` gitignore-style matching** — The CLI matches `.vamsignore` with `pathspec.GitIgnoreSpec` instead of the deprecated `gitwildmatch` factory, so a directory re-include such as `!tmp/a/` no longer re-includes files `tmp/**` matches; `pathspec` is bounded below 2. (PR #1006)
@@ -982,6 +1060,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **MFA and geo restriction CDK Nag warnings suppressed with a reason** — `AwsSolutions-COG2` on the Amazon Cognito user pool (MFA is optional so each deployment chooses its own policy) and `AwsSolutions-CFR1` on the Amazon CloudFront distribution (geo restriction is a deployment policy that VAMS does not set; a deployment adds it with its own web ACL policy). No resource changes. (issue #436)
 -   **Synthesis duration documented** — The [deployment guide](../deployment/deploy-the-solution.md) gives a measured duration for a full `cdk synth` of the default configuration. (issue #436)
 -   **Quieter web install and build** — The Vite dependency optimizer's `es2022` target moves from the deprecated `optimizeDeps.esbuildOptions` to `optimizeDeps.rolldownOptions`, the Three.js viewer bundle no longer prints `Can't resolve 'occt-import-js'` for its optional CAD dependency, and the [developer setup guide](../developer/setup.md#expected-install-and-build-warnings) lists the install and build warnings that are expected. (issue #438)
+-   **Nag suppression reasons for broad workflow and pipeline grants** — The AwsSolutions-IAM5 suppression reasons for the workflow and pipeline Step Functions, Amazon CloudWatch Logs, AWS Lambda, AWS Batch and Amazon SageMaker grants state which patterns are intentionally broad (so the policy also applies to pipelines outside VAMS's own workflows), that they stay scoped to the account, Region and partition, and that `batch:TerminateJob` is granted on the job ARNs of the account and Region. Tighter per-workflow scoping is planned for a later revision. Only the reason text changes; the synthesized IAM policies are identical. (PR #2664)
 
 **Known issues:**
 
@@ -1003,7 +1082,20 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   Staged upload copies that earlier releases left under `temp-uploads/` in the asset buckets are not removed; a lifecycle rule on that prefix that expires noncurrent versions reclaims the storage.
 -   Build- and test-time dependencies that a package update alone does not fix: `braces`, `micromatch` and `postcss-selector-parser` 6.x through `tailwindcss` 3 (`web/`) and `cssnano` 6 in `@docusaurus/core` 3.10.2 (documentation site); and `sprintf-js` 1.0.3 through `babel-jest` (`web/` tests) and `elliptic` through `vite-plugin-node-polyfills` (`web/`), which have no patched release. (issue #486)
 -   The documentation site lockfile keeps `braces` 3.0.3, whose advisory has no patched release. It is build-time only. (issue #405)
--   The Image to 3D Blender agent, SAM 3D, Step1X-3D and TripoSR images install `orjson` 3.13.0 (SAM 3D: 3.10.0, upstream's pin), which has advisories with no fixed release (GHSA-8w9h-qcf8-jg86, GHSA-gxwc-9pfr-x84p, GHSA-xx49-6mph-j9xm, GHSA-x24x-6cph-g679). No VAMS code imports the package, and these models are off by default; each image moves to a fixed `orjson` release once one is published. (issues #1864, #1873, #1893, #1909)
+-   The Image to 3D Blender agent, SAM 3D, Step1X-3D and TripoSR images install `orjson` 3.13.0 (SAM 3D: 3.10.0, upstream's pin), and the Isaac Lab training image keeps the `orjson` 3.11.9 that its NVIDIA base image ships; `orjson` has advisories with no fixed release. No VAMS code imports the package, and these pipelines are off by default. Each image moves to a fixed `orjson` release once one is published, and the advisories are re-checked by 2027-01-15. (issues #1864, #1873, #1893, #1909)
+-   The Image to 3D SAM 3D and Step1X-3D images, off by default, ship PyTorch Lightning releases with a dependency advisory that has no fixed release. The affected function is not used when VAMS runs these models. The advisory is re-checked by 2027-01-15, or when a fixed Lightning release is published, whichever is first. (issues #1873, #1909)
+-   The Image to 3D pipeline, off by default, builds model images that ship packages with known security advisories, among them Pillow releases older than 13 in the TripoSR, Step1X-3D, SAM 3D and TRELLIS.2 images, and `transformers` 4.57.6 and `diffusers` 0.36.0 in the Hunyuan3D-2 image, which its checkpoint needs. The CI dependency audit allowlists each advisory with a reason and a review date, and the linked issues track moving the other images past them. (issues #1863, #1864, #1873, #1892, #1893, #1909)
+-   Several opt-in pipeline images carry advisories that have no fixed package yet or wait for an upstream release. Each is re-checked at the 2.7.1 image scan:
+    -   The operating system C library in the coordinate transform, COG conversion, CAD STEP agent, Zip archive, 3D thumbnail Batch tier and Video SOP/BOM images. A rebuild takes a Debian fix once one is published; the 3D thumbnail Batch tier's fix is already published.
+    -   The media (ffmpeg) and TLS libraries in the Video SOP/BOM image, and the Debian 12 base of the Image to 3D SAM 3D image.
+    -   Locked Python packages of the Image to 3D TRELLIS.2 and Stable3DGen images and of the GR00T image.
+    -   The GR00T image's Ubuntu 22.04 packages, and the HTTP and Java libraries that Ray bundles.
+    -   Media libraries inside Python wheels, Go-built tools, and the Python and Qt runtimes bundled in the GR00T, TRELLIS.2 and Stable3DGen images.
+    -   Upstream Node tooling inside the Splat Toolbox image.
+-   The 3D Basic conversion and SYSTEM GenAI metadata images, on by default, and the 3D thumbnail Lambda image inherit an advisory in the SQLite library that the AWS Lambda Python runtime bundles. They take the fix with the next Lambda Python base image and are re-checked at the 2.7.1 image scan.
+-   The web build bundles older copies of the DOMPurify sanitizer inside third-party code, the Monaco editor and the robotics data viewer, than the release VAMS itself uses. The advisory they carry applies only with a sanitizer option that no built file sets. They are re-checked at the next viewer bundle scan.
+-   The NVIDIA GR00T pipeline, off by default, downloads the run asset's whole location, so the files of another asset stored inside that location, checkpoints included, become part of the run. The fix (PR #2676) is planned for 2.7.1; until then, start GR00T runs on assets that hold no other asset inside their location.
+-   The NVIDIA Cosmos Transfer 2B model (`app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B`, off by default) was not run on a GPU for this release, because no GPU capacity was available for the test.
 
 ### 2.6.9
 
