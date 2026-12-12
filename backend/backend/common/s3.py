@@ -3,6 +3,7 @@
 
 import os
 import random
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 import boto3
@@ -12,6 +13,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError, HTTPClientError
 from botocore.exceptions import ConnectionError as BotocoreConnectionError
 from common.validators import validate
+from common.bucketOwnerMismatch import note_bucket_owner_mismatch
 from customLogging.logger import safeLogger
 from common.constants import UNALLOWED_MIME_LIST, UNALLOWED_FILE_EXTENSION_LIST
 from common.s3MetadataKeys import VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY, is_own_upload_object
@@ -105,11 +107,19 @@ def _copy_source_bucket(copy_source):
     return None
 
 
+_owner_probe = threading.local()
+
+# Whether a bucket's refusal was the owner check, remembered for a short window so a burst of
+# refused calls costs one probe, not one each.
+OWNER_MISMATCH_PROBE_TTL_SECONDS = 60
+_owner_probe_results = {}
+
+
 def _add_expected_bucket_owner(params, model, context=None, **_kwargs):
     """botocore ``before-parameter-build.s3`` hook: add ExpectedBucketOwner (and
     ExpectedSourceBucketOwner) from the registry for operations that accept them, unless the caller set
-    one or the request is being presigned."""
-    if (context or {}).get('is_presign_request'):
+    one, the request is being presigned, or the request is the owner-check probe."""
+    if (context or {}).get('is_presign_request') or getattr(_owner_probe, 'active', False):
         return
     members = getattr(getattr(model, 'input_shape', None), 'members', None) or {}
     if 'ExpectedBucketOwner' in members and 'ExpectedBucketOwner' not in params:
@@ -126,19 +136,59 @@ def _add_expected_bucket_owner(params, model, context=None, **_kwargs):
                 context.setdefault('vams_owner_check_bucket', _copy_source_bucket(params.get('CopySource')))
 
 
+def _owner_check_is_the_refusal(bucket: str) -> bool:
+    """Whether S3 refuses ``bucket`` because of the registered owner rather than a missing grant.
+
+    S3 answers an owner mismatch and a missing permission (an IAM, bucket policy or KMS grant) with
+    the same 403 AccessDenied. Two HeadBucket probes tell them apart: with the registered owner it is
+    refused, and without the owner it succeeds. If the probe with the owner succeeds, the owner is
+    right and the refusal came from something else; if the probe without the owner is refused too,
+    the role cannot reach the bucket at all. In both cases the refusal stays an ordinary AccessDenied."""
+    now = time.monotonic()
+    cached = _owner_probe_results.get(bucket)
+    if cached is not None and now - cached[1] < OWNER_MISMATCH_PROBE_TTL_SECONDS:
+        return cached[0]
+    mismatch = False
+    owner = expected_bucket_owner(bucket)
+    _owner_probe.active = True
+    try:
+        client = s3_client_for_region(bucket_region_for_name(bucket))
+        try:
+            client.head_bucket(Bucket=bucket, ExpectedBucketOwner=owner)
+        except ClientError:
+            client.head_bucket(Bucket=bucket)
+            mismatch = True
+    except Exception:
+        mismatch = False
+    finally:
+        _owner_probe.active = False
+    _owner_probe_results[bucket] = (mismatch, now)
+    return mismatch
+
+
 def _log_owner_check_denial(http_response=None, parsed=None, context=None, **_kwargs):
     """botocore ``after-call.s3`` hook: when S3 answers AccessDenied to a request that carried
-    an expected owner, say so, because the error text alone ("Access Denied") does not point at the
-    registered ``bucketAccountId``. The account id is not logged."""
+    an expected owner, find out whether the owner check is what it refused (see
+    ``_owner_check_is_the_refusal``). If so, log it with the cause and record it for the request, so the
+    handler's answer becomes the one owner-mismatch 403 (``common.bucketOwnerMismatch``); if not, say
+    that a grant may be missing. The account ids are not logged."""
     bucket = (context or {}).get('vams_owner_check_bucket')
     if not bucket:
         return
     code = str(((parsed or {}).get('Error') or {}).get('Code', ''))
     if code in ('AccessDenied', '403') or getattr(http_response, 'status_code', 0) == 403:
-        logger.warning(
-            f"S3 answered AccessDenied for bucket {bucket} on a request that carried the expected "
-            f"bucket owner. If the bucket's IAM, KMS and policy grants are correct, check that the "
-            f"registration's bucketAccountId is the account that owns the bucket.")
+        if _owner_check_is_the_refusal(bucket):
+            note_bucket_owner_mismatch()
+            logger.warning(
+                f"S3 refused bucket {bucket} on the expected bucket owner: the bucket is reachable "
+                f"without it, so the registration's bucketAccountId is not the account that owns "
+                f"the bucket. Correct the registration.")
+        else:
+            logger.warning(
+                f"S3 answered AccessDenied for bucket {bucket} on a request that carried the expected "
+                f"bucket owner, and the bucket is not reachable without it either. Check the IAM, KMS "
+                f"and bucket policy grants, and that the registration's bucketAccountId is the account "
+                f"that owns the bucket.")
 
 
 def _with_expected_owner(client):
