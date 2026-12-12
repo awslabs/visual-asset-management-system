@@ -1945,7 +1945,7 @@ When `useCustomVamsStackRoles` is `true`, VAMS calls `iam.Role.customizeRoles` a
 **Recommended workflow:**
 
 1. Set `useCustomVamsStackRoles` to `true` and `generateReportOnly` to `true` in the `vamsStacks` section.
-2. Run `cd infra && npx cdk synth`. VAMS writes `cdk.out/iam-policy-report.txt` (and `.json`) listing every role it would create, each with its trust policy and required permissions.
+2. Run `cd infra && npx cdk synth`. VAMS writes `cdk.out/iam-policy-report.txt` (and `.json`) listing every role it would create, each with its trust policy and required permissions. VAMS 2.8.0 and later also write `cdk.out/vams-iam-role-bundle.json`, which names each role passed to another service and lists each resource value the report leaves as a token; see the [IAM role bundle schema](../developer/iam-role-bundle-schema.md).
 3. Hand the report to whoever pre-creates IAM roles in your organization. They create the roles outside of VAMS.
 4. Populate `precreatedRoles` with a `"<construct path>": "<pre-created role name>"` entry for every role in the report, then set `generateReportOnly` to `false`.
 5. Synthesize and deploy. Once every role is mapped, the synthesized templates reference the existing roles and contain no `AWS::IAM::Role` resources.
