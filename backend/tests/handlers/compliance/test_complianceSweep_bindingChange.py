@@ -30,6 +30,7 @@ from backend.tests.handlers.compliance._harness import (
     REAL_TO_UPDATE_EXPR, USER, body_of, claims_for, enforcer, rest_event, schema_row,
 )
 from backend.tests.handlers.compliance.test_complianceUnknownDatabase import _stand_in
+from handlers.compliance import complianceBindingApply as binding_apply
 from handlers.compliance import complianceEvaluateService as evaluate_svc
 from handlers.compliance import complianceEvaluationStore as store
 from handlers.compliance import complianceSchemaBindingService as binding_svc
@@ -262,3 +263,42 @@ class TestAWalkContinuedAcrossABindingChange:
         b_counts = Counter(asset_id for database_id, asset_id, _ in evaluations.calls
                            if database_id == DB_B)
         assert len(b_counts) == 150 and set(b_counts.values()) == {1}
+
+    def test_a_sweep_continued_while_a_binding_change_runs_goes_back_once_it_ends(self, world):
+        """A schema sweep is not refused while a binding change is applied, as Evaluate All is. A
+        sweep continued between the apply's records phase and its end goes back to its first page,
+        but the records the apply reaches after that are marked pending at index positions the walk
+        has passed (DB_A's, before the cursor among DB_B's). The running change is not counted as
+        seen, so the first call after it ends goes back once more, and every DB_A record is
+        evaluated under the new binding."""
+        tables, sqs = world
+        _seed(tables, DB_A, NEW, 300, state="pending_evaluation")
+        _seed(tables, DB_B, NEW, 450, prefix="y", state="pending_evaluation")
+        evaluations = Evaluations(tables)
+        first = _call(evaluations, _sweep())
+        assert first["NextToken"]
+
+        _bind(sqs, DB_A, OLD)
+        response = binding_svc.lambda_handler(
+            rest_event("PUT", f"/compliance/bind/{DB_A}", {"databaseId": DB_A},
+                       body={"schemaName": NEW, "complianceAutoEval": False}), MagicMock())
+        assert response["statusCode"] in (200, 202), body_of(response)
+        # One page of the apply's records phase: the rest of DB_A's records still carry OLD.
+        record = binding_apply.get_record(DB_A)
+        binding_apply.run(DB_A, record["applyId"], record["runId"], 0.0, clock=lambda: 1.0,
+                          sqs=sqs, queue_url=QUEUE, page_size=100)
+        assert binding_apply.active_phase(binding_apply.get_record(DB_A)) is not None
+        assert any(row["schemaName"] == OLD for row in _rows(tables, DB_A))
+
+        # The schema's index orders records by state, then database: this call's cursor stops among
+        # DB_B's pending records, past the place of DB_A's records the apply marks pending next.
+        second = _call(evaluations, _sweep(first["NextToken"]))
+        assert second["NextToken"]
+        assert {database_id for database_id, _, _ in evaluations.calls[-100:]} == {DB_B}
+        _bindingApply.drain(DB_A, sqs, QUEUE)
+        _finish(evaluations, _sweep, second["NextToken"])
+
+        a_rows = _rows(tables, DB_A)
+        assert len(a_rows) == 300 and all(row["schemaName"] == NEW for row in a_rows)
+        assert all(_evaluated_after_its_binding_change(row) for row in a_rows)
+        assert not [row for row in a_rows if row["complianceState"] != "compliant"]

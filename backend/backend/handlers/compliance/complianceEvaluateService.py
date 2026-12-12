@@ -895,17 +895,32 @@ def _restarted_after_binding_change(position, database_ids):
     again; `_sweep_candidates` evaluates a record again only when its last evaluation began before
     its binding changed, so the records evaluated since the change are not evaluated twice. The
     walk's start is kept, and the instant of this check becomes the one it has seen changes up to,
-    so the same change sends it back once."""
+    so the same change sends it back once.
+
+    A change still being applied (a schema sweep is not refused while one runs, as Evaluate All is)
+    marks pending the records it reaches after the walk has passed their place too, so it is not
+    counted as seen: the instant the walk has seen changes up to stays just before the start of the
+    earliest such change, so each call while it runs goes back to the first page too (the records
+    evaluated since the change are left out), and the first call after it ends goes back once
+    more."""
     now = datetime.now(timezone.utc)
+    seen_at = None
     for database_id in database_ids:
         record = binding_apply.current_record(database_id)
         began = _parse_instant((record or {}).get("startedAt"))
-        if began is not None and began > position.bindings_seen_at:
-            logger.info(f"The binding of database {database_id} changed at {began.isoformat()}, "
-                        f"after the walk saw binding changes up to "
-                        f"{position.bindings_seen_at.isoformat()}: going back to its first page")
-            return _SweepPosition(position.started_at, SWEEP_PHASE_REGISTER, bindings_seen_at=now)
-    return position
+        if began is None or began <= position.bindings_seen_at:
+            continue
+        logger.info(f"The binding of database {database_id} changed at {began.isoformat()}, "
+                    f"after the walk saw binding changes up to "
+                    f"{position.bindings_seen_at.isoformat()}: going back to its first page")
+        if seen_at is None:
+            seen_at = now
+        if binding_apply.active_phase(record) is not None:
+            # Still running: the walk goes back again once it has ended.
+            seen_at = min(seen_at, began - timedelta(microseconds=1))
+    if seen_at is None:
+        return position
+    return _SweepPosition(position.started_at, SWEEP_PHASE_REGISTER, bindings_seen_at=seen_at)
 
 
 def _string_key(value, keys):
