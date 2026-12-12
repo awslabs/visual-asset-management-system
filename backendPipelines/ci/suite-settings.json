@@ -46,8 +46,8 @@
         },
         "backendPipelines/system/assetDataCatalog/lambda/tests": {
             "extraRequirements": {
-                "reason": "The ROS 1 bag fixture is written with the rosbags writer; the image reads bags with its own bounded parser and installs no ROS package.",
-                "requirements": ["rosbags==0.11.11"]
+                "reason": "The ROS 1 bag fixture is written with the rosbags writer; the image reads bags with its own bounded parser and installs no ROS package. The gate, plan and state tests run against Amazon S3 and Amazon DynamoDB with moto, which the image does not install; pinned at backend/requirements-dev.txt's version.",
+                "requirements": ["rosbags==0.11.11", "moto==5.2.5"]
             }
         }
     }

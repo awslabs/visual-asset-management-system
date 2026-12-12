@@ -13,7 +13,7 @@ read as an empty table. Names below a Location that start with ``_`` or ``.`` ar
 asset may hold such a segment.
 """
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 FILE_INDEX_TABLE = "file_index"
 CATALOG_FOLDER = "catalog/"
@@ -62,6 +62,29 @@ def has_hidden_segment(path: str) -> bool:
     """True when a ``/``-separated segment of ``path`` starts with ``_`` or ``.``, a name Athena hides below a
     Location."""
     return any(segment.startswith(("_", ".")) for segment in path.split("/"))
+
+
+# Characters S0a recorded as unreadable in a raw Location. None: the sandbox read a space, a quote, a non-ASCII
+# character, "+", "%" and "#". Equal to the backend's UNSUPPORTED_LOCATION_CHARACTERS (a test compares them).
+UNSUPPORTED_LOCATION_CHARACTERS = ()
+
+
+def has_unsupported_location_character(path: str) -> bool:
+    """True when ``path`` holds a character S0a recorded as unreadable in a Location."""
+    return any(character in path for character in UNSUPPORTED_LOCATION_CHARACTERS)
+
+
+def registration_is_active(bucket_row: Optional[Dict[str, Any]]) -> bool:
+    """The pipeline-side form of ``bucketRegistrations.bucket_status(row) == "active"``: a retired registration is
+    not active; a ``runtime`` registration is active only while its ``status`` is ``active``; every other
+    registration, and a missing row, is active."""
+    if not bucket_row:
+        return True
+    if bucket_row.get("retired") is True:
+        return False
+    if bucket_row.get("source") == "runtime":
+        return bucket_row.get("status") == "active"
+    return True
 
 
 def location_uri(bucket: str, asset_root_key: str, relative_folder: str) -> str:

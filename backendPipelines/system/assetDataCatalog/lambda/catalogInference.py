@@ -30,6 +30,7 @@ Decisions the spec leaves open (also in the catalog pipeline page):
 """
 
 import bisect
+import copy
 import csv
 import fnmatch
 import hashlib
@@ -1595,7 +1596,8 @@ def _valid_alone(table: Dict[str, Any]) -> bool:
 
 
 def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
-                 read_object: Callable[..., bytes]) -> InferenceResult:
+                 read_object: Callable[..., bytes], base_document: Optional[Dict[str, Any]] = None
+                 ) -> InferenceResult:
     """Infer a ``schema.json`` v1 document for the files of one asset (every key under the asset root outside
     ``catalog/``, folder markers dropped). Returns the document, the files no table matches and the files
     skipped with a reason. Raises ``InferenceLimitExceeded`` when the time budget of the whole inference is spent.
@@ -1607,7 +1609,11 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
     left out are reported with ``documentTooLarge``). A failed read is not a data condition: the error the
     caller's readers raise comes out as ``InferenceReadError`` and fails the run. A document that still fails
     validation raises ``InferenceDocumentInvalid``, which is a defect. Write ``validated_schema_bytes(document)``,
-    not another serialisation."""
+    not another serialisation.
+
+    ``base_document`` (a single-file run) is the document in force. Its tables are carried over unchanged, count
+    against ``MAX_TABLES`` and the size budget, and reserve their names, so the files given here add tables and never
+    change or drop one: a caller passes only the files that no base table matches."""
     started = _clock()
     readers = _Readers(read_range, read_object)
 
@@ -1658,10 +1664,10 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
             continue
         groups.setdefault((folder, kind), []).append(item)
 
-    tables: List[Dict[str, Any]] = []
-    in_place_ok: List[bool] = []
-    table_files: List[List[ListedFile]] = []
-    taken: set = set()
+    tables: List[Dict[str, Any]] = [copy.deepcopy(table) for table in (base_document or {}).get("tables", [])]
+    in_place_ok: List[bool] = [False] * len(tables)
+    table_files: List[List[ListedFile]] = [[] for _ in tables]
+    taken: set = {table["name"] for table in tables}
 
     def name_for(raw: str) -> str:
         name = sanitise_table_name(raw, taken)
