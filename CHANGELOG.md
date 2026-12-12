@@ -61,6 +61,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **CDK** The pipeline service Lambda's `iam:PassRole` grant on the pipeline-Lambda role names Lambda as the only service the role may be passed to (`iam:PassedToService`). The pipeline-Lambda role is passed to `lambda:CreateFunction` only; running, aborting and reading status and logs of workflows and pipelines are unchanged.
 -   **Backend** The refusal that tells a caller how to reach a pipeline target VAMS did not create says the name must contain the deployment name (default `vams`) for a function, queue or event bus, and that a function name may also start with `vams-`, which is what the workflow role allows. The network architecture page also lists the deploy-time functions that stay outside the VPC under `useForAllLambdas` completely.
 -   **Pipelines** The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step wrote, fails the step with a message saying the file is not an asset file yet and has no viewer data location, instead of `ValueError: not enough values to unpack` in `constructPipeline`. ([#2700](https://github.com/awslabs/visual-asset-management-system/issues/2700))
+-   **CDK** With provisioned Amazon OpenSearch Service, the deploy-time custom resource that creates the OpenSearch service-linked role is granted `iam:CreateServiceLinkedRole` only for the OpenSearch service principal (`iam:AWSServiceName` condition), so the shared custom resource role cannot create other service-linked roles.
 
 ### Chores
 
