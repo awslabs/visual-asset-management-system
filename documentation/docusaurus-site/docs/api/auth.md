@@ -797,6 +797,8 @@ POST /user/cognito
 | `email`  | string | Yes      | Email address                                      |
 | `phone`  | string | No       | Phone number in E.164 format (e.g. `+12345678900`) |
 
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400`.
+
 #### Request body example
 
 ```json
@@ -833,6 +835,8 @@ At least one of `email`, `phone`, or `clearPhone` must be provided.
 
 The update is partial: an attribute the request does not mention keeps its stored value, so an email-only request leaves the phone number as it is. Removing the number takes `clearPhone` set to `true`, which is accepted on its own or alongside an email change. A request that sends both `phone` and `clearPhone` is rejected with `400`.
 
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400`.
+
 ---
 
 ### Delete a Cognito user
@@ -846,6 +850,8 @@ DELETE /user/cognito/{userId}
 | Parameter | Type   | Required | Description               |
 | --------- | ------ | -------- | ------------------------- |
 | `userId`  | string | Yes      | User identifier to delete |
+
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400`, and no user is deleted.
 
 ---
 
@@ -862,6 +868,8 @@ POST /user/cognito/{userId}/resetPassword
 | Parameter | Type   | Required | Description     |
 | --------- | ------ | -------- | --------------- |
 | `userId`  | string | Yes      | User identifier |
+
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400` and does not reach Amazon Cognito.
 
 #### Request body
 

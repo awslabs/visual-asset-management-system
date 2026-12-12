@@ -1174,7 +1174,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, user already exists, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, user already exists, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1211,7 +1211,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, no fields provided for update, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, no fields provided for update, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1248,7 +1248,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid userId parameter, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid userId parameter, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1292,7 +1292,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, confirmation not provided, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, confirmation not provided, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
