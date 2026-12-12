@@ -12086,7 +12086,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/error"
                 "503":
-                    description: "The query table, Athena, Glue or the quarantine state could not be used, or the request ran out of time; nothing is left held. Repeat the call."
+                    description: "The query table, Athena, Glue or the quarantine state could not be used, or the request ran out of time; nothing is left held, except that a start whose request reached Athena but whose answer was lost keeps its record and slots until the runtime cap. Repeat the call."
                     content:
                         application/json:
                             schema:
@@ -12147,7 +12147,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/error"
                 "503":
-                    description: "The caller's readable assets, the query table, Athena or Glue could not be used in full, or the request ran out of time; nothing is left held. Repeat the call."
+                    description: "The caller's readable assets, the query table, Athena or Glue could not be used in full, or the request ran out of time; nothing is left held, except that a start whose request reached Athena but whose answer was lost keeps its record and slots until the runtime cap. Repeat the call."
                     content:
                         application/json:
                             schema:

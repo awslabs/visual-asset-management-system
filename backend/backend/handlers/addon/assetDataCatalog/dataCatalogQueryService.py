@@ -32,6 +32,7 @@ echo a literal of the query): only its error category and type are.
 """
 
 import concurrent.futures
+import contextlib
 import os
 import random
 import re
@@ -190,19 +191,30 @@ QUERY_NOT_FOUND_BODY = {"message": DATA_CATALOG_ERROR_MESSAGES[ERROR_CODE_DATA_C
 ASSET_NOT_FOUND_MESSAGE = "Asset not found"
 CATALOG_BUILDING_WARNING = "catalog:building"
 CONCURRENCY_RETRY_AFTER_SECONDS = 5
-# TIMING MODEL (the API Gateway limit and the Lambda timeout are both 29 s). A request stops STARTING dependency
-# calls once REQUEST_BUDGET_SECONDS have passed and then cleans up inside CLEANUP_BUDGET_SECONDS. No single call can
-# run longer than WORST_CALL_SECONDS, because every client has explicit timeouts and a bounded number of attempts
-# (the Athena clients: one attempt of at most connect 2 s + read 4 s; DynamoDB and Glue: two attempts of connect 1 s
-# + read 2 s with at most 1 s of back-off; the schema.json read runs under its own 4 s limit). The worst case is
-# therefore: the budget, plus the call in flight when it ran out, plus the cleanup budget, plus the cleanup call in
-# flight when that ran out. WORST_REQUEST_SECONDS is that sum; a test holds it under 29 s with a margin of 2 s.
-REQUEST_BUDGET_SECONDS = 8.0
-CLEANUP_BUDGET_SECONDS = 5.0
-# The reaper has no API caller but runs in the same 29 s function: its budget plus a call plus the final write.
-REAPER_BUDGET_SECONDS = 12.0
-S3_CALL_SECONDS = 4.0
-ATHENA_CHUNK_START_ATTEMPTS = 2  # one retry of a start whose answer never arrived, with the same client token
+# TIMING MODEL. API Gateway answers 504 at 29 s and the function's own timeout is 29 s too (it cannot be raised: 29 s
+# is the integration maximum), and the 29 s of the API include a cold start of the function. So the model keeps
+# COLD_START_MARGIN_SECONDS of the 29 s in reserve and holds everything else under WORST_REQUEST_SECONDS.
+#
+# One invariant carries the model: EVERY call this handler makes to DynamoDB, Glue and Athena goes through a gated
+# client (``gated``), which refuses to START a call once the current deadline has passed (UpstreamUnavailable, a
+# 503). A request therefore runs in two phases:
+#   main work     ends at REQUEST_BUDGET_SECONDS, plus the one call that was in flight when it ended;
+#   cleanup       (``_abandon``, the release of slots that cannot wait) has its own CLEANUP_BUDGET_SECONDS, plus
+#                 the one call in flight when that ended.
+# A call is bounded by WORST_CALL_SECONDS because every client has explicit connect and read timeouts and at most
+# two attempts (DynamoDB and Glue), or one (Athena), and the schema.json read runs in a thread under its own limit.
+# WORST_REQUEST_SECONDS is the sum. test_dataCatalogQueryService_timing.py does not trust this arithmetic: it makes
+# every dependency call take its worst time on a fake clock and drives each path (start, status, cancel, takeover,
+# a failed start, the reaper) through the real call sequence, so a call added without the gate, or a loop without a
+# check, fails it. NOT covered, because other code owns the clients: Tier 1 and Tier 2 authorization, the database
+# access manager and the quarantine read of the scope module; they run on the shared clients (Rule 6).
+REQUEST_BUDGET_SECONDS = 6.0
+CLEANUP_BUDGET_SECONDS = 4.0
+# The reaper has no API caller but runs in the same 29 s function: its budget plus one call.
+REAPER_BUDGET_SECONDS = 10.0
+S3_CALL_SECONDS = 3.0
+COLD_START_MARGIN_SECONDS = 5.0
+ATHENA_CHUNK_START_ATTEMPTS = 2  # one repeat of a start that failed in transport, with the same client token
 FINAL_STATISTICS_ROUNDS = 4  # re-reads of a stopped chunk's final statistics, 0.4 s apart at most
 FINAL_STATISTICS_PAUSE_SECONDS = 0.4
 RUNTIME_STATISTICS_ATTEMPTS = 3
@@ -212,18 +224,94 @@ REAPER_SLOT_ROWS = 200  # the schema maximum of query.maxConcurrentQueries: rows
 ABSENT_SOURCE = "extract"
 EMPTY_SCOPE_PLACEHOLDER_KEY = "0" * 32
 
-# Rule 6 (adaptive, five attempts, the SDK's 60 s timeouts) cannot hold the 29 s limit, so these clients are recorded
-# departures (DELIBERATE_DEPARTURES in tests/common/test_shared_client_retry_config.py). The start client never lets
-# the SDK retry: an Athena TooManyRequestsException is the answer (429), and a start whose answer is lost is repeated
-# once by the handler under the same ClientRequestToken, which Athena answers with the same execution id.
-_athena_read_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=2, read_timeout=4)
-_athena_start_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=2, read_timeout=4)
-_dependency_config = Config(retries={"total_max_attempts": 2, "mode": "standard"}, connect_timeout=1, read_timeout=2)
+def _monotonic() -> float:
+    return time.monotonic()
 
-dynamodb = boto3.resource("dynamodb", config=_dependency_config)
-glue_client = boto3.client("glue", config=_dependency_config)
-athena = boto3.client("athena", config=_athena_read_config)
-athena_start = boto3.client("athena", config=_athena_start_config)
+
+class _Deadline:
+    def __init__(self, seconds: float, clock: Optional[Callable[[], float]] = None):
+        self._clock = clock if clock is not None else (lambda: _monotonic())
+        self._end = self._clock() + seconds
+
+    def expired(self) -> bool:
+        return self._clock() > self._end
+
+    def remaining(self) -> float:
+        return self._end - self._clock()
+
+    def check(self) -> None:
+        if self.expired():
+            logger.warning("The request used its time budget")
+            raise UpstreamUnavailable("deadline")
+
+
+# The deadline the calls of the current invocation are held to. A Lambda invocation handles one event at a time, so a
+# module variable is enough; ``_deadline_scope`` sets it for a phase and restores it.
+_current_deadline: Optional[_Deadline] = None
+
+
+def _gate() -> None:
+    deadline = _current_deadline
+    if deadline is not None:
+        deadline.check()
+
+
+@contextlib.contextmanager
+def _deadline_scope(deadline: Optional[_Deadline]):
+    global _current_deadline
+    previous = _current_deadline
+    _current_deadline = deadline
+    try:
+        yield
+    finally:
+        _current_deadline = previous
+
+
+def _cleanup_scope():
+    """The scope of the cleanup phase: its own budget, started now."""
+    return _deadline_scope(_Deadline(CLEANUP_BUDGET_SECONDS))
+
+
+_PLAIN_VALUES = (str, bytes, int, float, bool, type(None), dict, list, tuple, set, frozenset)
+
+
+class _Gated:
+    """A client, resource or table whose every call first checks the current deadline (``_gate``). Attributes that
+    are objects are wrapped the same way (``table.meta.client.transact_write_items``); plain values pass through."""
+
+    __slots__ = ("_target",)
+
+    def __init__(self, target: Any):
+        object.__setattr__(self, "_target", target)
+
+    def __getattr__(self, name: str) -> Any:
+        value = getattr(self._target, name)
+        if callable(value):
+            def gated_call(*args: Any, **kwargs: Any) -> Any:
+                _gate()
+                return value(*args, **kwargs)
+            return gated_call
+        return value if isinstance(value, _PLAIN_VALUES) else _Gated(value)
+
+
+def gated(target: Any) -> Any:
+    return target if isinstance(target, _Gated) else _Gated(target)
+
+
+# Rule 6 (adaptive, five attempts, the SDK's 60 s timeouts) cannot hold the 29 s limit, so these clients are recorded
+# departures (DELIBERATE_DEPARTURES in tests/common/test_shared_client_retry_config.py). The Athena clients make one
+# attempt: an Athena TooManyRequestsException is the answer (429), a throttled read is a 503 the caller repeats (the
+# poller backs off 1, 2, 4 s), and a start that failed in transport is repeated once by the handler under the same
+# ClientRequestToken, which Athena answers with the same execution id.
+_athena_read_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=1.5, read_timeout=3)
+_athena_start_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=1.5, read_timeout=3)
+_dependency_config = Config(retries={"total_max_attempts": 2, "mode": "standard"}, connect_timeout=1, read_timeout=1.5)
+
+_dynamodb_resource = boto3.resource("dynamodb", config=_dependency_config)
+dynamodb = gated(_dynamodb_resource)
+glue_client = gated(boto3.client("glue", config=_dependency_config))
+athena = gated(boto3.client("athena", config=_athena_read_config))
+athena_start = gated(boto3.client("athena", config=_athena_start_config))
 
 _AWS_ERRORS = (ClientError, BotoCoreError)  # a timeout or a connection error is a BotoCoreError, not a ClientError
 _SDK_BACKOFF_SECONDS = 1.0
@@ -237,12 +325,13 @@ def _worst_call_seconds(config: Config) -> float:
 WORST_CALL_SECONDS = max(_worst_call_seconds(_athena_read_config), _worst_call_seconds(_athena_start_config),
                          _worst_call_seconds(_dependency_config), S3_CALL_SECONDS)
 WORST_REQUEST_SECONDS = (REQUEST_BUDGET_SECONDS + WORST_CALL_SECONDS + CLEANUP_BUDGET_SECONDS + WORST_CALL_SECONDS)
+assert WORST_REQUEST_SECONDS + COLD_START_MARGIN_SECONDS <= LAMBDA_AND_API_LIMIT_SECONDS, "the timing model"
 
 try:
-    asset_table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE))
-    buckets_table = dynamodb.Table(get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE))
-    catalog_state_table = dynamodb.Table(catalog_state_table_name())
-    query_table = dynamodb.Table(get_table_name(ResourceKeys.DATASET_QUERY_STORAGE_TABLE))
+    asset_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)))
+    buckets_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)))
+    catalog_state_table = gated(_dynamodb_resource.Table(catalog_state_table_name()))
+    query_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.DATASET_QUERY_STORAGE_TABLE)))
 except Exception:
     logger.exception("Failed loading resource names")
     raise
@@ -262,26 +351,67 @@ class _StartFailed(Exception):
     """Athena failed to start a chunk for any other reason: 500, generic body."""
 
 
+# WHAT A FAILED START TELLS US. ``StartQueryExecution`` is repeated once under the same ClientRequestToken, so the
+# question is whether Athena may have ACCEPTED the call. A transport error before the request left the machine
+# means nothing is running: the start is a definite failure, both slots are freed at once and the answer is 503.
+# A transport error after the request left (a read timeout, a closed connection, a broken response) means Athena
+# may be running a query this handler cannot name: the record and slots are KEPT and the reaper ends it at the
+# runtime cap. Every exception class botocore defines is listed here, and a test fails on a class that is not (and
+# builds each one to check the outcome), so a class is never classified by accident. A class that is not listed is
+# treated as uncertain, which costs a held slot and never a leaked query.
+NOT_SENT = "notSent"
+UNCERTAIN = "uncertain"
+_START_OUTCOMES: Dict[str, str] = {
+    # The request never left: the connection or the endpoint could not be had, or the call was refused locally.
+    **dict.fromkeys((
+        "ConnectTimeoutError", "EndpointConnectionError", "ProxyConnectionError", "SSLError",
+        "NoCredentialsError", "PartialCredentialsError", "CredentialRetrievalError", "NoAuthTokenError",
+        "TokenRetrievalError", "MetadataRetrievalError", "UnknownCredentialError", "UnknownTokenProviderError",
+        "InvalidIMDSEndpointError", "InvalidIMDSEndpointModeError", "RefreshWithMFAUnsupportedError",
+        "LoginError", "LoginAuthorizationCodeError", "LoginInsufficientPermissions", "LoginRefreshRequired",
+        "LoginTokenLoadError", "SSOError", "SSOTokenLoadError", "UnauthorizedSSOTokenError",
+        "ParamValidationError", "MissingParametersError", "ValidationError", "AliasConflictParameterError",
+        "InvalidRegionError", "RangeError", "UnknownKeyError", "UnknownParameterError", "InvalidExpressionError",
+        "InvalidHostLabelError", "InvalidDNSNameError", "NoRegionError", "UnknownRegionError",
+        "UnknownEndpointError", "UnknownFIPSEndpointError", "BaseEndpointResolverError", "EndpointVariantError",
+        "EndpointProviderError", "EndpointResolutionError", "UnknownEndpointResolutionBuiltInName",
+        "InvalidEndpointConfigurationError", "InvalidEndpointDiscoveryConfigurationError", "ServiceNotInRegionError",
+        "UnknownServiceError", "UnknownServiceStyle", "DataNotFoundError", "ApiVersionNotFoundError",
+        "UnknownSignatureVersionError", "UnsupportedSignatureVersionError", "InvalidConfigError",
+        "InfiniteLoopConfigError", "InvalidChecksumConfigError", "InvalidDefaultsMode", "InvalidMaxRetryAttemptsError",
+        "InvalidRetryConfigurationError", "InvalidRetryModeError", "InvalidProxiesConfigError",
+        "InvalidS3AddressingStyleError", "InvalidS3UsEast1RegionalEndpointConfigError",
+        "InvalidSTSRegionalEndpointsConfigError", "ConfigNotFound", "ConfigParseError", "ProfileNotFound",
+        "MissingDependencyException", "MD5UnavailableError", "UnsupportedOutpostResourceError",
+        "UnsupportedS3AccesspointConfigurationError", "UnsupportedS3ArnError", "UnsupportedS3ConfigurationError",
+        "UnsupportedS3ControlArnError", "UnsupportedS3ControlConfigurationError", "UnsupportedServiceProtocolsError",
+        "UnknownClientMethodError", "OperationNotPageableError", "PaginationError", "WaiterError",
+        "WaiterConfigError", "CapacityNotAvailableError", "StubResponseError", "StubAssertionError",
+        "UnStubbedResponseError",
+    ), NOT_SENT),
+    # The request may have reached Athena: the answer was lost or unreadable.
+    **dict.fromkeys((
+        "ReadTimeoutError", "ConnectionClosedError", "ResponseStreamingError", "IncompleteReadError",
+        "HTTPClientError", "ConnectionError", "ChecksumError", "FlexibleChecksumError", "AwsChunkedWrapperError",
+        "UnseekableStreamError", "BotoCoreError",
+    ), UNCERTAIN),
+}
+
+
+def start_error_outcome(error: BaseException) -> str:
+    """``NOT_SENT`` or ``UNCERTAIN`` for a ``BotoCoreError`` raised by ``StartQueryExecution``. The first class of
+    the error's MRO that is listed decides (``ConnectTimeoutError`` is a ``ConnectionError``, and the more specific
+    entry wins); an error with no listed class is ``UNCERTAIN``."""
+    for klass in type(error).__mro__:
+        outcome = _START_OUTCOMES.get(klass.__name__)
+        if outcome is not None:
+            return outcome
+    return UNCERTAIN
+
+
 class _StartUncertain(Exception):
     """A start call timed out twice: Athena may have accepted the chunk and the handler holds no execution id for it.
     The record and the slots are KEPT (the query is observed, and ended by the runtime cap, like any other)."""
-
-
-class _Deadline:
-    def __init__(self, seconds: float, clock: Callable[[], float] = time.monotonic):
-        self._clock = clock
-        self._end = clock() + seconds
-
-    def expired(self) -> bool:
-        return self._clock() > self._end
-
-    def remaining(self) -> float:
-        return self._end - self._clock()
-
-    def check(self) -> None:
-        if self.expired():
-            logger.warning("The request used its time budget")
-            raise UpstreamUnavailable("deadline")
 
 
 def _now_epoch() -> float:
@@ -432,7 +562,7 @@ def _release_record_slots(table: Any, record: Dict[str, Any]) -> None:
     keys = [key for key in (record.get("slotKey"), record.get("userSlotKey")) if isinstance(key, str)]
     try:
         slots.release_slots(table, record["queryId"], keys)
-    except slots.SlotsUnavailable:
+    except (slots.SlotsUnavailable, UpstreamUnavailable):
         pass  # the lease expires on its own and the reaper meets the record again; the observation stands
 
 
@@ -576,6 +706,7 @@ def refresh_status(record: Dict[str, Any], *, athena: Any, table: Any, now: floa
 
 def _observe(record: Dict[str, Any], cancel_reason: Optional[str] = None,
              deadline: Optional[_Deadline] = None) -> Dict[str, Any]:
+    deadline = deadline if deadline is not None else _current_deadline
     return refresh_status(record, athena=athena, table=query_table, now=_now_epoch(), cancel_reason=cancel_reason,
                           deadline=deadline)
 
@@ -595,17 +726,22 @@ def _slot_index(key: Any) -> int:
         return -1
 
 
-def reap_queries(now: float, clock: Callable[[], float] = time.monotonic) -> Dict[str, int]:
+def reap_queries(now: float, clock: Optional[Callable[[], float]] = None) -> Dict[str, int]:
     """The scheduled reaper: for every deployment slot, observe the query that holds it. A query over its runtime
     is stopped and recorded; one that finished (its caller stopped polling) is recorded and its slots and bytes
     are accounted; a slot whose query record is gone, or already terminal, is released."""
     deadline = _Deadline(REAPER_BUDGET_SECONDS, clock)
+    with _deadline_scope(deadline):
+        return _reap(now, deadline)
+
+
+def _reap(now: float, deadline: _Deadline) -> Dict[str, int]:
     # Rows above a lowered limit are still read: a query that took SLOT#12 while the limit was 20 is observed, and
     # its slot freed, after the limit became 5.
     keys = [{"queryKey": slots.slot_key(index)} for index in range(max(MAX_CONCURRENT_QUERIES, REAPER_SLOT_ROWS))]
     try:
         rows, unresolved = batch_get_items(dynamodb, query_table.name, keys)
-    except _AWS_ERRORS as error:
+    except (*_AWS_ERRORS, UpstreamUnavailable) as error:
         logger.warning("The reaper could not read the slots", extra={"errorType": type(error).__name__})
         return {"slots": 0, "observed": 0, "ended": 0, "released": 0, "failed": 1, "unresolved": len(keys)}
     above = sum(1 for row in rows if _slot_index(row.get("queryKey")) >= MAX_CONCURRENT_QUERIES)
@@ -789,46 +925,61 @@ def _abandon(query_id: str, lease: slots.Lease, started_ids: List[str]) -> None:
     ]
     steps.extend((lambda execution_id=execution_id: _stop_chunk(athena, execution_id)) for execution_id in started_ids)
     skipped = 0
-    for step in steps:
-        if cleanup.expired():
-            skipped += 1
-            continue
-        try:
-            step()
-        except (*_AWS_ERRORS, slots.SlotsUnavailable, UpstreamUnavailable) as error:
-            logger.warning("A cleanup step failed", extra={"errorType": type(error).__name__})
+    with _deadline_scope(cleanup):  # every call of the steps is gated by the cleanup budget, not the spent request's
+        for step in steps:
+            if cleanup.expired():
+                skipped += 1
+                continue
+            try:
+                step()
+            except (*_AWS_ERRORS, slots.SlotsUnavailable, UpstreamUnavailable) as error:
+                logger.warning("A cleanup step failed", extra={"errorType": type(error).__name__})
     if skipped:
         logger.warning("The cleanup budget ran out", extra={"skippedSteps": skipped})
 
 
 def _start_chunks(compiled: CompiledQuery, query_id: str, deadline: _Deadline, started: List[str]) -> None:
     """Start one Athena query per chunk, appending each execution id to ``started`` (owned by the caller, so the
-    chunks that did begin can be stopped when a later one fails). A start whose answer never arrived (a timeout or a
-    connection error) is repeated once with the same ``ClientRequestToken``: Athena answers a repeat of an accepted
-    start with the execution it already made, so the repeat cannot start a second query. A second loss raises
-    ``_StartUncertain``."""
+    chunks that did begin can be stopped when a later one fails). A start that failed in transport is repeated once
+    with the same ``ClientRequestToken``: Athena answers a repeat of an accepted start with the execution it already
+    made, so the repeat cannot start a second query. What the failure means is in ``_START_OUTCOMES``: if every
+    failure was a ``NOT_SENT`` one nothing can be running and the start is a plain 503 (the caller frees the slots);
+    if any attempt was ``UNCERTAIN``, or a repeat after an uncertain attempt was refused, ``_StartUncertain`` is raised
+    and the slots are kept (Athena may be running a query this handler cannot name; the workgroup's bytes cutoff and
+    the runtime cap bound it)."""
     for chunk in compiled.chunks:
         deadline.check()
         kwargs = start_query_execution_kwargs(
             compiled, chunk, query_id=query_id, workgroup=_env("ASSET_DATA_CATALOG_WORKGROUP"),
             glue_database=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"), reuse_max_age_minutes=RESULT_REUSE_MAX_AGE_MINUTES)
+        maybe_accepted = False
         for attempt in range(ATHENA_CHUNK_START_ATTEMPTS):
             try:
                 started.append(athena_start.start_query_execution(**kwargs)["QueryExecutionId"])
                 break
             except BotoCoreError as error:
-                logger.warning("A query chunk start did not answer", extra={
+                outcome = start_error_outcome(error)
+                maybe_accepted = maybe_accepted or outcome == UNCERTAIN
+                logger.warning("A query chunk start failed in transport", extra={
                     "queryId": query_id, "sqlSha256": compiled.sql_sha256, "errorType": type(error).__name__,
-                    "chunk": chunk.index, "attempt": attempt + 1})
+                    "outcome": outcome, "chunk": chunk.index, "attempt": attempt + 1})
                 if attempt + 1 >= ATHENA_CHUNK_START_ATTEMPTS or deadline.expired():
-                    raise _StartUncertain() from error
+                    if maybe_accepted:
+                        raise _StartUncertain() from error
+                    raise UpstreamUnavailable("startNotSent") from error
             except ClientError as error:
                 logger.warning("A query chunk could not be started", extra={
                     "queryId": query_id, "sqlSha256": compiled.sql_sha256, "errorCode": _code(error),
                     "chunk": chunk.index, "startedChunks": len(started)})
+                if maybe_accepted:
+                    raise _StartUncertain() from error  # the first attempt may have been accepted
                 if _code(error) == "TooManyRequestsException":
                     raise _StartRefused() from error
                 raise _StartFailed() from error
+            except UpstreamUnavailable:
+                if maybe_accepted:
+                    raise _StartUncertain() from None  # the budget ended before the repeat
+                raise
 
 
 def _keep_uncertain_start(query_id: str, started: List[str]) -> None:
@@ -842,7 +993,7 @@ def _keep_uncertain_start(query_id: str, started: List[str]) -> None:
         query_table.update_item(
             Key={"queryKey": slots.query_key(query_id)}, UpdateExpression="SET athenaQueryExecutionIds = :ids",
             ExpressionAttributeValues={":ids": list(started)})
-    except _AWS_ERRORS as error:
+    except (*_AWS_ERRORS, UpstreamUnavailable) as error:
         logger.warning("The known execution ids could not be stored", extra={"errorType": type(error).__name__})
 
 
@@ -862,7 +1013,8 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
         lease = slots.acquire_slots(
             query_table, query_id, user_id, max_concurrent=MAX_CONCURRENT_QUERIES,
             max_per_user=MAX_CONCURRENT_QUERIES_PER_USER, max_runtime_seconds=MAX_QUERY_RUNTIME_SECONDS, now=now,
-            on_expired=lambda owner: _takeover(owner, deadline), check=deadline.check)
+            on_expired=lambda owner: _takeover(owner, deadline), check=deadline.check,
+            cleanup_guard=_cleanup_scope)
     except slots.NoSlotAvailable:
         return _concurrency_refusal()
     started: List[str] = []
@@ -1100,6 +1252,11 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayP
     normalize_event(event)
     logger.info(event_log_summary(event))
     deadline = _Deadline(REQUEST_BUDGET_SECONDS)
+    with _deadline_scope(deadline):
+        return _handle(event, deadline)
+
+
+def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyResponseV2:
     try:
         claims_and_roles = request_to_claims(event)
         method_allowed_on_api = False

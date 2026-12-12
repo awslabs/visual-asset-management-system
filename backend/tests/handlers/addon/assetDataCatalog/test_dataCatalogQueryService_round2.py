@@ -33,6 +33,9 @@ ERRORS = {
     "closed": lambda: ConnectionClosedError(endpoint_url="https://athena.example"),
 }
 ERROR_IDS = sorted(ERRORS)
+# Where the request stands when the call fails: before it left (nothing can be running) or after (it may be).
+UNCERTAIN_IDS = ["read-timeout", "closed"]
+NOT_SENT_IDS = ["connect-timeout", "endpoint"]
 
 
 @pytest.fixture
@@ -235,7 +238,7 @@ def test_a_start_athena_accepted_whose_answer_was_lost_does_not_start_a_second_q
     assert world.query_row(query_id)["athenaQueryExecutionIds"] == list(world.athena.executions)
 
 
-@pytest.mark.parametrize("kind", ERROR_IDS)
+@pytest.mark.parametrize("kind", UNCERTAIN_IDS)
 def test_a_start_lost_twice_is_503_and_keeps_the_record_for_the_reaper(world, kind):
     world.athena.inject["start"] = [ERRORS[kind](), ERRORS[kind]()]
     response = world.run(a4())
@@ -489,15 +492,17 @@ def test_the_cleanup_has_one_budget_for_all_its_steps_not_one_per_chunk(world):
     ids = [f"ex-{i}" for i in range(5)]
     for execution_id in ids:
         world.athena.executions[execution_id] = {"state": "RUNNING", "reason": "", "scanned": 0, "will_scan": 0}
-    expiry = {"calls": 0}
 
     class Budget:
         def __init__(self, seconds):
             pass
 
         def expired(self):
-            expiry["calls"] += 1
-            return expiry["calls"] > 4  # three state steps and one stop, then the budget is gone
+            return bool(world.athena.stopped)  # the three state steps and one stop run, then the budget is gone
+
+        def check(self):
+            if self.expired():
+                raise svc.UpstreamUnavailable("deadline")
 
     with patch.object(svc, "_Deadline", Budget):
         svc._abandon("q9", lease, ids)
@@ -532,21 +537,19 @@ def test_the_status_path_stops_calling_athena_when_its_budget_is_gone(world, mon
     world.asset("a3")
     _, query_id = world.start(a6())
     reads_before = world.athena.reads
-    calls = {"n": 0}
 
     class Budget:
         def __init__(self, seconds):
             pass
 
         def expired(self):
-            return False
+            return world.athena.reads > reads_before  # one chunk was read, then the time is gone
 
         def remaining(self):
-            return 5.0
+            return 0.0 if self.expired() else 5.0
 
         def check(self):
-            calls["n"] += 1
-            if calls["n"] >= 2:
+            if self.expired():
                 raise svc.UpstreamUnavailable("deadline")
 
     monkeypatch.setattr(svc, "_Deadline", Budget)

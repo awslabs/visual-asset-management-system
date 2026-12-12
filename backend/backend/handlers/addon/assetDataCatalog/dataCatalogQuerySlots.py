@@ -20,6 +20,7 @@ Every ``ClientError`` other than a failed condition raises ``SlotsUnavailable``:
 releases whatever it took. Nothing here logs a user id, a key or a query text.
 """
 
+import contextlib
 import random
 from dataclasses import dataclass
 from decimal import Decimal
@@ -101,7 +102,8 @@ def _no_check() -> None:
 
 
 def _try_take(table: Any, key: str, query_id: str, now: int, lease_expires_at: int,
-              on_expired: Callable[[str], None], check: Callable[[], None] = _no_check) -> bool:
+              on_expired: Callable[[str], None], check: Callable[[], None] = _no_check,
+              cleanup_guard: Callable[[], Any] = contextlib.nullcontext) -> bool:
     """Take one slot row. ``False`` when it is held, or when its expired owner could not be stopped (the slot is
     then left alone: reusing it would count two running queries)."""
     check()  # the caller's time budget: one read per candidate row is the loop that can run long
@@ -135,38 +137,42 @@ def _try_take(table: Any, key: str, query_id: str, now: int, lease_expires_at: i
         if isinstance(error, BotoCoreError):
             # A timeout: the write may have landed. Free the row if it did, so the lease is not held for nothing.
             try:
-                release_slots(table, query_id, [key])
-            except SlotsUnavailable:
+                with cleanup_guard():
+                    release_slots(table, query_id, [key])
+            except Exception:  # best effort: the lease expires on its own
                 pass
         raise _unavailable(error, "slotPut") from error
 
 
 def _take_first(table: Any, keys: List[str], query_id: str, now: int, lease_expires_at: int,
-                on_expired: Callable[[str], None], rng, check: Callable[[], None] = _no_check) -> str:
+                on_expired: Callable[[str], None], rng, check: Callable[[], None] = _no_check,
+                cleanup_guard: Callable[[], Any] = contextlib.nullcontext) -> str:
     order = list(keys)
     rng.shuffle(order)
     for key in order:
-        if _try_take(table, key, query_id, now, lease_expires_at, on_expired, check):
+        if _try_take(table, key, query_id, now, lease_expires_at, on_expired, check, cleanup_guard):
             return key
     raise NoSlotAvailable()
 
 
 def acquire_slots(table: Any, query_id: str, user_id: str, *, max_concurrent: int, max_per_user: int,
                   max_runtime_seconds: int, now: float, on_expired: Callable[[str], None], rng=random,
-                  check: Callable[[], None] = _no_check) -> Lease:
+                  check: Callable[[], None] = _no_check,
+                  cleanup_guard: Callable[[], Any] = contextlib.nullcontext) -> Lease:
     """Take one user slot, then one deployment slot, both in random order. A deployment slot that cannot be had
     releases the user slot. Raises ``NoSlotAvailable`` (429) or ``SlotsUnavailable`` (503)."""
     moment = int(now)
     lease_expires_at = moment + int(max_runtime_seconds) + LEASE_GRACE_SECONDS
     user_key = _take_first(table, [user_slot_key(user_id, k) for k in range(max_per_user)], query_id, moment,
-                           lease_expires_at, on_expired, rng, check)
+                           lease_expires_at, on_expired, rng, check, cleanup_guard)
     try:
         deployment_key = _take_first(table, [slot_key(k) for k in range(max_concurrent)], query_id, moment,
-                                     lease_expires_at, on_expired, rng, check)
+                                     lease_expires_at, on_expired, rng, check, cleanup_guard)
     except BaseException:
         try:
-            release_slots(table, query_id, [user_key])
-        except SlotsUnavailable:
+            with cleanup_guard():  # the caller's spent budget must not stop the release of what this call took
+                release_slots(table, query_id, [user_key])
+        except Exception:
             pass  # the lease expires on its own; the caller's own failure is the answer
         raise
     return Lease(slot_key=deployment_key, user_slot_key=user_key)

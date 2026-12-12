@@ -907,8 +907,16 @@ def test_reaper_survives_one_failing_query_and_goes_on(world):
 
 def test_reaper_stops_at_its_time_budget_and_leaves_the_rest(world, monkeypatch):
     world.start()
-    ticks = iter([0.0, 1000.0, 1000.0, 1000.0])
-    counts = svc.reap_queries(NOW, clock=lambda: next(ticks))
+    state = {"late": False}
+    real = svc.batch_get_items
+
+    def read_then_run_out_of_time(*args, **kwargs):
+        result = real(*args, **kwargs)
+        state["late"] = True  # the slots were read; the time is gone before the first query is observed
+        return result
+
+    monkeypatch.setattr(svc, "batch_get_items", read_then_run_out_of_time)
+    counts = svc.reap_queries(NOW, clock=lambda: 1000.0 if state["late"] else 0.0)
     assert counts.get("deferred") == 1 and counts["observed"] == 0
 
 

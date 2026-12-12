@@ -306,6 +306,10 @@ class World:
         self.claims = CLAIMS
         self.register()
 
+    def gate(self, target):
+        """What the handler holds in production: every call checks the request's deadline first."""
+        return svc.gated(target)
+
     def register(self, bucket_id="b1", **extra):
         self.buckets.put_item(Item={"bucketId": bucket_id, "bucketName:baseAssetsPrefix": f"{BUCKET}:/",
                                     "bucketName": BUCKET, "baseAssetsPrefix": "/", **extra})
@@ -374,11 +378,13 @@ def make_world(monkeypatch):
         monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table_name", "t-compliance")
         monkeypatch.setattr(scope.quarantineGuard, "dynamodb", w.ddb)
         monkeypatch.setattr(scope, "asset_authorization_object", _real_authorization_object())
-        with patch.object(svc, "asset_table", w.assets), patch.object(svc, "buckets_table", w.buckets), \
-                patch.object(svc, "catalog_state_table", w.catalog), patch.object(svc, "query_table", w.queries), \
-                patch.object(svc, "dynamodb", w.ddb), patch.object(svc, "_ASSET_TABLE_NAME", w.assets.name), \
-                patch.object(svc, "glue_client", w.glue), patch.object(svc, "athena", w.athena), \
-                patch.object(svc, "athena_start", w.athena), \
+        with patch.object(svc, "asset_table", w.gate(w.assets)), \
+                patch.object(svc, "buckets_table", w.gate(w.buckets)), \
+                patch.object(svc, "catalog_state_table", w.gate(w.catalog)), \
+                patch.object(svc, "query_table", w.gate(w.queries)), \
+                patch.object(svc, "dynamodb", w.gate(w.ddb)), patch.object(svc, "_ASSET_TABLE_NAME", w.assets.name), \
+                patch.object(svc, "glue_client", w.gate(w.glue)), patch.object(svc, "athena", w.gate(w.athena)), \
+                patch.object(svc, "athena_start", w.gate(w.athena)), \
                 patch.object(svc, "s3_client_for_bucket", lambda details: w.s3), \
                 patch.object(svc, "request_to_claims", side_effect=lambda event: w.claims), \
                 patch.object(svc, "CasbinEnforcer", side_effect=lambda claims: w.enforcer), \
