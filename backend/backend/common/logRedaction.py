@@ -76,7 +76,7 @@ _ENV_NAMES_ALT = "|".join(_env_name_pattern(k) for k in SENSITIVE_KEYS)
 # redact too, while a Name that merely CONTAINS a sensitive word (`TASK_TOKEN_TTL`) or a Value that
 # happens to mention one (an S3 key) passes through. Same bounded escaped-quote delimiter as the
 # other JSON rules, so the escaped re-encoding in history and CloudWatch lines matches as well.
-# Per ARCC BSC4 "Log Every Security Event", Anti-Patterns → Logging Sensitive Data.
+# Per the security-logging guidance: log every security event, and never log sensitive data.
 _NAME_VALUE = re.compile(
     r'(?i)(' + _Q + r'Name' + _Q + r'\s*:\s*' + _Q + r'[^"\']*?(?:' + _ENV_NAMES_ALT + r')' + _Q
     + r'\s*,\s*' + _Q + r'Value' + _Q + r'\s*:\s*)(' + _Q + r')([^"\']*?)(' + _Q + r')'

@@ -165,7 +165,8 @@ export const getMirisStreamStatus = async ({
  * answer in time) and undefined otherwise, and `state` is the error body's `state` (`notBound`
  * when the Miris asset lacks the `vams-asset-{assetId}` or `vams-database-{databaseId}` tag,
  * `fileNotFound` (`MIRIS_FILE_NOT_FOUND`) for an archived or missing file, `notStreamed` for a
- * file with no stream), when it reports one. A request the AWS WAF web ACL blocked is not a permission denial: it reports an
+ * file with no stream, `sourceVersionNotFound` for a live file whose stream was built from a version
+ * that is not at its key, as after a move or rename), when it reports one. A request the AWS WAF web ACL blocked is not a permission denial: it reports an
  * undefined status and the state `requestBlocked`.
  */
 export const mintMirisViewerKey = async ({

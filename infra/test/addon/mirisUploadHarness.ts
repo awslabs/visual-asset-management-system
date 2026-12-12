@@ -72,6 +72,29 @@ export const makeMirisUploadHarness = (
                 sortKey: { name: "assetId", type: dynamodb.AttributeType.STRING },
             }
         ),
+        // Read by the file release function (the run's workflow execution and its inputs).
+        workflowExecutionsStorageTableV2: new dynamodb.Table(
+            h.stack,
+            "WorkflowExecutionsStorageTableV2",
+            {
+                partitionKey: { name: "workflowExecutionId", type: dynamodb.AttributeType.STRING },
+                sortKey: {
+                    name: "workflowDatabaseId:workflowId",
+                    type: dynamodb.AttributeType.STRING,
+                },
+            }
+        ),
+        workflowExecutionInputsStorageTable: new dynamodb.Table(
+            h.stack,
+            "WorkflowExecutionInputsStorageTable",
+            {
+                partitionKey: { name: "workflowExecutionId", type: dynamodb.AttributeType.STRING },
+                sortKey: {
+                    name: "databaseId:assetId:inputAssetFileKey",
+                    type: dynamodb.AttributeType.STRING,
+                },
+            }
+        ),
     };
     // The audit log groups the file release function writes its file-download records to.
     storage.cloudWatchAuditLogGroups = Object.fromEntries(

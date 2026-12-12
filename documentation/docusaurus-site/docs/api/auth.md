@@ -602,13 +602,23 @@ User-role assignments link users to roles. A user can have multiple roles, and e
 
 ### List user-role assignments
 
-Retrieves all user-role assignments.
+Retrieves all user-role assignments, grouped by user, ordered by `createdOn` and then `userId`.
 
 ```
 GET /user-roles
 ```
 
+#### Query parameters
+
+| Parameter       | Type   | Required | Default | Description                                                                 |
+| --------------- | ------ | -------- | ------- | --------------------------------------------------------------------------- |
+| `maxItems`      | number | No       | `30000` | Users returned in one response (1-30000).                                   |
+| `pageSize`      | number | No       | `3000`  | Accepted for consistency with the other listings; it has no effect here.    |
+| `startingToken` | string | No       | `null`  | The previous response's `NextToken`, unmodified, to get the users after it. |
+
 #### Response
+
+`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
 
 ```json
 {
@@ -619,10 +629,19 @@ GET /user-roles
                 "roleName": ["admin", "viewer"],
                 "createdOn": "2026-03-15T10:30:00"
             }
-        ]
+        ],
+        "NextToken": "v1...."
     }
 }
 ```
+
+#### Error responses
+
+| Status | Description                                                                                                                                                                              |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours |
+| `403`  | Not authorized                                                                                                                                                                           |
+| `500`  | Internal server error                                                                                                                                                                    |
 
 ---
 
@@ -778,6 +797,8 @@ POST /user/cognito
 | `email`  | string | Yes      | Email address                                      |
 | `phone`  | string | No       | Phone number in E.164 format (e.g. `+12345678900`) |
 
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400`.
+
 #### Request body example
 
 ```json
@@ -814,6 +835,8 @@ At least one of `email`, `phone`, or `clearPhone` must be provided.
 
 The update is partial: an attribute the request does not mention keeps its stored value, so an email-only request leaves the phone number as it is. Removing the number takes `clearPhone` set to `true`, which is accepted on its own or alongside an email change. A request that sends both `phone` and `clearPhone` is rejected with `400`.
 
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400`.
+
 ---
 
 ### Delete a Cognito user
@@ -827,6 +850,8 @@ DELETE /user/cognito/{userId}
 | Parameter | Type   | Required | Description               |
 | --------- | ------ | -------- | ------------------------- |
 | `userId`  | string | Yes      | User identifier to delete |
+
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400`, and no user is deleted.
 
 ---
 
@@ -843,6 +868,8 @@ POST /user/cognito/{userId}/resetPassword
 | Parameter | Type   | Required | Description     |
 | --------- | ------ | -------- | --------------- |
 | `userId`  | string | Yes      | User identifier |
+
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400` and does not reach Amazon Cognito.
 
 #### Request body
 

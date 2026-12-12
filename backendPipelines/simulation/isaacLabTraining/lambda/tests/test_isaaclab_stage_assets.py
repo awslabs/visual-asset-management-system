@@ -43,7 +43,7 @@ _MANIFEST_URI = "s3://run-bucket/pipelines/workflowExecutionInputs/E1/pipeline1/
 # The step's manifest as VAMS writes it for this asset when no other asset is stored inside it.
 _MANIFEST = {"inputFiles": [{"bucket": _BUCKET, "key": _ROOT + "configs/train.txt", "assetRootBucket": _BUCKET,
                              "assetRootS3Key": _ROOT}],
-             "assetNestedLocations": []}
+             "assetNestedLocations": [], "customTemplateOverrideUsed": False}
 
 
 def _load():

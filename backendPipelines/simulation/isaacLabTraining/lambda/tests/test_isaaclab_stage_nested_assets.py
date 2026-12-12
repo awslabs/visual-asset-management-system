@@ -252,15 +252,18 @@ class TestWithoutTheListNothingIsStaged:
         definition, _, _ = _run(["Isaac/"], manifest=_manifest(nested=[record]), objects=stage._OBJECTS)
         assert definition["stageAssetFiles"]["fileCount"] == 4
 
-    @pytest.mark.parametrize("training", [
-        {"mode": "train"},
-        {"mode": "evaluate", "policyS3Uri": f"s3://{BUCKET}/{ROOT}checkpoints/E1/model_9.pt"},
-    ])
-    def test_a_run_that_stages_nothing_does_not_need_the_list(self, training):
+    def test_a_run_that_stages_nothing_and_names_no_file_does_not_need_the_list(self):
         definition, _, fake = _run(None, manifest=_manifest(nested=None), objects=stage._OBJECTS,
-                                   training_extra=training)
+                                   training_extra={"mode": "train"})
         assert "stageAssetFiles" not in definition and "inputManifestS3Location" not in definition
         assert fake.manifest_reads == 0
+
+    def test_an_explicit_checkpoint_address_needs_the_list(self):
+        # An explicit address is held to the run asset's own files too, so it reads the list like checkpointPath.
+        _refused(_run(None, manifest=_manifest(nested=None), objects=stage._OBJECTS,
+                      training_extra={"mode": "evaluate",
+                                      "policyS3Uri": f"s3://{BUCKET}/{ROOT}checkpoints/E1/model_9.pt"}),
+                 "policyS3Uri cannot be used: VAMS could not list the assets stored")
 
 
 @pytest.mark.unit

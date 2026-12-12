@@ -2093,26 +2093,26 @@ global_settings:
         # Configuration templates: the Secrets Manager name prefix of EDH session secrets, not a secret.
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.json
-          line_start: 486
-          line_end: 486
+          line_start: 489
+          line_end: 489
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.commercial.json
-          line_start: 486
-          line_end: 486
+          line_start: 489
+          line_end: 489
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.eusovereign.json
-          line_start: 486
-          line_end: 486
+          line_start: 489
+          line_end: 489
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/config/config.template.govcloud.json
-          line_start: 486
-          line_end: 486
+          line_start: 489
+          line_end: 489
           value_sha1_prefix: "b079b589"
           reason: secret-name prefix in a configuration template, not a secret
 
@@ -2152,37 +2152,37 @@ global_settings:
           value_sha1_prefix: "9087f46c"
           reason: field name, audit record field names in a table
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/cli-commands.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/cli-commands.md
           line_start: 280
           line_end: 280
           value_sha1_prefix: "4f39ecc9"
           reason: field name, sign-in field names in documentation text
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/enable.md
-          line_start: 506
-          line_end: 506
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/enable.md
+          line_start: 523
+          line_end: 523
           value_sha1_prefix: "8df157cc"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/enable.md
-          line_start: 507
-          line_end: 507
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/enable.md
+          line_start: 524
+          line_end: 524
           value_sha1_prefix: "26fdfb1e"
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/overview.md
           line_start: 92
           line_end: 92
           value_sha1_prefix: "8df157cc"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/overview.md
           line_start: 112
           line_end: 112
           value_sha1_prefix: "b079b589"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
+          path: documentation/docusaurus-site/docs/developer/addon/edh-workstations/overview.md
           line_start: 723
           line_end: 723
           value_sha1_prefix: "a3c98af4"
@@ -2260,20 +2260,20 @@ global_settings:
         # Documentation code samples (request and response examples).
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 906
-          line_end: 906
+          line_start: 933
+          line_end: 933
           value_sha1_prefix: "b8b773be"
           reason: apiKeyName field holding a display name in a request example, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 986
-          line_end: 986
+          line_start: 1013
+          line_end: 1013
           value_sha1_prefix: "7f232284"
           reason: masked API key placeholder (vams_ followed by x characters) in a response example
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 1106
-          line_end: 1106
+          line_start: 1133
+          line_end: 1133
           value_sha1_prefix: "11200972"
           reason: apiKeyName field holding a display name in a request example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
@@ -2326,19 +2326,19 @@ global_settings:
           reason: username:password placeholder in a proxy URL example, not a credential
         - rule_id: SECRET-BASE64-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/deployment/configuration-reference.md
-          line_start: 1984
-          line_end: 1985
+          line_start: 2001
+          line_end: 2002
           value_sha1_prefix: "9e1748db c3d346ce"
           reason: CDK construct paths and example role names in a configuration example
         - rule_id: SECRET-SECRET-KEYWORD
-          path: documentation/docusaurus-site/docs/developer/physna-integration.md
+          path: documentation/docusaurus-site/docs/developer/addon/physna-integration.md
           line_start: 45
           line_end: 45
           value_sha1_prefix: "2232ef42"
           reason: credentialsSecretArn key holding a placeholder Secrets Manager ARN in a configuration example
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/pipelines/custom-pipelines.md
-          line_start: 1886
-          line_end: 1886
+          line_start: 1893
+          line_end: 1893
           value_sha1_prefix: "52e4bc46"
           reason: example workflow execution identifier in a payload example, not a secret

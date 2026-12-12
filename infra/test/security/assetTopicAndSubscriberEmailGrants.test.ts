@@ -104,3 +104,21 @@ describe("subscriber email lookup in Amazon Cognito", () => {
         expect(adminGetUser(s)).toEqual([]);
     });
 });
+
+// #2595: AWS defines no `sns:BatchUnsubscribe` action; IAM Access Analyzer flags it in the policy report.
+describe.each(TEMPLATES)("%s: SNS actions are ones AWS defines", (name) => {
+    const s = synthTemplate(name);
+
+    test("no synthesized IAM policy lists sns:BatchUnsubscribe", () => {
+        const offenders = [...s.ofType("AWS::IAM::Policy"), ...s.ofType("AWS::IAM::Role")].filter(
+            (r) => JSON.stringify(r.properties).includes("sns:BatchUnsubscribe")
+        );
+        expect(offenders.map((r) => r.logicalId)).toEqual([]);
+    });
+
+    test("the subscription service keeps the topic actions it calls", () => {
+        expect(snsActions(s, SUBSCRIPTION_HANDLER)).toEqual(
+            expect.arrayContaining(["sns:Subscribe", "sns:Unsubscribe", "sns:CreateTopic"])
+        );
+    });
+});

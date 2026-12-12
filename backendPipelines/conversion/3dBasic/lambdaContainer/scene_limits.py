@@ -12,7 +12,7 @@ components) lets every level reference the same child several times. A file of a
 levels each reference their child twice describes 2^depth placements, so the nesting-depth limits
 alone allow billions of them, all expanded before the render budgets apply to the loaded geometry.
 Each walk counts the nodes it visits and the vertices and triangles it places against one
-``SceneLimit`` and stops, with one warning, once a bound is passed (ARCC BSC1: size limits on
+``SceneLimit`` and stops, with one warning, once a bound is passed (size limits on
 untrusted input).
 """
 

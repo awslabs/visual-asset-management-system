@@ -1197,14 +1197,15 @@ export const deleteComment = async ({ databaseId, assetId, commentId }: any) => 
 };
 
 /**
- * Returns array of all assets the current user can access for a given database, or empty array if error.
+ * Returns array of all assets the current user can access for a given database, or the error
+ * message string if the request fails.
  * @param {Object} params - Parameters object
  * @param {string} params.databaseId - Database ID
  * @param {boolean} params.showArchived - Whether to include archived assets (optional)
  * @param {number} params.maxItems - Maximum items to retrieve per request (optional, default 1000, max 1000)
  * @param {number} params.pageSize - Page size for pagination (optional, default 1000)
  * @param {string} params.startingToken - Pagination token (optional)
- * @returns {Promise<Array>} Array of assets or empty array on error
+ * @returns {Promise<Array|string>} Array of assets, or the error message string on error
  */
 export const fetchDatabaseAssets = async ({
     databaseId,
@@ -1270,7 +1271,9 @@ export const fetchDatabaseAssets = async ({
         return [];
     } catch (error: any) {
         console.log("Error fetching database assets:", error);
-        return [];
+        // The error message string, so ListPage shows the refusal (a 403 "Not Authorized")
+        // instead of an empty list.
+        return requestFailureMessage(error, "Failed to load assets.");
     }
 };
 

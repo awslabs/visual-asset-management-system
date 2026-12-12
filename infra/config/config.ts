@@ -17,6 +17,15 @@ import { samlSettings } from "./saml-config";
 import type { ConfigAddonLane } from "./addon/addonConfig";
 import { searchLambdasInVpc } from "../lib/helper/searchPlacement";
 import {
+    DEFAULT_SUBNET_MASKS,
+    hasCustomSubnetMasks,
+    resolveSubnetMasks,
+    usesExternalVpc,
+    validateSubnetSizing,
+    vpcAvailabilityZoneCount,
+    vpcHasPrivateAndPublicSubnets,
+} from "../lib/helper/vpcSubnetLayout";
+import {
     addonVpcRequiringFeatures,
     applyAddonConfigDefaults,
     validateAddonConfig,
@@ -235,6 +244,23 @@ export const BEDROCK_INFERENCE_PROFILE_PREFIX = new RegExp(
     `^(${Object.keys(BEDROCK_INFERENCE_PROFILE_PREFIXES).join("|")})\\.`
 );
 
+/**
+ * Amazon Bedrock foundation models that refuse a request carrying a sampling temperature
+ * (`ValidationException: ... \`temperature\` is deprecated for this model`), each seen refusing it in a
+ * Converse call through its `global.` profile in us-east-1 on 2026-12-11. The same call without a
+ * temperature succeeded for each; Claude Haiku 4.5, Opus 4.5, Opus 4.6 and Sonnet 4.6 accepted 0.2. Add
+ * a model only after such a refusal is seen.
+ */
+export const BEDROCK_MODELS_WITHOUT_TEMPERATURE: readonly string[] = [
+    "anthropic.claude-haiku-5-5",
+    "anthropic.claude-opus-4-7",
+    "anthropic.claude-opus-4-8",
+    "anthropic.claude-opus-5",
+    "anthropic.claude-opus-5-5",
+    "anthropic.claude-sonnet-5",
+    "anthropic.claude-sonnet-5-5",
+];
+
 // CloudWatch log-group name patterns the executionLogs Lambda (the execution logs view) may read
 // registered sub-process logs from when app.pipelines.executionLogReadPrefixes is absent. Each entry is
 // used verbatim as an IAM log-group resource name (a trailing `*` is a prefix match; none is an exact
@@ -262,11 +288,11 @@ export const VIDEO_SOP_BOM_EPHEMERAL_STORAGE_GIB = 100;
 export const VIDEO_SOP_BOM_MAX_KEY_FRAMES_CEILING = 200;
 
 // The Amazon Bedrock model the commercial partition uses when the GenAI CAD STEP agent pipeline names
-// none. It is a commercial cross-Region inference profile, so the restricted-partition templates ship
-// the model id empty instead. Bedrock refuses a model whose lifecycle status is LEGACY to an account
+// none. It is a commercial cross-Region inference profile, so the GovCloud template ships its own
+// us-gov. profile and the EU Sovereign Cloud template ships the model id empty. Bedrock refuses a model whose lifecycle status is LEGACY to an account
 // that has not called it for 30 days, so this names an ACTIVE model; the config templates and the
 // ConfigBuilder presets carry the same id.
-export const GENAI_DEFAULT_BEDROCK_MODEL_ID = "global.anthropic.claude-sonnet-5-5";
+export const GENAI_DEFAULT_BEDROCK_MODEL_ID = "global.anthropic.claude-opus-5-5";
 
 // The RapidPipeline EKS timeout chain. Three clocks bound a run, each enforced by a different service,
 // and they must nest so that the parent workflow is still waiting when the run reports its outcome:
@@ -319,6 +345,10 @@ export const COGNITO_TOKEN_MAX_VALIDITY_SECONDS = 86400;
 // The bucket's preview and viewer data is keyed under {databaseId}/, so the prefix carries a dot, a
 // character no database ID can contain: the expiry on it never reaches a database's data.
 export const ASSET_EXPORT_STAGING_PREFIX = "vams.assetExports/";
+// The asset bucket prefix an upload stages its files under until it is completed
+// (TEMPORARY_UPLOAD_PREFIX in backend/backend/common/s3PathPatterns.py). The asset bucket's lifecycle
+// rule for staged objects that were never finalized is scoped to it, so the values move together.
+export const UPLOAD_STAGING_PREFIX = "temp-uploads/";
 // Days after which the auxiliary bucket expires a staged export payload. The payload is read through
 // its presigned URL, possibly more than once, until that URL expires, so nothing deletes it on read.
 // Derived from the longest lifetime any presigned URL can have rather than the configured
@@ -858,6 +888,19 @@ export function validateBedrockProfilePrefix(
                 "inference profile offered there."
         );
     }
+}
+
+/**
+ * Whether a model id or system-defined inference-profile id names a model in
+ * BEDROCK_MODELS_WITHOUT_TEMPERATURE: its profile prefix removed, the id equals a listed model or adds
+ * only `:version` parts to it.
+ */
+export function bedrockModelRejectsTemperature(modelId: unknown): boolean {
+    if (typeof modelId !== "string") return false;
+    const model = modelId.trim().replace(BEDROCK_INFERENCE_PROFILE_PREFIX, "");
+    return BEDROCK_MODELS_WITHOUT_TEMPERATURE.some(
+        (listed) => model === listed || model.startsWith(`${listed}:`)
+    );
 }
 
 // The DynamoDB vector index is named from the embedding model and width that produced its vectors, so
@@ -2231,9 +2274,14 @@ export function getConfig(app: cdk.App): Config {
         if (models.inference.maxTokens == undefined) {
             models.inference.maxTokens = SYSTEM_GENAI_DEFAULT_MAX_TOKENS;
         }
-        //null is the operator's "send no temperature", so only an absent key takes the default.
+        //null is the operator's "send no temperature", so only an absent key takes a default: none
+        //(null) when the analysis or text model refuses the parameter, 0.2 otherwise.
         if (models.inference.temperature === undefined) {
-            models.inference.temperature = SYSTEM_GENAI_DEFAULT_TEMPERATURE;
+            models.inference.temperature =
+                bedrockModelRejectsTemperature(models.analysisModelId) ||
+                bedrockModelRejectsTemperature(models.textModelId)
+                    ? null
+                    : SYSTEM_GENAI_DEFAULT_TEMPERATURE;
         }
     }
     if (config.app.pipelines.useSystemGenAiMetadata.lambdaLimits == undefined) {
@@ -2732,9 +2780,11 @@ export function getConfig(app: cdk.App): Config {
         if (config.app.authProvider.useCognito.enabled) {
             console.warn(
                 "Configuration Warning: app.authProvider.useCognito.retainLegacyGroupsAttribute is not set, so it defaults to true " +
-                    "and the Amazon Cognito user pool keeps declaring the custom:groups attribute that existing deployments' user pools carry. " +
-                    "Leave it unset or true for an existing deployment. A NEW deployment must set it to false, or creating the user pool fails " +
-                    "with Amazon Cognito's attribute name error: Attribute names MUST conform to the following rules."
+                    "and the Amazon Cognito user pool declares the custom:groups attribute. That is right only for a user pool first " +
+                    "created before v2.6.6, which already declares it: keep the key unset or true there. A deployment created on v2.6.6 " +
+                    "or later, and a NEW deployment, must set it to false, because Amazon Cognito rejects the attribute name: an update " +
+                    "that adds it to a user pool created without it fails, and creating a user pool with it fails with: Attribute names " +
+                    "MUST conform to the following rules."
             );
         }
     }
@@ -2942,6 +2992,18 @@ export function getConfig(app: cdk.App): Config {
     // until such a bucket is configured, so it defaults on.
     if (config.app.useGlobalVpc.addCrossRegionS3Endpoints == undefined) {
         config.app.useGlobalVpc.addCrossRegionS3Endpoints = true;
+    }
+
+    // Subnet masks of a VPC that VAMS creates: a key left out keeps today's sizes, so an existing
+    // config synthesizes the same subnets.
+    if (config.app.useGlobalVpc.isolatedSubnetCidrMask == undefined) {
+        config.app.useGlobalVpc.isolatedSubnetCidrMask = DEFAULT_SUBNET_MASKS.isolated;
+    }
+    if (config.app.useGlobalVpc.privateSubnetCidrMask == undefined) {
+        config.app.useGlobalVpc.privateSubnetCidrMask = DEFAULT_SUBNET_MASKS.private;
+    }
+    if (config.app.useGlobalVpc.publicSubnetCidrMask == undefined) {
+        config.app.useGlobalVpc.publicSubnetCidrMask = DEFAULT_SUBNET_MASKS.public;
     }
 
     if (config.app.assetBuckets.createNewBucket == undefined) {
@@ -4115,6 +4177,25 @@ export function getConfig(app: cdk.App): Config {
                     )}`
             );
         }
+        //A model that refuses a temperature fails every analysis request that carries one, so a
+        //number with such a model is refused here rather than at the first invocation.
+        if (genAiAnalysisOn && typeof temperature === "number") {
+            const refusing = (
+                [
+                    ["analysisModelId", analysisModelId],
+                    ["textModelId", textModelId],
+                ] as const
+            ).find(([, id]) => bedrockModelRejectsTemperature(id));
+            if (refusing) {
+                throw new Error(
+                    "Configuration Error: pipelines.useSystemGenAiMetadata.bedrockModels.inference." +
+                        `temperature is ${temperature}, but bedrockModels.${refusing[0]} is ` +
+                        `"${refusing[1]}", a model that refuses a temperature: Amazon Bedrock answers ` +
+                        '"`temperature` is deprecated for this model" and every analysis request fails. ' +
+                        "Set bedrockModels.inference.temperature to null to send no temperature."
+                );
+            }
+        }
     }
     //The use-case form is a property of the model id, not of the pipeline state, so the warning is
     //printed for a disabled pipeline too (the shipped GovCloud template is that case).
@@ -4504,6 +4585,33 @@ export function getConfig(app: cdk.App): Config {
         throw new Error(
             "Configuration Error: Must define either a global VPC Cidr Range or an External VPC ID."
         );
+    }
+
+    // Subnet sizing of a VPC that VAMS creates (#2581): each mask in range, the subnets fit the
+    // range, no masks with an imported VPC, and a public mask an ALB accepts.
+    {
+        const subnetMasks = resolveSubnetMasks(config.app.useGlobalVpc);
+        const vpcOn = !!config.app.useGlobalVpc.enabled;
+        // With the VPC off only the mask range is checked: there are no subnets to place.
+        const sizingProblems = validateSubnetSizing({
+            vpcCidrRange: vpcOn ? config.app.useGlobalVpc.vpcCidrRange : "",
+            zoneCount: vpcAvailabilityZoneCount(config),
+            withPrivateAndPublic: vpcHasPrivateAndPublicSubnets(config),
+            masks: subnetMasks,
+            albUsesPublicSubnets:
+                vpcOn && config.app.useAlb.enabled && config.app.useAlb.usePublicSubnet,
+            albUsesIsolatedSubnets:
+                vpcOn && config.app.useAlb.enabled && !config.app.useAlb.usePublicSubnet,
+            externalVpc: vpcOn && usesExternalVpc(config.app.useGlobalVpc),
+        });
+        if (sizingProblems.length > 0) {
+            throw new Error(sizingProblems.join(" "));
+        }
+        if (!vpcOn && hasCustomSubnetMasks(subnetMasks)) {
+            console.warn(
+                "Configuration Warning: app.useGlobalVpc.isolatedSubnetCidrMask, privateSubnetCidrMask or publicSubnetCidrMask is set, but app.useGlobalVpc.enabled is false. The masks have no effect."
+            );
+        }
     }
 
     if (
@@ -6812,6 +6920,12 @@ export interface ConfigPublic {
             optionalExternalPrivateSubnetIds: string;
             optionalExternalPublicSubnetIds: string;
             vpcCidrRange: string;
+            // Subnet masks of a VPC that VAMS creates (not an imported one). A key left out keeps
+            // the default; see lib/helper/vpcSubnetLayout.ts. Changing the mask of a subnet group
+            // that is already deployed replaces its subnets.
+            isolatedSubnetCidrMask: number;
+            privateSubnetCidrMask: number;
+            publicSubnetCidrMask: number;
         };
         openSearch: {
             useServerless: {

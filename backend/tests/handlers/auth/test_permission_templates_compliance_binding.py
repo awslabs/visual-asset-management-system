@@ -282,3 +282,42 @@ class TestComplianceAdminGrantsNoDataWrite:
         assert enforcer.enforce(_asset(DB_A), "DELETE") is True
         assert enforcer.enforce(_asset(DB_B), "GET") is True
         assert enforcer.enforce(_binding(DB_B), "PUT") is True
+
+
+def _web(route_path):
+    """The object `/auth/routes` checks for one web route (a route pattern of `web/src/routes.tsx`
+    or a navigation link)."""
+    return {"object__type": "web", "route__path": route_path, "method": "GET"}
+
+
+# The pages a compliance role opens, and the pages under `/databases/` it holds no API routes for.
+COMPLIANCE_PAGES = ("/compliance/schemas", "/compliance/quarantine", "/compliance/cascades",
+                    "/compliance/audit", "/databases", "/databases/:databaseId/compliance")
+NON_COMPLIANCE_DATABASE_PAGES = (
+    "/databases/:databaseId/assets", "/databases/:databaseId/assets/:assetId",
+    "/databases/:databaseId/assets/:assetId/download", "/databases/:databaseId/assets/:assetId/uploads",
+    "/databases/:databaseId/assets/:assetId/file", "/databases/:databaseId/assets/:assetId/file/*",
+    "/databases/:databaseId/pipelines", "/databases/:databaseId/pipelines/create",
+    "/databases/:databaseId/pipelines/:pipelineId", "/databases/:databaseId/workflows",
+    "/databases/:databaseId/workflows/create", "/databases/:databaseId/workflows/:workflowId",
+    "/databases/:databaseId/workflows/:workflowId/triggers", "/databasesx", "/databases/",
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("template_name",
+                         COMPLIANCE_TEMPLATES + ("compliance-global-admin.json",))
+class TestAComplianceRoleOpensOnlyTheCompliancePages:
+    """The compliance templates grant the compliance pages, the Databases list and each database's
+    compliance overview, and no other page under `/databases/`: a `/databases` prefix also opened
+    the asset, upload, pipeline and workflow pages, whose API routes the role does not hold."""
+
+    def test_the_compliance_pages_open(self, roles_enforcer, template_name):
+        enforcer = roles_enforcer({"compliance": (template_name, DB_A)})
+        for page in COMPLIANCE_PAGES:
+            assert enforcer.enforce(_web(page), "GET") is True, page
+
+    def test_no_other_page_under_databases_opens(self, roles_enforcer, template_name):
+        enforcer = roles_enforcer({"compliance": (template_name, DB_A)})
+        for page in NON_COMPLIANCE_DATABASE_PAGES + ("/upload/:databaseId", "/assets", "/search"):
+            assert enforcer.enforce(_web(page), "GET") is False, page

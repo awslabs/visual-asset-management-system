@@ -493,6 +493,23 @@ export function storageResourcesBuilder(
                     enabled: true,
                     abortIncompleteMultipartUploadAfter: Duration.days(7),
                 },
+                // Staged uploads (temp-uploads/<upload tag>/<final key>) that were never finalized: an
+                // upload's record is completable for 7 days and an accepted large file is copied
+                // from its staged object within that window, so the expiry leaves a wide margin. The
+                // bucket is versioned, so the expiry only writes a delete marker: the noncurrent
+                // expiry reclaims the storage and the expired delete markers go with it. The prefix
+                // is a reserved folder no asset can use.
+                {
+                    enabled: true,
+                    prefix: Config.UPLOAD_STAGING_PREFIX,
+                    expiration: Duration.days(30),
+                    noncurrentVersionExpiration: Duration.days(1),
+                },
+                {
+                    enabled: true,
+                    prefix: Config.UPLOAD_STAGING_PREFIX,
+                    expiredObjectDeleteMarker: true,
+                },
             ],
             serverAccessLogsBucket: accessLogsBucket,
             serverAccessLogsPrefix: "asset-bucket-logs/",

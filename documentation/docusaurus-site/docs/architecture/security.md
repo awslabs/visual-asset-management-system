@@ -429,6 +429,20 @@ All data in transit is encrypted using TLS:
 -   **Amazon API Gateway** uses HTTPS endpoints exclusively, with a security policy that sets the minimum TLS version
 -   **Amazon CloudFront / Application Load Balancer** terminates TLS at the edge
 
+The following bucket policy statement is applied to every Amazon S3 bucket in VAMS:
+
+```json
+{
+    "Effect": "Deny",
+    "Principal": "*",
+    "Action": "s3:*",
+    "Resource": ["arn:{partition}:s3:::bucket-name/*", "arn:{partition}:s3:::bucket-name"],
+    "Condition": {
+        "Bool": { "aws:SecureTransport": "false" }
+    }
+}
+```
+
 #### REST API TLS Security Policy
 
 A security policy is a predefined combination of minimum TLS version and cipher suites that Amazon API Gateway offers during the TLS handshake. VAMS sets one on the REST API resource itself, so it applies to the default `execute-api` endpoint the API serves from rather than only to a custom domain name. It governs connections made to API Gateway; a request that reaches the API through the Amazon CloudFront distribution at `/api/*` negotiates TLS with CloudFront first (see [Amazon CloudFront Viewer TLS](#amazon-cloudfront-viewer-tls)).
@@ -461,19 +475,16 @@ On the default domain the distribution uses the CloudFront certificate, and Clou
 
 The policy covers every path on the distribution, including the API at `/api/*`. On the default domain a client can therefore reach the API through the web URL at TLS 1.0, while the `execute-api` endpoint and the REST API custom domain keep the TLS 1.2 floor described in [REST API TLS Security Policy](#rest-api-tls-security-policy). To refuse TLS 1.1 and TLS 1.0 on the web application and on `/api/*`, configure a custom domain (see [Amazon CloudFront](../deployment/configuration-reference.md#amazon-cloudfront-appusecloudfront) in the configuration reference). The GovCloud mode (AWS GovCloud (US) and the AWS European Sovereign Cloud) refuses `app.useCloudFront.enabled`; those deployments serve the web application from the Application Load Balancer instead.
 
-The following bucket policy statement is applied to every Amazon S3 bucket in VAMS:
+#### Application Load Balancer Listener TLS
 
-```json
-{
-    "Effect": "Deny",
-    "Principal": "*",
-    "Action": "s3:*",
-    "Resource": ["arn:{partition}:s3:::bucket-name/*", "arn:{partition}:s3:::bucket-name"],
-    "Condition": {
-        "Bool": { "aws:SecureTransport": "false" }
-    }
-}
-```
+When the web application is served through the Application Load Balancer (`app.useAlb.enabled`), its HTTPS listener on port 443 uses the security policy below. Both policies accept TLS 1.3 and TLS 1.2 and reject TLS 1.1 and TLS 1.0, so a client that supports only TLS 1.1 or TLS 1.0 cannot connect.
+
+| Partition                                              | Security policy                                   | Ciphers                                                                                           |
+| ------------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Commercial and AWS European Sovereign Cloud            | `ELBSecurityPolicy-TLS13-1-2-2021-06`             | TLS 1.3: AES-GCM and ChaCha20-Poly1305. TLS 1.2: ECDHE with AES-GCM or AES-CBC (SHA-256, SHA-384) |
+| AWS GovCloud (US), whether or not `app.useFips` is set | `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09` | FIPS-approved only. TLS 1.3: AES-GCM. TLS 1.2: ECDHE with AES-GCM                                 |
+
+The GovCloud policy is the FIPS policy Elastic Load Balancing recommends. It also offers hybrid post-quantum key exchange on TLS 1.3 to clients that support it; other clients use classical key exchange. A client that offers no TLS 1.3 AES-GCM cipher or TLS 1.2 ECDHE AES-GCM cipher cannot connect to the web application in GovCloud; the policy accepts no TLS 1.2 cipher with RSA key exchange, such as `AES128-GCM-SHA256`. A client must also offer a FIPS-approved key exchange group (`secp256r1` or `secp384r1`, for example) or one of the policy's hybrid post-quantum groups; a client that offers only X25519 for key exchange cannot connect. In any other partition VAMS sets no policy, and the listener keeps the default security policy Elastic Load Balancing applies there. The port 80 listener only redirects to HTTPS and carries no security policy.
 
 ### Data Sent to Amazon Bedrock
 
@@ -749,7 +760,7 @@ Each partition entry carries both a standard and a FIPS hostname, so `useFips` r
 
 ## Blocked File Types
 
-The blocked type lists, the asset `isDistributable` flag and the quarantine block apply to the VAMS download, stream, export and Download as Zip paths. They do not apply to the Physna add-on's sync or viewer, which are outside these download controls by design (see [Physna Integration](../developer/physna-integration.md#download-controls-do-not-apply-to-the-sync)).
+The blocked type lists, the asset `isDistributable` flag and the quarantine block apply to the VAMS download, stream, export and Download as Zip paths. They do not apply to the Physna add-on's sync or viewer, which are outside these download controls by design (see [Physna Integration](../developer/addon/physna-integration.md#download-controls-do-not-apply-to-the-sync)).
 
 VAMS checks the file name of every upload, and the destination file name of a move, rename or copy, against the blocked extension list. The blocked MIME type list is checked against the content type Amazon S3 reports for a stored object: when an upload completes, when a workflow output is ingested, when the large object copy engine copies a workflow output over 1 GiB or an upload over 5 GiB into its asset, and when a file is downloaded, streamed, exported or added to a zip download. When an upload completes, the object checked is the staged upload, which VAMS creates with the content type `application/octet-stream`. That type is not on the list, so the MIME type check never refuses an upload by itself; the extension list is what refuses one. A workflow output is checked against the content type its pipeline wrote it with. A fork that adds `application/octet-stream` to the list refuses every upload (see [Upload deny lists](../developer/customizing-vams.md#upload-deny-lists)). A file written to an asset bucket outside VAMS with a blocked content type is not handed out: a download, stream or zip download of it is refused, and an export withholds its download URL. The comparison is case-insensitive on the file extension and on the media-type part of the reported content type (any parameter such as `; charset=binary` is ignored), so `.EXE` and `Application/X-Msdownload` are blocked exactly like their lower-case forms. The extension is everything from the last dot of the file name, read from the key's last non-empty path segment after any trailing dots and whitespace are removed, so `payload.exe.`, `payload.exe `, `.exe`, `..exe` and `payload.exe/` are blocked like `payload.exe`; dotfiles such as `.gitignore` are not affected, and a folder whose own name ends in a blocked extension (`builds.exe/`) cannot be downloaded as a prefix. Every colon-separated piece of the file name is checked against the list, because a Windows client writes whichever piece survives: a `:` opens an NTFS alternate data stream that is not part of the file written to disk, so `payload.exe::$DATA` and `payload.exe:evil` are blocked like `payload.exe`, and a browser that cannot write `:` substitutes it and keeps the rest of the name, so `a:b.exe` is blocked like `b.exe`. A file path that creates a new object (upload, move or copy destination) is also rejected when its final name ends in a dot or whitespace, because Windows drops that character when the file is written to disk, and an upload path is rejected when it ends in a slash, because a file is never a folder. A path that creates a new object (upload, create folder, move or copy destination) is rejected when it contains a `:` anywhere, because Windows forbids that character in a file or folder name.
 
@@ -802,15 +813,15 @@ When `addStackCloudTrailLogs = true`, VAMS deploys an AWS CloudTrail trail that 
 
 All Amazon S3 buckets in VAMS are configured with:
 
-| Setting                 | Value                                                                                                                                                                                                                                                                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Block Public Access     | `BLOCK_ALL`                                                                                                                                                                                                                                                                                                             |
-| Object Ownership        | `OBJECT_WRITER`                                                                                                                                                                                                                                                                                                         |
-| Versioning              | Enabled                                                                                                                                                                                                                                                                                                                 |
-| Server Access Logging   | Enabled (to Access Logs bucket)                                                                                                                                                                                                                                                                                         |
-| TLS Enforcement         | Deny policy for non-secure transport                                                                                                                                                                                                                                                                                    |
-| Lifecycle Rules         | Abort incomplete multipart uploads after 7 days on the VAMS-created asset bucket and after 14 days on the auxiliary bucket. VAMS adds no lifecycle rule to an external asset bucket; see [Step 6](../deployment/external-s3-setup.md#step-6-configure-lifecycle-rules-for-upload-staging) of the external bucket setup. |
-| Optional KMS Encryption | SSE-KMS with bucket key enabled                                                                                                                                                                                                                                                                                         |
+| Setting                 | Value                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Block Public Access     | `BLOCK_ALL`                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Object Ownership        | `OBJECT_WRITER`                                                                                                                                                                                                                                                                                                                                                                                                |
+| Versioning              | Enabled                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Server Access Logging   | Enabled (to Access Logs bucket)                                                                                                                                                                                                                                                                                                                                                                                |
+| TLS Enforcement         | Deny policy for non-secure transport                                                                                                                                                                                                                                                                                                                                                                           |
+| Lifecycle Rules         | Abort incomplete multipart uploads after 7 days on the VAMS-created asset bucket, which also expires staged upload objects under `temp-uploads/` 30 days after creation and after 14 days on the auxiliary bucket. VAMS adds no lifecycle rule to an external asset bucket; see [Step 6](../deployment/external-s3-setup.md#step-6-configure-lifecycle-rules-for-upload-staging) of the external bucket setup. |
+| Optional KMS Encryption | SSE-KMS with bucket key enabled                                                                                                                                                                                                                                                                                                                                                                                |
 
 ### Additional Bucket Policies
 

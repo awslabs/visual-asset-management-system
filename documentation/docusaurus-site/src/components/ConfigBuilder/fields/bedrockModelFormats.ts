@@ -15,8 +15,8 @@
  * and the classification of a set of ids against `validateSystemGenAiModelId`.
  *
  * Keep in step with `BEDROCK_INFERENCE_PROFILE_PREFIXES`, `BEDROCK_MODEL_ID_PATTERN`,
- * `BEDROCK_MODEL_ID_MAX_LENGTH`, `validateSystemGenAiModelId`, `validateBedrockProfilePrefix` and
- * `EMBEDDING_MODEL_FAMILIES` in `infra/config/config.ts`.
+ * `BEDROCK_MODEL_ID_MAX_LENGTH`, `validateSystemGenAiModelId`, `validateBedrockProfilePrefix`,
+ * `BEDROCK_MODELS_WITHOUT_TEMPERATURE` and `EMBEDDING_MODEL_FAMILIES` in `infra/config/config.ts`.
  */
 
 /** Cross-Region inference-profile prefixes and the partitions each is offered in. */
@@ -43,6 +43,29 @@ export const BEDROCK_MODEL_ID_MAX_LENGTH = 128;
 /** Bounds of `bedrockModels.inference.maxTokens`. */
 export const SYSTEM_GENAI_MIN_MAX_TOKENS = 256;
 export const SYSTEM_GENAI_MAX_MAX_TOKENS = 8192;
+
+/** The temperature an absent `bedrockModels.inference.temperature` resolves to for other models. */
+export const SYSTEM_GENAI_DEFAULT_TEMPERATURE = 0.2;
+
+/** Foundation models that refuse a sampling temperature (`BEDROCK_MODELS_WITHOUT_TEMPERATURE`). */
+export const BEDROCK_MODELS_WITHOUT_TEMPERATURE: readonly string[] = [
+    "anthropic.claude-haiku-5-5",
+    "anthropic.claude-opus-4-7",
+    "anthropic.claude-opus-4-8",
+    "anthropic.claude-opus-5",
+    "anthropic.claude-opus-5-5",
+    "anthropic.claude-sonnet-5",
+    "anthropic.claude-sonnet-5-5",
+];
+
+/** Whether a model or profile id names one of those models (`bedrockModelRejectsTemperature`). */
+export function bedrockModelRejectsTemperature(modelId: unknown): boolean {
+    if (typeof modelId !== "string") return false;
+    const model = modelId.trim().replace(BEDROCK_INFERENCE_PROFILE_PREFIX, "");
+    return BEDROCK_MODELS_WITHOUT_TEMPERATURE.some(
+        (listed) => model === listed || model.startsWith(`${listed}:`)
+    );
+}
 
 /**
  * Why `getConfig()` would refuse (or warn about) a model id in a partition: `arn` and `format` are

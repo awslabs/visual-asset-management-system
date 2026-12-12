@@ -958,7 +958,7 @@ An add-on's commands use an add-on lane that mirrors the fork lane above. Upstre
 -   `edh workstation stop` asks before it stops (`click.confirm(..., abort=True)`) unless `--yes` is passed, and refuses `--json-output` without `--yes` with one `Confirmation required` object and exit 1, the `execution abort` / `execution permanent-delete` pattern; the prompt comes before any request. `edh admin instances stop` does not ask. The API refuses a stop of a launch it holds `LAUNCH_STALLED` with a `409` naming Delete, which `_edh_error` raises as `EdhOperationError` with the service's text (`tests/addon/test_edh_client.py` pins that text against the handler's).
 -   `edh workstation connect` prints only the DCV host in CLI mode; the `connectionUrl`, which carries a session auth token, is returned only with `--json-output`. `--show-sign-in` adds the desktop sign-in under `signIn` (`username`, `credential`, `password`): a Windows workstation's user name and password, a directory account's user name, or for Linux that Amazon DCV signs the session in and no password is needed. No MCP tool reads it.
 -   `tests/addon/test_edh_client.py` holds the client to the backend: the route constants, the copied fields of `ami-recipe duplicate` (`_EDH_AMI_RECIPE_COPIED_FIELDS` against `AmiRecipeRequestModel`) and the 404 messages that tell a missing recipe from a missing build.
--   Option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/edh-workstations/cli-commands.md` and `cli-troubleshooting.md`.
+-   Option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/addon/edh-workstations/cli-commands.md` and `cli-troubleshooting.md`.
 
 ### Adding a New Exception Class
 

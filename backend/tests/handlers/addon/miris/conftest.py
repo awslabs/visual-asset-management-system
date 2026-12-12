@@ -20,6 +20,11 @@ import pytest
 _BACKEND_SOURCE = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "backend"))
 
+# The upload file release function reads the workflow execution tables; the root harness names
+# neither.
+os.environ.setdefault("WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME", "workflowExecutionsStorageTableV2")
+os.environ.setdefault("WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE_NAME", "workflowExecutionInputsStorageTable")
+
 if "common.compliance" not in sys.modules:
     _compliance_pkg = types.ModuleType("common.compliance")
     _compliance_pkg.__path__ = [os.path.join(_BACKEND_SOURCE, "common", "compliance")]
