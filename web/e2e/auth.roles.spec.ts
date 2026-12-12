@@ -209,7 +209,10 @@ test.describe("Roles page", () => {
             timeout: 45_000,
         });
         test.skip((await row.count()) === 0, "This deployment has no seeded admin role");
-        await selectRow(page, "admin");
+        // Select the row whose role is exactly "admin": `selectRow` matches a substring, so it can
+        // take another role whose name or description contains "admin".
+        const seeded = row.first();
+        await seeded.getByRole("checkbox").or(seeded.getByRole("radio")).first().check();
         await page.getByRole("button", { name: "Edit", exact: true }).click();
         const edit = page.getByRole("dialog", { name: "Update Role" });
         await expect(edit.getByText("Default role")).toBeVisible();

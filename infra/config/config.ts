@@ -345,6 +345,10 @@ export const COGNITO_TOKEN_MAX_VALIDITY_SECONDS = 86400;
 // The bucket's preview and viewer data is keyed under {databaseId}/, so the prefix carries a dot, a
 // character no database ID can contain: the expiry on it never reaches a database's data.
 export const ASSET_EXPORT_STAGING_PREFIX = "vams.assetExports/";
+// The asset bucket prefix an upload stages its files under until it is completed
+// (TEMPORARY_UPLOAD_PREFIX in backend/backend/common/s3PathPatterns.py). The asset bucket's lifecycle
+// rule for staged objects that were never finalized is scoped to it, so the values move together.
+export const UPLOAD_STAGING_PREFIX = "temp-uploads/";
 // Days after which the auxiliary bucket expires a staged export payload. The payload is read through
 // its presigned URL, possibly more than once, until that URL expires, so nothing deletes it on read.
 // Derived from the longest lifetime any presigned URL can have rather than the configured
