@@ -1,0 +1,15 @@
+{
+  "artifacts": {
+    "vams-core-example-eusc-de-east-1": {
+      "displayName": "vams-core-example-eusc-de-east-1",
+      "environment": "aws://111111111111/eusc-de-east-1",
+      "type": "aws:cloudformation:stack"
+    },
+    "vams-waf-example-eusc-de-east-1": {
+      "displayName": "vams-waf-example-eusc-de-east-1",
+      "environment": "aws://111111111111/eusc-de-east-1",
+      "type": "aws:cloudformation:stack"
+    }
+  },
+  "version": "55.0.0"
+}

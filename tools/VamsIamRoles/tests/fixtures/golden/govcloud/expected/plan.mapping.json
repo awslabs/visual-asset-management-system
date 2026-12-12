@@ -1,0 +1,37 @@
+{
+  "vamsStacks": {
+    "generateReportOnly": false,
+    "precreatedRoles": {
+      "vams-core-example-us-gov-west-1/AddonBuilder/AddonNestedStackEmptyLambda/ServiceRole": "vams-pcr-7d3d185e1b0b",
+      "vams-core-example-us-gov-west-1/ApiBuilder/MetadataSchemaDefaultCustomResourceRole": "vams-pcr-b32b8da8f851",
+      "vams-core-example-us-gov-west-1/ApiBuilder/addComment/ServiceRole": "vams-pcr-1e6cd35daf1c",
+      "vams-core-example-us-gov-west-1/ApiBuilder/assetExportService/ServiceRole": "vams-pcr-186fe7dd2567",
+      "vams-core-example-us-gov-west-1/ApiBuilder/assetService/ServiceRole": "vams-pcr-15f708b0971f",
+      "vams-core-example-us-gov-west-1/ApiBuilder/cognitoUserService/ServiceRole": "vams-pcr-a4e47def4a8a",
+      "vams-core-example-us-gov-west-1/ApiBuilder/databaseService/ServiceRole": "vams-pcr-476fa9f8c31e",
+      "vams-core-example-us-gov-west-1/ApiBuilder2/LargeObjectCopyPartsStateMachine/Role": "vams-pcr-e0f34029d1d0",
+      "vams-core-example-us-gov-west-1/ApiBuilder2/LargeObjectCopyStateMachine/Role": "vams-pcr-9cb84689c304",
+      "vams-core-example-us-gov-west-1/ApiBuilder2/VAMSWorkflowIAMRole": "vams-pcr-6e9a854d5b0c",
+      "vams-core-example-us-gov-west-1/ApiBuilder2/complianceAuditService/ServiceRole": "vams-pcr-70d61d0babf7",
+      "vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole": "vams-pcr-4b7a3ec9f40c",
+      "vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole": "vams-pcr-0e9f127f88aa",
+      "vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole": "vams-pcr-ed710f34863a",
+      "vams-core-example-us-gov-west-1/ApiBuilder2/zipDownloadService/ServiceRole": "vams-pcr-f662edb5457c",
+      "vams-core-example-us-gov-west-1/ApiBuilder3/auditLogService/ServiceRole": "vams-pcr-0ec9faede072",
+      "vams-core-example-us-gov-west-1/AuthBuilder/Cognito/DefaultUnauthenticatedRole": "vams-pcr-a0098c6f996b",
+      "vams-core-example-us-gov-west-1/AuthBuilder/Cognito/UserPool/smsRole": "vams-pcr-ab2c2b18ddb6",
+      "vams-core-example-us-gov-west-1/CloudTrail-VAMS/LogsRole": "vams-pcr-1485d7cd40fe",
+      "vams-core-example-us-gov-west-1/PipelineBuilder/Conversion3dBasicNestedStack/Conversion3dBasicPipeline/Conversion3dBasicRegistration/Provider/framework-onEvent/ServiceRole": "vams-pcr-984f85264727",
+      "vams-core-example-us-gov-west-1/RestApi/RestApiGateway/Api/CloudWatchRole": "vams-pcr-325f7fafd010",
+      "vams-core-example-us-gov-west-1/RestApi/RestApiGateway/RestAuthorizerInvokeRole": "vams-pcr-7f3a3450434a",
+      "vams-core-example-us-gov-west-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole": "vams-pcr-44b8fdab0271",
+      "vams-core-example-us-gov-west-1/SearchBuilder/VamsAwsCustomResourceRole": "vams-pcr-55ea62654c36",
+      "vams-core-example-us-gov-west-1/SearchBuilder/assetIndexer/ServiceRole": "vams-pcr-9049f6776333",
+      "vams-core-example-us-gov-west-1/StaticWeb/WebApp/GetVpcEndpointIpsFunction/ServiceRole": "vams-pcr-3f2cbc51c226",
+      "vams-core-example-us-gov-west-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole": "vams-pcr-ab90848dd774",
+      "vams-core-example-us-gov-west-1/StorageResourcesBuilder/assetIndexerSnsQueuing/ServiceRole": "vams-pcr-0c873fa2b177",
+      "vams-core-example-us-gov-west-1/StorageResourcesBuilder/sqsBucketSync-created-0/ServiceRole": "vams-pcr-5fbfcb04bc4c",
+      "vams-core-example-us-gov-west-1/VPCBuilder/Vpc/vpc-logs/IAMRole": "vams-pcr-3b45166e6e6d"
+    }
+  }
+}
