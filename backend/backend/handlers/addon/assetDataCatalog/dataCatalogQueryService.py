@@ -33,6 +33,7 @@ echo a literal of the query): only its error category and type are.
 
 import concurrent.futures
 import contextlib
+import contextvars
 import os
 import random
 import re
@@ -46,7 +47,7 @@ import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError, ClientError, ReadTimeoutError
 
 from common.addonApiRoutes import (
     API_ADDON_DATA_CATALOG_ASSET_QUERIES,
@@ -201,9 +202,15 @@ CONCURRENCY_RETRY_AFTER_SECONDS = 5
 #   main work     ends at REQUEST_BUDGET_SECONDS, plus the one call that was in flight when it ended;
 #   cleanup       (``_abandon``, the release of slots that cannot wait) has its own CLEANUP_BUDGET_SECONDS, plus
 #                 the one call in flight when that ended.
-# A call is bounded by WORST_CALL_SECONDS because every client has explicit connect and read timeouts and at most
-# two attempts (DynamoDB and Glue), or one (Athena), and the schema.json read runs in a thread under its own limit.
-# WORST_REQUEST_SECONDS is the sum. test_dataCatalogQueryService_timing.py does not trust this arithmetic: it makes
+# A call is bounded by CALL_CAP_SECONDS, ENFORCED: the gated client runs each call in a worker thread and stops
+# waiting for it at the cap (a ``ReadTimeoutError``, which every caller already treats as "the answer was lost").
+# The cap exists because botocore tries EVERY address a name resolves to, each with the full connect timeout, so
+# the per-attempt arithmetic (connect + read) is not a bound: Athena and Glue resolve to 8 addresses. The clients'
+# own timeouts are chosen so that, up to MAX_ENDPOINT_ADDRESSES addresses, a blackholed connect ends as a
+# ``ConnectTimeoutError`` (the request never left, NOT_SENT) BEFORE the cap; with more addresses the cap fires
+# and the call is UNCERTAIN, which holds a slot and never leaks a query. DNS time is inside the call and so inside
+# the cap. The schema.json read runs in a thread under its own limit (S3_CALL_SECONDS).
+# WORST_REQUEST_SECONDS is the sum, with the audit flush (AUDIT_FLUSH_SECONDS) that runs at the end of a request. test_dataCatalogQueryService_timing.py does not trust this arithmetic: it makes
 # every dependency call take its worst time on a fake clock and drives each path (start, status, cancel, takeover,
 # a failed start, the reaper) through the real call sequence, so a call added without the gate, or a loop without a
 # check, fails it. NOT covered, because other code owns the clients: Tier 1 and Tier 2 authorization, the database
@@ -213,6 +220,10 @@ CLEANUP_BUDGET_SECONDS = 4.0
 # The reaper has no API caller but runs in the same 29 s function: its budget plus one call.
 REAPER_BUDGET_SECONDS = 10.0
 S3_CALL_SECONDS = 3.0
+CALL_CAP_SECONDS = 6.0  # one dependency call, whatever the address count, DNS or retry
+MAX_ENDPOINT_ADDRESSES = 8  # measured for the Athena and Glue endpoints; more makes the cap, not the connect, end a call
+AUDIT_FLUSH_SECONDS = 1.5  # customLogging.auditLogging.AUDIT_FLUSH_DEADLINE_SECONDS (a test keeps them aligned)
+CALL_POOL_WORKERS = 16
 COLD_START_MARGIN_SECONDS = 5.0
 ATHENA_CHUNK_START_ATTEMPTS = 2  # one repeat of a start that failed in transport, with the same client token
 FINAL_STATISTICS_ROUNDS = 4  # re-reads of a stopped chunk's final statistics, 0.4 s apart at most
@@ -275,6 +286,22 @@ def _cleanup_scope():
 _PLAIN_VALUES = (str, bytes, int, float, bool, type(None), dict, list, tuple, set, frozenset)
 
 
+_call_pool = concurrent.futures.ThreadPoolExecutor(max_workers=CALL_POOL_WORKERS, thread_name_prefix="dc-call")
+
+
+def _capped_call(function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Run one dependency call and stop waiting for it at CALL_CAP_SECONDS (``ReadTimeoutError``: the call may have
+    taken effect). The call's own exceptions, a ``TimeoutError`` among them, are re-raised unchanged."""
+    context = contextvars.copy_context()
+    future = _call_pool.submit(context.run, function, *args, **kwargs)
+    done, _ = concurrent.futures.wait([future], timeout=CALL_CAP_SECONDS)
+    if not done:
+        future.cancel()
+        logger.warning("A dependency call reached the call cap")
+        raise ReadTimeoutError(endpoint_url="call-cap")
+    return future.result()
+
+
 class _Gated:
     """A client, resource or table whose every call first checks the current deadline (``_gate``). Attributes that
     are objects are wrapped the same way (``table.meta.client.transact_write_items``); plain values pass through."""
@@ -289,7 +316,7 @@ class _Gated:
         if callable(value):
             def gated_call(*args: Any, **kwargs: Any) -> Any:
                 _gate()
-                return value(*args, **kwargs)
+                return _capped_call(value, *args, **kwargs)
             return gated_call
         return value if isinstance(value, _PLAIN_VALUES) else _Gated(value)
 
@@ -303,9 +330,9 @@ def gated(target: Any) -> Any:
 # attempt: an Athena TooManyRequestsException is the answer (429), a throttled read is a 503 the caller repeats (the
 # poller backs off 1, 2, 4 s), and a start that failed in transport is repeated once by the handler under the same
 # ClientRequestToken, which Athena answers with the same execution id.
-_athena_read_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=1.5, read_timeout=3)
-_athena_start_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=1.5, read_timeout=3)
-_dependency_config = Config(retries={"total_max_attempts": 2, "mode": "standard"}, connect_timeout=1, read_timeout=1.5)
+_athena_read_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=0.5, read_timeout=3)
+_athena_start_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=0.5, read_timeout=3)
+_dependency_config = Config(retries={"total_max_attempts": 2, "mode": "standard"}, connect_timeout=0.5, read_timeout=1.5)
 
 _dynamodb_resource = boto3.resource("dynamodb", config=_dependency_config)
 dynamodb = gated(_dynamodb_resource)
@@ -317,14 +344,27 @@ _AWS_ERRORS = (ClientError, BotoCoreError)  # a timeout or a connection error is
 _SDK_BACKOFF_SECONDS = 1.0
 
 
-def _worst_call_seconds(config: Config) -> float:
-    attempts = config.retries["total_max_attempts"]
-    return attempts * (config.connect_timeout + config.read_timeout) + (attempts - 1) * _SDK_BACKOFF_SECONDS
+def _connect_phase_seconds(config: Config) -> float:
+    """The longest a blackholed connect can take on one attempt: every address, each with the connect timeout."""
+    return MAX_ENDPOINT_ADDRESSES * config.connect_timeout
 
+
+def _worst_call_seconds(config: Config) -> float:
+    """One call, uncapped arithmetic, then held to the cap."""
+    attempts = config.retries["total_max_attempts"]
+    uncapped = (attempts * (_connect_phase_seconds(config) + config.read_timeout)
+                + (attempts - 1) * _SDK_BACKOFF_SECONDS)
+    return min(CALL_CAP_SECONDS, uncapped)
+
+
+for _config in (_athena_read_config, _athena_start_config, _dependency_config):
+    # A blackholed connect to every known address ends (NOT_SENT) before the cap does.
+    assert _connect_phase_seconds(_config) < CALL_CAP_SECONDS, "the connect phase must end before the call cap"
 
 WORST_CALL_SECONDS = max(_worst_call_seconds(_athena_read_config), _worst_call_seconds(_athena_start_config),
                          _worst_call_seconds(_dependency_config), S3_CALL_SECONDS)
-WORST_REQUEST_SECONDS = (REQUEST_BUDGET_SECONDS + WORST_CALL_SECONDS + CLEANUP_BUDGET_SECONDS + WORST_CALL_SECONDS)
+WORST_REQUEST_SECONDS = (REQUEST_BUDGET_SECONDS + WORST_CALL_SECONDS + CLEANUP_BUDGET_SECONDS + WORST_CALL_SECONDS
+                         + AUDIT_FLUSH_SECONDS)
 assert WORST_REQUEST_SECONDS + COLD_START_MARGIN_SECONDS <= LAMBDA_AND_API_LIMIT_SECONDS, "the timing model"
 
 try:
@@ -339,8 +379,7 @@ except Exception:
 _ASSET_TABLE_NAME = asset_table.name
 
 
-class UpstreamUnavailable(Exception):
-    """A dependency (Athena, S3, Glue) could not answer within the request's budget: 503."""
+UpstreamUnavailable = slots.UpstreamUnavailable  # a dependency could not answer within the request's budget: 503
 
 
 class _StartRefused(Exception):
@@ -354,7 +393,8 @@ class _StartFailed(Exception):
 # WHAT A FAILED START TELLS US. ``StartQueryExecution`` is repeated once under the same ClientRequestToken, so the
 # question is whether Athena may have ACCEPTED the call. A transport error before the request left the machine
 # means nothing is running: the start is a definite failure, both slots are freed at once and the answer is 503.
-# A transport error after the request left (a read timeout, a closed connection, a broken response) means Athena
+# A transport error after the request left (a read timeout, a closed connection, a broken response, a TLS error
+# raised after delivery, the call cap) means Athena
 # may be running a query this handler cannot name: the record and slots are KEPT and the reaper ends it at the
 # runtime cap. Every exception class botocore defines is listed here, and a test fails on a class that is not (and
 # builds each one to check the outcome), so a class is never classified by accident. A class that is not listed is
@@ -364,7 +404,7 @@ UNCERTAIN = "uncertain"
 _START_OUTCOMES: Dict[str, str] = {
     # The request never left: the connection or the endpoint could not be had, or the call was refused locally.
     **dict.fromkeys((
-        "ConnectTimeoutError", "EndpointConnectionError", "ProxyConnectionError", "SSLError",
+        "ConnectTimeoutError", "EndpointConnectionError", "ProxyConnectionError",
         "NoCredentialsError", "PartialCredentialsError", "CredentialRetrievalError", "NoAuthTokenError",
         "TokenRetrievalError", "MetadataRetrievalError", "UnknownCredentialError", "UnknownTokenProviderError",
         "InvalidIMDSEndpointError", "InvalidIMDSEndpointModeError", "RefreshWithMFAUnsupportedError",
@@ -388,11 +428,13 @@ _START_OUTCOMES: Dict[str, str] = {
         "UnknownClientMethodError", "OperationNotPageableError", "PaginationError", "WaiterError",
         "WaiterConfigError", "CapacityNotAvailableError", "StubResponseError", "StubAssertionError",
         "UnStubbedResponseError",
+        # boto3's own (boto3.exceptions): raised by the resource layer before any call is made.
+        "ResourceNotExistsError", "UnknownAPIVersionError",
     ), NOT_SENT),
     # The request may have reached Athena: the answer was lost or unreadable.
     **dict.fromkeys((
         "ReadTimeoutError", "ConnectionClosedError", "ResponseStreamingError", "IncompleteReadError",
-        "HTTPClientError", "ConnectionError", "ChecksumError", "FlexibleChecksumError", "AwsChunkedWrapperError",
+        "HTTPClientError", "ConnectionError", "SSLError", "ChecksumError", "FlexibleChecksumError", "AwsChunkedWrapperError",
         "UnseekableStreamError", "BotoCoreError",
     ), UNCERTAIN),
 }

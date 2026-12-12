@@ -27,11 +27,15 @@ LIMIT = 29.0
 RUNTIME = svc.MAX_QUERY_RUNTIME_SECONDS
 
 # What one call costs at worst, from the clients' own configuration (not from the model's constants).
-DEPENDENCY_CALL = svc._dependency_config.retries["total_max_attempts"] * (
-    svc._dependency_config.connect_timeout + svc._dependency_config.read_timeout) + (
-    svc._dependency_config.retries["total_max_attempts"] - 1) * 1.0
-ATHENA_CALL = svc._athena_read_config.retries["total_max_attempts"] * (
-    svc._athena_read_config.connect_timeout + svc._athena_read_config.read_timeout)
+def _call_cost(config):
+    """Every known address blackholed on every attempt, DNS aside, held to the call cap."""
+    attempts = config.retries["total_max_attempts"]
+    return min(svc.CALL_CAP_SECONDS, attempts * (svc.MAX_ENDPOINT_ADDRESSES * config.connect_timeout
+                                                 + config.read_timeout) + (attempts - 1) * 1.0)
+
+
+DEPENDENCY_CALL = _call_cost(svc._dependency_config)
+ATHENA_CALL = _call_cost(svc._athena_read_config)
 SCHEMA_CALL = svc.S3_CALL_SECONDS
 
 
@@ -135,7 +139,8 @@ def _assert_within_model(elapsed, path):
 def test_the_model_holds_the_limit_with_the_cold_start_margin():
     assert svc.WORST_CALL_SECONDS == max(DEPENDENCY_CALL, ATHENA_CALL, SCHEMA_CALL)
     assert svc.WORST_REQUEST_SECONDS == (svc.REQUEST_BUDGET_SECONDS + svc.WORST_CALL_SECONDS
-                                         + svc.CLEANUP_BUDGET_SECONDS + svc.WORST_CALL_SECONDS)
+                                         + svc.CLEANUP_BUDGET_SECONDS + svc.WORST_CALL_SECONDS
+                                         + svc.AUDIT_FLUSH_SECONDS)
     assert svc.WORST_REQUEST_SECONDS + svc.COLD_START_MARGIN_SECONDS <= LIMIT
     assert svc.REAPER_BUDGET_SECONDS + 2 * svc.WORST_CALL_SECONDS + svc.COLD_START_MARGIN_SECONDS <= LIMIT
 

@@ -9,6 +9,7 @@ is built and driven through a start."""
 
 import inspect
 
+import boto3.exceptions as boto3_exceptions
 import botocore.exceptions as botocore_exceptions
 import pytest
 from botocore.exceptions import BotoCoreError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
@@ -24,8 +25,12 @@ UNAVAILABLE = {"message": "Service unavailable"}
 
 
 def _all_botocore_error_classes():
-    return [klass for _, klass in inspect.getmembers(botocore_exceptions, inspect.isclass)
-            if issubclass(klass, BotoCoreError) and klass.__module__ == "botocore.exceptions"]
+    """botocore's own classes, and boto3's two that derive from BotoCoreError (the resource layer)."""
+    found = []
+    for module in (botocore_exceptions, boto3_exceptions):
+        found += [klass for _, klass in inspect.getmembers(module, inspect.isclass)
+                  if issubclass(klass, BotoCoreError) and klass.__module__ == module.__name__]
+    return found
 
 
 ALL_CLASSES = sorted(_all_botocore_error_classes(), key=lambda klass: klass.__name__)
@@ -62,10 +67,11 @@ def test_the_table_lists_every_botocore_exception_class_explicitly():
 
 
 def test_the_connection_phase_classes_are_not_sent_and_the_response_phase_classes_are_uncertain():
-    not_sent = {"ConnectTimeoutError", "EndpointConnectionError", "ProxyConnectionError", "SSLError",
-                "NoCredentialsError", "ParamValidationError", "EndpointResolutionError"}
+    not_sent = {"ConnectTimeoutError", "EndpointConnectionError", "ProxyConnectionError",
+                "NoCredentialsError", "ParamValidationError", "EndpointResolutionError",
+                "ResourceNotExistsError", "UnknownAPIVersionError"}
     uncertain = {"ReadTimeoutError", "ConnectionClosedError", "ResponseStreamingError", "IncompleteReadError",
-                 "HTTPClientError", "ConnectionError", "ChecksumError"}
+                 "HTTPClientError", "ConnectionError", "ChecksumError", "SSLError"}
     for name in not_sent:
         assert svc._START_OUTCOMES[name] == svc.NOT_SENT, name
     for name in uncertain:

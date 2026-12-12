@@ -420,13 +420,17 @@ def test_every_botocore_error_class_in_the_family_is_a_503_not_a_500(world):
 
 def test_the_worst_case_is_summed_from_the_client_configurations_and_stays_under_the_limit():
     for config in (svc._athena_read_config, svc._athena_start_config, svc._dependency_config):
-        assert config.connect_timeout and config.read_timeout and config.connect_timeout + config.read_timeout <= 6
+        assert config.connect_timeout and config.read_timeout
+        # a blackholed connect to every known address ends before the call cap does
+        assert svc.MAX_ENDPOINT_ADDRESSES * config.connect_timeout < svc.CALL_CAP_SECONDS
         assert config.retries["total_max_attempts"] <= 2
     assert svc.WORST_CALL_SECONDS == max(svc._worst_call_seconds(svc._athena_read_config),
                                          svc._worst_call_seconds(svc._dependency_config), svc.S3_CALL_SECONDS)
-    # One call in flight when the budget ends, the cleanup budget, and one cleanup call in flight when it ends.
+    # One call in flight when the budget ends, the cleanup budget, one cleanup call in flight when it ends, and the
+    # audit flush at the end of the request.
     assert svc.WORST_REQUEST_SECONDS == (svc.REQUEST_BUDGET_SECONDS + svc.WORST_CALL_SECONDS
-                                         + svc.CLEANUP_BUDGET_SECONDS + svc.WORST_CALL_SECONDS)
+                                         + svc.CLEANUP_BUDGET_SECONDS + svc.WORST_CALL_SECONDS
+                                         + svc.AUDIT_FLUSH_SECONDS)
     assert svc.WORST_REQUEST_SECONDS + 2 <= svc.LAMBDA_AND_API_LIMIT_SECONDS == 29
     assert svc.REAPER_BUDGET_SECONDS + 2 * svc.WORST_CALL_SECONDS + 2 <= svc.LAMBDA_AND_API_LIMIT_SECONDS
 

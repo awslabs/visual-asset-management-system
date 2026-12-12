@@ -692,7 +692,28 @@ def test_a_zero_byte_query_writes_no_counter_row(world):
     assert world.rows("USERBYTES#") == []
 
 
-def test_concurrent_observers_count_bytes_once(world):
+def _serialize_moto_dynamodb(monkeypatch):
+    """DynamoDB applies each request atomically; moto does not. Its ``transact_write_items`` deep-copies the table
+    and RESTORES that copy when the transaction fails, so a concurrent loser can roll back the winner's committed
+    write, and two condition checks can interleave. That race is moto's, not the handler's (round 4 found it once
+    the calls ran on the call-cap pool), so the concurrency tests hold one lock per moto request, which is the
+    atomicity the real service gives."""
+    from moto.dynamodb.models import DynamoDBBackend
+
+    lock = threading.RLock()
+    for name in ("get_item", "put_item", "update_item", "delete_item", "transact_write_items", "query", "scan",
+                 "batch_get_item"):
+        original = getattr(DynamoDBBackend, name)
+
+        def locked(self, *args, _original=original, **kwargs):
+            with lock:
+                return _original(self, *args, **kwargs)
+
+        monkeypatch.setattr(DynamoDBBackend, name, locked)
+
+
+def test_concurrent_observers_count_bytes_once(world, monkeypatch):
+    _serialize_moto_dynamodb(monkeypatch)
     _, query_id = world.start()
     world.athena.set_all("SUCCEEDED", scanned=100)
     results = []
@@ -796,6 +817,7 @@ def test_takeover_stops_previous_owner_and_records_cancelled_before_claim(world,
 
 
 def test_takeover_double_start_gives_each_slot_to_one_query(world, monkeypatch):
+    _serialize_moto_dynamodb(monkeypatch)
     monkeypatch.setattr(svc, "MAX_CONCURRENT_QUERIES", 1)
     monkeypatch.setattr(svc, "MAX_CONCURRENT_QUERIES_PER_USER", 1)
     world.start()

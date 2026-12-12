@@ -51,6 +51,16 @@ class SlotsUnavailable(Exception):
     """The query table could not be read or written (any ``ClientError`` but a failed condition): 503."""
 
 
+class UpstreamUnavailable(Exception):
+    """A dependency (Athena, S3, Glue, DynamoDB) could not answer within the request's budget: 503. Defined here
+    so the slot code can name it; the query service re-exports it."""
+
+
+# What a best-effort release can fail with: the budget, the table, or the transport. Anything else is a defect and
+# is not swallowed.
+_RELEASE_ERRORS = (SlotsUnavailable, UpstreamUnavailable, ClientError, BotoCoreError)
+
+
 @dataclass(frozen=True)
 class Lease:
     slot_key: str
@@ -139,8 +149,9 @@ def _try_take(table: Any, key: str, query_id: str, now: int, lease_expires_at: i
             try:
                 with cleanup_guard():
                     release_slots(table, query_id, [key])
-            except Exception:  # best effort: the lease expires on its own
-                pass
+            except _RELEASE_ERRORS as release_error:  # best effort: the lease expires on its own
+                logger.warning("A lease whose write timed out could not be released",
+                               extra={"errorType": type(release_error).__name__})
         raise _unavailable(error, "slotPut") from error
 
 
@@ -172,8 +183,9 @@ def acquire_slots(table: Any, query_id: str, user_id: str, *, max_concurrent: in
         try:
             with cleanup_guard():  # the caller's spent budget must not stop the release of what this call took
                 release_slots(table, query_id, [user_key])
-        except Exception:
-            pass  # the lease expires on its own; the caller's own failure is the answer
+        except _RELEASE_ERRORS as release_error:  # the lease expires on its own; the caller's failure is the answer
+            logger.warning("The user slot could not be released after a failed deployment slot",
+                           extra={"errorType": type(release_error).__name__})
         raise
     return Lease(slot_key=deployment_key, user_slot_key=user_key)
 
