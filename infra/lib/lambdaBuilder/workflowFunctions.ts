@@ -73,11 +73,12 @@ function batchJobArnPattern(config: Config.Config): string {
 // One sentence, shared by the abort and failure paths: cdk-nag stamps a reason onto every resource it
 // applies to, so its length is a template-body cost (see infra/CLAUDE.md, API stack ceilings).
 const SAGEMAKER_SUB_PROCESS_NAG_REASON =
-    "SageMaker job and pipeline-execution names are recorded on execution registration rows at run " +
-    "time rather than known at deploy time, so the Stop (and Describe) actions are scoped to this " +
-    "account and Region's training-job and pipeline-execution namespaces and the handler only ever " +
-    "passes an ARN read from a registration row on the execution being aborted or read (least-privilege " +
-    "guidance).";
+    "Intentionally broad: SageMaker job and pipeline-execution names are recorded on execution " +
+    "registration rows at run time, so the Stop and Describe actions are granted on all training jobs " +
+    "and pipeline executions (training-job/*, pipeline/*/execution/*) of this account and Region. The " +
+    "breadth is intentional so the policy also applies to pipelines outside VAMS's own workflows; " +
+    "tighter per-workflow scoping is planned for a later revision. The handler only ever passes an ARN " +
+    "read from a registration row on the execution being aborted or read.";
 
 /**
  * The WorkflowExecutionLocksStorageTable actions the lock code issues, and nothing more: a launch takes
@@ -722,7 +723,8 @@ function addExecutionReadGrants(fun: lambda.Function, config: Config.Config) {
     suppressCdkNagUnscopableResourceWildcard(
         fun,
         "batch:DescribeJobs is read-only and supports no resource-level permissions, so Resource " +
-            "must be '*'."
+            "must be '*'. Batch resolves job ids in the caller's own account and Region, and the " +
+            "handler only passes job ids read from registration rows of the execution being read."
     );
     addSageMakerSubProcessGrant(fun, config, false);
 }

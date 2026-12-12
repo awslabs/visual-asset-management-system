@@ -599,7 +599,7 @@ def handle_post_request(event):
             (valid, message) = validate({
                 'userId': {
                     'value': user_id,
-                    'validator': 'USERID'
+                    'validator': 'IDENTITY_USERID'
                 }
             })
             if not valid:
@@ -724,7 +724,7 @@ def handle_put_request(event):
         (valid, message) = validate({
             'userId': {
                 'value': user_id,
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:
@@ -844,7 +844,7 @@ def handle_delete_request(event):
         (valid, message) = validate({
             'userId': {
                 'value': user_id,
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:

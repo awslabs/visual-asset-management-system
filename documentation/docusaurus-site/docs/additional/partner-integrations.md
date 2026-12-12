@@ -155,7 +155,7 @@ VNTANA provides both a viewer plugin and a processing pipeline (ModelOps).
 
 1. Subscribe to the VNTANA 3D Optimization Engine on the [AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-ooio3bidshgy4).
 2. For the processing pipeline, set the container image URI in `app.pipelines.useModelOps.ecrContainerImageURI` and enable with `enabled: true`.
-3. For the viewer plugin, enable it in `web/src/visualizerPlugin/config/addonViewerConfig.json` (the add-on viewer configuration) by setting `"enabled": true` on the `vntana-viewer` entry.
+3. For the viewer plugin, enable it in `web/src/visualizerPlugin/config/addonViewerConfig.json` (the add-on viewer configuration) by setting `"enabled": true` on the `vntana-viewer` entry. With the entry enabled, `npm install` in `web/` builds the VNTANA viewer bundle in `web/customInstalls/vntana`, and that build needs Node.js 22.12 or later, above the 22.0.0 minimum of the rest of the web build: one of its dependencies is an ES module that the build loads with `require()`.
 4. Redeploy the stack.
 
 #### Veerum

@@ -848,6 +848,8 @@ default template for this pipeline.
 
 A workflow step that names the template as its `defaultTemplateId` is reported the same way, in the same `warnings` array: runs of that workflow that use the step's default template fail until the workflow names a different default template for this pipeline.
 
+A workflow is named in a warning only when the caller may read it (GET on the workflow). Any other referencing workflow is counted instead, as `and N other workflow(s) not shown`. This changes only the text of the warnings; the delete is allowed or refused exactly as before.
+
 #### Error responses
 
 | Status | Description                                                                                     |

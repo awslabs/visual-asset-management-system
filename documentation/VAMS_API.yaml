@@ -5,7 +5,7 @@ info:
     version: "2.7.0"
 servers:
     - url: "{apiGatewayUrl}"
-      description: "Amazon API Gateway REST API invoke URL, including the fixed `api` stage path: `https://{restApiId}.execute-api.{region}.amazonaws.com/api`, with the domain suffix of the deployment's partition. Every path in this document is relative to it, so `/assets` is requested at `.../api/assets` and `/api/amplify-config` at `.../api/api/amplify-config`. The URL is the same whether the web application is served through Amazon CloudFront, through an Application Load Balancer (ALB), or not deployed. The CloudFront web application URL reaches every path as well: its `/api/*` behavior forwards `/api/amplify-config` and `/api/version` to the stage under their own path and every other path without the `/api` prefix, so `https://{web-domain}/api/assets` is the same request as `.../api/assets`. The ALB answers `/api*` and `/secure-config*` with a 302 redirect to the stage. When the deployment enables `app.api.apiGatewayRest.customDomain`, `https://{api-domain}/api` serves every path in this document as well. A `PRIVATE` endpoint is reachable only through an execute-api VPC interface endpoint, either one VAMS created or one supplied through `optionalExternalPrivateApigVPCEId`. `GET /api/amplify-config` returns the base URL the clients use, with a trailing slash, in `api`. Stage Path Fronting in the VAMS networking architecture documentation describes how each front maps the web application's paths onto the stage."
+      description: "Amazon API Gateway REST API invoke URL, including the fixed `api` stage path: `https://{restApiId}.execute-api.{region}.amazonaws.com/api`, with the domain suffix of the deployment's partition. Every path in this document is relative to it, so `/assets` is requested at `.../api/assets` and `/api/amplify-config` at `.../api/api/amplify-config`. The URL is the same whether the web application is served through Amazon CloudFront, through an Application Load Balancer (ALB), or not deployed. The CloudFront web application URL reaches every path as well: its `/api/*` behavior forwards `/api/amplify-config` and `/api/version` to the stage under their own path and every other path without the `/api` prefix, so `https://{web-domain}/api/assets` is the same request as `.../api/assets`. The ALB web application URL answers the same paths with a temporary (302) redirect to the same stage URL: `/api/amplify-config` and `/api/version` with the stage prepended, every other `/api/*` path unchanged, so `https://{web-domain}/api/assets` redirects to `.../api/assets`, and `/secure-config*` to the stage's `/secure-config`. The redirect keeps the query string. A client that follows the redirect sends a `POST` again as a `GET` without its body, and a browser drops the `Authorization` header when it follows a redirect to another origin, so authenticated and non-`GET` requests use the base URL that `GET /api/amplify-config` returns. When the deployment enables `app.api.apiGatewayRest.customDomain`, `https://{api-domain}/api` serves every path in this document as well. A `PRIVATE` endpoint is reachable only through an execute-api VPC interface endpoint, either one VAMS created or one supplied through `optionalExternalPrivateApigVPCEId`. `GET /api/amplify-config` returns the base URL the clients use, with a trailing slash, in `api`. Stage Path Fronting in the VAMS networking architecture documentation describes how each front maps the web application's paths onto the stage."
       variables:
           apiGatewayUrl:
               default: "https://abc123.execute-api.us-east-1.amazonaws.com/api"
@@ -886,7 +886,7 @@ paths:
             security:
             -   DefaultCognitoAuthorizer: []
         post:
-            summary: "Update login profile for particular user. Primary API call to trigger updating profiles from JWT or organizational logic. Body contents (optional) may get overriden internally by organizational specific profile. "
+            summary: "Update login profile for particular user. Primary API call to trigger updating profiles from JWT or organizational logic. Body contents (optional) may get overriden internally by organizational specific profile. When the request has no `email`, the profile keeps the email it already stores, unless the caller's token carries an `email` claim, which replaces it."
             requestBody:
                 required: false
                 content:
@@ -1174,7 +1174,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, user already exists, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, user already exists, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1211,7 +1211,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, no fields provided for update, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, no fields provided for update, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1248,7 +1248,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid userId parameter, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid userId parameter, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1292,7 +1292,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, confirmation not provided, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, confirmation not provided, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
