@@ -630,10 +630,12 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
             const message = `${unsaved} unsaved trigger${
                 unsaved === 1 ? "" : "s"
             } will be discarded. Leave anyway?`;
+            // eslint-disable-next-line no-alert -- outside #2586; asks before discarding unsaved triggers
             if (!confirm(message)) return;
         } else if (
             state.dirty &&
             !savedWithWarnings &&
+            // eslint-disable-next-line no-alert -- outside #2586; asks before discarding unsaved changes
             !confirm("Discard this workflow and leave without saving?")
         ) {
             return;
