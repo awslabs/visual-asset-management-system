@@ -35,11 +35,19 @@ configurations, dependency files) still needs a human read for an install by nam
     pipenv's and pdm's `-d`, pipx's `-f`, poetry's `-n` and `--optional`, and uv's `-n` take no
     value); and nothing in a `pip` or `uv pip` command with `--no-index` as an option word
     (`--no-index?` or `--no-index!` in a sentence is not one; it then reads only `--find-links`). A
-    command ends at the end of its line, at `;`, `&`, `|` or a backtick, at a `#` after whitespace,
-    a quote or a closing bracket (so `git+https://...#subdirectory=...` is one word), and at the
-    next installer command on the same line that starts a word (not one inside a path or URL such
-    as `build/uvx/lib`); a parenthetical (`(offline: ...)`, `(x86)`, `(Join-Path ...)`) is one
-    placeholder word, so an option before it keeps its value;
+    command ends at the end of its line, at `;`, `&`, `|` or a backtick, and at a `#` (after a word
+    too, as in a Makefile's `pip install vamscli# the CLI`), except a `#` inside a word that opens
+    a URL fragment pip reads (`#egg=`, `#subdirectory=`, a hash such as `#sha256=`), so
+    `git+https://...#subdirectory=...` is one word; a bare name keeps no such fragment
+    (`vamscli#egg=vamscli` is `vamscli`). It also ends at the next installer command on the same
+    line that follows a space, a quote, `(` or `&` and is followed by a space, a quote or the end of
+    the command, unless that command is inside a path or URL (`build/uvx/lib`) or is the value of the
+    option before it (`--target uvx/lib`). When that next command is a bare `uvx` (the one installer
+    verb with no subcommand, so also a package name), the words are read a second time without that
+    split, and a name either reading finds is reported (`pip install uvx ruff vamscli`). A
+    parenthetical of several words, from the word that opens it to the word holding its `)`
+    (`(offline: ...)`, `(Join-Path ...)`), is one placeholder word, so an option before it keeps its
+    value; one that closes in its own word (`(vamscli)`, `(x86)\\VAMS`) is that word;
   * the command may be continued over lines with a shell `\\` (comment-only lines between included)
     or a PowerShell backtick after a space, and the name may carry quoting, Markdown or punctuation
     around it: `os.system("pip install vamscli")`, `"pip install vamscli",` in JSON,
@@ -98,6 +106,8 @@ these can be written again):
     `additional_dependencies`, Hatch environments, `[tool.pdm.dev-dependencies]`,
     `actions/setup-python`'s `pip-install`, a devcontainer feature's `package`, `mcp dev --with`,
     `rye add`, `pixi add`, `poetry self add` and `pipx runpip`;
+  * a name inside a parenthetical of several words, which is read as one placeholder word
+    (`pip install (vamscli or vams-mcp)`);
   * other host-configuration shapes: Zed's `"command": {"path": "uvx", "args": [...]}` and a command
     given as a list (`command: ["uvx"]`);
   * a fenced block in another language or none (a ```` ``` ```` block holding a requirements file),
@@ -107,7 +117,8 @@ these can be written again):
 
 Prose after a command on the same line is read as part of it, up to the places a command ends,
 so `pip install -e tools/VamsCLI and then vamscli --version` is flagged (an error in the safe
-direction).
+direction), and so is a `uvx` command after a pip command on its line, read past the bare `uvx`
+(`pip install uv, then uvx --from ./tools/VamsMCP vams-mcp`).
 """
 
 import ast
@@ -398,7 +409,8 @@ def _bare_name(token):
         if _is_direct_reference(target):
             return False
         token = name
-    return bool(BARE_REQUIREMENT.match(token))
+    # A URL fragment after a bare name (`vamscli#egg=vamscli`) is not part of the name.
+    return bool(BARE_REQUIREMENT.match(token.split("#", 1)[0]))
 
 
 def _with_direct_references(words):
@@ -508,6 +520,23 @@ def _starts_command(text, found, command_start):
     return not (before and _option_word(before[-1]) in VALUE_OPTIONS | REQUIREMENT_OPTIONS)
 
 
+# A bare `uvx`: the one installer verb with no subcommand, so the same word is also a package name.
+BARE_UVX = re.compile(r"[\"']?uvx(?:\.exe)?[\"']?", re.IGNORECASE)
+
+
+def _next_command(text, match, start):
+    """The first installer verb at or after `start`, inside the command `match`, that starts a new
+    command (see `_starts_command`); None when there is none."""
+    return next(
+        (
+            found
+            for found in INSTALL_COMMAND.finditer(text, start, match.end(1))
+            if _starts_command(text, found, match.start(1))
+        ),
+        None,
+    )
+
+
 def by_name_installs(text, groups=None):
     """The install commands in `text` that name vamscli or vams-mcp as a bare requirement, or read a
     dependency group that does (`groups`: the group names; by default, the repository's)."""
@@ -517,23 +546,25 @@ def by_name_installs(text, groups=None):
     while match := INSTALL_COMMAND.search(text, position):
         # The command ends where the next installer verb on its line starts a command (not inside a
         # path or URL such as `build/uvx/lib`, nor as an option's value).
-        following = next(
-            (
-                found
-                for found in INSTALL_COMMAND.finditer(text, match.start(1), match.end(1))
-                if _starts_command(text, found, match.start(1))
-            ),
-            None,
-        )
-        end = following.start() if following else match.end(1)
-        position = end if following else match.end()
-        words = _without_parentheticals(text[match.start(1) : end].split())
         verb = text[match.start() : match.start(1)]
-        requirements, read_groups = _requirements(verb, words)
-        if read_groups and groups is None:
-            groups = _groups_naming_the_packages()
-        if any(_bare_name(r) for r in requirements) or read_groups & set(groups or ()):
-            hits.append(" ".join([verb.strip(), *words]))
+        following = _next_command(text, match, match.start(1))
+        # Without a name, the next search starts at the first split, so the next command is read too.
+        position = following.start() if following else match.end()
+        while True:
+            end = following.start() if following else match.end(1)
+            words = _without_parentheticals(text[match.start(1) : end].split())
+            requirements, read_groups = _requirements(verb, words)
+            if read_groups and groups is None:
+                groups = _groups_naming_the_packages()
+            if any(_bare_name(r) for r in requirements) or read_groups & set(groups or ()):
+                hits.append(" ".join([verb.strip(), *words]))
+                position = end if following else match.end()
+                break
+            # A bare `uvx` may be a package of this command (`pip install uvx ruff vamscli`): read
+            # the words again past it.
+            if not (following and BARE_UVX.fullmatch(text[following.start() : following.start(1)])):
+                break
+            following = _next_command(text, match, following.start(1))
     return hits
 
 
@@ -1631,6 +1662,16 @@ BY_NAME_FORMS = [
     # A `#` right after a word in a Makefile line starts a comment.
     {"tools/x/Makefile": "INSTALL = pip install vamscli# the CLI\n"},
     {"tools/y/Makefile": "MCP := uvx vams-mcp# published server\n"},
+    # `uvx` as one of several packages: the command is read past it too.
+    {"docs/uvx-pkg-pip.md": "pip install uvx ruff vamscli\n"},
+    {"docs/uvx-pkg-upgrade.md": "pip install -U uvx pre-commit vams-mcp\n"},
+    {"docs/uvx-pkg-uv.md": "uv pip install uvx ruff vamscli\n"},
+    {"docs/uvx-pkg-pipx.md": "pipx inject tools uvx ruff vamscli\n"},
+    {"tools/x/Dockerfile": "FROM python:3.12\nRUN pip install --no-cache-dir uvx ruff vamscli\n"},
+    {"tools/x/uvx_list.py": 'subprocess.run(["pip", "install", "uvx", "ruff", "vamscli"])\n'},
+    # A URL fragment after a bare name in a Makefile line.
+    {"tools/z/Makefile": "INSTALL = pip install vamscli#egg=vamscli\n"},
+    {"tools/w/Makefile": "MCP := uvx vams-mcp#subdirectory=tools\n"},
     # A template literal that spans lines.
     {
         "tools/x/log.js": (
@@ -1663,9 +1704,12 @@ def test_install_forms_written_other_ways_are_caught(tmp_path, files):
         ),
         # A template literal with an interpolation is a placeholder.
         ("tools/x/run.ts", "execFileSync(`uvx`, [`${dir}/vams-mcp`]);\n"),
-        # A `#` after whitespace still ends a command, and a parenthetical ends it too.
+        # A `#` after whitespace still ends a command, and a parenthetical of several words is one
+        # placeholder word.
         ("docs/a.md", "pip install ./tools/VamsCLI # not vamscli\n"),
         ("docs/b.md", "pip install -e tools/VamsCLI (then run vamscli --version)\n"),
+        # A direct reference keeps its fragment.
+        ("docs/fragment.md", 'pip install "vamscli @ git+https://example.com/v.git#egg=vamscli"\n'),
         # conda's `-n` still takes a value.
         ("docs/c.md", "conda create -n vamscli python=3.12\n"),
         # A `main` not imported from pip is not pip.
