@@ -4,7 +4,6 @@
 import os
 import boto3
 import json
-from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor
 from boto3.dynamodb.conditions import Key
 from botocore.config import Config
@@ -277,17 +276,18 @@ def bulk_response_bytes(response):
 def estimate_bulk_response_bytes(keys):
     """A lower bound on the size of the bulk response for these keys, from the keys alone.
 
-    Counts, per key, its entry in the file list and its percent-encoded form in the URL, encoded the
-    way bulk_response_bytes measures them. Everything else in the response (URL host, prefix,
-    signature, disposition) is left out on purpose, so a request refused on this figure would also
-    be refused by the exact check after signing.
-    shortcut: a lower bound, so a request near the budget is still caught only after signing.
+    Counts, per key, its entry in the file list, encoded the way bulk_response_bytes measures it.
+    The file list carries every requested key, whether its URL is signed or not. A key's URL is
+    left out, because a key that does not exist or cannot be downloaded gets no URL, and so is
+    everything else in the response (URL host, prefix, signature, disposition, error messages).
+    A request refused on this figure would therefore also be refused by the exact check after
+    signing, whichever of its keys sign.
     """
     total = 0
     for entry in keys:
         raw_key = entry['key']
         # json.dumps(json.dumps(k)) adds a 6-character wrapper that the whole response only pays once
-        total += len(json.dumps(json.dumps(raw_key))) - 6 + len(quote(raw_key, safe="/~"))
+        total += len(json.dumps(json.dumps(raw_key))) - 6
     return total
 
 def download_asset_files_bulk(databaseId, assetId, request_model):
@@ -309,7 +309,8 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
     asset_bucket, asset_base_key = get_distributable_asset_context(databaseId, assetId)
 
     # Refuse an over-budget request before any URL is signed. The exact check after signing stays as
-    # the backstop; this one only saves the signing work and cannot refuse a request that would fit.
+    # the backstop; this one only saves the signing work. It counts only what the response carries
+    # for every key, so it cannot refuse a request that would fit, even when some keys do not sign.
     if estimate_bulk_response_bytes(request_model.keys) > MAX_DOWNLOAD_RESPONSE_BYTES:
         logger.warning("Bulk download request over the response budget; request refused",
                        extra={'keyCount': len(request_model.keys)})
