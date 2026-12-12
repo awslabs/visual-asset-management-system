@@ -91,7 +91,10 @@ def _call_rows(call):
 class TestTheSystemPipelineWritesNoRowItself:
 
     def test_no_system_pipeline_module_holds_a_dynamodb_client_or_calls_the_metadata_service(self):
-        sources = [p for p in SYSTEM_PIPELINE_DIR.rglob("*.py") if "tests" not in p.parts]
+        # The GenAI metadata pipeline writes files only. The Asset Data Catalog pipeline (system/assetDataCatalog)
+        # is out of scope on purpose: it reads and writes its own catalog-state records and writes no metadata or
+        # attribute row of the asset.
+        sources = [p for p in (SYSTEM_PIPELINE_DIR / "genAiMetadata").rglob("*.py") if "tests" not in p.parts]
         assert sources
         offenders = [str(p.relative_to(REPO_ROOT)) for p in sources
                      if re.search(r"dynamodb|lambdaCrossCall|METADATA_SERVICE", p.read_text(), re.I)]

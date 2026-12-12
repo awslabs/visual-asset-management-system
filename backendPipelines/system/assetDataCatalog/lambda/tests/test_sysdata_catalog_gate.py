@@ -389,6 +389,16 @@ def test_open_run_entry(world):
     assert result["externalSfnTaskToken"] == "tok"
 
 
+def test_a_retried_gate_takes_one_open_run_slot(world):
+    first = world.run()
+    second = world.run()
+    assert second["run"]["generationAtStart"] == first["run"]["generationAtStart"]
+    assert len(world.asset_record()["openRuns"]) == 1
+    other = world.run(world.state(workflowExecutionId="exec-2"))
+    assert other["run"]["runKey"] != first["run"]["runKey"]
+    assert len(world.asset_record()["openRuns"]) == 2
+
+
 def test_gate_order(world):
     """A fixture that fails every check reports the first row's code; fixing each row in turn reveals the next."""
     world.raw.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Suspended"})

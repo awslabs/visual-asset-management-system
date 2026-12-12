@@ -311,7 +311,8 @@ def _whole_asset(run: Dict[str, Any], state: Dict[str, Any], bucket: str, root: 
     catalogState.set_planned_at(state_table, state["databaseId"], state["assetId"], run["runId"], _now_iso())
     versions = _list_latest_versions(bucket, root)
     by_key = {v["Key"]: v for v in versions}
-    listed = catalogPlan.listed_relative_keys(root, sorted(by_key), state.get("excludeLocations") or [])
+    nested_locations = state.get("excludeLocations") or []  # the stored folder locations of nested assets
+    listed = catalogPlan.listed_relative_keys(root, sorted(by_key), nested_locations)
     files = []
     for relative_key in catalogPlan.candidate_keys(listed.relative_keys):
         version = by_key[dataCatalogKeys.object_key(root, relative_key)]

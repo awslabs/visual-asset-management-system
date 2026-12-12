@@ -70,8 +70,15 @@ def append_open_run(table: Any, database_id: str, asset_id: str, entry: Dict[str
     """Append ``entry`` (``{runId, runKey, executionId, startedAt}``) to ``openRuns`` and return the record's
     ``generation`` as the update left it (``generationAtStart``). Raises ``OpenRunsFull`` when the list already holds ``OPEN_RUNS_MAX``
     entries, whatever their age; an entry is never dropped here (the reconcile sweep removes stale ones and deletes
-    their run folders). The check and the append are one ``UpdateItem``."""
+    their run folders). The check and the append are one ``UpdateItem``. An entry whose ``executionId`` is already in the list is not appended again."""
     key = asset_record_key(database_id, asset_id)
+    # A retried gate (the same workflow execution) finds its own entry and appends nothing: a retry never takes a
+    # second slot of the cap.
+    execution_id = entry.get("executionId")
+    existing = get_asset_record(table, database_id, asset_id) if execution_id else None
+    if existing is not None and any(isinstance(run, dict) and run.get("executionId") == execution_id
+                                    for run in existing.get("openRuns") or []):
+        return int(existing.get("generation", 0))
     try:
         response = table.update_item(
             Key=key,

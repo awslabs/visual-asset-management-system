@@ -68,6 +68,17 @@ def test_append_open_run_returns_the_generation(state):
     assert len(module.get_asset_record(table, "db1", "a1")["openRuns"]) == 20
 
 
+def test_a_retried_append_for_the_same_execution_adds_nothing(state):
+    module, table = state
+    put_asset(table, openRuns=[entry(n) for n in range(19)])
+    assert module.append_open_run(table, "db1", "a1", entry(19)) == 3
+    assert module.append_open_run(table, "db1", "a1", dict(entry(19), startedAt=1)) == 3
+    runs = module.get_asset_record(table, "db1", "a1")["openRuns"]
+    assert len(runs) == 20 and sum(1 for r in runs if r["executionId"] == "e19") == 1
+    with pytest.raises(module.OpenRunsFull):
+        module.append_open_run(table, "db1", "a1", entry(77))
+
+
 def test_append_open_run_creates_the_list(state):
     module, table = state
     put_asset(table)
