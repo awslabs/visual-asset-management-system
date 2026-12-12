@@ -19,6 +19,7 @@ import { NagSuppressions } from "cdk-nag";
 import { Construct } from "constructs";
 import * as Config from "../../../../../config/config";
 import { contentImageTag } from "../../../../helper/containerImageTag";
+import { Service } from "../../../../helper/service-helper";
 import {
     NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY,
     NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
@@ -86,7 +87,7 @@ export class CatalogImageCodeBuildConstruct extends Construct {
         this.repository.addToResourcePolicy(
             new iam.PolicyStatement({
                 sid: "LambdaPullFromThisAccount",
-                principals: [new iam.ServicePrincipal("lambda.amazonaws.com")],
+                principals: [Service("LAMBDA").Principal],
                 actions: ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
                 conditions: {
                     StringEquals: { "aws:SourceAccount": stack.account },
