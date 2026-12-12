@@ -44,26 +44,135 @@ ARN_BUILDERS = {
 }
 
 
+def _partition_arn(service: str, rest: str, *, region: bool = True):
+    return lambda p, r, a, x: f"arn:{p}:{service}:{r if region else ''}:{a}:{rest.format(x)}"
+
+
+def _waf_arn(p: str, r: str, a: str, x: str) -> str | None:
+    match = re.fullmatch(r"([\w-]+)\|([0-9a-f-]{36})\|(REGIONAL|CLOUDFRONT)", x)
+    if not match:
+        return None
+    name, acl_id, scope = match.groups()
+    if scope == "CLOUDFRONT":  # the global ACL lives in us-east-1 whatever Region the role is in
+        return f"arn:{p}:wafv2:us-east-1:{a}:global/webacl/{name}/{acl_id}"
+    return f"arn:{p}:wafv2:{r}:{a}:regional/webacl/{name}/{acl_id}"
+
+
+def _guardrail_arn(p: str, r: str, a: str, x: str) -> str | None:
+    if x.startswith("arn:"):
+        return x if re.fullmatch(rf"arn:{re.escape(p)}:bedrock:{re.escape(r)}:{a}:guardrail/[a-z0-9]+", x) else None
+    return f"arn:{p}:bedrock:{r}:{a}:guardrail/{x}" if re.fullmatch(r"[a-z0-9]+", x) else None
+
+
+# CloudFormation type -> (pattern the physical id must match, builder of the exact ARN or id). `Ref` is the physical id
+# (https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/): KMS key id, Cognito user pool id,
+# OpenSearch domain name, OpenSearch Serverless collection id, ECR repository name, CloudFront distribution id,
+# WAFv2 `name|id|scope`, Bedrock guardrail ARN (the Ref section of that page is empty; an id is accepted as well).
+# The Batch queue Ref is the ARN, the CodeBuild project Ref the name and the subnet Ref the subnet id.
+TYPE_WIDE_EXACT = {
+    "AWS::KMS::Key": (r"mrk-[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", _partition_arn("kms", "key/{}")),
+    "AWS::Cognito::UserPool": (r"[a-z0-9-]+_[A-Za-z0-9]+", _partition_arn("cognito-idp", "userpool/{}")),
+    "AWS::OpenSearchService::Domain": (r"[a-z][a-z0-9-]{2,27}", _partition_arn("es", "domain/{}")),
+    "AWS::OpenSearchServerless::Collection": (r"[a-z0-9]{3,40}", _partition_arn("aoss", "collection/{}")),
+    "AWS::ECR::Repository": (r"[a-z0-9][a-z0-9._/-]*", _partition_arn("ecr", "repository/{}")),
+    "AWS::Bedrock::Guardrail": (r".+", _guardrail_arn),
+    "AWS::CloudFront::Distribution": (r"E[A-Z0-9]{5,20}", lambda p, r, a, x: f"arn:{p}:cloudfront::{a}:distribution/{x}"),
+    "AWS::WAFv2::WebACL": (r".+", _waf_arn),
+    "AWS::CodeBuild::Project": (r"[\w-]{1,255}", lambda p, r, a, x: f"arn:{p}:codebuild:{r}:{a}:project/{x}"),
+    "AWS::Batch::JobQueue": (r".+", lambda p, r, a, x: _arn_physical(p, r, a, x)),
+    "AWS::EC2::Subnet": (r"subnet-[0-9a-f]+", lambda p, r, a, x: x),  # the fragment is `subnet-*`, an id inside an ARN
+}
+
+
+def exact_for_ref(entry: dict, index: dict, account: str, partition: str) -> str | None:
+    """The exact ARN (or id) of the one deployed resource a type-wide fragment was made for, else None.
+
+    None when the resource is not in the stack tree, appears more than once (the same logical id in two stacks), or its
+    physical id does not look like the type's id: the wide scope then stays and is reported.
+    """
+    rule = TYPE_WIDE_EXACT.get(entry.get("type"))
+    found = [r for r in index.get((entry.get("type"), entry.get("logicalId")), []) if entry.get("stack") in (None, r.get("root"))]
+    if rule is None or len(found) != 1 or not found[0]["physical"]:
+        return None
+    pattern, build = rule
+    physical = found[0]["physical"]
+    if entry["type"] not in ("AWS::Batch::JobQueue", "AWS::Bedrock::Guardrail") and not re.fullmatch(pattern, physical):
+        return None
+    if entry.get("idInFragment"):  # the fragment is a whole value with the id as its one `*`
+        return entry["fragment"].replace("*", physical) if entry["fragment"].count("*") == 1 and re.fullmatch(r"[\w-]+", physical) else None
+    exact = build(partition, found[0]["region"], account, physical)
+    return exact if exact and "*" not in exact and "?" not in exact else None
+
+
+def rewrite_type_wide(role: dict, statements: list[dict], index: dict, account: str, partition: str) -> tuple[list[dict], int]:
+    """Replace each recorded type-wide fragment by the exact ARN of its resource; never anything the old value does not match.
+
+    Entries that share a fragment (three ECR repositories) are replaced together by the union of their exact ARNs, and
+    not at all when one of them cannot be found: leaving the wide scope is the only way not to cut a role off.
+    A value with two different fragments stays as it is.
+    """
+    groups: dict[str, list[dict]] = {}
+    for entry in role.get("typeWideRefs") or []:
+        groups.setdefault(entry["fragment"], []).append(entry)
+    replacement: dict[str, list[str]] = {}
+    for fragment, entries in groups.items():
+        exacts = [exact_for_ref(e, index, account, partition) for e in entries]
+        if all(exacts):
+            replacement[fragment] = sorted(set(exacts))
+    out = copy.deepcopy(statements)
+    count = 0
+    for statement in out:
+        if statement.get("Effect") != "Allow" or "Resource" not in statement:
+            continue
+        resources = statement["Resource"] if isinstance(statement["Resource"], list) else [statement["Resource"]]
+        new: list = []
+        changed = False
+        for value in resources:
+            present = [f for f in groups if isinstance(value, str) and f in value]
+            if len(present) == 1 and present[0] in replacement:
+                candidates = [value.replace(present[0], exact) for exact in replacement[present[0]]]
+                if len(candidates) <= MAX_EXACT_PER_PATTERN and all(iam_glob(value, c) for c in candidates):  # a rewrite never widens
+                    new.extend(candidates)
+                    count += 1
+                    changed = True
+                    continue
+            new.append(value)
+        if changed:
+            unique = sorted(set(new))
+            statement["Resource"] = unique if len(unique) > 1 else unique[0]
+    left = [e for e in role.get("typeWideRefs") or [] if any(isinstance(v, str) and e["fragment"] in v for st in out for v in _resources(st))]
+    if left:
+        role["typeWideRefs"] = left
+    else:
+        role.pop("typeWideRefs", None)
+    return out, count
+
+
+def _resources(statement: dict) -> list:
+    value = statement.get("Resource", [])
+    return value if isinstance(value, list) else [value]
+
+
 def stack_resources(aws: Aws, stacks: list[tuple[str, str]], explicit: bool) -> tuple[list[dict], list[str]]:
     """Every resource of the stack trees: [{type, logical, physical, region}], and the names of stacks not found."""
     out: list[dict] = []
     missing: list[str] = []
     seen: set = set()
 
-    def walk(name: str, region: str) -> None:
+    def walk(name: str, region: str, root: str) -> None:
         if name in seen:
             return
         seen.add(name)
         client = aws.client("cloudformation", region)
         for item in paged(client, "list_stack_resources", "StackResourceSummaries", StackName=name):
             physical = item.get("PhysicalResourceId") or ""
-            out.append({"type": item["ResourceType"], "logical": item["LogicalResourceId"], "physical": physical, "region": region})
+            out.append({"type": item["ResourceType"], "logical": item["LogicalResourceId"], "physical": physical, "region": region, "root": root})
             if item["ResourceType"] == "AWS::CloudFormation::Stack" and physical.startswith("arn:"):
-                walk(physical, physical.split(":")[3])
+                walk(physical, physical.split(":")[3], root)
 
     for name, region in stacks:
         try:
-            walk(name, region)
+            walk(name, region, name)
         except Exception as error:
             if getattr(error, "response", {}).get("Error", {}).get("Code") == "ValidationError" and not explicit:
                 missing.append(name)
@@ -182,6 +291,9 @@ def run_finalize(plan: dict, aws: Aws, stack_names: list[str]) -> tuple[dict, di
         raise InputError("no stack resources were found: deploy the stacks first, or name them with --stack")
     candidates = exact_arns(resources, account, partition)
     pools = {r["logical"]: r["physical"] for r in resources if r["type"] == "AWS::Cognito::IdentityPool"}
+    index: dict = {}
+    for r in resources:
+        index.setdefault((r["type"], r["logical"]), []).append(r)
 
     new_plan = copy.deepcopy(plan)
     rewritten_total = 0
@@ -189,10 +301,13 @@ def run_finalize(plan: dict, aws: Aws, stack_names: list[str]) -> tuple[dict, di
     mapped = bool(generated.get("mappedReport"))
     prefix = plan["options"].get("namePrefix", "vams-pcr")
     unresolved_pools: list[str] = []
+    type_wide_replaced = 0
     for role in new_plan["roles"]:
         statements, count = rewrite_statements(role["statements"], candidates)
-        rewritten_total += count
-        if count:
+        statements, wide_count = rewrite_type_wide(role, statements, index, account, partition)
+        rewritten_total += count + wide_count
+        type_wide_replaced += wide_count
+        if count or wide_count:
             role["statements"] = statements
             layout = build_layout(role["name"], statements, f"{prefix}-inline", len(role["managedPolicyArns"]))
             role["inline"], role["customerPolicies"], role["compactSize"] = layout.inline, layout.customer_policies, layout.size
@@ -222,6 +337,8 @@ def run_finalize(plan: dict, aws: Aws, stack_names: list[str]) -> tuple[dict, di
         "stacksNotFound": sorted(missing),
         "resourcesRead": len(resources),
         "patternsReplaced": rewritten_total,
+        "typeWideReplaced": type_wide_replaced,
+        "typeWideLeft": sum(len(r.get("typeWideRefs") or []) for r in new_plan["roles"]),
         "pendingNarrowings": len(narrowing),
         "unresolvedPlaceholders": sorted(set(unresolved_pools)),
     }
@@ -231,9 +348,11 @@ def run_finalize(plan: dict, aws: Aws, stack_names: list[str]) -> tuple[dict, di
 def render_finalize(summary: dict) -> str:
     lines = [
         f"read {summary['resourcesRead']} resource(s) of {len(summary['stacksRead'])} stack(s)",
-        f"replaced {summary['patternsReplaced']} resource pattern(s) by exact ARNs",
+        f"replaced {summary['patternsReplaced']} resource pattern(s) by exact ARNs ({summary['typeWideReplaced']} of them a scope for every resource of a type)",
         f"{summary['pendingNarrowings']} placeholder(s) can be narrowed: run `narrow` to review and confirm",
     ]
+    if summary["typeWideLeft"]:
+        lines.append(f"note: {summary['typeWideLeft']} type-wide scope(s) stay wide (resource not found in the stacks read, found twice, or another physical id): `validate --approve` and `apply` need --accept-type-wide for the sensitive ones")
     lines += [f"note: stack {n} was not found" for n in summary["stacksNotFound"]]
     lines += [f"note: no identity pool found for {n}" for n in summary["unresolvedPlaceholders"]]
     return "\n".join(lines) + "\n"

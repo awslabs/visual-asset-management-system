@@ -9,7 +9,7 @@
 
 ## Broad scopes and guesses (REVIEW)
 
-Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while any is left. `finalize` narrows type-wide scopes after the first deploy.
+Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while any is left. After the first deploy `finalize` replaces a type-wide scope by the exact ARN only for a resource of the stacks it can read (KMS key, Cognito user pool, OpenSearch domain or collection, ECR repository, Bedrock guardrail, CloudFront distribution, WAF web ACL, CodeBuild project, Batch job queue, subnet). Until then, and for every other type-wide scope, `validate --approve --accept-type-wide` records that a person read each statement that gives a sensitive action such a scope.
 
 
 ### Resource that starts with a wildcard (matches other deployments in the account and Region) (11)

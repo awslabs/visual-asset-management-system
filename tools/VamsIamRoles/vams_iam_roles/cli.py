@@ -43,6 +43,7 @@ from .applied import applied_mismatches, applied_path
 from .export import plan_input, refuse_edit_of_export, render_export, run_export
 from .manifest import approve, verify_plan_file
 from .permissions import add_allowed_managed
+from .typewide import accept_type_wide, describe
 from .removal import make_removal_plan
 from .finalize import render_finalize, render_narrow, run_finalize, run_narrow
 from .review import render_review
@@ -96,7 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--permissions-boundary", default="", metavar="ARN", help="permissions boundary policy ARN for every role")
     plan.add_argument("--role-path", default="/", help="IAM role path; only '/' is supported")
     plan.add_argument("--scope-match", default="prefix", choices=("prefix", "contains"), help="how generated names are matched: the prefix CloudFormation gives each type (default) or `*<stack>*`")
-    plan.add_argument("--fail-on-wildcard", action="store_true", help="exit 4 when a Resource * needs review")
+    plan.add_argument("--fail-on-wildcard", action="store_true", help="exit 4 when a review finding is left: Resource *, a leading wildcard, a scope for every resource of a type, a token replaced by position")
 
     diff = sub.add_parser("diff", parents=[common], help="compare two plans (exit 0 none, 10 additions only, 11 removals)")
     diff.add_argument("old", help="baseline plan (or an export directory)")
@@ -124,6 +125,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ARN",
         help="with --approve: accept this AWS-managed policy ARN that a role of the plan attaches and the tool does not list; recorded in the plan (covered by its hash) and in the manifest. Administrator-equivalent policies are never accepted",
     )
+    validate.add_argument(
+        "--accept-type-wide",
+        action="store_true",
+        help="with --approve: accept the statements that give a sensitive action (KMS, Cognito, OpenSearch, ECR, Bedrock, CloudFront, WAF) a scope for every resource of a type; they are printed and their hashes recorded in the plan",
+    )
+    validate.add_argument("--fail-on-wildcard", action="store_true", help="exit 4 while the plan still holds a review finding for Resource *, a leading wildcard or a scope for every resource of a type, accepted or not")
     validate.add_argument("--offline", action="store_true", help="skip Access Analyzer (no AWS call)")
     validate.add_argument("--require-access-analyzer", action="store_true", help="exit 6 when Access Analyzer cannot be used")
     validate.add_argument("--fail-on", default="error", choices=sorted(FAIL_LEVELS), help="lowest Access Analyzer finding type that exits 4 (default error)")
@@ -324,10 +331,20 @@ def cmd_validate(args: argparse.Namespace) -> int:
         if not args.approve:
             raise UsageError("--allow-managed-policy records an exception, so it needs --approve")
         add_allowed_managed(plan, args.allow_managed_policy)
+    accepted: list = []
+    if args.accept_type_wide:
+        if not args.approve:
+            raise UsageError("--accept-type-wide records an acceptance, so it needs --approve")
+        accepted = accept_type_wide(plan)
     aws = None if args.offline else _aws(args, plan)
-    result, code = run_validate(plan, aws, offline=args.offline, fail_on=args.fail_on, require_aa=args.require_access_analyzer)
+    result, code = run_validate(
+        plan, aws, offline=args.offline, fail_on=args.fail_on, require_aa=args.require_access_analyzer, approving=args.approve, fail_on_wildcard=args.fail_on_wildcard
+    )
+    if accepted:
+        result["typeWideAccepted"] = accepted
+        result["notes"] += [f"accepting: {describe(item)}" for item in accepted]
     if args.approve and code == EXIT_OK:
-        if args.allow_managed_policy:
+        if args.allow_managed_policy or args.accept_type_wide:
             write_text(Path(args.plan), dumps(plan))
         approve(args.plan, __version__, plan.get("allowedManagedPolicies"))
         result["approved"] = True

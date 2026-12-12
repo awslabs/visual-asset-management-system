@@ -19,6 +19,7 @@ from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, comp
 from .iamsyntax import plan_syntax_problems
 from .permissions import allowed_managed, reviewed_allow, role_permission_problems
 from .trust import trust_problems
+from .typewide import describe, unaccepted_type_wide
 
 # The service or its endpoint does not exist in this partition or Region; any other error is a real failure.
 UNAVAILABLE_CODES = frozenset({"UnrecognizedClientException", "UnknownOperationException", "UnknownServiceError", "InvalidClientTokenId", "OptInRequired"})
@@ -115,15 +116,30 @@ def access_analyzer(aws: Aws, plan: dict) -> dict:
     return {"status": "ok", "checked": checked, "findings": findings}
 
 
-def run_validate(plan: dict, aws: Aws | None, *, offline: bool, fail_on: str, require_aa: bool) -> tuple[dict, int]:
+WILDCARD_FINDINGS = ("wildcard-resource-review", "leading-wildcard", "type-wide")
+
+
+def run_validate(plan: dict, aws: Aws | None, *, offline: bool, fail_on: str, require_aa: bool, approving: bool = False, fail_on_wildcard: bool = False) -> tuple[dict, int]:
     generated = plan["generatedFrom"]
     account, partition = generated["account"], generated["partition"]
-    check_plan(plan, account, partition)
+    check_plan(plan, account, partition, require_type_wide_accepted=False)
     known = tuple(plan.get("knownAudiences") or ())
     notes: list[str] = []
     if known:
         notes.append(f"{len(known)} identity pool id(s) in the plan are not looked up by `validate`; `apply` and `audit` verify them in the account")
     problems = offline_checks(plan, known)
+    unaccepted = unaccepted_type_wide(plan)
+    if unaccepted and approving:
+        problems += [{"role": i["role"], "check": "type-wide", "problem": describe(i) + "; run again with --accept-type-wide after reading it"} for i in unaccepted]
+    elif unaccepted:
+        notes.append(f"{len(unaccepted)} statement(s) give a sensitive action a scope for every resource of a type; `validate --approve` and `apply` refuse them until they are accepted with --accept-type-wide (`finalize` narrows most of them after the first deploy)")
+    if fail_on_wildcard:
+        problems += [
+            {"role": role["name"], "check": "wildcard", "problem": f"{f['kind']}: {f['detail']}"}
+            for role in plan["roles"]
+            for f in role.get("findings", [])
+            if f.get("kind") in WILDCARD_FINDINGS and f.get("severity") == "review"
+        ]
     pending = pending_statements(plan)
     if pending:
         notes.append(pending_note(pending))

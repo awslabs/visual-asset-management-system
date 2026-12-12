@@ -216,7 +216,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws:kms:us-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 414,
@@ -298,7 +308,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/CodeBuild-CogConvert/Resource",
+          "fragment": "arn:aws:codebuild:us-east-1:111111111111:project/*",
+          "logicalId": "CogConvertPipelineCogConvertCodeBuildCodeBuildCogConvertE0B3B982",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::CodeBuild::Project"
+        }
+      ]
     },
     {
       "compactSize": 1251,
@@ -473,7 +493,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/EcrRepo-CogConvert/Resource",
+          "fragment": "arn:aws:ecr:us-east-1:111111111111:repository/*",
+          "logicalId": "CogConvertPipelineCogConvertCodeBuildEcrRepoCogConvert0D2FEE8F",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::ECR::Repository"
+        }
+      ]
     },
     {
       "compactSize": 464,
@@ -568,7 +598,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/EcrRepo-CogConvert/Resource",
+          "fragment": "arn:aws:ecr:us-east-1:111111111111:repository/*",
+          "logicalId": "CogConvertPipelineCogConvertCodeBuildEcrRepoCogConvert0D2FEE8F",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::ECR::Repository"
+        }
+      ]
     },
     {
       "compactSize": 1712,
@@ -828,7 +868,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws:kms:us-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 1419,
@@ -1064,7 +1114,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws:kms:us-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 1516,
@@ -1297,7 +1357,25 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "JobQueueArn",
+          "constructPath": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/BatchFargatePipeline_PDAL/BatchJobQueue/Resource",
+          "fragment": "arn:aws:batch:us-east-1:111111111111:job-queue/*",
+          "logicalId": "BatchFargatePipelinePDALBatchJobQueue9C2EB349",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::Batch::JobQueue"
+        },
+        {
+          "attribute": "JobQueueArn",
+          "constructPath": "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/BatchFargatePipeline_Potree/BatchJobQueue/Resource",
+          "fragment": "arn:aws:batch:us-east-1:111111111111:job-queue/*",
+          "logicalId": "BatchFargatePipelinePotreeBatchJobQueueC430EA22",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::Batch::JobQueue"
+        }
+      ]
     },
     {
       "compactSize": 1736,
@@ -1522,7 +1600,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/EcrRepo-splat-toolbox/Resource",
+          "fragment": "arn:aws:ecr:us-east-1:111111111111:repository/*",
+          "logicalId": "SplatToolboxCodeBuildEcrReposplattoolbox4795A7B1",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::ECR::Repository"
+        }
+      ]
     },
     {
       "compactSize": 0,
@@ -1766,7 +1854,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Ref",
+          "constructPath": "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/BatchPipeline_SplatToolbox/BatchJobQueue",
+          "fragment": "arn:aws:batch:us-east-1:111111111111:job-queue/*",
+          "logicalId": "SplatToolboxPipelineBatchPipelineSplatToolboxBatchJobQueueB6156BA5",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::Batch::JobQueue"
+        }
+      ]
     },
     {
       "compactSize": 1632,
@@ -2017,7 +2115,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws:kms:us-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 1473,
@@ -2231,7 +2339,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws:kms:us-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 246,

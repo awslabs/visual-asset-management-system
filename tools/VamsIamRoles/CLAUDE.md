@@ -57,7 +57,8 @@ tools/VamsIamRoles/
     validate.py             # offline checks and IAM Access Analyzer ValidatePolicy
     export.py               # `export` (plain per-role IAM files, index, plan files copied), export-directory input check (`plan_input`, `verify_export`)
     applied.py              # roles-applied.json written by `apply --apply`; `audit` compares it with plan.mapping.json
-    finalize.py             # finalize (exact ARNs from CloudFormation) and narrow (real identity pool id)
+    finalize.py             # finalize (exact ARNs from CloudFormation, also for the recorded type-wide scopes: TYPE_WIDE_EXACT) and narrow (real identity pool id)
+    typewide.py             # sensitive actions on a scope for every resource of a type: the acceptance gate of validate --approve and apply
     cli.py                  # argparse commands: inspect, plan, diff, export, validate, apply, audit, finalize, narrow
   tests/
     helpers.py              # in-process CLI runner, synthetic bundle writer
@@ -114,7 +115,12 @@ tools/VamsIamRoles/
     (`live.guarded_trust`) and on every live trust after the last write. A value unknown before the first deploy is a
     never-matching placeholder, never a wildcard, not even temporarily; `finalize` and `narrow` only ever replace the
     placeholder by a pool looked up in the account (`DescribeIdentityPool`), and `finalize` only replaces a pattern by
-    ARNs the pattern already matches and only when the pattern carries the logical id it was made for.
+    ARNs the pattern already matches and only when the pattern carries the logical id it was made for, or the plan
+    recorded the construct behind it (`typeWideRefs`; `finalize.exact_for_ref` builds the exact ARN from the physical id
+    and refuses an id that does not look like the type's, a resource found twice or one the pattern does not match).
+    A rule in `REF_TABLE` that writes a scope for every resource of a type needs an entry in `resolver.TYPE_WIDE_REFS`
+    and in `finalize.TYPE_WIDE_EXACT` with the documented `Ref` value, and a sensitive action on such a scope is
+    refused by `validate --approve` and `apply` until `--accept-type-wide` records it (`typewide.py`).
 11. **The AWS commands are tested against `tests/fakeaws.py`**, never against AWS. The fake runs the trust guard on every
     trust document it receives, so a test fails when a wide or foreign trust is sent at any point. A new IAM call used
     by the tool needs a method on the fake and a test.
