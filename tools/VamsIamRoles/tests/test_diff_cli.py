@@ -236,7 +236,7 @@ class CliTests(TempDirCase):
         run_cli("plan", str(GOLDEN / "commercial"), "--out", str(out))
         self.assertNotIn(b"\r\n", out.read_bytes())
 
-    def test_the_package_uses_the_standard_library_only(self):
+    def test_the_package_uses_the_standard_library_only_except_for_boto_inside_aws_py(self):
         import ast
 
         stdlib = set(sys.stdlib_module_names)
@@ -248,6 +248,11 @@ class CliTests(TempDirCase):
                 elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                     names = [node.module.split(".")[0]]
                 for name in names:
+                    if name in ("boto3", "botocore"):
+                        # only aws.py, and only inside a function: the offline commands never import it
+                        self.assertEqual(source.name, "aws.py", f"{source.name} imports {name}")
+                        self.assertGreater(node.col_offset, 0, f"{source.name} imports {name} at module level")
+                        continue
                     self.assertIn(name, stdlib, f"{source.name} imports {name}")
 
 

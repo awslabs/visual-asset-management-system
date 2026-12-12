@@ -70,19 +70,22 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*`
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*`
-- `arn:aws:codebuild:us-east-1:111111111111:report-group/arn:aws:codebuild:us-east-1:111111111111:project/*-*`
+- `arn:aws:codebuild:us-east-1:111111111111:report-group/CogConvertPipelineCo*-*`
+- `arn:aws:codebuild:us-east-1:111111111111:report-group/SplatToolboxCodeBuil*-*`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/BucketIdGSI`
-- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*`
-- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*`
-- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*`
-- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/arn:aws:codebuild:us-east-1:111111111111:project/*:*`
+- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*`
+- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/CogConvertPipelineCo*:*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*`
+- `arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/SplatToolboxCodeBuil*:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/Pipelines/CogConvert6045de516e:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudWatchVPCLogsbec8e4d07e:*`
-- `arn:aws:s3:::vams-core-example-us-east-1-*`
-- `arn:aws:s3:::vams-core-example-us-east-1-*/*`
-- `arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*`
+- `arn:aws:s3:::vams-core-example-us-east*`
+- `arn:aws:s3:::vams-core-example-us-east*/*`
+- `arn:aws:s3:::vams-core-example-us-east*/pipelines/*`
 - `arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*`
 - `arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*`
 - `arn:aws:transcribe:us-east-1:111111111111:transcription-job/vams-video-sop-bom-*`
@@ -101,14 +104,14 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 
 | Role | Characters | Layout |
 | --- | ---: | --- |
-| `vams-pcr-a3f78c537713` | 1823 | inline |
+| `vams-pcr-a3f78c537713` | 1736 | inline |
 | `vams-pcr-f0ab98e72f36` | 1712 | inline |
-| `vams-pcr-a510b782a7d7` | 1647 | inline |
-| `vams-pcr-aa3796fc4ee3` | 1522 | inline |
-| `vams-pcr-4bfaa24f5031` | 1476 | inline |
-| `vams-pcr-b6d0e195de9c` | 1436 | inline |
-| `vams-pcr-9eba7ceb4f7e` | 1425 | inline |
-| `vams-pcr-bc06ebd35cd7` | 1338 | inline |
+| `vams-pcr-a510b782a7d7` | 1632 | inline |
+| `vams-pcr-aa3796fc4ee3` | 1516 | inline |
+| `vams-pcr-4bfaa24f5031` | 1473 | inline |
+| `vams-pcr-b6d0e195de9c` | 1430 | inline |
+| `vams-pcr-9eba7ceb4f7e` | 1419 | inline |
+| `vams-pcr-bc06ebd35cd7` | 1251 | inline |
 | `vams-pcr-b5e12d219299` | 656 | inline |
 | `vams-pcr-7c6f9baabcbf` | 464 | inline |
 | `vams-pcr-9b534c09002c` | 414 | inline |

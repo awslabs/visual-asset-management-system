@@ -29,7 +29,7 @@ SOURCE_ARN_KEYS = ("aws:sourcearn",)
 ACCOUNT_KEYS = ("aws:sourceaccount", "aws:principalaccount")
 ORG_KEYS = ("aws:principalorgid", "aws:principalorgpaths", "aws:sourceorgid", "aws:sourceorgpaths")
 PRINCIPAL_KINDS = ("Service", "AWS", "Federated")
-_PLACEHOLDER_RE = re.compile(r"^[a-z0-9-]+:" + PLACEHOLDER_POOL_ID + "$")
+PLACEHOLDER_RE = re.compile(r"\A[a-z0-9-]+:" + PLACEHOLDER_POOL_ID + r"\Z")
 
 _ARN_HEAD = re.compile(r"^arn:([\w-]+):([\w-]+):([\w-]*):(\d*):")
 
@@ -116,14 +116,34 @@ def _statement_problems(index: int, statement: dict, account: str, partition: st
             for value in _values(raw):
                 found = _condition_value_problems(tag, operator, key, value, account, partition)
                 if key in COGNITO_AUDIENCE_KEYS and isinstance(value, str) and not found:
-                    if not (_PLACEHOLDER_RE.match(value) or value in known_audiences):
+                    if not (PLACEHOLDER_RE.match(value) or value in known_audiences):
                         found = [f"{tag}: Cognito audience {value!r} is neither the placeholder nor a known identity pool of this account"]
                 out.extend(found)
                 if key in COGNITO_AUDIENCE_KEYS and not found and _is_string_equals(operator):
                     audience_ok = True
+    if _has_wildcard_source_arn(condition) and not _pins_source_account(condition, account):
+        out.append(f"{tag}: aws:SourceArn with a wildcard needs aws:SourceAccount equal to {account} under StringEquals in the same statement")
     if federated and not audience_ok:
         out.append(f"{tag}: Cognito federated principal without an exact audience condition under StringEquals")
     return out
+
+
+def _has_wildcard_source_arn(condition: dict) -> bool:
+    for operator, pairs in condition.items():
+        if isinstance(pairs, dict) and _is_like(operator):
+            for key, raw in pairs.items():
+                if key.lower() in SOURCE_ARN_KEYS and any(isinstance(v, str) and ("*" in v or "?" in v) for v in _values(raw)):
+                    return True
+    return False
+
+
+def _pins_source_account(condition: dict, account: str) -> bool:
+    for operator, pairs in condition.items():
+        if isinstance(pairs, dict) and _is_string_equals(operator):
+            for key, raw in pairs.items():
+                if key.lower() == "aws:sourceaccount" and _values(raw) == [account]:
+                    return True
+    return False
 
 
 def _aws_principal_in_account(value: str, account: str) -> bool:

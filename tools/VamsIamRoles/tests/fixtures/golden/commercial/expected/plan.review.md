@@ -21,15 +21,15 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 - `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 3: arn:aws:logs:us-east-1:111111111111:log-group:*vams*:* on: logs:FilterLogEvents
 - `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:execution:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
-- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 6: arn:aws:lambda:us-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
-- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole` statement 6: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
+- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 5: arn:aws:lambda:us-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
+- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole` statement 5: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
 - `vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiAssetSummary/SystemGenAiAssetSummarySummarizeAsset/ServiceRole` statement 1: arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0 on: bedrock:InvokeModel
 - `vams-core-example-us-east-1/SearchBuilder/assetIndexer/ServiceRole` statement 2: arn:aws:ssm:us-east-1:111111111111:parameter/*vams* on: ssm:GetParameter
 
-### Role ARN without a role name (discovery report) (2)
+### Statement that passes a role with no name yet (written by the plan made from the mapped report) (2)
 
-- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 0: role ARN without a role name (discovery report)
-- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole` statement 0: role ARN without a role name (discovery report)
+- `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
+- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
 
 ### Value the report prints as an object (1)
 
@@ -77,8 +77,8 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/WorkflowExecutionLocksByHolderGSI`
 - `arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/stream/*`
 - `arn:aws:lambda:us-east-1:111111111111:function:vams-*`
-- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*`
-- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east-1-*:*`
+- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*`
+- `arn:aws:lambda:us-east-1:111111111111:function:vams-core-example-us-east*:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-13b98d4960:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-13b98d4960:*:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-727da50712:*`
@@ -100,11 +100,11 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudTrailLogs767d657f8c:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows9c5478359d:*`
 - `arn:aws:logs:us-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows9c5478359d:*:*`
-- `arn:aws:s3:::vams-core-example-us-east-1-*`
-- `arn:aws:s3:::vams-core-example-us-east-1-*/*`
-- `arn:aws:s3:::vams-core-example-us-east-1-*/pipelines/*`
-- `arn:aws:s3:::vams-core-example-us-east-1-*/vams.assetExports/*`
-- `arn:aws:s3:::vams-core-example-us-east-1-*/vams.preparedDownloads/*`
+- `arn:aws:s3:::vams-core-example-us-east*`
+- `arn:aws:s3:::vams-core-example-us-east*/*`
+- `arn:aws:s3:::vams-core-example-us-east*/pipelines/*`
+- `arn:aws:s3:::vams-core-example-us-east*/vams.assetExports/*`
+- `arn:aws:s3:::vams-core-example-us-east*/vams.preparedDownloads/*`
 - `arn:aws:secretsmanager:us-east-1:111111111111:secret:ApiOriginVerifySecret*`
 - `arn:aws:secretsmanager:us-east-1:111111111111:secret:PagingTokenSecret*`
 - `arn:aws:sns:us-east-1:111111111111:AssetTopic*`
@@ -133,28 +133,28 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | Role | Characters | Layout |
 | --- | ---: | --- |
 | `vams-pcr-71d78d60ba61` | 3996 | inline |
-| `vams-pcr-1226ae752fb9` | 3262 | inline |
+| `vams-pcr-1226ae752fb9` | 3256 | inline |
 | `vams-pcr-eb30bb14cc0b` | 3195 | inline |
-| `vams-pcr-9e865fcee1cb` | 3124 | inline |
-| `vams-pcr-32dc7bb11894` | 3043 | inline |
-| `vams-pcr-59f62b44707c` | 2800 | inline |
+| `vams-pcr-9e865fcee1cb` | 3109 | inline |
+| `vams-pcr-32dc7bb11894` | 3031 | inline |
+| `vams-pcr-59f62b44707c` | 2704 | inline |
 | `vams-pcr-535573bdabab` | 2623 | inline |
-| `vams-pcr-a87f60f5ab8e` | 2595 | inline |
 | `vams-pcr-ec91ec690ee1` | 2560 | inline |
 | `vams-pcr-0551457535d9` | 2553 | inline |
-| `vams-pcr-6732c2d556f3` | 2528 | inline |
+| `vams-pcr-6732c2d556f3` | 2513 | inline |
+| `vams-pcr-a87f60f5ab8e` | 2432 | inline |
 | `vams-pcr-507a6db6f3b5` | 2241 | inline |
 | `vams-pcr-1b2ac3bd1917` | 2234 | inline |
 | `vams-pcr-1c5d7c65318f` | 2174 | inline |
 | `vams-pcr-be5ab5c96972` | 1933 | inline |
-| `vams-pcr-a63a7fb5b2c4` | 1245 | inline |
-| `vams-pcr-4b9c09a31c0d` | 1219 | inline |
-| `vams-pcr-0bff31595684` | 1166 | inline |
-| `vams-pcr-4bfaa24f5031` | 1045 | inline |
-| `vams-pcr-d4a5b6ddea2b` | 787 | inline |
-| `vams-pcr-7e76c5bba160` | 673 | inline |
-| `vams-pcr-b81ded098e34` | 613 | inline |
+| `vams-pcr-a63a7fb5b2c4` | 1236 | inline |
+| `vams-pcr-4b9c09a31c0d` | 1210 | inline |
+| `vams-pcr-0bff31595684` | 1160 | inline |
+| `vams-pcr-4bfaa24f5031` | 1042 | inline |
+| `vams-pcr-d4a5b6ddea2b` | 778 | inline |
+| `vams-pcr-7e76c5bba160` | 667 | inline |
+| `vams-pcr-b81ded098e34` | 607 | inline |
 | `vams-pcr-37331249e40b` | 500 | inline |
-| `vams-pcr-8b2a63a8478a` | 402 | inline |
-| `vams-pcr-ccaedc168563` | 263 | inline |
+| `vams-pcr-8b2a63a8478a` | 393 | inline |
+| `vams-pcr-ccaedc168563` | 257 | inline |
 

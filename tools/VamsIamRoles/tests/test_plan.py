@@ -166,7 +166,7 @@ class FirstSetupDefectTests(TempDirCase):
         stmt = {"Effect": "Allow", "Action": "s3:GetObject", "Resource": [f"({path}/Resource.Arn)", f"({path}/Resource.Arn)/*"]}
         code, plan, err = self.plan([role("vams-core-example-us-east-1/S/F/ServiceRole", [stmt])], {path + "/Resource": {"Type": "AWS::S3::Bucket"}})
         self.assertEqual(code, 0, err)
-        self.assertEqual(plan["roles"][0]["statements"][0]["Resource"], ["arn:aws:s3:::vams-core-example-us-east-1-*", "arn:aws:s3:::vams-core-example-us-east-1-*/*"])
+        self.assertEqual(plan["roles"][0]["statements"][0]["Resource"], ["arn:aws:s3:::vams-core-example-us-east*", "arn:aws:s3:::vams-core-example-us-east*/*"])
 
     def test_3_names_without_the_stack_name_use_the_template_name_or_the_logical_id(self):
         sm, log = "vams-core-example-us-east-1/A/Machine", "vams-core-example-us-east-1/A/Logs"
@@ -225,7 +225,9 @@ class FirstSetupDefectTests(TempDirCase):
         stmt = {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:(PARTITION):iam::111111111111:role"}
         code, plan, err = self.plan([role("vams-core-example-us-east-1/A/F/ServiceRole", [stmt])], {})
         self.assertEqual(code, 0, err)
-        self.assertIn("nameless-role-arn", [f["kind"] for f in plan["roles"][0]["findings"]])
+        self.assertIn("needs-mapped-report", [f["kind"] for f in plan["roles"][0]["findings"]])
+        self.assertEqual(plan["roles"][0]["statements"], [], "the statement is not in the policy until the mapped report names the role")
+        self.assertEqual(plan["roles"][0]["pending"][0]["statement"]["Resource"], ["arn:aws:iam::111111111111:role"])
         mapped = write_bundle(self.tmp / "mapped", [role("vams-core-example-us-east-1/A/F/ServiceRole", [stmt], name="example-role-one")], {})
         out = self.tmp / "mapped-plan.json"
         code, _o, err = run_cli(*plan_args(mapped, out, "--mapped-report"))

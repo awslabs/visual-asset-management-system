@@ -21,15 +21,15 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 - `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 3: arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:*vams*:* on: logs:FilterLogEvents
 - `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-eusc:states:eusc-de-east-1:111111111111:execution:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
-- `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 8: arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
-- `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole` statement 8: arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 7: arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole` statement 7: arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
 - `vams-core-example-eusc-de-east-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 0: arn:aws-eusc:es:eusc-de-east-1:111111111111:domain/*/* on: es:*
 - `vams-core-example-eusc-de-east-1/SearchBuilder/assetIndexer/ServiceRole` statement 1: arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/*vams* on: ssm:GetParameter
 
-### Role ARN without a role name (discovery report) (2)
+### Statement that passes a role with no name yet (written by the plan made from the mapped report) (2)
 
-- `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 0: role ARN without a role name (discovery report)
-- `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole` statement 0: role ARN without a role name (discovery report)
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
 
 ### SNS resource scoped by rule to the AssetTopic* topics (2)
 
@@ -52,8 +52,8 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 - `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws-eusc:sagemaker:eusc-de-east-1:111111111111:training-job/* on: sagemaker:DescribePipelineExecution, sagemaker:DescribeTrainingJob
 - `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-eusc:states:eusc-de-east-1:111111111111:execution:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
-- `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 7: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
-- `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole` statement 5: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 6: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole` statement 4: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
 - `vams-core-example-eusc-de-east-1/ApiBuilder2/zipDownloadService/ServiceRole` statement 6: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
 - `vams-core-example-eusc-de-east-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 0: arn:aws-eusc:es:eusc-de-east-1:111111111111:domain/* on: es:*
 - `vams-core-example-eusc-de-east-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 1: arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
@@ -86,8 +86,8 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/index/WorkflowExecutionLocksByHolderGSI`
 - `arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/stream/*`
 - `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-*`
-- `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*`
-- `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*`
+- `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*`
+- `arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-5ad6d99cbe:*:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-e5849987e3:*:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthOther-de819cacde:*:*`
@@ -101,10 +101,10 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudWatchVPCLogsd9b1300e6b:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflowsb6fad71e24:*`
 - `arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflowsb6fad71e24:*:*`
-- `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*`
-- `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*`
-- `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.assetExports/*`
-- `arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.preparedDownloads/*`
+- `arn:aws-eusc:s3:::vams-core-example-eusc-de*`
+- `arn:aws-eusc:s3:::vams-core-example-eusc-de*/*`
+- `arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.assetExports/*`
+- `arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.preparedDownloads/*`
 - `arn:aws-eusc:secretsmanager:eusc-de-east-1:111111111111:secret:PagingTokenSecret*`
 - `arn:aws-eusc:sns:eusc-de-east-1:111111111111:AssetTopic*`
 - `arn:aws-eusc:sns:eusc-de-east-1:111111111111:vams-core-example-eusc-de-east-1-*`
@@ -131,28 +131,28 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | Role | Characters | Layout |
 | --- | ---: | --- |
 | `vams-pcr-d5847093d27c` | 4878 | inline |
-| `vams-pcr-2873a814e315` | 4029 | inline |
-| `vams-pcr-50f4949b61c1` | 3891 | inline |
-| `vams-pcr-ddd69faa58f7` | 3800 | inline |
-| `vams-pcr-79838fb40c30` | 3527 | inline |
-| `vams-pcr-522bcc704ba7` | 3287 | inline |
-| `vams-pcr-976d2fedb409` | 3255 | inline |
+| `vams-pcr-2873a814e315` | 4013 | inline |
+| `vams-pcr-50f4949b61c1` | 3851 | inline |
+| `vams-pcr-ddd69faa58f7` | 3768 | inline |
+| `vams-pcr-79838fb40c30` | 3411 | inline |
+| `vams-pcr-976d2fedb409` | 3215 | inline |
 | `vams-pcr-f742c092f2d6` | 3206 | inline |
+| `vams-pcr-522bcc704ba7` | 3119 | inline |
 | `vams-pcr-af7f13806b6a` | 2923 | inline |
 | `vams-pcr-6fdf5098fa1d` | 2921 | inline |
 | `vams-pcr-f820269c4fbb` | 2890 | inline |
 | `vams-pcr-2c5e1ac60991` | 2846 | inline |
 | `vams-pcr-34f0e491ffe2` | 2590 | inline |
-| `vams-pcr-04214bd4601e` | 1571 | inline |
-| `vams-pcr-0d7ec552a119` | 1535 | inline |
-| `vams-pcr-b1a0483cb306` | 1236 | inline |
+| `vams-pcr-04214bd4601e` | 1563 | inline |
+| `vams-pcr-0d7ec552a119` | 1511 | inline |
+| `vams-pcr-b1a0483cb306` | 1220 | inline |
 | `vams-pcr-159e03525c6c` | 837 | inline |
-| `vams-pcr-4cb9c6befcc5` | 708 | inline |
+| `vams-pcr-4cb9c6befcc5` | 684 | inline |
 | `vams-pcr-5ba4f71b3cb2` | 681 | inline |
 | `vams-pcr-6cefa7068597` | 660 | inline |
-| `vams-pcr-052529c53479` | 643 | inline |
+| `vams-pcr-052529c53479` | 627 | inline |
 | `vams-pcr-8014f69803d3` | 374 | inline |
 | `vams-pcr-8fea8ad9def7` | 299 | inline |
-| `vams-pcr-91f6b78a7e06` | 293 | inline |
+| `vams-pcr-91f6b78a7e06` | 277 | inline |
 | `vams-pcr-ad9442e97cc2` | 256 | inline |
 

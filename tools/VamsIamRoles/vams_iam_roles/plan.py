@@ -6,6 +6,7 @@ options give byte-identical output. The time of generation is only in the side m
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -89,6 +90,55 @@ def _mapping_values(mapping: dict) -> dict:
     return mapping
 
 
+NAMELESS_ROLE_ARN = re.compile(r"^arn:(?:\(PARTITION\)|[\w-]+):iam::(?:\(ACCOUNT\)|\d{12}):role$")
+NEEDS_MAPPED_REPORT = "needs-mapped-report"
+
+
+def _as_list(value):
+    return value if isinstance(value, list) else [value]
+
+
+def resolve_passed_roles(role, bundle: Bundle, names: dict, partition: str):
+    """Name the role ARNs of a discovery report that carry no role name, or set the statement aside.
+
+    The discovery report writes `arn:<partition>:iam::<account>:role` for a role that VAMS creates, because the role has no
+    name yet. This tool assigns the names, so the ARN is completed with the planned name of the passed role when the sidecar of
+    the same synth (`vams-iam-role-bundle.json`, schema 1, same VAMS version) identifies it. Any other statement is taken out of
+    the policy and listed as pending (`needs-mapped-report`): it is written by the plan made from the mapped report.
+    Returns (the role with resolved statements, the pending statements).
+    """
+    pending: list[dict] = []
+    identity_count = len(role.identity_statements)
+
+    def convert(raw: list, offset: int) -> list:
+        out = []
+        for position, stmt in enumerate(raw):
+            index = offset + position
+            resources = _as_list(stmt.get("Resource", [])) if isinstance(stmt, dict) else []
+            nameless = [r for r in resources if isinstance(r, str) and NAMELESS_ROLE_ARN.match(r)]
+            if not nameless:
+                out.append(stmt)
+                continue
+            target = bundle.passed_roles.get((role.path, index)) if offset == 0 else None
+            if target is not None and target in names:
+                swapped = [r + "/" + names[target] if r in nameless else r for r in resources]
+                out.append(dict(stmt, Resource=swapped if len(swapped) > 1 else swapped[0]))
+                continue
+            held = dict(stmt, Resource=[f"arn:{partition}:iam::{bundle.account}:role"])
+            pending.append({"index": index, "reason": NEEDS_MAPPED_REPORT, "statement": held})
+            rest = [r for r in resources if r not in nameless]
+            if rest:
+                out.append(dict(stmt, Resource=rest if len(rest) > 1 else rest[0]))
+        return out
+
+    resolved = dataclasses.replace(
+        role,
+        identity_statements=convert(role.identity_statements, 0),
+        managed_statements=convert(role.managed_statements, identity_count),
+    )
+    return resolved, pending
+
+
 def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
     partition = partition_for_region(bundle.primary_stack.region, options.partition)
     validate_options(options, partition, bundle.account)
@@ -119,7 +169,13 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
     placeholders: list[dict] = []
     trust_issues: list[str] = []
     seen_names: dict[str, str] = {}
+    planned_names = {r.path: (r.name if options.mapped_report else role_name(r.path, options)) for r in selected}
+    pending_total = 0
     for report_role in sorted(selected, key=lambda r: r.path):
+        pending: list[dict] = []
+        if not options.mapped_report:
+            report_role, pending = resolve_passed_roles(report_role, bundle, planned_names, partition)
+            pending_total += len(pending)
         name = report_role.name if options.mapped_report else role_name(report_role.path, options)
         if options.mapped_report and (len(name) > MAX_ROLE_NAME or not ROLE_NAME_RE.fullmatch(name)):
             raise InputError(f"mapped role name {name!r} is not a valid IAM role name (1-{MAX_ROLE_NAME} characters of letters, digits and +=,.@_-)")
@@ -149,20 +205,23 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         for policy_name in layout.customer_policies:
             if len(policy_name) > MAX_POLICY_NAME:
                 findings.append(Finding("layout", "error", f"policy name {policy_name} is longer than {MAX_POLICY_NAME}"))
-        roles.append(
-            {
-                "path": report_role.path,
-                "name": name,
-                "stack": stack.name,
-                "trust": {"Version": "2012-10-17", "Statement": trust},
-                "managedPolicyArns": managed,
-                "statements": statements,
-                "inline": layout.inline,
-                "customerPolicies": layout.customer_policies,
-                "compactSize": layout.size,
-                "findings": [f.as_dict() for f in sorted(findings, key=lambda f: (f.statement if f.statement is not None else -1, f.kind, f.detail))],
-            }
-        )
+        entry = {
+            "path": report_role.path,
+            "name": name,
+            "stack": stack.name,
+            "trust": {"Version": "2012-10-17", "Statement": trust},
+            "managedPolicyArns": managed,
+            "statements": statements,
+            "inline": layout.inline,
+            "customerPolicies": layout.customer_policies,
+            "compactSize": layout.size,
+            "findings": [f.as_dict() for f in sorted(findings, key=lambda f: (f.statement if f.statement is not None else -1, f.kind, f.detail))],
+        }
+        if pending:
+            entry["pending"] = pending
+            findings_note = Finding(NEEDS_MAPPED_REPORT, "review", f"{len(pending)} statement(s) pass a role that has no name yet; the plan made from the mapped report writes them")
+            entry["findings"] = sorted(entry["findings"] + [findings_note.as_dict()], key=lambda f: (f.get("statement", -1), f["kind"], f["detail"]))
+        roles.append(entry)
     resolver.raise_if_errors()
     if trust_issues:
         raise TrustGuardError("trust guard refused " + str(len(trust_issues)) + " problem(s): " + "; ".join(trust_issues[:20]))
@@ -201,6 +260,8 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         plan["status"] = "error"  # apply refuses such a plan
         exit_code = EXIT_POLICY
         messages.append(f"{len(errors)} finding(s) of severity error (first: {errors[0][0]}: {errors[0][1]['kind']})")
+    if pending_total:
+        messages.append(f"{pending_total} statement(s) pass a role that has no name yet and are not in the policies: they wait for the plan made from the mapped report (--mapped-report)")
     if options.fail_on_wildcard and reviews:
         exit_code = EXIT_POLICY
         messages.append(f"{len(reviews)} finding(s) of severity review: broad scope, token by position or placeholder (--fail-on-wildcard)")

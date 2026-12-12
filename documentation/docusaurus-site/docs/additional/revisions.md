@@ -45,7 +45,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Added:**
 
--   **IAM roles tool** — The standalone `vams-iam-roles` tool (`tools/VamsIamRoles`) turns the `cdk.out` folder of a VAMS synth into a plan of pre-created IAM roles for deployments that set `app.iamRoleConfig.useCustomVamsStackRoles`. `inspect` validates the bundle, `plan` resolves references and CDK tokens into ARNs and writes the plan, the `precreatedRoles` mapping and a review file, and `diff` compares two plans. A trust document that is wide or outside the account is refused. ([#2615](https://github.com/awslabs/visual-asset-management-system/issues/2615))
+-   **IAM roles tool** — The standalone `vams-iam-roles` tool (`tools/VamsIamRoles`) turns the `cdk.out` folder of a VAMS synth into a plan of pre-created IAM roles for deployments that set `app.iamRoleConfig.useCustomVamsStackRoles`. `inspect` validates the bundle, `plan` resolves references and CDK tokens into ARNs and writes the plan, the `precreatedRoles` mapping and a review file, `diff` compares two plans and `export` writes the plan as plain IAM JSON per role, so an IT team can apply from it without `cdk.out`. With the optional `aws` extra, `validate`, `apply`, `audit`, `finalize` and `narrow` check the plan with IAM Access Analyzer, create and update the roles (dry run by default, additive only), compare live roles with the plan and, after the first deploy, replace deploy-time patterns and the Cognito placeholder. A trust document that is wide or outside the account is refused, before and after every write. ([#2615](https://github.com/awslabs/visual-asset-management-system/issues/2615))
 
 **Key fixes:**
 
