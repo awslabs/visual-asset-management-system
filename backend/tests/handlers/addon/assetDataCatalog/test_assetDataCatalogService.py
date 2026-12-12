@@ -1142,3 +1142,119 @@ def test_the_marker_window_covers_the_launchers_redelivery(world):
     assert f"QUEUE_MAX_RECEIVE_COUNT = {st.LAUNCHER_MAX_RECEIVE_COUNT};" in text
     assert f"cdk.Duration.seconds({st.LAUNCHER_VISIBILITY_TIMEOUT_SECONDS})" in text
     assert st.REPROCESS_MARKER_TTL_SECONDS == 960 * 3 + 900
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Round 3: a refused request never writes a marker, so no concurrent caller is told a run is queued (D1)
+# --------------------------------------------------------------------------------------------------------------
+
+def _slow(world, delay=0.25):
+    """Hold each S3 read for a moment so that concurrent callers overlap in the pre-flight and the HeadObject,
+    which is where the round-2 code held a claim that a refusal then released."""
+    real_list, real_head = world.s3.list_objects_v2, world.s3.head_object
+
+    def list_objects_v2(**kwargs):
+        time.sleep(delay)
+        return real_list(**kwargs)
+
+    def head_object(**kwargs):
+        time.sleep(delay)
+        return real_head(**kwargs)
+
+    world.s3.list_objects_v2, world.s3.head_object = list_objects_v2, head_object
+
+
+def _concurrent(world, body, calls=8):
+    barrier = threading.Barrier(calls)
+    lock = threading.Lock()
+    real_update = world.catalog.update_item
+
+    def locked_update(**kwargs):
+        with lock:  # DynamoDB applies one conditional write to an item at a time; moto does not lock
+            return real_update(**kwargs)
+
+    world.catalog.update_item = locked_update
+
+    def call(_):
+        barrier.wait()
+        return _run(_a3(body))
+
+    with ThreadPoolExecutor(max_workers=calls) as pool:
+        return list(pool.map(call, range(calls)))
+
+
+def _marker_records(world):
+    items = world.catalog.scan()["Items"]
+    return [item for item in items if item["recordKey"].startswith("REPROCESS#")]
+
+
+def _assert_nothing_claimed(world):
+    assert world.sqs.send_message.call_count == 0
+    assert _marker_records(world) == []
+    assert "pendingReprocessRunId" not in world.pending()
+    assert _body(_run(_a1()))["catalogStatus"] == "ready"
+
+
+def test_d1_concurrent_whole_asset_with_an_invalid_schema_json_is_all_refused(world):
+    world.asset()
+    world.record()
+    world.s3.objects["a1/catalog/schema.json"] = b'{"schemaVersion": 2, "tables": []}'
+    _slow(world)
+    answers = _concurrent(world, None)
+    assert [a["statusCode"] for a in answers] == [400] * 8
+    assert all(_body(a)["code"] == "DATA_CATALOG_CATALOG_FOLDER_CONFLICT" for a in answers)
+    _assert_nothing_claimed(world)
+
+
+def test_d1_concurrent_single_file_with_a_folder_conflict_is_all_refused(world):
+    world.asset()
+    world.record()
+    world.s3.objects.update({"a1/x.csv": b"1", "a1/catalog/schema.json": VALID_SCHEMA, "a1/catalog/notes.txt": b"x"})
+    _slow(world)
+    answers = _concurrent(world, {"relativeFileKey": "/x.csv"})
+    assert [a["statusCode"] for a in answers] == [400] * 8
+    _assert_nothing_claimed(world)
+
+
+def test_d1_concurrent_single_missing_file_is_all_404(world):
+    world.asset()
+    world.record()
+    _slow(world)
+    answers = _concurrent(world, {"relativeFileKey": "/absent.csv"})
+    assert [a["statusCode"] for a in answers] == [404] * 8
+    assert all(_body(a) == {"message": "File not found"} for a in answers)
+    _assert_nothing_claimed(world)
+
+
+@pytest.mark.parametrize("body", [None, {"relativeFileKey": "/x.csv"}])
+def test_d1_two_concurrent_valid_calls_send_exactly_once_even_with_slow_reads(world, body):
+    world.asset()
+    world.record()
+    world.s3.objects["a1/x.csv"] = b"1"
+    _slow(world)
+    answers = _concurrent(world, body, calls=2)
+    bodies = [_body(a) for a in answers]
+    assert sorted(b["status"] for b in bodies) == ["alreadyQueued", "queued"]
+    assert world.sqs.send_message.call_count == 1
+    assert len({b["runId"] for b in bodies}) == 1
+
+
+def test_d1_distinct_missing_file_names_write_no_marker_and_send_nothing(world):
+    world.asset()
+    world.record()
+    for index in range(200):
+        assert _run(_a3({"relativeFileKey": f"/missing-{index}.csv"}))["statusCode"] == 404
+    assert _marker_records(world) == []
+    world.sqs.send_message.assert_not_called()
+
+
+def test_d1_a_live_marker_answers_from_one_read_without_the_preflight(world):
+    world.asset()
+    world.record()
+    world.s3.objects["a1/x.csv"] = b"1"
+    first = _body(_run(_a3({"relativeFileKey": "/x.csv"})))
+    calls_before = len(world.s3.calls)
+    again = _body(_run(_a3({"relativeFileKey": "/x.csv"})))
+    assert again == {"runId": first["runId"], "status": "alreadyQueued"}
+    assert len(world.s3.calls) == calls_before
+    assert world.sqs.send_message.call_count == 1

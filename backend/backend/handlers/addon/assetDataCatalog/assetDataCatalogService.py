@@ -366,6 +366,14 @@ def _claim_marker(key: Dict[str, str], run_id: str, now_epoch: float, *, require
     return "unrecorded", None
 
 
+def _live_marker(key: Dict[str, str], now_epoch: float) -> Optional[str]:
+    """The run id of a live marker at ``key``, or None (no record, no marker, or a stale one). One read."""
+    record = catalog_state_table.get_item(Key=key, ConsistentRead=True).get("Item")
+    if record and marker_is_live(record.get("pendingReprocessRunId"), record.get("pendingReprocessSince"), now_epoch):
+        return str(record["pendingReprocessRunId"])
+    return None
+
+
 def _release_marker(key: Dict[str, str], run_id: str) -> None:
     """Remove this run's marker, conditioned on the run id, so another run's marker is left alone."""
     try:
@@ -419,48 +427,50 @@ def _reprocess(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database
         if nested.holder(key) is not None:
             return general_error(status_code=404, body={"message": FILE_NOT_FOUND_MESSAGE}, event=event)
 
-    # Coalesce before any bucket read: a second request for the same asset (or the same file) while the first is
-    # still in flight answers alreadyQueued, so the pre-flight, HeadObject and a workflow run are not repeated.
-    # A marker older than the launcher's redelivery window is stale and the claim replaces it.
-    run_id = uuid.uuid4().hex
-    now_epoch = _now_epoch()
+    # A marker means a launch message was sent (it is written only just before the send), so a live one is an
+    # honest alreadyQueued. A request that ends in a refusal (a folder conflict, a missing file) writes no marker
+    # and is never answered as queued, so a concurrent caller cannot be told a run is coming that never is. A marker
+    # older than the launcher's redelivery window is stale and the claim replaces it.
     marker_key = (catalog_state_key(database_id, asset_id, ASSET_RECORD_KEY) if relative == "/"
                   else _file_marker_key(database_id, asset_id, relative))
+    pending_run = _live_marker(marker_key, _now_epoch())
+    if pending_run is not None:
+        return _already_queued(event, database_id, asset_id, relative, pending_run)  # a repeat costs one read
+
+    if not run_preflight(s3, bucket_name, asset_root, _schema_is_valid, holder=nested.holder).ok:
+        return _folder_conflict(event)
+    version_id = ""
+    if key is not None:
+        try:
+            version_id = s3.head_object(Bucket=bucket_name, Key=key).get("VersionId") or ""
+        except ClientError as error:
+            if not _is(error, "404", "NoSuchKey", "NotFound"):
+                raise
+            return general_error(status_code=404, body={"message": FILE_NOT_FOUND_MESSAGE}, event=event)
+
+    # Claim immediately before the send. Of concurrent valid calls one wins the conditional write and sends; the
+    # others read its run id and answer alreadyQueued. The claim is released only when the send fails.
+    run_id = uuid.uuid4().hex
+    now_epoch = _now_epoch()
     outcome, pending_run = _claim_marker(marker_key, run_id, now_epoch, require_record=(relative == "/"))
     if outcome == "pending":
         return _already_queued(event, database_id, asset_id, relative, pending_run)
     try:
-        if not run_preflight(s3, bucket_name, asset_root, _schema_is_valid, holder=nested.holder).ok:
-            response = _folder_conflict(event)
-        else:
-            response = None
-            version_id = ""
-            if key is not None:
-                try:
-                    version_id = s3.head_object(Bucket=bucket_name, Key=key).get("VersionId") or ""
-                except ClientError as error:
-                    if not _is(error, "404", "NoSuchKey", "NotFound"):
-                        raise
-                    response = general_error(status_code=404, body={"message": FILE_NOT_FOUND_MESSAGE}, event=event)
-            if response is None:
-                sqs_client.send_message(
-                    QueueUrl=_env("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"),
-                    MessageBody=_launch_message(database_id, asset_id, relative, version_id, run_id))
-                group_id = compose_execution_group_id(run_id)
-                changes = ({"pendingReprocessRunId": run_id, "pendingReprocessSince": iso_at(now_epoch)}
-                           if outcome == "recorded" and relative == "/" else None)
-                log_action(event, "assetDataCatalogReprocess", entity_id=asset_id, database_id=database_id,
-                           asset_id=asset_id, changes=changes,
-                           details={"relativeFileKey": relative, "result": "queued", "executionGroupId": group_id})
-                body = DataCatalogReprocessResponseModel(runId=run_id, executionGroupId=group_id, status="queued")
-                return success(body=body.dict(exclude_none=True))
+        sqs_client.send_message(
+            QueueUrl=_env("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"),
+            MessageBody=_launch_message(database_id, asset_id, relative, version_id, run_id))
     except Exception:
         if outcome == "recorded":
             _release_marker(marker_key, run_id)
         raise
-    if outcome == "recorded":
-        _release_marker(marker_key, run_id)  # nothing was queued: the claim must not block the next request
-    return response
+    group_id = compose_execution_group_id(run_id)
+    changes = ({"pendingReprocessRunId": run_id, "pendingReprocessSince": iso_at(now_epoch)}
+               if outcome == "recorded" and relative == "/" else None)
+    log_action(event, "assetDataCatalogReprocess", entity_id=asset_id, database_id=database_id, asset_id=asset_id,
+               changes=changes,
+               details={"relativeFileKey": relative, "result": "queued", "executionGroupId": group_id})
+    body = DataCatalogReprocessResponseModel(runId=run_id, executionGroupId=group_id, status="queued")
+    return success(body=body.dict(exclude_none=True))
 
 
 # --------------------------------------------------------------------------------------------------------------
