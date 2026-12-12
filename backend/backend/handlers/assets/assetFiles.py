@@ -755,7 +755,8 @@ def classify_move_change_source(source_path, dest_path):
     dest_parent = dest_path.rsplit("/", 1)[0] if "/" in dest_path else ""
     return VAMS_CHANGE_SOURCE_FILE_RENAME if src_parent == dest_parent else VAMS_CHANGE_SOURCE_FILE_MOVE
 
-def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, source_asset_id: str = None, source_database_id: str = None, dest_asset_id: str = None, dest_database_id: str = None, change_source: str = None, change_user_id: str = None, source_rel_path: str = None) -> bool:
+def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, source_asset_id: str = None, source_database_id: str = None, dest_asset_id: str = None, dest_database_id: str = None, change_source: str = None, change_user_id: str = None, source_rel_path: str = None,
+                   raise_metadata_refusal: bool = False) -> bool:
     """Copy an S3 object from one location to another, handling large files with multipart copy
 
     Args:
@@ -770,9 +771,14 @@ def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
         change_source: Change source for provenance tracking (optional)
         change_user_id: User ID for provenance tracking (optional)
         source_rel_path: Source relative path for provenance tracking (optional)
+        raise_metadata_refusal: Raise the metadata refusal message instead of returning False when
+            Amazon S3 cannot store the destination's user metadata (optional)
 
     Returns:
         True if successful, False otherwise
+
+    Raises:
+        VAMSGeneralErrorResponse: With ``raise_metadata_refusal``, when the user metadata is refused
     """
     try:
         # Check if we need to update metadata (when copying to a different asset or tracking provenance)
@@ -826,6 +832,9 @@ def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
             )
         return True
     except Exception as e:
+        if raise_metadata_refusal and is_metadata_refusal(e):
+            logger.warning(f"Object metadata refused copying S3 object to {dest_key}: {type(e).__name__}")
+            raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
         logger.exception(f"Error copying S3 object from {source_key} to {dest_key}: {e}")
         return False
 
@@ -1398,7 +1407,7 @@ def validate_cross_asset_permissions(source_asset: Dict, dest_asset: Dict, claim
 
 def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, change_source: str = None,
                    change_user_id: str = None, from_db: str = None, from_asset: str = None, from_path: str = None,
-                   marker_history: Optional[Dict] = None) -> bool:
+                   marker_history: Optional[Dict] = None, raise_metadata_refusal: bool = False) -> bool:
     """Move an S3 object from one location to another
 
     Args:
@@ -1411,9 +1420,14 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
         from_db/from_asset/from_path: Source provenance for move/rename (optional)
         marker_history: databaseId, assetId, path (the source's listed path), changeSource and userId of the
             delete marker the move leaves at the source, recorded in the file version history (optional)
+        raise_metadata_refusal: Raise the metadata refusal message instead of returning False when
+            Amazon S3 cannot store the destination's user metadata; the source is left in place (optional)
 
     Returns:
         True if successful, False otherwise
+
+    Raises:
+        VAMSGeneralErrorResponse: With ``raise_metadata_refusal``, when the user metadata is refused
     """
     try:
         # Check if we need to update metadata for provenance tracking
@@ -1471,6 +1485,9 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
 
         return True
     except Exception as e:
+        if raise_metadata_refusal and is_metadata_refusal(e):
+            logger.warning(f"Object metadata refused moving S3 object to {dest_key}: {type(e).__name__}")
+            raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
         logger.exception(f"Error moving S3 object from {source_key} to {dest_key}: {e}")
         return False
 
@@ -3556,7 +3573,9 @@ def copy_file(databaseId: str, assetId: str, source_path: str, dest_path: str, d
         dest_database_id=effective_dest_db,
         change_source=VAMS_CHANGE_SOURCE_FILE_COPY,
         change_user_id=acting_user,
-        source_rel_path=source_path
+        source_rel_path=source_path,
+        # A copy whose metadata is over the Amazon S3 limit answers the message that names it
+        raise_metadata_refusal=True
     )
 
     if not success:
@@ -3741,6 +3760,8 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
         marker_history={'databaseId': databaseId, 'assetId': assetId,
                         'path': _relative_to_location(base_key, source_key),
                         'changeSource': change_source, 'userId': acting_user},
+        # A move or rename whose metadata is over the Amazon S3 limit answers the message that names it
+        raise_metadata_refusal=True,
     )
 
     if not success:
