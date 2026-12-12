@@ -1,0 +1,309 @@
+#  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#  SPDX-License-Identifier: Apache-2.0
+
+"""The plan of a catalog run (spec 7.3, ResolveSchemaTask): which files need work and how.
+
+Pure apart from the reads ``reuse_lookup`` makes (HEAD and list calls the caller supplies). Every key is built with
+``dataCatalogKeys``: this module slices the asset root off a listed key and never strips slashes, so ``//x.csv`` is
+never read as ``/x.csv``.
+
+A plan item has one of five modes. ``skip`` is counted and not mapped; ``reuse`` copies the parts of a catalogued
+source version; ``extract`` decodes the file into its table; ``inPlaceCheck`` validates a file of an ``inPlace``
+or ``catalog`` table against its declared columns and writes nothing; ``indexOnly`` writes the ``file_index`` row.
+"""
+
+import copy
+import hashlib
+import json
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import dataCatalogKeys
+from catalogConstants import REASON_IN_PLACE_NOT_EXCLUSIVE
+from catalogInference import ListedFile, match_table
+from dataCatalogKeys import has_empty_segment
+from folderExclusivity import check_exclusive
+from schemaEvolution import ADDITIVE, classify_column_change
+
+PLAN_MODES = ("skip", "reuse", "extract", "inPlaceCheck", "indexOnly")
+MODE_SKIP, MODE_REUSE, MODE_EXTRACT, MODE_IN_PLACE_CHECK, MODE_INDEX_ONLY = PLAN_MODES
+
+CATALOG_PREFIX = "/catalog/"
+PREVIEW_MARKER = ".previewFile."
+# The folder names VAMS keeps for its own data (backend common/s3PathPatterns.RESERVED_S3_PREFIX_FOLDERS; a drift
+# test compares the two). A key with one of them as a path segment is system data and never a file of the asset.
+RESERVED_SEGMENTS = frozenset({"pipeline", "pipelines", "preview", "previews", "temp-upload", "temp-uploads",
+                               "workspace", "workspaces"})
+REASON_REPROCESS = "reprocess"
+REASON_CATALOG_EDIT = "catalogEdit"
+FILE_RECORD_PREFIX = "FILE#"
+STATE_CURRENT = "current"
+CONTAINER_FORMATS = ("mcap", "bag")
+
+
+@dataclass(frozen=True)
+class PlanFile:
+    """One object version the run considers. ``etag`` and ``last_modified`` are change hints, never identity."""
+
+    relative_key: str
+    version_id: str
+    size: int
+    last_modified: Any = None
+    etag: str = ""
+
+    def as_listed(self) -> ListedFile:
+        return ListedFile(self.relative_key, self.version_id, self.size, self.last_modified)
+
+
+@dataclass
+class ListedKeys:
+    relative_keys: List[str] = field(default_factory=list)
+    empty_segment: List[str] = field(default_factory=list)
+    nested: int = 0
+
+
+@dataclass
+class ExclusivityResult:
+    document: Dict[str, Any]
+    tables_to_deregister: List[Dict[str, str]]
+
+
+@dataclass
+class ColumnClassification:
+    column_changes: Dict[str, str]
+    additive_only: bool
+
+
+@dataclass
+class Plan:
+    items: List[Dict[str, Any]]
+    counts: Dict[str, int]
+    hint_refresh: Dict[str, Dict[str, Any]]
+    tables_to_deregister: List[Dict[str, str]]
+    column_changes: Dict[str, str]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Listing
+# ---------------------------------------------------------------------------------------------------------------
+
+def listed_relative_keys(asset_root: str, s3_keys: Iterable[str], exclude_locations: Sequence[str]) -> ListedKeys:
+    """Turn listed S3 keys into the run's files. For each key, in order: a key that starts with an
+    ``exclude_locations`` entry belongs to a nested asset and is counted in ``nested``; the path is
+    ``canonical_relative_key(asset_root, key)`` (the root sliced off, one leading ``/``, nothing stripped); a path
+    with an empty segment goes to ``empty_segment`` (listing order) and is left out; every other path is in
+    ``relative_keys``. Raises ``ValueError`` for a key outside the root."""
+    result = ListedKeys()
+    for key in s3_keys:
+        if any(key.startswith(location) for location in exclude_locations):
+            result.nested += 1
+            continue
+        path = dataCatalogKeys.canonical_relative_key(asset_root, key)
+        if has_empty_segment(path):
+            result.empty_segment.append(path)
+            continue
+        result.relative_keys.append(path)
+    return result
+
+
+def is_system_or_marker(relative_key: str) -> bool:
+    """True for a key that is not a file of the asset: a folder marker, the init marker, a ``.previewFile.``
+    object or a key with a reserved folder name as a path segment."""
+    if relative_key.endswith("/") or relative_key.endswith("/init"):
+        return True
+    if PREVIEW_MARKER in relative_key:
+        return True
+    return any(segment in RESERVED_SEGMENTS for segment in relative_key.split("/"))
+
+
+def candidate_keys(relative_keys: Iterable[str]) -> List[str]:
+    """The keys the run considers: outside ``catalog/``, and not a marker, a preview or system data."""
+    return [key for key in relative_keys if not key.startswith(CATALOG_PREFIX) and not is_system_or_marker(key)]
+
+
+def exclusivity_keys(relative_keys: Iterable[str]) -> List[str]:
+    """The keys folder exclusivity is judged on: every key under the root outside ``catalog/``, folder markers
+    dropped and nothing else excluded (a ``.previewFile.`` object counts)."""
+    return [key for key in relative_keys if not key.startswith(CATALOG_PREFIX) and not key.endswith("/")]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Documents
+# ---------------------------------------------------------------------------------------------------------------
+
+def columns_hash(table: Dict[str, Any]) -> str:
+    """The hash of a table's columns in declaration order (name, type and nullability). Written to
+    ``TABLE#.columnsHash`` at commit."""
+    payload = json.dumps([{"name": c["name"], "type": c["type"], "nullable": c.get("nullable", True)}
+                          for c in table["columns"]], separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def apply_exclusivity(document: Dict[str, Any], schema_source: str, all_keys: Sequence[str]) -> ExclusivityResult:
+    """Re-check every ``inPlace`` table's folder exclusivity (spec 5.4). A table whose folder is not exclusive is
+    left out of a ``user`` document and listed in ``tables_to_deregister``; in an ``inferred`` document it becomes
+    an ``extract`` table. The input document is not changed."""
+    planning = copy.deepcopy(document)
+    deregister: List[Dict[str, str]] = []
+    kept: List[Dict[str, Any]] = []
+    for table in planning.get("tables", []):
+        if table.get("source") == "inPlace":
+            prefix = "/" + table["location"]
+            below = [key for key in all_keys if key.startswith(prefix)]
+            if check_exclusive(table, below) is not None:
+                if schema_source == "user":
+                    deregister.append({"table": table["name"], "reason": REASON_IN_PLACE_NOT_EXCLUSIVE})
+                    continue
+                table["source"] = "extract"
+        kept.append(table)
+    planning["tables"] = kept
+    return ExclusivityResult(planning, deregister)
+
+
+def classify_columns(previous_document: Optional[Dict[str, Any]], document: Dict[str, Any]) -> ColumnClassification:
+    """Classify the column change of each ``extract`` table present in both documents whose ``columns_hash``
+    differs. ``additive_only`` is true when every change is additive and the previous document with those tables'
+    columns replaced by the current ones has the current ``schemaHash``: nothing else about the schema changed, so
+    existing parts stay valid (Parquet columns resolve by name)."""
+    if previous_document is None:
+        return ColumnClassification({}, False)
+    previous_by_name = {t["name"]: t for t in previous_document.get("tables", [])}
+    changes: Dict[str, str] = {}
+    for table in document.get("tables", []):
+        old = previous_by_name.get(table["name"])
+        if old is None or table.get("source") != "extract" or old.get("source") != "extract":
+            continue
+        if columns_hash(old) != columns_hash(table):
+            changes[table["name"]] = classify_column_change(old, table)
+    if not changes or any(value != ADDITIVE for value in changes.values()):
+        return ColumnClassification(changes, False)
+    current_by_name = {t["name"]: t for t in document.get("tables", [])}
+    carried = copy.deepcopy(previous_document)
+    for table in carried.get("tables", []):
+        if table["name"] in changes:
+            table["columns"] = copy.deepcopy(current_by_name[table["name"]]["columns"])
+    return ColumnClassification(changes, dataCatalogKeys.schema_hash(carried) == dataCatalogKeys.schema_hash(document))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The plan
+# ---------------------------------------------------------------------------------------------------------------
+
+def _iso(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
+def table_names_for(document: Dict[str, Any], table: Dict[str, Any]) -> List[str]:
+    """The tables a file belongs to: its owner (the first table whose ``match`` fits) and, for a container format,
+    the topic tables that share the owner's location, format and ``match``."""
+    names = [table["name"]]
+    if table.get("format") in CONTAINER_FORMATS:
+        names.extend(other["name"] for other in document.get("tables", [])
+                     if other is not table and other.get("format") == table.get("format")
+                     and other.get("location") == table.get("location") and other.get("match") == table.get("match"))
+    return names
+
+
+def _is_current(row: Dict[str, Any]) -> bool:
+    return row.get("state", STATE_CURRENT) == STATE_CURRENT
+
+
+def _hint_attributes(file: PlanFile) -> Dict[str, Any]:
+    return {"sourceSize": file.size, "sourceLastModified": _iso(file.last_modified), "sourceETag": file.etag}
+
+
+def _reuse_from(file: PlanFile, document: Dict[str, Any], schema_hash: str, rows: List[Dict[str, Any]],
+                reuse_lookup: Any, context: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """The source a file's parts can be copied from, or ``None``: the catalogued version the pinned version's
+    ``vams-change*from`` keys name, or an archived row for the key. The source row's ``schemaHash`` must equal the
+    current one, its parts must be readable and its content identity must equal the file's."""
+    candidates: List[Tuple[Dict[str, str], Dict[str, Any]]] = []
+    stamp = reuse_lookup.source_stamp(file.relative_key, file.version_id)
+    if stamp:
+        row = reuse_lookup.source_row(stamp["databaseId"], stamp["assetId"], stamp["relativeFileKey"],
+                                      stamp["versionId"])
+        if row:
+            candidates.append((stamp, row))
+    for row in rows:
+        if row.get("state") == "archived":
+            candidates.append(({"databaseId": context["databaseId"], "assetId": context["assetId"],
+                                "relativeFileKey": file.relative_key, "versionId": row.get("versionId", "")}, row))
+    for source, row in candidates:
+        if row.get("schemaHash") != schema_hash:
+            continue
+        identity = reuse_lookup.content_identity(file.relative_key, file.version_id)
+        if not identity or row.get("contentIdentity") != identity:
+            continue
+        locations = reuse_lookup.part_locations(row, source)
+        if locations:
+            return {"databaseId": source["databaseId"], "assetId": source["assetId"],
+                    "relativeFileKey": source["relativeFileKey"], "versionId": source["versionId"],
+                    "locations": locations}
+    return None
+
+
+def build_plan(files: Sequence[PlanFile], document: Dict[str, Any], schema_hash: str,
+               file_rows: Dict[str, List[Dict[str, Any]]], reason: str, repair_key: Optional[str],
+               reuse_lookup: Any, additive_carry_from: Optional[str] = None,
+               context: Optional[Dict[str, str]] = None,
+               tables_to_deregister: Optional[List[Dict[str, str]]] = None,
+               column_changes: Optional[Dict[str, str]] = None) -> Plan:
+    """One plan item per file that needs work, and the counts of the rest.
+
+    ``file_rows`` maps a ``relativeFileKey`` to its ``FILE#`` rows. A ``current`` row for the same key and version
+    and ``schemaHash`` makes the file a skip; so does a row of another version with an equal ``contentIdentity`` and
+    ``schemaHash`` (the key is then in ``hint_refresh`` with the new version's hints). With ``additive_carry_from``
+    (the previous ``schemaHash``, passed only when the change was additive) a current row of the same version under
+    that hash is a skip too, and the key joins ``hint_refresh`` with the new ``schemaHash``. ``reason`` ``reprocess``
+    forces every file, ``catalogEdit`` the file ``repair_key`` names; a forced file is neither skipped nor reused.
+    ``reuse_lookup`` supplies ``content_identity``, ``source_stamp``, ``source_row`` and ``part_locations``; it is
+    called only for a file that needs the answer."""
+    context = context or {"databaseId": "", "assetId": ""}
+    items: List[Dict[str, Any]] = []
+    hint_refresh: Dict[str, Dict[str, Any]] = {}
+    skipped = 0
+    for file in sorted(files, key=lambda f: f.relative_key):
+        key = file.relative_key
+        rows = file_rows.get(key, [])
+        forced = reason == REASON_REPROCESS or (reason == REASON_CATALOG_EDIT and key == repair_key)
+        if not forced:
+            same = [r for r in rows if _is_current(r) and r.get("versionId") == file.version_id]
+            if any(r.get("schemaHash") == schema_hash for r in same):
+                skipped += 1
+                continue
+            carried = [r for r in same if additive_carry_from and r.get("schemaHash") == additive_carry_from]
+            if carried:
+                skipped += 1
+                hint_refresh[key] = {"recordKey": carried[0]["recordKey"], "schemaHash": schema_hash}
+                continue
+            others = [r for r in rows if _is_current(r) and r.get("versionId") != file.version_id
+                      and r.get("schemaHash") == schema_hash and r.get("contentIdentity")]
+            if others:
+                identity = reuse_lookup.content_identity(key, file.version_id)
+                match = next((r for r in others if identity and r.get("contentIdentity") == identity), None)
+                if match is not None:
+                    skipped += 1
+                    hint_refresh[key] = dict(_hint_attributes(file), recordKey=match["recordKey"])
+                    continue
+        table = match_table(document, key)
+        item: Dict[str, Any] = {"relativeFileKey": key, "versionId": file.version_id, "size": file.size,
+                                "lastModified": _iso(file.last_modified), "sourceKey": dataCatalogKeys.source_key(key),
+                                "tableNames": []}
+        if table is None:
+            item["mode"] = MODE_INDEX_ONLY
+        elif table.get("source") == "extract":
+            item["tableNames"] = table_names_for(document, table)
+            reuse = None if forced else _reuse_from(file, document, schema_hash, rows, reuse_lookup, context)
+            if reuse:
+                item["mode"], item["reuseFrom"] = MODE_REUSE, reuse
+            else:
+                item["mode"] = MODE_EXTRACT
+        else:
+            item["mode"] = MODE_IN_PLACE_CHECK
+            item["tableNames"] = [table["name"]]
+        items.append(item)
+    counts = {"considered": len(files), "skippedAlreadyCatalogued": skipped}
+    return Plan(items, counts, hint_refresh, list(tables_to_deregister or []), dict(column_changes or {}))

@@ -71,3 +71,26 @@ ARCHIVED_DATABASE_SUFFIX = "#deleted"
 
 CROSS_REGION_CAUSE = "This asset's bucket is in another AWS Region, which Data Catalog does not support."
 NOT_SET_CAUSE = "Asset is not set for Data Catalog"
+
+# The ASSET record of an asset's catalog-state partition and its states (backend dataCatalogState.py; the state
+# test ties each value to its source).
+ASSET_RECORD_KEY = "ASSET"
+STATE_ENABLING = "enabling"
+STATE_ENABLED = "enabled"
+STATE_DEREGISTERING = "deregistering"
+STATE_DEREGISTERED = "deregistered"
+CATALOG_LIST_PARTITION = "assetCatalog"
+OPEN_RUNS_MAX = 20
+CLAIM_TTL_SECONDS = 41400
+COMMIT_LEASE_SECONDS = 960
+
+# The S0a record (2026-12-11): a root with a "_"- or "."-leading segment reads, so the hidden-root-segment refusal is
+# lifted; only names below a table Location are hidden. Equal to the backend's value in addonAssetCapabilities.py,
+# which the gate test compares.
+HIDDEN_ROOT_SEGMENTS_SUPPORTED = True
+
+# A per-table report reason, never a failureReason.
+REASON_IN_PLACE_NOT_EXCLUSIVE = "inPlaceLocationNotExclusive"
+
+# The empty-segment paths a run records (the report's skipped cap).
+LISTING_SKIPS_MAX = 1000
