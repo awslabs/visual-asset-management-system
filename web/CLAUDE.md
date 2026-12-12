@@ -890,8 +890,8 @@ Rules:
     context (a toast raised inside the asset page's full-screen viewer is not on screen). ESLint's
     built-in `no-alert` rule, an error for `web/src/**` in the root `eslint.config.mjs`, reports all
     three; the existing `confirm()` prompts in the orchestration pages carry a line-level
-    `eslint-disable-next-line no-alert` comment that gives the reason, and a new call needs the
-    same.
+    `eslint-disable-next-line no-alert` comment that gives the reason; they are the only
+    exceptions, and no new call is added.
 -   **Always confirm success when the surface disappears.** A form that closes or a page that navigates
     away on save gives no other feedback.
 -   **Keep an inline message too where it has context** — a dialog-scoped failure, or a validation
