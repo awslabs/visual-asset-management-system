@@ -199,7 +199,7 @@ only what it registered. Turn a built-in off through the deployment configuratio
 
 ### Upgrading with pre-created roles
 
-A deployment that sets `app.iamRoleConfig.useCustomVamsStackRoles` with `generateReportOnly` set to `false` needs extra steps before Step 4. Synthesis fails while a new role has no mapping, but it does not detect new or changed statements on a role that is already mapped. Build the mapped synthesis report on the target version, compare it with the report of the deployed version (normalise the CDK token numbers first), apply additive role changes before the deployment and removals after it, as [Deploy with pre-created IAM roles](precreated-iam-roles.md#updating-with-pre-created-roles) describes.
+A deployment that sets `app.iamRoleConfig.useCustomVamsStackRoles` with `generateReportOnly` set to `false` needs extra steps before Step 4. Synthesis fails while a new role has no mapping, but it does not detect new or changed statements on a role that is already mapped. Build the mapped synthesis report on the target version, compare it with the report of the deployed version (normalise the CDK token numbers first), apply additive role changes before the deployment and removals after it, as [Deploy with pre-created IAM roles](precreated-iam-roles.md#updating-with-pre-created-roles) describes. The `diff` and `apply` commands of the [IAM roles tool](precreated-iam-roles-tool.md#updating-vams-with-the-tool) do the comparison and the additive and removal steps.
 
 ### Step 5: Post-update verification
 
@@ -1597,3 +1597,4 @@ A rollback deployment creates its own tables; it does not reattach the ones a re
 -   [Uninstall the solution](uninstall.md)
 -   [Configuration reference](configuration-reference.md)
 -   [Deploy with pre-created IAM roles](precreated-iam-roles.md)
+-   [IAM roles tool](precreated-iam-roles-tool.md)
