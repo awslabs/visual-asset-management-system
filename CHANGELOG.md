@@ -29,6 +29,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **Security** Dependency update: `dompurify` 3.5.1 (`web/`, the Cesium 3D Tileset viewer install in `web/customInstalls/cesium`, and the documentation site) and `ws` 8.23.1 (`web/` test tooling and the documentation site's dev server). Lockfiles only.
+
 ### Known Outstanding Issues
 
 ### Troubleshooting
