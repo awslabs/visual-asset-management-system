@@ -1,0 +1,24 @@
+{
+    "workflowName": "SYSTEM - Asset Data Catalog Catalog",
+    "category": "SYSTEM - Data Catalog",
+    "description": "Runs the SYSTEM Asset Data Catalog catalog pipeline on one asset. Started by the Asset Data Catalog add-on, one run at a time per asset. A system workflow: read-only through the API except its enabled switch.",
+    "isSystem": true,
+    "systemConfig": {
+        "inputFileArity": "one",
+        "assetScope": {
+            "crossAssetAllowed": false,
+            "singleAssetOnly": true,
+            "wholeAssetAllowed": true,
+            "folderAllowed": false
+        },
+        "inputFileFilters": {
+            "allow": ["*"],
+            "exclude": ["*.previewFile.*"]
+        },
+        "concurrencyRestriction": "perInputFileVersion",
+        "outputTarget": {
+            "locationType": "asset",
+            "allowOverride": false
+        }
+    }
+}

@@ -145,7 +145,12 @@ This section records the rules the add-on stack keeps, each with the test that p
 
 This section records the catalog system pipeline the add-on stack builds from `backendPipelines/system/assetDataCatalog/`.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   The add-on stack builds the pipeline while its sources stay under `backendPipelines/system/assetDataCatalog/` (`lambda/`, `vamsSchema/`). The bundle is an `isSystem` bundle with the category `SYSTEM - Data Catalog`; its ids (`system-asset-data-catalog`, template `system-asset-data-catalog-default`) are restated in `lambda/catalogConstants.py` and tied to `addonSystemPipelines.ts` and `addonConstants.py` by `test_sysdata_catalog_constants.py`.
+-   Every client in `lambda/` comes from `catalogClients.py` (adaptive retry). vamsExecute's openPipeline invoke makes one botocore attempt through `open_pipeline_invoke_client` (read timeout 910 s, above openPipeline's 900 s) and retries only a throttle through `invoke_open_pipeline`. No module under `lambda/` calls Parameter Store or names a Region literal; every name and setting arrives as an environment variable. `test_sysdata_catalog_clients.py` scans for all three.
+-   `lambda/` is a uv project (`pyproject.toml`, `uv.lock`, the hashed `requirements.txt` the image installs with `--require-hashes --only-binary=:all:`), and the image runs as a non-root user. `catalogEntrypoint.sh` runs `python -m fargateExtract` when `CATALOG_RUN_MODE=batch` and the Lambda runtime otherwise.
+-   The asset root is the manifest's `outputTarget.assetRootS3Key`, the nested locations are the input entry's `excludeLocations`, and the relative key is `resolved_file_key` unchanged (an empty segment stays one); no handler builds a root from a bucket prefix and an asset id, or searches a key for the asset id.
+-   The byte copies (`manifestHelper.py`, `customLogging/logger.py`, `executionLogKeys.py`, `dataCatalogKeys.py`, `workflowProvenance.py`) are pinned by `test_sysdata_catalog_vendored_copies.py`. The pipeline joins the convention lists in `backendPipelines/tests/` (the manifest-helper copies, the same-Region-only vamsExecute class, the logger copies, the openPipeline handler count) and the compliance `SYSTEM_IDS` map.
+-   The page that documents it is `docs/developer/asset-data-catalog/catalog-pipeline.md`.
 
 ### AWS WAF
 

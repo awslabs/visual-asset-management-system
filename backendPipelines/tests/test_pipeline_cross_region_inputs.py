@@ -55,6 +55,7 @@ MANIFEST_HELPER_COPIES = (
     "backendPipelines/preview/3dThumbnail/lambda/manifestHelper.py",
     "backendPipelines/preview/pcPotreeViewer/lambda/manifestHelper.py",
     "backendPipelines/simulation/isaacLabTraining/lambda/manifestHelper.py",
+    "backendPipelines/system/assetDataCatalog/lambda/manifestHelper.py",
     "backendPipelines/system/genAiMetadata/lambda/manifestHelper.py",
     "backendPipelines/utility/zipArchive/lambda/manifestHelper.py",
 )
@@ -87,10 +88,12 @@ REGION_CONSUMING_VAMS_EXECUTE = (
 )
 
 # Private-subnet pipelines that hand s3:// locations to a third-party container image whose SDK VAMS
-# does not control, and the Miris upload, whose container reads the asset and writes its metadata with a
-# client for the deployment Region: same-Region only, rejected at vamsExecute.
+# does not control, the Miris upload, whose container reads the asset and writes its metadata with a
+# client for the deployment Region, and the asset data catalog catalog, whose tables Athena and Glue read
+# only in the deployment Region: same-Region only, rejected at vamsExecute.
 SAME_REGION_ONLY_VAMS_EXECUTE = (
     "backendPipelines/addon/conversion/mirisUpload/lambda/vamsExecuteMirisUpload.py",
+    "backendPipelines/system/assetDataCatalog/lambda/vamsExecuteAssetDataCatalogPipeline.py",
     "backendPipelines/multi/modelOps/lambda/vamsExecuteModelOps.py",
     "backendPipelines/multi/rapidPipeline/lambda/vamsExecuteRapidPipeline.py",
     "backendPipelines/multi/rapidPipelineEKS/lambda/vamsExecuteRapidPipelineEKS.py",

@@ -14,6 +14,27 @@ The catalog runs as the system pipeline and workflow `system-asset-data-catalog`
 
 Catalog runs are system runs under the trigger value `System-AssetDataCatalog`, and their execution groups are `ana-` followed by 16 hexadecimal characters. A launch that finds every concurrency slot in use waits in the launch queue and is tried again later. A launch for an asset whose bucket registration is disconnected is dropped as rejected, and the reconcile sweep catalogs the asset after an administrator reconnects the bucket. An execute answered 403 or 404 (a catalog workflow that is missing, or that the system user may not run) is retried like any other retryable answer until the message reaches the launcher's dead-letter queue. An alarm on that queue is planned.
 
+## The catalog pipeline
+
+The catalog is one system pipeline and one system workflow, both with the id `system-asset-data-catalog`, the pipeline name `SYSTEM - Asset Data Catalog Catalog` and the category `SYSTEM - Data Catalog`. Like every system record it is read-only through the API except its `enabled` switch. A disabled catalog workflow starts no run: a launch it refuses is retried like any other retryable refusal, and the reconcile sweep catalogs the asset after an administrator enables it again.
+
+The bundle sources are under `backendPipelines/system/assetDataCatalog/` (`vamsSchema/` and `lambda/`); the add-on's nested stack builds the pipeline's functions and state machine. The pipeline takes the whole asset as one input, requires a template and allows no custom template override, and has no trigger. The workflow allows one run per input file version at a time and writes into the input asset.
+
+The single default template, `system-asset-data-catalog-default`, renders `{"schemaVersion":1,"reason":"<reason>","runId":"<runId>"}` from two template tags:
+
+| Tag      | Type   | Default  | Meaning                                                                                                                               |
+| :------- | :----- | :------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| `reason` | enum   | `direct` | Why the run started: `upload`, `coalesced`, `schemaChange`, `catalogEdit`, `capabilityEnabled`, `reprocess`, `reconcile` or `direct`. |
+| `runId`  | string | empty    | The launcher's run id, 1 to 64 letters, digits, hyphens or underscores. Empty for a direct run.                                       |
+
+A launcher run carries its launch context (`{"v": 1, "reason", "runId", "chunk"}`) in the run manifest, where core writes it for a system run it started; the pipeline reads that context and ignores the template tags. A run started by hand or by another workflow has no launch context and reads the template tags, so its reason is `direct` unless a person set one.
+
+The workflow's task starts the `vams` function of the pipeline, which reads the run manifest, takes the asset root, the file's path in the asset, its S3 version and the nested asset locations from the manifest as core wrote them (it never builds a root from an asset id), and invokes `openPipeline` once. `openPipeline` starts the pipeline's state machine on the same task token and registers the state machine's log group, each function's log group and, when the Fargate extractor is deployed, its container log group as log sources of the run. The last state reports the token: a caught error fails it, and every other end, including a failure the machine recorded, succeeds it so that the workflow does not retry a refusal.
+
+An asset bucket in another AWS Region is refused before any compute starts, with `DataCatalogAssetBucketCrossRegion`. A failure before the state machine starts fails the task token at once with `AssetDataCatalogPipelineError`; the workflow does not wait for its task timeout.
+
+The functions share one container image, installed from a hashed `requirements.txt` exported from `uv.lock` and run as a non-root user. Every client comes from one module, with the adaptive retry configuration; the one exception is the invoke of `openPipeline`, which makes a single attempt (the call starts a run and is not safe to repeat) and retries only a throttle the function never ran for. No function reads AWS Systems Manager Parameter Store, and none names an AWS Region: names and settings arrive as environment variables.
+
 ## How a schema is chosen
 
 Each run resolves the schema of the asset in this order:

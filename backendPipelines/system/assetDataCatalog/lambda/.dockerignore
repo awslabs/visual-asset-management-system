@@ -1,0 +1,8 @@
+tests
+__pycache__
+*.pyc
+.pytest_cache
+Dockerfile
+.dockerignore
+pyproject.toml
+uv.lock

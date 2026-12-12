@@ -1,0 +1,73 @@
+#  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#  SPDX-License-Identifier: Apache-2.0
+
+"""Names, reason codes and limits the Asset Data Catalog catalog pipeline shares.
+
+Every module of this pipeline imports its codes and ids from here; no other module spells a code. A pipeline
+Lambda imports no backend module, so values that mirror the backend are restated here, and
+``tests/test_sysdata_catalog_constants.py`` ties each one to its source.
+"""
+
+CATALOG_PIPELINE_ID = "system-asset-data-catalog"
+CATALOG_WORKFLOW_ID = "system-asset-data-catalog"
+CATALOG_TEMPLATE_ID = "system-asset-data-catalog-default"
+WORKFLOW_DATABASE_ID = "GLOBAL"
+
+# The reasons the template's tag schema accepts, in its order: the launcher's reasons plus "direct" (a run a
+# person or a workflow started without the launcher).
+TEMPLATE_LAUNCH_REASONS = ("upload", "coalesced", "schemaChange", "catalogEdit", "capabilityEnabled",
+                           "reprocess", "reconcile", "direct")
+DEFAULT_REASON = "direct"
+DIRECT_RUN_ID = "direct"
+RUN_ID_PATTERN = r"^[-_a-zA-Z0-9]{1,64}$"
+
+# Terminal statuses of a workflow execution record (backend common/workflows/executionRecords.py).
+TERMINAL_EXECUTION_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "SKIPPED")
+
+# The `error` vamsExecute sends for a failure no catalog code names.
+TASK_FAILURE_ERROR = "AssetDataCatalogPipelineError"
+
+# The thirteen catalog pipeline codes (spec 9.3).
+ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG = "AssetNotSetForDataCatalog"
+ERROR_CATALOG_FOLDER_CONFLICT = "DataCatalogFolderConflict"
+ERROR_SCHEMA_INCOMPATIBLE = "DataCatalogSchemaIncompatible"
+ERROR_BUCKET_KEY_NOT_CONFIGURED = "DataCatalogBucketKeyNotConfigured"
+ERROR_ASSET_LOCATION_NOT_SUPPORTED = "DataCatalogAssetLocationNotSupported"
+ERROR_CATALOG_COMMIT_CONFLICT = "DataCatalogCommitConflict"
+ERROR_CATALOG_COMMIT_FAILED = "DataCatalogCommitFailed"
+ERROR_ASSET_BUCKET_CROSS_REGION = "DataCatalogAssetBucketCrossRegion"
+ERROR_ASSET_BUCKET_NOT_VERSIONED = "DataCatalogAssetBucketNotVersioned"
+ERROR_TEMPLATE_VALUE_INVALID = "DataCatalogTemplateValueInvalid"
+ERROR_TABLE_REGISTRATION_FAILED = "DataCatalogTableRegistrationFailed"
+ERROR_GLUE_CATALOG_ACCESS_DENIED = "DataCatalogGlueCatalogAccessDenied"
+# Another live asset is stored at this asset's location, so no key there can be attributed to one asset.
+ERROR_ASSET_LOCATION_SHARED = "DataCatalogAssetLocationShared"
+
+CATALOG_ERROR_CODES = (
+    ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG,
+    ERROR_CATALOG_FOLDER_CONFLICT,
+    ERROR_SCHEMA_INCOMPATIBLE,
+    ERROR_BUCKET_KEY_NOT_CONFIGURED,
+    ERROR_ASSET_LOCATION_NOT_SUPPORTED,
+    ERROR_CATALOG_COMMIT_CONFLICT,
+    ERROR_CATALOG_COMMIT_FAILED,
+    ERROR_ASSET_BUCKET_CROSS_REGION,
+    ERROR_ASSET_BUCKET_NOT_VERSIONED,
+    ERROR_TEMPLATE_VALUE_INVALID,
+    ERROR_TABLE_REGISTRATION_FAILED,
+    ERROR_GLUE_CATALOG_ACCESS_DENIED,
+    ERROR_ASSET_LOCATION_SHARED,
+)
+
+# Recorded skips, never a failureReason.
+SKIP_BUCKET_NOT_CONNECTED = "bucketNotConnected"
+SKIP_EMPTY_SEGMENT = "emptySegment"
+
+# The location index the gate queries (backend common/assetLocations.py).
+ASSET_LOCATION_INDEX = "AssetLocationGSI"
+LOCATION_BUCKET_ATTRIBUTE = "locationBucket"
+LOCATION_KEY_ATTRIBUTE = "locationKey"
+ARCHIVED_DATABASE_SUFFIX = "#deleted"
+
+CROSS_REGION_CAUSE = "This asset's bucket is in another AWS Region, which Data Catalog does not support."
+NOT_SET_CAUSE = "Asset is not set for Data Catalog"

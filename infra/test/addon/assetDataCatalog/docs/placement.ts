@@ -63,4 +63,9 @@ export const allowed: AddonDocsAllowance[] = [
         ],
         reason: "Rule-mandated: the add-on's configuration section, and the subnet and VPC rows its validation drives.",
     },
+    {
+        page: "pipelines/system-pipelines.md",
+        sections: ["## Shipped system pipelines"],
+        reason: "Registry: the catalog pipeline's row in the table of shipped system pipelines.",
+    },
 ];
