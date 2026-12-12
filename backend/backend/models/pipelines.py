@@ -33,8 +33,9 @@ logger = safeLogger()
 
 # Appended to the target refusals: the workflow role only reaches outside targets that match this rule.
 _OUTSIDE_TARGET_NAME_HINT = (
-    "A function or queue VAMS did not create can only be invoked when its name contains 'vams' or the "
-    "deployment name, otherwise list it under app.pipelines.externalPipelineBridges invokeTargets.")
+    "A function, queue or event bus VAMS did not create can only be reached when its name contains the "
+    "deployment name (default 'vams'); a function name may also start with 'vams-'. Otherwise list its "
+    "exact ARN under app.pipelines.externalPipelineBridges invokeTargets.")
 
 # A bare Lambda function name or name:alias/version (AWS allows [a-zA-Z0-9-_], up to 140 chars,
 # optionally suffixed with a ":alias" or ":version"). Full ARNs are validated separately via the

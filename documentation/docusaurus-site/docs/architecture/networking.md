@@ -95,7 +95,7 @@ With `useForAllLambdas` set to `true`, these functions stay outside the VPC:
 -   The two anonymous API Lambda functions, `amplify-config` and `version`.
 -   The origin-verify secret rotation Lambda function (CloudFront topology).
 -   The `WebAppGetVpcEndpointIps` lookup function (Application Load Balancer topology).
--   The deploy-time function that seeds the asset bucket table, and the AWS CDK-managed helper functions that run only while AWS CloudFormation creates or updates the stack (custom resource and provider framework handlers, bucket deployment, bucket notification, and auto-delete handlers).
+-   The deploy-time functions that seed the asset bucket table, decide whether to reuse the API Gateway account CloudWatch role, and populate the Physna add-on and NVIDIA Hugging Face token secrets; and the AWS CDK-managed helper functions that run only while AWS CloudFormation creates or updates the stack (custom resource and provider framework handlers, bucket deployment, bucket notification, and auto-delete handlers).
 -   For each pipeline built with AWS CodeBuild (`useCodeBuild`), the functions that start the build and wait for it to finish.
 -   The OpenSearch Serverless schema-deploy function, unless the collection is private and the function reaches it through a VPC endpoint (see [OpenSearch Serverless Interface Endpoint](#opensearch-serverless-interface-endpoint)).
 
