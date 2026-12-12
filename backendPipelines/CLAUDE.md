@@ -1119,7 +1119,7 @@ false` keeps its trigger off); for the zipArchive bundle (`utility/zipArchive/`,
     and never matches a deployment's own pipelines: `system/genAiMetadata` and its second registration
     `system/genAiMetadata/vamsSchema/assetSummary` (both `SYSTEM - GenAI`), `preview/3dThumbnail` and
     its media registration `preview/3dThumbnail/vamsSchemaMedia` (both `SYSTEM - Preview`) and
-    `utility/zipArchive` (`SYSTEM - Utility`). The record names, ids and bundle folders stay as they are;
+    `utility/zipArchive` (`SYSTEM - Utility`). An add-on's system bundle is listed in that add-on's `CLAUDE.md`. The record names, ids and bundle folders stay as they are;
     the next deployment re-asserts a changed category, and the flag, on records it registered before
     (`backend/tests/handlers/zipDownloads/test_zip_bundle_category.py`,
     `backend/tests/handlers/workflows/test_media_preview_bundle_system_record.py`). A test that walks the

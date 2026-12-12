@@ -85,11 +85,12 @@ web/
       ComplianceService.ts  # Compliance schemas, bindings, evaluations, quarantine, cascades, audit
       addons/               # Add-on API calls (physnaAPIService.ts and one per add-on)
 
-    addons/                 # Add-on web lane: addonRoutes.tsx, addonNavigation.ts, addonFeatures.ts
+    addons/                 # Add-on web lane: addonRoutes.tsx, addonNavigation.ts, addonAssetTabs.ts, addonFeatures.ts
                             #   (add-on feature-switch names) — see WEB_FRONTEND.md 7.5, 7.6
       edh/                  #   EDH Workstations add-on module (Tailwind + Radix, pages/ route shells)
                             #   — see .kiro/steering/ADDON_EDH_WORKSTATIONS.md
-    custom/                 # FORK EXTENSION POINT (shipped empty): customRoutes.tsx, customNavigation.ts,
+      assetDataCatalog/     #   Asset Data Catalog add-on module — see .kiro/steering/ADDON_ASSET_DATA_CATALOG.md
+    custom/                 # FORK EXTENSION POINT (shipped empty): customRoutes.tsx, customNavigation.ts, customAssetTabs.ts,
                             #   customFeatures.ts, services/, pages/ — see WEB_FRONTEND.md 7.5, 7.6
 
     context/                # React Context providers
