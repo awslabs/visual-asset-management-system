@@ -12,7 +12,8 @@ All rows of one user carry the same `userListKey`, so the index lists a user's r
 other and in the order the listing returns users: by the user's `createdOn`, then `userId`. The
 user's `createdOn` is that of the first of its rows by role name (`""` when that row has none), the
 value the listing has always grouped on; a later role added to the user takes the user's existing key
-rather than its own creation time, so the user keeps its place in the order.
+rather than its own creation time, so the user keeps its place in the order. The scan listing derives the
+same value from all of a user's rows, whatever the caller may read, so both listings agree.
 """
 
 from typing import Any, Dict, Iterable, Optional
@@ -37,16 +38,18 @@ def split_user_list_key(key: str, user_id: str):
 
 
 def key_for_user_rows(rows: Iterable[Dict[str, Any]], user_id: str, new_created_on: str) -> str:
-    """The `userListKey` for a row about to be written for `user_id`.
+    """The `userListKey` of `user_id`, whose existing rows are `rows` (plain dicts).
 
-    `rows` are the user's existing rows as plain dicts, in role-name order. The user's current key is
-    reused; a user whose rows have none yet takes the key its first row's `createdOn` gives (what the
-    listing has always used), and a user with no rows at all takes `new_created_on`.
+    The user's key is the smallest key its rows carry (rows written at the same moment for a user
+    that had none can carry two; every writer converges them on the smallest). A user whose rows
+    carry none takes the key the first of its rows by role name gives it (what the listing has always
+    used), and a user with no rows at all takes `new_created_on`. The scan listing uses the same
+    function, so both listings order a user the same way whatever the caller may read.
     """
-    rows = list(rows)
-    for row in rows:
-        if row.get(USER_ROLE_LIST_KEY_ATTRIBUTE):
-            return row[USER_ROLE_LIST_KEY_ATTRIBUTE]
+    rows = sorted(rows, key=lambda row: row.get("roleName") or "")
+    keys = [row[USER_ROLE_LIST_KEY_ATTRIBUTE] for row in rows if row.get(USER_ROLE_LIST_KEY_ATTRIBUTE)]
+    if keys:
+        return min(keys)
     if rows:
         return user_list_key(rows[0].get("createdOn"), user_id)
     return user_list_key(new_created_on, user_id)

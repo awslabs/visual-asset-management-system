@@ -134,7 +134,8 @@ class _FakeTable:
         self._check_expression_names(kw, "UpdateExpression", "ConditionExpression")
         key = (kw["Key"]["userId"]["S"], kw["Key"]["roleName"]["S"])
         row = self.rows.get(key)
-        if row is None or "userListKey" in row:
+        needs_missing_key = "attribute_not_exists" in kw["ConditionExpression"]
+        if row is None or (needs_missing_key and "userListKey" in row):
             raise _client_error("ConditionalCheckFailedException")
         row["allListPartition"] = kw["ExpressionAttributeValues"][":p"]["S"]
         row["userListKey"] = kw["ExpressionAttributeValues"][":k"]["S"]
@@ -429,41 +430,48 @@ class TestRowsNotYetInTheIndex:
         assert all(r.get("userListKey") for r in table.rows.values())
         assert table.full_scans == 1
 
-    def test_the_request_that_heals_a_large_table_lists_from_the_index(self):
-        """A scan listing of a large table can outlast the API timeout, so it is not used."""
+    def test_a_large_table_with_unindexed_rows_is_never_listed_incompletely(self):
+        """While rows lack the index attributes and the table is too large to scan, the answer is 503."""
         table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(300)])
 
         with patch.object(userRolesService, "USER_LIST_HEALED_SCAN_MAX_ROWS", 100):
+            body = _call(table, 1000, expect=503)
+
+        assert "Items" not in body
+        assert table.full_scans == 0 and table.index_queries == 0
+        assert all(r.get("userListKey") for r in table.rows.values()), "the request did not heal"
+
+    def test_no_request_during_the_heal_window_returns_a_partial_listing(self):
+        users = 120
+        table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(users)])
+        answers = []
+
+        with patch.object(userRolesService, "USER_LIST_VERIFY_BUDGET_SECONDS", -1), \
+                patch.object(userRolesService, "USER_LIST_HEAL_BATCH", 25):
+            for _ in range(12):
+                _Enforcer.denied = frozenset()
+                with patch.object(userRolesService, "dynamodb_client", table), \
+                        patch.object(userRolesService, "user_roles_table_name", "user-roles"), \
+                        patch.object(userRolesService, "request_to_claims", _claims_of), \
+                        patch.object(userRolesService, "CasbinEnforcer", _Enforcer):
+                    response = userRolesService.lambda_handler(_event(1000), MagicMock())
+                answers.append(response["statusCode"])
+                if response["statusCode"] == 200:
+                    assert len(json.loads(response["body"])["message"]["Items"]) == users, \
+                        "a 200 listing during the heal window left users out"
+
+        assert 503 in answers and answers[-1] == 200
+        assert set(answers) <= {200, 503}
+
+    def test_the_request_after_a_large_heal_verifies_and_lists_from_the_index(self):
+        table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(300)])
+
+        with patch.object(userRolesService, "USER_LIST_HEALED_SCAN_MAX_ROWS", 100):
+            _call(table, 1000, expect=503)
             page = _call(table, 1000)
 
-        assert all(r.get("userListKey") for r in table.rows.values())
-        assert table.full_scans == 0 and table.index_queries > 0
         assert len(page["Items"]) == 300
-
-    def test_a_request_out_of_time_lists_from_the_index_and_the_next_one_continues(self):
-        table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(200)])
-
-        with patch.object(userRolesService, "USER_LIST_VERIFY_BUDGET_SECONDS", -1), \
-                patch.object(userRolesService, "USER_LIST_HEAL_BATCH", 25):
-            first = _call(table, 1000)
-            healed_first = table.updates
-            second = _call(table, 1000)
-
-        assert healed_first == 25
-        assert table.full_scans == 0, "a request out of time listed by scan"
-        assert len(first["Items"]) == 25
-        assert len(second["Items"]) == 50
-        assert table.updates == 50
-
-    def test_given_enough_requests_every_user_is_listed(self):
-        table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(120)])
-
-        with patch.object(userRolesService, "USER_LIST_VERIFY_BUDGET_SECONDS", -1), \
-                patch.object(userRolesService, "USER_LIST_HEAL_BATCH", 25):
-            sizes = [len(_call(table, 1000)["Items"]) for _ in range(8)]
-
-        assert sizes[-1] == 120
-        assert all(r.get("userListKey") for r in table.rows.values())
+        assert table.full_scans == 0 and table.index_queries > 0
 
 
 @pytest.mark.unit
@@ -628,3 +636,108 @@ class TestWritersSetTheIndexAttributes:
             userRolesService.update_user_roles(request, {"tokens": ["tester"]})
 
         assert [(w["roleName"], w["userListKey"]) for w in written] == [("admin", "2020-05-05T00:00:00#u-old")]
+
+
+class _RoleEnforcer(_Enforcer):
+    """Allows every row except those of the role `hidden-role`."""
+
+    def enforce(self, obj, action=None, *args, **kwargs):
+        type(self).decided.append(dict(obj))
+        return obj["roleName"] != "a-hidden"
+
+
+def _hidden_role_listing(table, max_items, via_scan, token=None):
+    with patch.object(userRolesService, "dynamodb_client", table), \
+            patch.object(userRolesService, "user_roles_table_name", "user-roles"), \
+            patch.object(userRolesService, "request_to_claims", _claims_of), \
+            patch.object(userRolesService, "CasbinEnforcer", _RoleEnforcer), \
+            patch.object(userRolesService, "_check_index_coverage",
+                         return_value="healed" if via_scan else "complete"):
+        response = userRolesService.lambda_handler(_event(max_items, token), MagicMock())
+    assert response["statusCode"] == 200, response
+    return json.loads(response["body"])["message"]
+
+
+@pytest.mark.unit
+class TestOrderDoesNotDependOnWhatTheCallerMayRead:
+
+    def _table(self):
+        # u-1's first row by role name is one the caller may not read, and it is the oldest of all.
+        return _FakeTable([
+            _row("u-1", "a-hidden", "2026-01-05T00:00:00"),
+            {**_row("u-1", "b-open", "2026-03-01T00:00:00"), "userListKey": "2026-01-05T00:00:00#u-1"},
+            _row("u-2", "b-open", "2026-02-01T00:00:00"),
+            _row("u-3", "b-open", "2026-04-01T00:00:00"),
+        ])
+
+    def test_both_paths_list_the_same_users_in_the_same_order_with_the_same_createdOn(self):
+        table = self._table()
+
+        scan = _hidden_role_listing(table, 10, via_scan=True)
+        index = _hidden_role_listing(table, 10, via_scan=False)
+
+        assert index == scan
+        assert [u["userId"] for u in index["Items"]] == ["u-1", "u-2", "u-3"]
+
+    def test_a_token_from_one_path_continues_on_the_other_without_a_skip_or_repeat(self):
+        table = self._table()
+        want = _hidden_role_listing(table, 10, via_scan=False)["Items"]
+
+        got, token, via_scan = [], None, True
+        while True:
+            page = _hidden_role_listing(table, 1, via_scan=via_scan, token=token)
+            got.extend(page["Items"])
+            token, via_scan = page.get("NextToken"), not via_scan
+            if not token:
+                break
+
+        assert got == want
+
+
+@pytest.mark.unit
+class TestConcurrentFirstCreates:
+
+    def test_two_creates_of_the_same_new_user_end_with_one_key_and_one_listing_entry(self):
+        table = _FakeTable()
+        real_get = userRolesService.get_all_roles_for_user
+        moments = iter(["2026-06-01T00:00:00+00:00", "2026-06-01T00:00:01+00:00",
+                        "2026-06-01T00:00:05+00:00", "2026-06-01T00:00:06+00:00"])
+
+        def stale_read(user_id, consistent=False):
+            # Both requests read the user before either has written.
+            return real_get(user_id, consistent) if consistent else []
+
+        class _Batch:
+            def __enter__(self_inner):
+                return self_inner
+
+            def __exit__(self_inner, *a):
+                return False
+
+            def put_item(self_inner, Item):
+                table.rows[(Item["userId"], Item["roleName"])] = dict(Item)
+
+        class _Writer:
+            def batch_writer(self_inner):
+                return _Batch()
+
+        class _Now:
+            def isoformat(self_inner):
+                return next(moments)
+
+        with patch.object(userRolesService, "dynamodb_client", table), \
+                patch.object(userRolesService, "user_roles_table_name", "user-roles"), \
+                patch.object(userRolesService, "user_roles_table", _Writer()), \
+                patch.object(userRolesService, "validate_roles_exist_strict"), \
+                patch.object(userRolesService, "get_all_roles_for_user", stale_read), \
+                patch.object(userRolesService, "utc_now", lambda: _Now()), \
+                patch.object(userRolesService, "CasbinEnforcer", _Enforcer):
+            for role in ("viewer", "editor"):
+                userRolesService.create_user_roles(
+                    userRolesService.CreateUserRolesRequestModel(userId="u-new", roleName=[role]),
+                    {"tokens": ["tester"]})
+
+        assert len({r["userListKey"] for r in table.rows.values()}) == 1
+        users, _pages = _walk(table, 10)
+        assert [u["userId"] for u in users] == ["u-new"]
+        assert users[0]["roleName"] == ["editor", "viewer"]
