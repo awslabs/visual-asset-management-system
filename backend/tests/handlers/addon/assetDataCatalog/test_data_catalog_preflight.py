@@ -1,8 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pre-flight for an existing catalog/ folder (spec 5.5): the listing rules, the page and key bounds, and the
-module's purity (standard library only)."""
+"""Pre-flight for an existing catalog/ folder (spec 5.5): the listing rules, the page and key bounds, the
+foreign object behind a long list of table files, and the module's purity (standard library only)."""
 
 import ast
 import io
@@ -20,8 +20,10 @@ pytestmark = pytest.mark.unit
 BUCKET = "assets-bucket"
 ROOT = "db/asset1/"
 PREFIX = ROOT + "catalog/"
+TABLES = PREFIX + "tables/"
 SCHEMA_KEY = PREFIX + "schema.json"
 VALID = b'{"schemaVersion": 1, "tables": []}'
+CHILDREN = {"Bucket": BUCKET, "Prefix": PREFIX, "MaxKeys": 1000, "Delimiter": "/"}
 
 
 class Spy:
@@ -40,23 +42,45 @@ def client():
     return boto3.client("s3", region_name="us-east-1", aws_access_key_id="x", aws_secret_access_key="x")
 
 
-def listing(keys, truncated=False, token=None):
-    response = {"Contents": [{"Key": key, "Size": 1} for key in keys], "IsTruncated": truncated,
-                "KeyCount": len(keys), "Name": BUCKET, "Prefix": PREFIX}
+def children_page(keys, truncated=False, token=None):
+    """The answer S3 gives for Prefix=catalog/ and Delimiter=/: direct children and rolled-up folders."""
+    contents, prefixes = [], []
+    for key in keys:
+        relative = key[len(PREFIX):]
+        if "/" in relative and relative != "":
+            folder = PREFIX + relative.split("/", 1)[0] + "/"
+            if folder not in prefixes:
+                prefixes.append(folder)
+        else:
+            contents.append({"Key": key, "Size": 1})
+    response = {"Contents": contents, "CommonPrefixes": [{"Prefix": item} for item in prefixes],
+                "IsTruncated": truncated, "KeyCount": len(contents) + len(prefixes), "Name": BUCKET,
+                "Prefix": PREFIX}
     if token:
         response["NextContinuationToken"] = token
     return response
 
 
-def run(keys, schema_bytes=VALID, validator=None, reads=None):
+def tables_page(keys, truncated=False, token=None):
+    response = {"Contents": [{"Key": key, "Size": 1} for key in keys], "IsTruncated": truncated,
+                "KeyCount": len(keys), "Name": BUCKET, "Prefix": TABLES}
+    if token:
+        response["NextContinuationToken"] = token
+    return response
+
+
+def run(keys, schema_bytes=VALID, validator=None, reads=None, table_keys=None):
+    """``keys`` are the objects of catalog/ as S3 holds them; the stubs answer the calls the module should make."""
     s3 = client()
     validator = validator or Spy()
     with Stubber(s3) as stub:
-        stub.add_response("list_objects_v2", listing(keys),
-                          {"Bucket": BUCKET, "Prefix": PREFIX, "MaxKeys": 1000})
+        stub.add_response("list_objects_v2", children_page(keys), CHILDREN)
         if (SCHEMA_KEY in keys) if reads is None else reads:
             stub.add_response("get_object", {"Body": io.BytesIO(schema_bytes)},
                               {"Bucket": BUCKET, "Key": SCHEMA_KEY, "Range": "bytes=0-262144"})
+        if table_keys is not None:
+            stub.add_response("list_objects_v2", tables_page(table_keys),
+                              {"Bucket": BUCKET, "Prefix": TABLES, "MaxKeys": 1000})
         result = preflight.run_preflight(s3, BUCKET, ROOT, validator)
         stub.assert_no_pending_responses()
     return result, validator
@@ -69,11 +93,15 @@ def test_an_empty_catalog_folder_is_ok():
 
 def test_the_folder_marker_alone_is_ok():
     assert run([PREFIX])[0].ok
-    assert run([PREFIX, PREFIX + "tables/"])[0].ok
 
 
-def test_a_valid_schema_plus_objects_under_tables_is_ok():
-    result, validator = run([SCHEMA_KEY, PREFIX + "tables/x/r1/part-all-00000.parquet", PREFIX + "tables/x/"])
+def test_an_empty_tables_folder_is_ok():
+    assert run([PREFIX, TABLES], table_keys=[TABLES])[0].ok
+    assert run([TABLES], table_keys=[])[0].ok
+
+
+def test_a_valid_schema_plus_objects_under_tables_is_ok_without_listing_tables():
+    result, validator = run([SCHEMA_KEY, TABLES + "x/r1/part-all-00000.parquet", TABLES + "x/"])
     assert result.ok and validator.received == [VALID]
 
 
@@ -86,9 +114,14 @@ def test_a_foreign_object_is_a_conflict():
     assert (result.ok, result.reason) == (False, "catalogFolderConflict")
 
 
-def test_a_foreign_object_without_a_schema_is_a_conflict_and_a_table_file_without_a_schema_too():
-    assert run([PREFIX + "notes.txt"])[0].reason == "catalogFolderConflict"
-    assert run([PREFIX + "tables/x/a.parquet"])[0].reason == "catalogFolderConflict"
+def test_a_foreign_folder_is_a_conflict():
+    assert run([SCHEMA_KEY, PREFIX + "notes/a.txt"], reads=False)[0].reason == "catalogFolderConflict"
+    assert run([PREFIX + "tablesX/a.parquet"], reads=False)[0].reason == "catalogFolderConflict"
+
+
+def test_table_files_without_a_schema_are_a_conflict():
+    result, _ = run([TABLES + "x/a.parquet"], table_keys=[TABLES, TABLES + "x/a.parquet"])
+    assert result.reason == "catalogFolderConflict"
 
 
 def test_a_schema_the_validator_refuses_is_a_conflict_and_the_validator_got_the_bytes():
@@ -105,7 +138,7 @@ def test_a_validator_that_raises_is_a_refusal():
 def test_a_schema_that_vanishes_between_list_and_read_is_a_conflict():
     s3 = client()
     with Stubber(s3) as stub:
-        stub.add_response("list_objects_v2", listing([SCHEMA_KEY]))
+        stub.add_response("list_objects_v2", children_page([SCHEMA_KEY]))
         stub.add_client_error("get_object", service_error_code="NoSuchKey")
         assert preflight.run_preflight(s3, BUCKET, ROOT, Spy()).reason == "catalogFolderConflict"
 
@@ -113,27 +146,35 @@ def test_a_schema_that_vanishes_between_list_and_read_is_a_conflict():
 def test_other_read_errors_propagate():
     s3 = client()
     with Stubber(s3) as stub:
-        stub.add_response("list_objects_v2", listing([SCHEMA_KEY]))
+        stub.add_response("list_objects_v2", children_page([SCHEMA_KEY]))
         stub.add_client_error("get_object", service_error_code="AccessDenied")
         with pytest.raises(Exception):
             preflight.run_preflight(s3, BUCKET, ROOT, Spy())
 
 
-def test_every_call_carries_the_page_size_and_prefix_and_listing_stops_after_10000_keys():
+def test_a_foreign_object_behind_ten_thousand_table_keys_is_found():
+    """The old listing stopped at 10,000 keys of catalog/ and never reached a key after catalog/tables/."""
     s3 = client()
     with Stubber(s3) as stub:
-        for page in range(11):
-            keys = [f"{PREFIX}tables/t/r/part-{page:02d}-{index:04d}.parquet" for index in range(1000)]
-            expected = {"Bucket": BUCKET, "Prefix": PREFIX, "MaxKeys": 1000}
+        stub.add_response("list_objects_v2", children_page([SCHEMA_KEY, TABLES + "x/a.parquet", PREFIX + "zzz.bin"]),
+                          CHILDREN)
+        assert preflight.run_preflight(s3, BUCKET, ROOT, Spy()).reason == "catalogFolderConflict"
+        stub.assert_no_pending_responses()
+
+
+def test_the_tables_probe_stops_after_10000_marker_keys_and_refuses():
+    s3 = client()
+    with Stubber(s3) as stub:
+        stub.add_response("list_objects_v2", children_page([TABLES]), CHILDREN)
+        for page in range(10):
+            keys = [f"{TABLES}m{page:02d}{index:04d}/" for index in range(1000)]
+            expected = {"Bucket": BUCKET, "Prefix": TABLES, "MaxKeys": 1000}
             if page:
                 expected["ContinuationToken"] = f"t{page - 1}"
-            stub.add_response("list_objects_v2", listing(keys, True, f"t{page}"), expected)
-        stub.add_response("get_object", {"Body": io.BytesIO(VALID)})
-        # The schema is not in the first 10,000 keys: tables only, so the folder holds table files without
-        # a schema the pre-flight has seen.
-        result = preflight.run_preflight(s3, BUCKET, ROOT, Spy())
-        assert result.reason == "catalogFolderConflict"
-        assert len(stub._queue) == 2    # the eleventh page and the get_object were never requested
+            stub.add_response("list_objects_v2", tables_page(keys, True, f"t{page}"), expected)
+        stub.add_response("list_objects_v2", tables_page([TABLES + "late.parquet"]))
+        assert preflight.run_preflight(s3, BUCKET, ROOT, Spy()).reason == "catalogFolderConflict"
+        assert len(stub._queue) == 1     # the eleventh page was never requested
 
 
 def test_the_constants_are_the_spec_values():

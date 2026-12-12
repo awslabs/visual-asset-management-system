@@ -7,8 +7,14 @@ assetDataCatalog/lambda/dataCatalogPreflight.py``) and a parity test keeps the t
 S3 client and a validator for the bytes of ``schema.json``: the pipeline one over its own schema parser, the
 backend one over the Pydantic model.
 
-A ``catalog/`` folder is a data catalog folder when ``schema.json`` is valid, whoever wrote it. The check passes when
-the folder holds no object, or when ``schema.json`` is valid and every other object is under ``catalog/tables/``.
+A ``catalog/`` folder is a data catalog folder when ``schema.json`` is valid, whoever wrote it. The check passes
+when the folder holds no object, or when ``schema.json`` is valid and every other object is under
+``catalog/tables/``.
+
+The listing uses the ``/`` delimiter, so it counts the direct children of ``catalog/`` and never walks
+``catalog/tables/``, which may hold any number of table files. Anything that is not ``schema.json``, the folder
+marker or the ``tables/`` folder is foreign, wherever it sorts, and the first foreign child ends the check, so no
+length of table listing can hide one. ``PREFLIGHT_KEY_LIMIT`` bounds only the probe for objects under ``tables/``.
 """
 
 from dataclasses import dataclass
@@ -51,37 +57,60 @@ def _schema_is_valid(s3, bucket: str, key: str, schema_is_valid: Callable[[bytes
         return False
 
 
-def run_preflight(s3, bucket: str, asset_root: str,
-                  schema_is_valid: Callable[[bytes], bool]) -> PreflightResult:
-    """List ``{asset_root}catalog/`` (``MaxKeys`` 1,000, at most 10,000 keys examined; later keys are seen by
-    the next run's pre-flight) and return ``ok`` or reason ``catalogFolderConflict``."""
-    prefix = asset_root + CATALOG_FOLDER
-    schema_key = prefix + SCHEMA_NAME
-    examined = 0
-    schema_present = False
-    other_objects = False
+def _pages(s3, bucket: str, prefix: str, delimiter: Optional[str]):
+    """Pages of ``ListObjectsV2`` for a prefix, ``PREFLIGHT_PAGE_SIZE`` keys at a time."""
     token = None
-    while examined < PREFLIGHT_KEY_LIMIT:
+    while True:
         arguments = {"Bucket": bucket, "Prefix": prefix, "MaxKeys": PREFLIGHT_PAGE_SIZE}
+        if delimiter:
+            arguments["Delimiter"] = delimiter
         if token:
             arguments["ContinuationToken"] = token
         page = s3.list_objects_v2(**arguments)
+        yield page
+        token = page.get("NextContinuationToken")
+        if not page.get("IsTruncated") or not token:
+            return
+
+
+def _tables_folder_holds_objects(s3, bucket: str, prefix: str) -> Optional[bool]:
+    """True when ``catalog/tables/`` holds an object that is not a folder marker, False when it holds none, and
+    ``None`` when ``PREFLIGHT_KEY_LIMIT`` keys were all markers (not known)."""
+    examined = 0
+    for page in _pages(s3, bucket, prefix, None):
         for item in page.get("Contents", []):
             examined += 1
+            if not item["Key"].endswith("/"):
+                return True
+        if examined >= PREFLIGHT_KEY_LIMIT:
+            return None
+    return False
+
+
+def run_preflight(s3, bucket: str, asset_root: str,
+                  schema_is_valid: Callable[[bytes], bool]) -> PreflightResult:
+    """List the children of ``{asset_root}catalog/`` and return ``ok`` or reason ``catalogFolderConflict``."""
+    prefix = asset_root + CATALOG_FOLDER
+    schema_present = False
+    tables_present = False
+    for page in _pages(s3, bucket, prefix, "/"):
+        for item in page.get("Contents", []):
             relative = item["Key"][len(prefix):]
-            if relative == "" or relative.endswith("/"):
-                continue  # a folder marker
+            if relative == "":
+                continue  # the folder marker
             if relative == SCHEMA_NAME:
                 schema_present = True
-            elif relative.startswith(TABLES_FOLDER):
-                other_objects = True
             else:
                 return _CONFLICT
-        if not page.get("IsTruncated"):
-            break
-        token = page.get("NextContinuationToken")
-        if not token:
-            break
-    if not schema_present:
-        return _CONFLICT if other_objects else _OK
-    return _OK if _schema_is_valid(s3, bucket, schema_key, schema_is_valid) else _CONFLICT
+        for item in page.get("CommonPrefixes", []):
+            if item["Prefix"][len(prefix):] == TABLES_FOLDER:
+                tables_present = True
+            else:
+                return _CONFLICT
+    if schema_present:
+        return _OK if _schema_is_valid(s3, bucket, prefix + SCHEMA_NAME, schema_is_valid) else _CONFLICT
+    if not tables_present:
+        return _OK
+    # Table files without a schema.json are foreign; a tables/ folder of markers only is an empty folder.
+    holds = _tables_folder_holds_objects(s3, bucket, prefix + TABLES_FOLDER)
+    return _OK if holds is False else _CONFLICT

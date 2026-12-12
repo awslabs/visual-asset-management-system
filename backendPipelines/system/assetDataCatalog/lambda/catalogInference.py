@@ -29,6 +29,7 @@ Decisions the spec leaves open (also in the catalog pipeline page):
   ``inPlace`` only when no name changed beyond lower-casing (Parquet) or at all (JSON Lines).
 """
 
+import bisect
 import csv
 import fnmatch
 import hashlib
@@ -80,6 +81,10 @@ TABLE_NAME_LIMIT = 63
 LOCATION_LIMIT = 1024
 GLOB_LIMIT = 1024
 MATCH_LIMIT = 32
+MAX_SKIPPED_ENTRIES = 1000             # entries kept in the skipped list; the rest are counted per reason
+MAX_UNMATCHED_ENTRIES = 10000          # entries kept in the unmatched list
+MAX_TOPIC_CHARS = 512                  # the schema's longest topic
+MCAP_SCHEMA_TOTAL_LIMIT = 8 * 1024 * 1024       # distinct message-definition bytes parsed from one file
 
 TIMESTAMP_RANGE_MS = (946684800000, 4102444800000)   # [lo, hi) UNIX milliseconds, 2000-01-01 to 2100-01-01
 DATE_RANGE_DAYS = (10957, 47482)                     # [lo, hi) days since the epoch
@@ -142,9 +147,15 @@ class ListedFile:
 
 @dataclass
 class InferenceResult:
+    """``skipped`` holds at most ``MAX_SKIPPED_ENTRIES`` file entries followed by one
+    ``{"moreSkipped": n, "reason": r}`` per reason for the rest; ``skipped_total`` counts them all.
+    ``unmatched_files`` is cut at ``MAX_UNMATCHED_ENTRIES``; ``unmatched_total`` counts them all."""
+
     document: Dict[str, Any]
     unmatched_files: List[str] = field(default_factory=list)
-    skipped: List[Dict[str, str]] = field(default_factory=list)
+    skipped: List[Dict[str, Any]] = field(default_factory=list)
+    skipped_total: int = 0
+    unmatched_total: int = 0
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -224,13 +235,17 @@ def _escape_glob(text: str) -> str:
 #   ("array", node) | ("struct", ((name, node), ...)) | ("map", key_node, value_node)
 # ---------------------------------------------------------------------------------------------------------------
 
+class _Expired(_Skip):
+    """A per-file time budget ran out: the file is skipped, and nothing inside it may swallow this."""
+
+
 class _Deadline:
     def __init__(self, seconds: float):
         self._end = _clock() + seconds
 
     def check(self):
         if _clock() > self._end:
-            raise _Skip(REASON_UNREADABLE)
+            raise _Expired(REASON_UNREADABLE)
 
 
 class _Counter:
@@ -249,8 +264,7 @@ class _Counter:
 
 
 class _Merger:
-    def __init__(self, loose_numbers: bool = False):
-        self.loose = loose_numbers
+    def __init__(self):
         self.conflict = False
         self.counter = _Counter()
 
@@ -266,8 +280,6 @@ class _Merger:
             widened = widen_type(first, second)
             if widened is not None:
                 return widened
-            if self.loose and {first, second} == {"bigint", "double"}:
-                return "double"
             self.conflict = True
             return "string"
         if isinstance(first, tuple) and isinstance(second, tuple) and first[0] == second[0]:
@@ -392,7 +404,9 @@ class _CsvStats:
         if self.all_bool and value.lower() not in _BOOLEAN_VALUES:
             self.all_bool = False
         if self.all_int:
-            if _INTEGER.match(value) and INT64_MIN <= int(value) <= INT64_MAX:
+            # 20 characters hold every int64 (19 digits and a sign); a longer value is never converted, because
+            # int() refuses more than 4,300 digits with a ValueError.
+            if len(value) <= 20 and _INTEGER.match(value) and INT64_MIN <= int(value) <= INT64_MAX:
                 number = int(value)
                 self.low, self.high = min(self.low, number), max(self.high, number)
             else:
@@ -515,9 +529,36 @@ def _refuse_constant(_name):
     raise ValueError("non-finite number")
 
 
+def _refuse_non_finite_float(text: str) -> float:
+    """``parse_float`` hook: ``1e999`` parses to infinity without going through ``parse_constant``."""
+    number = float(text)
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError("non-finite number")
+    return number
+
+
+def _tree_size(roots, limit: int) -> int:
+    """Nodes of a set of type trees, counting stops past ``limit``."""
+    count, stack = 0, list(roots)
+    while stack:
+        node = stack.pop()
+        count += 1
+        if count > limit:
+            return count
+        if isinstance(node, tuple):
+            if node[0] == "array":
+                stack.append(node[1])
+            elif node[0] == "map":
+                stack.extend(node[1:])
+            else:
+                stack.extend(child for _, child in node[1])
+    return count
+
+
 class _JsonBuilder:
-    def __init__(self, merger: _Merger):
+    def __init__(self, merger: _Merger, reserved: Iterable[str] = ()):
         self.merger = merger
+        self.reserved = tuple(reserved)
         self.exact = True
         self.duplicate_keys = False
 
@@ -528,7 +569,6 @@ class _JsonBuilder:
         return result
 
     def node(self, value, level: int):
-        self.merger.counter.add()
         if isinstance(value, bool):
             return "boolean"
         if isinstance(value, int):
@@ -551,7 +591,9 @@ class _JsonBuilder:
                 return "string"
             if len(value) > MAX_STRUCT_FIELDS:
                 raise _Skip(REASON_UNREADABLE)
-            taken, fields = set(), []
+            # A top-level name the extractor adds (``sequence``, ``log_time_ns``...) is renamed like a CSV or Parquet
+            # column, so an extract table never carries a reserved name.
+            taken, fields = (set(self.reserved) if level == 0 else set()), []
             for position, (key, item) in enumerate(value.items(), start=1):
                 name = sanitise_column_name(key, taken, position)
                 taken.add(name)
@@ -572,11 +614,13 @@ def _read_jsonl(file: ListedFile, read_object) -> _Columns:
     truncated = len(data) >= JSONL_SAMPLE_BYTES and file.size > len(data)
     lines = data.split(b"\n")
     if truncated:
+        if len(lines) == 1:      # no line break in the whole sample: one line longer than the sample
+            raise _Skip(REASON_UNREADABLE)
         lines = lines[:-1]
     if data.startswith(b"\xef\xbb\xbf") and lines:
         lines[0] = lines[0][3:]
-    merger = _Merger(loose_numbers=True)
-    builder = _JsonBuilder(merger)
+    merger = _Merger()
+    builder = _JsonBuilder(merger, EXTRACTOR_COLUMNS)
     row_nodes: Dict[str, Any] = {}
     order: List[str] = []
     seen = 0
@@ -588,7 +632,7 @@ def _read_jsonl(file: ListedFile, read_object) -> _Columns:
             raise _Skip(REASON_UNREADABLE)
         try:
             value = json.loads(line.decode("utf-8"), parse_constant=_refuse_constant,
-                               object_pairs_hook=builder.pairs)
+                               parse_float=_refuse_non_finite_float, object_pairs_hook=builder.pairs)
         except (ValueError, RecursionError):
             raise _Skip(REASON_UNREADABLE) from None
         if not isinstance(value, dict) or not value:
@@ -606,10 +650,14 @@ def _read_jsonl(file: ListedFile, read_object) -> _Columns:
         seen += 1
         if seen % 500 == 0:
             deadline.check()
+        if seen % 256 == 0 and _tree_size(row_nodes.values(), TYPE_NODE_LIMIT) > TYPE_NODE_LIMIT:
+            raise _Skip(REASON_UNREADABLE)
         if seen >= JSONL_SAMPLE_LINES:
             break
     if not order:
         raise _Skip(REASON_EMPTY_FILE)
+    if _tree_size(row_nodes.values(), TYPE_NODE_LIMIT) > TYPE_NODE_LIMIT:
+        raise _Skip(REASON_UNREADABLE)
     exact = builder.exact and not builder.duplicate_keys
     return _Columns(names=order, nodes=[row_nodes[name] for name in order], exact=exact)
 
@@ -643,7 +691,7 @@ def _arrow_node(arrow_type, level: int, state: Dict[str, Any], counter: _Counter
                 state["exact"] = False
             return name
     if types.is_decimal(arrow_type):
-        if arrow_type.precision > 38:
+        if arrow_type.precision > 38 or not 0 <= arrow_type.scale <= arrow_type.precision:
             state["exact"] = False
             return "string"
         return f"decimal({arrow_type.precision},{arrow_type.scale})"
@@ -726,11 +774,13 @@ _ROS_FIELD = re.compile(r"^([A-Za-z_][A-Za-z0-9_/]*)(<=\d+)?(\[(<=)?(\d*)\])?\s+
 class _MsgDefs:
     """A parsed ROS 1 / ROS 2 message definition text: ``{type name: [(type, array spec, field name)]}``."""
 
-    def __init__(self, text: str, root_type: str):
+    def __init__(self, text: str, root_type: str, deadline: Optional["_Deadline"] = None):
         self.sections: Dict[str, List[Tuple[str, Optional[Tuple[bool, Optional[int]]], str]]] = {}
         self.root = root_type
         current, self.root_key = None, None
-        for line in text.splitlines():
+        for number, line in enumerate(text.splitlines()):
+            if deadline is not None and number % 1000 == 0:
+                deadline.check()
             if _ROS_SEPARATOR.match(line):
                 current = None
                 continue
@@ -768,9 +818,9 @@ class _MsgDefs:
         return None
 
 
-def _ros_columns(text: str, root_type: str, dialect: str, taken_columns: Iterable[str]
-                 ) -> Tuple[List[str], List[Any]]:
-    definitions = _MsgDefs(text, root_type)
+def _ros_columns(text: str, root_type: str, dialect: str, taken_columns: Iterable[str],
+                 deadline: Optional["_Deadline"] = None) -> Tuple[List[str], List[Any]]:
+    definitions = _MsgDefs(text, root_type, deadline)
     root = definitions.root_key or root_type
     counter = _Counter()
     byte_types = _ROS_BYTE_TYPES
@@ -973,7 +1023,8 @@ class _Topic:
     nodes: List[Any]
 
 
-def _topic_columns(schema_name: str, encoding: str, data: bytes) -> Tuple[List[str], List[Any]]:
+def _topic_columns(schema_name: str, encoding: str, data: bytes, deadline: Optional["_Deadline"] = None
+                   ) -> Tuple[List[str], List[Any]]:
     taken = set(EXTRACTOR_COLUMNS) | {name for name, _ in ENVELOPE_COLUMNS}
     if len(data) > MCAP_SCHEMA_BYTES_LIMIT:
         raise _Skip(REASON_UNREADABLE)
@@ -982,7 +1033,7 @@ def _topic_columns(schema_name: str, encoding: str, data: bytes) -> Tuple[List[s
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             raise _Skip(REASON_UNREADABLE) from None
-        return _ros_columns(text, schema_name, encoding, taken)
+        return _ros_columns(text, schema_name, encoding, taken, deadline)
     if encoding == "protobuf":
         return _protobuf_columns(data, schema_name, taken)
     if encoding == "jsonschema":
@@ -990,18 +1041,51 @@ def _topic_columns(schema_name: str, encoding: str, data: bytes) -> Tuple[List[s
     return [], []
 
 
-def _topics_from_definitions(entries: Iterable[Tuple[str, str, str, bytes]]) -> List[_Topic]:
-    """``(topic, schema name, schema encoding, schema data)`` to topic column lists; an entry whose definition
-    does not parse keeps the envelope only."""
-    topics: List[_Topic] = []
+class _Topics(list):
+    """The topics of one container file. ``dropped`` counts channels left out because their topic cannot be a
+    schema ``topics`` entry (empty, over ``MAX_TOPIC_CHARS``, not UTF-8 text)."""
+
+    dropped = 0
+
+
+def _valid_topic(topic: Any) -> bool:
+    if not isinstance(topic, str) or not 0 < len(topic) <= MAX_TOPIC_CHARS:
+        return False
+    try:
+        topic.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _topics_from_definitions(entries: Iterable[Tuple[str, str, str, bytes]], deadline: "_Deadline") -> _Topics:
+    """``(topic, schema name, schema encoding, schema data)`` to topic column lists. An entry whose definition
+    does not parse keeps the envelope only. A definition shared by many channels is parsed once; the distinct
+    definitions of a file are capped in bytes (``MCAP_SCHEMA_TOTAL_LIMIT``) and in time."""
+    topics = _Topics()
+    cache: Dict[Tuple[str, str, bytes], Tuple[List[str], List[Any]]] = {}
+    parsed_bytes = 0
     for topic, schema_name, encoding, data in entries:
-        try:
-            columns, nodes = _topic_columns(schema_name, encoding, data)
-        except _Skip:
-            columns, nodes = [], []
-        if len(columns) + len(ENVELOPE_COLUMNS) > MAX_COLUMNS:
-            raise _Skip(REASON_UNREADABLE)
-        topics.append(_Topic(topic, columns, nodes))
+        deadline.check()
+        if not _valid_topic(topic):
+            topics.dropped += 1
+            continue
+        key = (schema_name, encoding, data)
+        cached = cache.get(key)
+        if cached is None:
+            parsed_bytes += len(data)
+            if parsed_bytes > MCAP_SCHEMA_TOTAL_LIMIT:
+                raise _Skip(REASON_UNREADABLE)
+            try:
+                cached = _topic_columns(schema_name, encoding, data, deadline)
+            except _Expired:
+                raise
+            except _Skip:
+                cached = ([], [])
+            if len(cached[0]) + len(ENVELOPE_COLUMNS) > MAX_COLUMNS:
+                raise _Skip(REASON_UNREADABLE)
+            cache[key] = cached
+        topics.append(_Topic(topic, cached[0], cached[1]))
     return topics
 
 
@@ -1069,7 +1153,8 @@ def _scan_mcap(file: ListedFile, read_range) -> Tuple[Dict[int, Any], Dict[int, 
     return schemas, channels
 
 
-def _read_mcap(file: ListedFile, read_range) -> List[_Topic]:
+def _read_mcap(file: ListedFile, read_range) -> _Topics:
+    deadline = _Deadline(FILE_SECONDS_LIMIT)
     if file.size == 0:
         raise _Skip(REASON_EMPTY_FILE)
     if file.size < 2 * len(MCAP_MAGIC):
@@ -1099,7 +1184,7 @@ def _read_mcap(file: ListedFile, read_range) -> List[_Topic]:
         schema = schemas.get(channel.schema_id)
         entries.append((channel.topic, schema.name if schema else "", schema.encoding if schema else "",
                         schema.data if schema else b""))
-    return _topics_from_definitions(entries)
+    return _topics_from_definitions(entries, deadline)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1125,7 +1210,7 @@ def _bag_fields(buffer: bytes) -> Dict[str, bytes]:
     return fields
 
 
-def _read_bag(file: ListedFile, read_range) -> List[_Topic]:
+def _read_bag(file: ListedFile, read_range) -> _Topics:
     if file.size == 0:
         raise _Skip(REASON_EMPTY_FILE)
     if file.size < len(BAG_MAGIC) + 9:
@@ -1183,7 +1268,7 @@ def _read_bag(file: ListedFile, read_range) -> List[_Topic]:
         seen.add(topic)
         entries.append((topic, connection.get("type", b"").decode("utf-8", "replace"), "ros1msg",
                         connection.get("message_definition", b"")))
-    return _topics_from_definitions(entries)
+    return _topics_from_definitions(entries, deadline)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1211,9 +1296,48 @@ def _folder_of(relative_key: str) -> str:
     return body[:cut + 1] if cut >= 0 else ""
 
 
+def _parent_of(folder: str) -> str:
+    cut = folder[:-1].rfind("/")
+    return folder[:cut + 1] if cut >= 0 else ""
+
+
 def _globs(folder: str, files: Sequence[ListedFile], kind: str) -> List[str]:
     extensions = sorted({"." + f.relative_key.rsplit(".", 1)[-1] for f in files})
     return [_escape_glob(folder) + "*" + extension for extension in extensions]
+
+
+class _SkipLog:
+    """The skipped files of a run. At most ``MAX_SKIPPED_ENTRIES`` entries are kept; later ones are counted per
+    reason and reported as ``{"moreSkipped": n, "reason": reason}``."""
+
+    def __init__(self):
+        self.entries: List[Dict[str, str]] = []
+        self.more: Dict[str, int] = {}
+        self.total = 0
+
+    def add(self, relative_key: str, reason: str):
+        self.total += 1
+        if len(self.entries) < MAX_SKIPPED_ENTRIES:
+            self.entries.append({"relativeFileKey": relative_key, "reason": reason})
+        else:
+            self.more[reason] = self.more.get(reason, 0) + 1
+
+    def as_list(self) -> List[Dict[str, Any]]:
+        listed: List[Dict[str, Any]] = sorted(self.entries, key=lambda entry: (entry["relativeFileKey"],
+                                                                                entry["reason"]))
+        listed.extend({"moreSkipped": count, "reason": reason} for reason, count in sorted(self.more.items()))
+        return listed
+
+
+def _guarded(read: Callable[..., Any], *arguments):
+    """Run one reader. A ``_Skip`` passes through; any other error of a reader (``ValueError``, ``OverflowError``,
+    ``RecursionError``, ``MemoryError``, a library's own class) makes the file ``unreadableFile``."""
+    try:
+        return read(*arguments)
+    except _Skip:
+        raise
+    except Exception as exc:  # noqa: BLE001 - untrusted bytes: no reader bug may stop the run
+        raise _Skip(REASON_UNREADABLE) from exc
 
 
 @dataclass
@@ -1223,7 +1347,7 @@ class _Candidate:
 
 
 def _csv_table(folder: str, kind_files: List[ListedFile], read_object, deadline: Callable[[], None],
-               skipped: List[Dict[str, str]]) -> Optional[_Candidate]:
+               skipped: _SkipLog) -> Optional[_Candidate]:
     sample = _sample_order(kind_files)[:TEXT_SAMPLE_FILES]
     merged: Dict[str, _CsvStats] = {}
     order: List[str] = []
@@ -1233,9 +1357,9 @@ def _csv_table(folder: str, kind_files: List[ListedFile], read_object, deadline:
     for item in sample:
         deadline()
         try:
-            result = _read_csv(item, read_object)
+            result = _guarded(_read_csv, item, read_object)
         except _Skip as skip:
-            skipped.append({"relativeFileKey": item.relative_key, "reason": skip.reason})
+            skipped.add(item.relative_key, skip.reason)
             if skip.reason == REASON_CSV_RAGGED:
                 extract_only = True
             continue
@@ -1252,7 +1376,7 @@ def _csv_table(folder: str, kind_files: List[ListedFile], read_object, deadline:
         return None
     if len(order) > MAX_COLUMNS:
         for item in sample:
-            skipped.append({"relativeFileKey": item.relative_key, "reason": REASON_UNREADABLE})
+            skipped.add(item.relative_key, REASON_UNREADABLE)
         return None
     columns = [{"name": name, "type": _csv_type(name, merged[name])} for name in order]
     # Files outside the sample are not read: a different header there is not seen, which is the sampled-inference
@@ -1263,18 +1387,18 @@ def _csv_table(folder: str, kind_files: List[ListedFile], read_object, deadline:
 
 
 def _jsonl_table(folder: str, kind_files: List[ListedFile], read_object, deadline: Callable[[], None],
-                 skipped: List[Dict[str, str]]) -> Optional[_Candidate]:
+                 skipped: _SkipLog) -> Optional[_Candidate]:
     sample = _sample_order(kind_files)[:TEXT_SAMPLE_FILES]
-    merger = _Merger(loose_numbers=True)
+    merger = _Merger()
     nodes: Dict[str, Any] = {}
     order: List[str] = []
     exact, read_any = True, False
     for item in sample:
         deadline()
         try:
-            result = _read_jsonl(item, read_object)
+            result = _guarded(_read_jsonl, item, read_object)
         except _Skip as skip:
-            skipped.append({"relativeFileKey": item.relative_key, "reason": skip.reason})
+            skipped.add(item.relative_key, skip.reason)
             continue
         read_any = True
         exact = exact and result.exact
@@ -1287,6 +1411,8 @@ def _jsonl_table(folder: str, kind_files: List[ListedFile], read_object, deadlin
     if not read_any:
         return None
     if len(order) > MAX_COLUMNS:
+        for item in sample:
+            skipped.add(item.relative_key, REASON_UNREADABLE)
         return None
     columns = [{"name": name, "type": _valid_type_text(render_type(nodes[name]))} for name in order]
     table = {"name": "", "source": "extract", "format": "jsonl", "location": folder, "match": [],
@@ -1295,7 +1421,7 @@ def _jsonl_table(folder: str, kind_files: List[ListedFile], read_object, deadlin
 
 
 def _parquet_table(folder: str, kind_files: List[ListedFile], read_range, deadline: Callable[[], None],
-                   skipped: List[Dict[str, str]]) -> Optional[_Candidate]:
+                   skipped: _SkipLog) -> Optional[_Candidate]:
     sample = _sample_order(kind_files)[:PARQUET_FOOTER_LIMIT]
     merger = _Merger()
     nodes: Dict[str, Any] = {}
@@ -1304,9 +1430,9 @@ def _parquet_table(folder: str, kind_files: List[ListedFile], read_range, deadli
     for item in sample:
         deadline()
         try:
-            result = _read_parquet(item, read_range)
+            result = _guarded(_read_parquet, item, read_range)
         except _Skip as skip:
-            skipped.append({"relativeFileKey": item.relative_key, "reason": skip.reason})
+            skipped.add(item.relative_key, skip.reason)
             continue
         read_any = True
         exact = exact and result.exact
@@ -1315,7 +1441,7 @@ def _parquet_table(folder: str, kind_files: List[ListedFile], read_range, deadli
                 nodes[name] = merger.merge(nodes[name], node)
             else:
                 if len(order) >= MAX_COLUMNS:
-                    skipped.append({"relativeFileKey": item.relative_key, "reason": REASON_UNREADABLE})
+                    skipped.add(item.relative_key, REASON_UNREADABLE)
                     break
                 nodes[name] = node
                 order.append(name)
@@ -1328,21 +1454,29 @@ def _parquet_table(folder: str, kind_files: List[ListedFile], read_range, deadli
 
 
 def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], read_range,
-                      deadline: Callable[[], None], skipped: List[Dict[str, str]]) -> List[Tuple[str, _Candidate]]:
-    """One candidate per topic, in order of first appearance across the folder's (sampled) files."""
+                      deadline: Callable[[], None], skipped: _SkipLog, limit: int
+                      ) -> Tuple[List[Tuple[str, _Candidate]], bool]:
+    """One candidate per topic, in order of first appearance across the folder's (sampled) files, at most
+    ``limit`` of them. The second value is True when a topic beyond the limit was seen (it is only counted)."""
     sample = sorted(kind_files, key=lambda item: item.relative_key)[:MCAP_FILE_LIMIT]
     order: List[str] = []
     merged: Dict[str, Dict[str, Any]] = {}
     merger = _Merger()
+    beyond = False
     for item in sample:
         deadline()
         try:
-            topics = _read_mcap(item, read_range) if kind == "mcap" else _read_bag(item, read_range)
+            topics = _guarded(_read_mcap if kind == "mcap" else _read_bag, item, read_range)
         except _Skip as skip:
-            skipped.append({"relativeFileKey": item.relative_key, "reason": skip.reason})
+            skipped.add(item.relative_key, skip.reason)
             continue
+        if topics.dropped:
+            skipped.add(item.relative_key, REASON_UNREADABLE)
         for topic in topics:
             if topic.topic not in merged:
+                if len(order) >= limit:
+                    beyond = True
+                    continue
                 order.append(topic.topic)
                 merged[topic.topic] = {}
             fields = merged[topic.topic]
@@ -1356,44 +1490,100 @@ def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], read
         table = {"name": "", "source": "extract", "format": kind, "location": folder, "match": [],
                  "columns": columns, "topics": [topic], "timeColumn": CONTAINER_TIME_COLUMN, "timeUnit": "ns"}
         result.append((topic, _Candidate(table, False)))
-    return result
+    return result, beyond
+
+
+def _overlaps(first: Dict[str, Any], second: Dict[str, Any]) -> bool:
+    return first["location"].startswith(second["location"]) or second["location"].startswith(first["location"])
+
+
+def _first_owner(tables_by_location: Dict[str, List[Tuple[int, Dict[str, Any]]]], relative_key: str
+                 ) -> Optional[Dict[str, Any]]:
+    """The first table (declaration order) whose ``match`` fits ``relative_key``, for a document this module built:
+    every inferred glob starts with its table's escaped location, so only the tables at the key's folder and its
+    parents can match. Equal to ``match_table`` on such a document."""
+    best: Optional[Tuple[int, Dict[str, Any]]] = None
+    candidate = relative_key[1:]
+    folder = _folder_of(relative_key)
+    while folder:
+        for index, table in tables_by_location.get(folder, ()):
+            if best is not None and index > best[0]:
+                continue
+            if any(fnmatch.fnmatchcase(candidate, pattern) for pattern in table["match"]):
+                best = (index, table)
+        folder = _parent_of(folder)
+    return best[1] if best else None
+
+
+def _valid_alone(table: Dict[str, Any]) -> bool:
+    try:
+        parse_catalog_schema(json.dumps({"schemaVersion": 1, "tables": [table]}).encode("utf-8"))
+        return True
+    except CatalogSchemaInvalid:
+        return False
 
 
 def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
                  read_object: Callable[..., bytes]) -> InferenceResult:
     """Infer a ``schema.json`` v1 document for the files of one asset (every key under the asset root outside
     ``catalog/``, folder markers dropped). Returns the document, the files no table matches and the files
-    skipped with a reason. Raises ``InferenceLimitExceeded`` when the time budget of the whole inference is spent
-    and ``InferenceDocumentInvalid`` when the document it built does not validate."""
+    skipped with a reason. Raises ``InferenceLimitExceeded`` when the time budget of the whole inference is spent.
+
+    Every data condition ends as a skip with a reason, never as an exception: a reader error is
+    ``unreadableFile`` for its file, a table that would not validate is dropped with its files reported, and
+    names a schema would refuse (reserved extractor columns, over-long globs, topics) are renamed or skipped. A
+    document that still fails validation after that raises ``InferenceDocumentInvalid``, which is a defect."""
     started = _clock()
 
     def total_deadline():
         if _clock() - started > TOTAL_SECONDS_LIMIT:
             raise InferenceLimitExceeded("the inference time budget is spent")
 
-    skipped: List[Dict[str, str]] = []
+    skipped = _SkipLog()
+    empty_segment_keys: List[str] = []
     usable: List[ListedFile] = []
-    for item in sorted((f for f in files if not f.relative_key.endswith("/")), key=lambda f: f.relative_key):
-        if has_empty_segment(item.relative_key):
-            skipped.append({"relativeFileKey": item.relative_key, "reason": EMPTY_SEGMENT_REASON})
+    all_keys: List[str] = []          # every listed data key, empty-segment ones included (exclusivity input)
+    glob_fits: Dict[str, bool] = {}
+    listing = sorted((f for f in files if not f.relative_key.endswith("/")), key=lambda f: f.relative_key)
+    for count, item in enumerate(listing):
+        if count % 5000 == 0:
+            total_deadline()
+        key = item.relative_key
+        try:
+            key.encode("utf-8")
+        except UnicodeEncodeError:
+            skipped.add(key.encode("utf-8", "replace").decode("utf-8"), REASON_UNREADABLE)
             continue
-        if item.relative_key.startswith("/catalog/"):
+        if key.startswith("/catalog/"):
+            continue
+        all_keys.append(key)
+        if has_empty_segment(key):
+            skipped.add(key, EMPTY_SEGMENT_REASON)
+            empty_segment_keys.append(key)
             continue
         usable.append(item)
 
     groups: Dict[Tuple[str, str], List[ListedFile]] = {}
-    for item in usable:
+    for count, item in enumerate(usable):
+        if count % 5000 == 0:
+            total_deadline()
         kind, folder = _kind(item.relative_key), _folder_of(item.relative_key)
         if kind is None or folder == "":
             continue
-        if (len(folder) > LOCATION_LIMIT or _CONTROL.search(item.relative_key)
-                or any(part in (".", "..") for part in folder[:-1].split("/"))):
-            skipped.append({"relativeFileKey": item.relative_key, "reason": REASON_UNREADABLE})
+        fits = glob_fits.get(folder)
+        if fits is None:
+            fits = glob_fits[folder] = (len(folder) <= LOCATION_LIMIT
+                                        and len(_escape_glob(folder)) + 9 <= GLOB_LIMIT
+                                        and not _CONTROL.search(folder)
+                                        and not any(part in (".", "..") for part in folder[:-1].split("/")))
+        if not fits or _CONTROL.search(item.relative_key):
+            skipped.add(item.relative_key, REASON_UNREADABLE)
             continue
         groups.setdefault((folder, kind), []).append(item)
 
     tables: List[Dict[str, Any]] = []
     in_place_ok: List[bool] = []
+    table_files: List[List[ListedFile]] = []
     taken: set = set()
 
     def name_for(raw: str) -> str:
@@ -1405,10 +1595,18 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
     for folder, kind in ordered:
         group = groups[(folder, kind)]
         total_deadline()
+        if len(tables) >= MAX_TABLES:
+            for item in group:        # the document is full: the rest are counted, not read
+                skipped.add(item.relative_key, REASON_TABLE_LIMIT)
+            continue
         last_segment = folder[:-1].rsplit("/", 1)[-1]
         if kind in ("mcap", "bag"):
-            candidates = _container_tables(kind, folder, group, read_range, total_deadline, skipped)
+            candidates, beyond = _container_tables(kind, folder, group, read_range, total_deadline, skipped,
+                                                   MAX_TABLES - len(tables))
             named = [(name_for(topic), candidate) for topic, candidate in candidates]
+            if beyond:
+                for item in group:
+                    skipped.add(item.relative_key, REASON_TABLE_LIMIT)
         else:
             reader = {"parquet": lambda: _parquet_table(folder, group, read_range, total_deadline, skipped),
                       "csv": lambda: _csv_table(folder, group, read_object, total_deadline, skipped),
@@ -1420,30 +1618,36 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
             candidate.table["match"] = _globs(folder, group, kind)[:MATCH_LIMIT]
             tables.append(candidate.table)
             in_place_ok.append(candidate.in_place_ok)
+            table_files.append(group)
 
-    if len(tables) > MAX_TABLES:
-        for dropped in tables[MAX_TABLES:]:
-            for item in usable:
-                if match_table({"tables": [dropped]}, item.relative_key) is not None:
-                    skipped.append({"relativeFileKey": item.relative_key, "reason": REASON_TABLE_LIMIT})
-        tables, in_place_ok = tables[:MAX_TABLES], in_place_ok[:MAX_TABLES]
+    # A table the schema would refuse is dropped with its files reported (never an exception).
+    kept = []
+    for table, eligible, group in zip(tables, in_place_ok, table_files):
+        if _valid_alone(table):
+            kept.append((table, eligible))
+        else:
+            for item in group:
+                skipped.add(item.relative_key, REASON_UNREADABLE)
+    tables = [table for table, _ in kept]
+    in_place_ok = [eligible for _, eligible in kept]
 
-    keys = [item.relative_key for item in usable]
     for table, eligible in zip(tables, in_place_ok):
         if not eligible or table["format"] not in ("parquet", "csv", "jsonl"):
             continue
-        below = [key for key in keys if key[1:].startswith(table["location"])]
-        trial = dict(table, source="inPlace")
-        if check_exclusive(trial, below) is None:
+        prefix = "/" + table["location"]
+        below = []
+        position = bisect.bisect_left(all_keys, prefix)
+        while position < len(all_keys) and all_keys[position].startswith(prefix):
+            below.append(all_keys[position])
+            position += 1
+            if len(below) % 5000 == 0:
+                total_deadline()
+        if check_exclusive(dict(table, source="inPlace"), below) is None:
             table["source"] = "inPlace"
     # An inPlace Location is read recursively by Athena, so it overlaps no other table's Location (spec 5.2): a
     # table that would is extracted instead.
     for table in tables:
-        if table["source"] != "inPlace":
-            continue
-        if any(other is not table and (other["location"].startswith(table["location"])
-                                         or table["location"].startswith(other["location"]))
-               for other in tables):
+        if table["source"] == "inPlace" and any(other is not table and _overlaps(table, other) for other in tables):
             table["source"] = "extract"
     for table in tables:
         if table["source"] == "inPlace" and "catalog" in table["location"][:-1].split("/"):
@@ -1452,9 +1656,24 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
     document: Dict[str, Any] = {"schemaVersion": 1, "tables": tables}
     try:
         parse_catalog_schema(json.dumps(document).encode("utf-8"))
-    except CatalogSchemaInvalid as invalid:
-        raise InferenceDocumentInvalid(invalid.rule) from None
-    unmatched = sorted(item.relative_key for item in usable if match_table(document, item.relative_key) is None)
-    unmatched.extend(entry["relativeFileKey"] for entry in skipped if entry["reason"] == EMPTY_SEGMENT_REASON)
-    skipped.sort(key=lambda entry: (entry["relativeFileKey"], entry["reason"]))
-    return InferenceResult(document=document, unmatched_files=sorted(set(unmatched)), skipped=skipped)
+    except CatalogSchemaInvalid:
+        for table in tables:
+            table["source"] = "extract"
+        try:
+            parse_catalog_schema(json.dumps(document).encode("utf-8"))
+        except CatalogSchemaInvalid as invalid:
+            raise InferenceDocumentInvalid(invalid.rule) from None
+
+    by_location: Dict[str, List[Tuple[int, Dict[str, Any]]]] = {}
+    for index, table in enumerate(tables):
+        by_location.setdefault(table["location"], []).append((index, table))
+    unmatched = []
+    for count, item in enumerate(usable):
+        if count % 5000 == 0:
+            total_deadline()
+        if _first_owner(by_location, item.relative_key) is None:
+            unmatched.append(item.relative_key)
+    unmatched.extend(empty_segment_keys)
+    unmatched = sorted(set(unmatched))
+    return InferenceResult(document=document, unmatched_files=unmatched[:MAX_UNMATCHED_ENTRIES],
+                           skipped=skipped.as_list(), skipped_total=skipped.total, unmatched_total=len(unmatched))

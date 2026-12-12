@@ -290,12 +290,15 @@ def channels(count):
 
 
 def test_an_mcap_with_a_huge_channel_count_is_bounded():
-    asset = with_good(FakeAsset(inference))
-    asset.put("/m/ok.mcap", mcap_bytes(channels(inference.MCAP_CHANNEL_LIMIT)))
-    asset.put("/n/many.mcap", mcap_bytes(channels(inference.MCAP_CHANNEL_LIMIT + 1)))
-    result = asset.infer()
-    assert ("/n/many.mcap", "unreadableFile") in skipped(result)
+    ok = with_good(FakeAsset(inference))
+    ok.put("/m/ok.mcap", mcap_bytes(channels(inference.MCAP_CHANNEL_LIMIT)))
+    result = ok.infer()
     assert ("/m/ok.mcap", "unreadableFile") not in skipped(result)
+    assert len([table for table in result.document["tables"] if table["format"] == "mcap"]) == 63
+    too_many = with_good(FakeAsset(inference))
+    too_many.put("/n/many.mcap", mcap_bytes(channels(inference.MCAP_CHANNEL_LIMIT + 1)))
+    result = too_many.infer()
+    assert ("/n/many.mcap", "unreadableFile") in skipped(result)
     assert_good_survives(result)
 
 
@@ -482,12 +485,14 @@ def test_the_total_time_budget_raises_a_limit_error(monkeypatch):
         asset.infer()
 
 
-def test_a_type_tree_over_the_node_limit_is_unreadable():
-    rows = [{"a": list(range(inference.TYPE_NODE_LIMIT + 1))}]
+def test_a_type_tree_over_the_node_limit_is_unreadable_and_a_long_list_of_numbers_is_not():
+    wide = {"a%d" % i: {"b%d" % j: 1 for j in range(40)} for i in range(500)}
     asset = with_good(FakeAsset(inference))
-    asset.put("/j/a.jsonl", jsonl_bytes(rows))
+    asset.put("/j/a.jsonl", jsonl_bytes([wide]))
+    asset.put("/k/a.jsonl", jsonl_bytes([{"a": list(range(inference.TYPE_NODE_LIMIT + 1))}]))
     result = asset.infer()
     assert ("/j/a.jsonl", "unreadableFile") in skipped(result)
+    assert column_types(tables_by_name(result)["k"]) == {"a": "array<bigint>"}
     assert_good_survives(result)
 
 

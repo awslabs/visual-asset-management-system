@@ -29,8 +29,20 @@ class FakeS3:
         self.objects = objects
 
     def list_objects_v2(self, **kwargs):
-        keys = sorted(key for key in self.objects if key.startswith(kwargs["Prefix"]))
-        return {"Contents": [{"Key": key} for key in keys], "IsTruncated": False}
+        prefix = kwargs["Prefix"]
+        keys = sorted(key for key in self.objects if key.startswith(prefix))
+        if not kwargs.get("Delimiter"):
+            return {"Contents": [{"Key": key} for key in keys], "IsTruncated": False}
+        contents, prefixes = [], []
+        for key in keys:
+            relative = key[len(prefix):]
+            if "/" in relative:
+                folder = prefix + relative.split("/", 1)[0] + "/"
+                if {"Prefix": folder} not in prefixes:
+                    prefixes.append({"Prefix": folder})
+            else:
+                contents.append({"Key": key})
+        return {"Contents": contents, "CommonPrefixes": prefixes, "IsTruncated": False}
 
     def get_object(self, **kwargs):
         return {"Body": io.BytesIO(self.objects[kwargs["Key"]])}
@@ -62,3 +74,9 @@ def test_the_catalog_schema_validator_drives_the_verdict():
 
 def test_the_zero_byte_schema_file_is_refused_by_the_validator():
     assert preflight.run_preflight(FakeS3({PREFIX + "schema.json": b""}), "b", ROOT, validator).ok is False
+
+
+def test_a_foreign_object_sorting_after_tables_is_found():
+    objects = {PREFIX + "schema.json": json.dumps(MINIMAL).encode("utf-8"),
+               PREFIX + "tables/t/r1/part-0.parquet": b"x", PREFIX + "zzz.bin": b"x"}
+    assert preflight.run_preflight(FakeS3(objects), "b", ROOT, validator).reason == "catalogFolderConflict"

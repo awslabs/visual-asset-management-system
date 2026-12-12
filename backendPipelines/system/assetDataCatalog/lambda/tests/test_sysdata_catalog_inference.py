@@ -199,7 +199,7 @@ def test_jsonl_nested_types_and_mixed_scalars():
     assert types["o"] == "struct<a:bigint,b:string>"
     assert types["l"] == "array<bigint>"
     assert types["m"] == "string"
-    assert types["f"] == "double"
+    assert types["f"] == "string"        # spec 5.4: mixed scalar types (1.5 and 2) become string
     assert types["n"] == "string"
     assert table["source"] == "inPlace"
 

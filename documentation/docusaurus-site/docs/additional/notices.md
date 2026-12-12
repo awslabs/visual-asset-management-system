@@ -110,9 +110,9 @@ The pipeline invokes the Amazon Bedrock models named in `app.pipelines.useSystem
 
 The Zip Archive pipeline, which builds Download as Zip archives, writes zip (ZIP64), tar and tar.gz archives with the Python standard library and reads and writes Amazon S3 with the AWS SDK for Python (Boto3 and Botocore, Apache-2.0), on the Python base image (PSF-2.0). It includes no other third-party archive library.
 
-### SYSTEM Asset Data Catalog Catalog Pipeline Library Notice
+### SYSTEM Asset Data Catalog Pipeline Library Notice
 
-The SYSTEM Asset Data Catalog catalog pipeline reads Parquet footers with pyarrow (Apache-2.0), MCAP files with mcap and its ROS 1, ROS 2 and protobuf support packages (MIT), protobuf descriptors with protobuf (BSD-3-Clause) and ROS 1 bags with rosbags (Apache-2.0). It validates its schema file with jsonschema (MIT) and uses the AWS SDK for Python (Boto3 and Botocore, Apache-2.0) and AWS Lambda Powertools (MIT-0).
+The SYSTEM Asset Data Catalog pipeline reads Parquet footers with pyarrow (Apache-2.0), MCAP files with mcap (MIT) and its decompression libraries zstandard and lz4 (BSD-3-Clause), and protobuf descriptors with protobuf (BSD-3-Clause). It validates its schema file with jsonschema (MIT) and uses the AWS SDK for Python (Boto3 and Botocore, Apache-2.0) and AWS Lambda Powertools (MIT-0). The packages these install are listed in the repository's `NOTICE.md`; all are permissively licensed.
 
 ### GenAI CAD STEP Agent Pipeline Library Notice
 

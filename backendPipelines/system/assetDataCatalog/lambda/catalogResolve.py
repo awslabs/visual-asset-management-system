@@ -75,7 +75,12 @@ def read_schema_file(s3, bucket: str, asset_root: str) -> Optional[SchemaFile]:
 def is_catalog_provenanced(metadata: Optional[Dict[str, str]]) -> bool:
     """True when the version was written by the catalog workflow: ``vams-changesource`` is
     ``workflowExecution`` and ``vams-changeworkflowid`` is ``system-asset-data-catalog``. The keys are the
-    lower-case user-metadata names ``get_object`` returns."""
+    lower-case user-metadata names ``get_object`` returns.
+
+    S3 user metadata is not a credential: anyone who can put the object can set these two values, and a file so
+    marked is then re-inferred and may be replaced. That is the privilege of overwriting the file, so nothing
+    else may trust this answer (it decides only whether the next run infers over the file), and it grants
+    nothing."""
     metadata = {str(k).lower(): v for k, v in (metadata or {}).items()}
     return (metadata.get(CHANGE_SOURCE_KEY) == WORKFLOW_EXECUTION_SOURCE
             and metadata.get(CHANGE_WORKFLOW_ID_KEY) == CATALOG_WORKFLOW_ID)
