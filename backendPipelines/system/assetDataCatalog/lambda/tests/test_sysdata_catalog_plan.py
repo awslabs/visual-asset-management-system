@@ -192,7 +192,7 @@ def test_reprocess_and_catalog_edit_force_extraction(plan, keys):
     assert result.counts["skippedAlreadyCatalogued"] == 1
 
 
-SOURCE_STAMP = {"databaseId": "db0", "assetId": "a0", "relativeFileKey": "/bag/src.mcap", "versionId": "vs"}
+SOURCE_STAMP = {"databaseId": "db1", "assetId": "a0", "relativeFileKey": "/bag/src.mcap", "versionId": "vs"}
 
 
 def test_reuse_from_change_stamp(plan, keys):
@@ -204,7 +204,7 @@ def test_reuse_from_change_stamp(plan, keys):
     result = build(plan, [pf(plan, "/bag/a.mcap")], doc, lookup=lookup)
     item = result.items[0]
     assert item["mode"] == "reuse" and item["tableNames"] == ["imu"]
-    assert item["reuseFrom"] == {"databaseId": "db0", "assetId": "a0", "relativeFileKey": "/bag/src.mcap",
+    assert item["reuseFrom"] == {"databaseId": "db1", "assetId": "a0", "relativeFileKey": "/bag/src.mcap",
                                  "versionId": "vs", "locations": where}
     for broken in (dict(identity={("/bag/a.mcap", "v1"): "SHA256:other"}),      # identity mismatch
                    dict(identity={("/bag/a.mcap", "v1"): "SHA256:aaa"}, locations=None),   # no readable part
@@ -345,3 +345,24 @@ def test_columns_hash_is_the_declaration_order_hash(plan):
     nullable = copy.deepcopy(one)
     nullable["columns"][0]["nullable"] = True
     assert plan.columns_hash(nullable) == plan.columns_hash(one)  # nullable defaults to true
+
+
+def test_another_asset_is_a_source_only_in_the_same_database_and_on_a_strong_identity(plan, keys):
+    doc = document(table("imu"))
+    where = {"imu": "a0/catalog/tables/imu/run0/"}
+    source = row(keys, "/bag/src.mcap", "vs", tableNames=["imu"], contentIdentity="CRC32C:abc")
+    weak = Lookup(identity={("/bag/a.mcap", "v1"): "CRC32C:abc"}, stamp=SOURCE_STAMP, source_row=source,
+                  locations=where)
+    assert build(plan, [pf(plan, "/bag/a.mcap")], doc, lookup=weak).items[0]["mode"] == "extract"
+    strong_row = dict(source, contentIdentity="SHA256:aaa")
+    other_db = dict(SOURCE_STAMP, databaseId="db0")
+    lookup = Lookup(identity={("/bag/a.mcap", "v1"): "SHA256:aaa"}, stamp=other_db, source_row=strong_row,
+                    locations=where)
+    assert build(plan, [pf(plan, "/bag/a.mcap")], doc, lookup=lookup).items[0]["mode"] == "extract"
+    ok = Lookup(identity={("/bag/a.mcap", "v1"): "SHA256:aaa"}, stamp=SOURCE_STAMP, source_row=strong_row,
+                locations=where)
+    assert build(plan, [pf(plan, "/bag/a.mcap")], doc, lookup=ok).items[0]["mode"] == "reuse"
+    same_asset = dict(SOURCE_STAMP, assetId="a1")
+    weak_same = Lookup(identity={("/bag/a.mcap", "v1"): "CRC32C:abc"}, stamp=same_asset, source_row=source,
+                       locations=where)
+    assert build(plan, [pf(plan, "/bag/a.mcap")], doc, lookup=weak_same).items[0]["mode"] == "reuse"

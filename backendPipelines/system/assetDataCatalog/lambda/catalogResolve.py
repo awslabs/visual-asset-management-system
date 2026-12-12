@@ -12,8 +12,8 @@
 """
 
 import json
-from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
 
 from catalogInference import serialise_schema, validated_schema_bytes  # noqa: F401 - re-exported for Task 36/37
 from catalogSchema import MAX_SCHEMA_BYTES, CatalogSchemaInvalid, parse_catalog_schema
@@ -53,6 +53,10 @@ class Resolution:
     schema_source: Optional[str]
     schema_version_id: Optional[str]
     write_inferred: bool
+    # What inference left out of an inferred schema (bounded by ``infer_schema``: at most 1,000 entries, then one
+    # ``{"moreSkipped", "reason"}`` entry per reason) and the total, for the report.
+    skipped: List[Dict[str, Any]] = field(default_factory=list)
+    skipped_total: int = 0
 
 
 def read_schema_file(s3, bucket: str, asset_root: str) -> Optional[SchemaFile]:
@@ -103,10 +107,12 @@ def with_written_by(document: Dict[str, Any], execution_id: str, generated_at: s
 
 def _inferred(infer: Callable[[], Any], file_hash: Optional[str], version_id: Optional[str],
               absent_means_write: bool) -> Resolution:
-    document = infer().document
+    result = infer()
+    document = result.document
     new_hash = schema_hash(document)
     write = absent_means_write or new_hash != file_hash
-    return Resolution(STATUS_INFERRED, document, new_hash, SOURCE_INFERRED, version_id, write)
+    return Resolution(STATUS_INFERRED, document, new_hash, SOURCE_INFERRED, version_id, write,
+                      list(getattr(result, "skipped", None) or []), int(getattr(result, "skipped_total", 0) or 0))
 
 
 def resolve_schema(schema_file: Optional[SchemaFile], asset_record: Dict[str, Any], reason: str,

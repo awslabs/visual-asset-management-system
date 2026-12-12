@@ -48,7 +48,8 @@ logger = safeLogger(service="CatalogGate")
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
 BUCKETS_TABLE_NAME = os.environ["S3_ASSET_BUCKETS_STORAGE_TABLE_NAME"]
 STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
-# {bucketName: kmsKeyArn} of every eligible bucket (spec 7.3); a KMS-encrypted bucket not in it is refused.
+# {bucketName: kmsKeyArn} of every eligible bucket (spec 7.3); a KMS-encrypted bucket not in it is refused. The
+# state's ``bucketKmsKeyArns`` takes its place when the state machine passes one (see ``_key_map``).
 BUCKET_KMS_KEY_ARNS = json.loads(os.environ.get("DATA_CATALOG_BUCKET_KMS_KEY_ARNS") or "{}")
 
 s3 = catalogClients.client("s3")
@@ -65,6 +66,7 @@ CAUSE_TEMPLATE_VALUE = "The Data Catalog system template holds an invalid value.
 CAUSE_PREFLIGHT = "The asset has a catalog/ folder without a valid catalog/schema.json."
 CAUSE_NESTED_IN_CATALOG = "Another asset is stored inside this asset's catalog/ folder."
 CAUSE_BUCKET_KEY = "The asset's bucket is not configured for Data Catalog. Contact your administrator."
+CAUSE_ID_NOT_SUPPORTED = "This asset's id cannot be used by Data Catalog."
 CAUSE_NO_FOLDER_LOCATION = "The asset has no folder location."
 CAUSE_ROOT_CHANGED = "The asset's location changed after this run was launched."
 CAUSE_SHARED_LOCATION = "Another asset is stored at this asset's location, which Data Catalog does not support."
@@ -113,6 +115,14 @@ def _bucket_algorithm(bucket: str) -> str:
     return default.get("SSEAlgorithm", "")
 
 
+def _key_map(state: Dict[str, Any]) -> Dict[str, str]:
+    """``{bucketName: kmsKeyArn}``: the map the state machine's definition passes in ``bucketKmsKeyArns`` (it has no
+    size limit that matters at hundreds of buckets), else the ``DATA_CATALOG_BUCKET_KMS_KEY_ARNS`` environment value
+    (Lambda's 4 KB environment limit caps that near 30 buckets)."""
+    passed = state.get("bucketKmsKeyArns")
+    return passed if isinstance(passed, dict) else BUCKET_KMS_KEY_ARNS
+
+
 def _schema_is_valid(raw: bytes) -> bool:
     try:
         parse_catalog_schema(raw)
@@ -148,6 +158,9 @@ def lambda_handler(state, context=None):
     logger.info("Catalog gate", assetId=state.get("assetId", ""), databaseId=state.get("databaseId", ""),
                 stateKeys=sorted(state))
     database_id, asset_id = state["databaseId"], state["assetId"]
+    # A legacy id may hold "#", which the catalog's keys never carry: refuse before any read or write.
+    if "#" in database_id or "#" in asset_id:
+        return _fail(state, ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG, CAUSE_ID_NOT_SUPPORTED)
 
     asset_row = asset_table.get_item(Key={"databaseId": database_id, "assetId": asset_id},
                                      ConsistentRead=True).get("Item")
@@ -187,16 +200,27 @@ def lambda_handler(state, context=None):
     except ValueError:
         root = None
 
+    # The encryption configuration is read before any object, so a KMS bucket with no key in the map is known first.
+    key_unconfigured = _bucket_algorithm(bucket) in KMS_ALGORITHMS and bucket not in _key_map(state)
+
     if root is not None:
         exclude = state.get("excludeLocations") or []
         if any(isinstance(location, str) and location.startswith(root + catalogLayout.CATALOG_FOLDER)
                for location in exclude):
             return _fail(state, ERROR_CATALOG_FOLDER_CONFLICT, CAUSE_NESTED_IN_CATALOG)
-        preflight = dataCatalogPreflight.run_preflight(s3, bucket, root, _schema_is_valid)
-        if not preflight.ok:
+        try:
+            preflight = dataCatalogPreflight.run_preflight(s3, bucket, root, _schema_is_valid)
+        except ClientError as error:
+            # On a KMS bucket the deployment holds no key for, the pre-flight's read is denied: that is the refusal
+            # the bucket-key row reports, not an error of the run.
+            if _error_code(error) == "AccessDenied" and key_unconfigured:
+                preflight = None
+            else:
+                raise
+        if preflight is not None and not preflight.ok:
             return _fail(state, ERROR_CATALOG_FOLDER_CONFLICT, CAUSE_PREFLIGHT)
 
-    if _bucket_algorithm(bucket) in KMS_ALGORITHMS and bucket not in BUCKET_KMS_KEY_ARNS:
+    if key_unconfigured:
         return _fail(state, ERROR_BUCKET_KEY_NOT_CONFIGURED, CAUSE_BUCKET_KEY)
 
     if root is None:

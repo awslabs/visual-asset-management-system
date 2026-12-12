@@ -19,6 +19,10 @@ TEMPLATE_PATH = os.path.join(BUNDLE_DIR, "templates", "system-asset-data-catalog
 SCHEMA_PATH = os.path.join(LAMBDA_DIR, "schema", "catalog-template-v1.json")
 
 
+METADATA_INPUTS_OFF = {"assetMetadata": False, "fileMetadata": False, "fileAttributes": False,
+                       "databaseMetadata": False, "assetFileMetadata": False, "metadataSchema": False}
+
+
 def bundle(name):
     with open(os.path.join(BUNDLE_DIR, name), encoding="utf-8") as handle:
         return json.load(handle)
@@ -40,6 +44,7 @@ def test_pipeline_bundle():
     assert sc["requireTemplate"] is True and sc["allowCustomTemplateOverride"] is False
     assert sc["inputFileFilters"] == {"allow": ["*"], "exclude": ["*.previewFile.*"]}
     assert "pipelineId" not in p  # ids come from VamsSchemaRegistration idOverrides
+    assert sc["metadataInputs"] == METADATA_INPUTS_OFF
 
 
 def test_workflow_bundle():
@@ -51,6 +56,7 @@ def test_workflow_bundle():
     assert sc["assetScope"] == {"crossAssetAllowed": False, "singleAssetOnly": True, "wholeAssetAllowed": True,
                                 "folderAllowed": False}
     assert w.get("triggers", []) == []
+    assert sc["metadataInputs"] == METADATA_INPUTS_OFF  # the catalog reads no metadata, so the manifest carries none
     assert "allowWorkflowTriggerChaining" not in sc and "allowWorkflowTriggerChaining" not in w
 
 

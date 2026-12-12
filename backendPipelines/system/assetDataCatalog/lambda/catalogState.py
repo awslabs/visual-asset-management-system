@@ -70,7 +70,8 @@ def append_open_run(table: Any, database_id: str, asset_id: str, entry: Dict[str
     """Append ``entry`` (``{runId, runKey, executionId, startedAt}``) to ``openRuns`` and return the record's
     ``generation`` as the update left it (``generationAtStart``). Raises ``OpenRunsFull`` when the list already holds ``OPEN_RUNS_MAX``
     entries, whatever their age; an entry is never dropped here (the reconcile sweep removes stale ones and deletes
-    their run folders). The check and the append are one ``UpdateItem``. An entry whose ``executionId`` is already in the list is not appended again."""
+    their run folders). The check and the append are one ``UpdateItem``. An entry whose ``executionId`` is already in the list is not appended again: the check reads and then writes, so
+    it covers the sequential retry of a step (Step Functions retries one task at a time), not two concurrent calls."""
     key = asset_record_key(database_id, asset_id)
     # A retried gate (the same workflow execution) finds its own entry and appends nothing: a retry never takes a
     # second slot of the cap.

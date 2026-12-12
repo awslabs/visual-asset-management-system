@@ -42,46 +42,15 @@ def values(result):
     return (result.reason, result.run_id)
 
 
-@pytest.mark.parametrize("body", [
-    {"schemaVersion": 1, "reason": "bogus", "runId": ""},
-    {"schemaVersion": 1, "reason": "upload", "runId": "bad id!"},
-    {"schemaVersion": 1, "reason": "upload", "runId": "x" * 65},
-    {"schemaVersion": 1, "reason": "upload", "runId": "r-1", "extra": 1},
-    {"schemaVersion": 2, "reason": "upload", "runId": "r-1"},
-    {"schemaVersion": 1, "reason": "upload"},
-    {"schemaVersion": 1, "reason": "upload", "runId": "r\n"},
-])
-def test_a_bad_configuration_is_refused(module, s3, body):
-    put(s3, body)
-    with pytest.raises(module.TemplateValueInvalid):
-        module.read_template_values(s3, LOCATION)
-
-
-def test_an_empty_or_unreadable_configuration_is_refused(module, s3):
-    put(s3, b"{}")
-    with pytest.raises(module.TemplateValueInvalid):
-        module.read_template_values(s3, LOCATION)
-    put(s3, b"[1]")
-    with pytest.raises(module.TemplateValueInvalid):
-        module.read_template_values(s3, LOCATION)
-    with pytest.raises(module.TemplateValueInvalid):
-        module.read_template_values(s3, f"s3://{BUCKET}/missing.json")
-    with pytest.raises(module.TemplateValueInvalid):
-        module.read_template_values(s3, "")
-
-
-def test_a_valid_configuration(module, s3):
-    put(s3, {"schemaVersion": 1, "reason": "upload", "runId": "r-1"})
-    assert values(module.read_template_values(s3, LOCATION)) == ("upload", "r-1")
-    put(s3, {"schemaVersion": 1, "reason": "direct", "runId": ""})
-    assert values(module.read_template_values(s3, LOCATION)) == ("direct", "direct")
-
-
-def test_the_detail_names_the_field_and_never_the_value(module, s3):
-    put(s3, {"schemaVersion": 1, "reason": "secret-value-here", "runId": ""})
-    with pytest.raises(module.TemplateValueInvalid) as raised:
-        module.read_template_values(s3, LOCATION)
-    assert "secret-value-here" not in raised.value.detail
+def test_a_run_without_a_launch_context_is_the_fixed_manual_run(module, s3):
+    """M1: the template tags are user-editable, so a hand-started run does not read them."""
+    for body in ({"schemaVersion": 1, "reason": "reprocess", "runId": "run-123"},
+                 {"schemaVersion": 1, "reason": "bogus", "runId": "bad id!"}, b"not json", b"[1]", b"{}"):
+        put(s3, body)
+        assert values(module.read_template_values(s3, LOCATION)) == ("direct", "direct")
+    assert values(module.read_template_values(s3, "")) == ("direct", "direct")
+    assert values(module.read_template_values(None, LOCATION, None)) == ("direct", "direct")  # nothing is read
+    assert module.MANUAL_REASON == "direct"
 
 
 MISSING = "s3://aux-bucket/never-written.json"
@@ -116,8 +85,3 @@ def test_a_launch_context_is_used_and_no_object_is_read(module, s3):
 def test_a_bad_launch_context_is_refused(module, s3, context):
     with pytest.raises(module.TemplateValueInvalid):
         module.read_template_values(s3, MISSING, context)
-
-
-def test_a_direct_run_still_reads_the_template(module, s3):
-    put(s3, {"schemaVersion": 1, "reason": "upload", "runId": "r-1"})
-    assert values(module.read_template_values(s3, LOCATION, None)) == ("upload", "r-1")

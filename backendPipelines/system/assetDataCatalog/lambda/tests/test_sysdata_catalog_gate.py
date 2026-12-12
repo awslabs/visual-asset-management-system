@@ -177,21 +177,66 @@ def test_unversioned_bucket(world):
 
 
 def test_template_value_invalid_before_any_write(world):
-    world.put_template({"schemaVersion": 1, "reason": "bogus", "runId": ""})
-    refused(world.run(), "DataCatalogTemplateValueInvalid")
-    assert world.asset_record() is None
-    context = {"v": 1, "reason": "direct", "runId": "r-1", "chunk": 0}
-    refused(world.run(world.state(systemExecutionContext=context)), "DataCatalogTemplateValueInvalid")
-    assert world.asset_record() is None
+    """A launch context that is not valid is refused before any write."""
+    for context in ({"v": 1, "reason": "direct", "runId": "r-1", "chunk": 0},
+                    {"v": 1, "reason": "bogus", "runId": "r-1"}, {"v": 2, "reason": "upload", "runId": "r"},
+                    {"v": 1, "reason": "upload", "runId": "bad id!"}, []):
+        outcome = refused(world.run(world.state(systemExecutionContext=context)), "DataCatalogTemplateValueInvalid")
+        assert outcome["cause"] == "The Data Catalog system template holds an invalid value. Contact your administrator."
+        assert world.asset_record() is None
 
 
-def test_launch_context_wins_over_the_template(world):
+def test_launch_context_is_the_only_source_of_reason_and_run_id(world):
     context = {"v": 1, "reason": "schemaChange", "runId": "r-9", "chunk": 0}
     result = world.run(world.state(systemExecutionContext=context))
     assert result["run"]["reason"] == "schemaChange" and result["run"]["runId"] == "r-9"
     world.put_asset_record()
+
+
+def test_a_hand_started_run_ignores_the_template_tags(world):
+    """M1: a user who edits the template (or sets its tags) cannot start a reprocess or take a launcher's run id."""
+    world.put_template({"schemaVersion": 1, "reason": "reprocess", "runId": "run-123"})
+    world.put_asset_record(pendingWholeAssetRunId="run-123")
     result = world.run(world.state(systemExecutionContext=None))
     assert result["run"]["reason"] == "direct" and result["run"]["runId"] == "direct"
+    # a template body that is not even valid JSON, or that smuggles a second key, changes nothing and is not read
+    world.raw.put_object(Bucket=BUCKET, Key=CONFIG_KEY,
+                         Body=b'{"schemaVersion":1,"reason":"direct","runId":"x","reason":"reprocess"}')
+    again = world.run(world.state(workflowExecutionId="exec-2"))
+    assert again["run"]["reason"] == "direct" and again["run"]["runId"] == "direct"
+    assert "plannedAt" not in world.asset_record()
+
+
+def test_ids_with_unusual_characters_are_cataloged(world):
+    for asset_id in ("a 1", "a,1", "o'brien", "caf\u00e9-\u30c7\u30fc\u30bf", "a.b_c-d"):
+        root = asset_id + "/"
+        world.assets.put_item(Item={"databaseId": "db1", "assetId": asset_id, "bucketId": "b1",
+                                    "assetLocation": {"Key": root}, "assetCapabilities": ["dataCatalogued"]})
+        result = world.run(world.state(assetId=asset_id, assetRootS3Key=root))
+        assert result["run"]["assetRoot"] == root, asset_id
+
+
+def test_an_id_with_a_hash_is_refused_not_raised(world):
+    for database_id, asset_id in (("db1", "legacy#"), ("db#1", "a1"), ("db1", "#")):
+        world.assets.put_item(Item={"databaseId": database_id, "assetId": asset_id, "bucketId": "b1",
+                                    "assetLocation": {"Key": "legacy/"}, "assetCapabilities": ["dataCatalogued"]})
+        result = world.run(world.state(databaseId=database_id, assetId=asset_id, assetRootS3Key="legacy/"))
+        outcome = refused(result, "AssetNotSetForDataCatalog")
+        assert "legacy" not in outcome["cause"]
+    assert world.states.scan()["Items"] == []
+    assert "get_bucket_versioning" not in world.s3.calls
+
+
+def test_the_preflight_read_denied_on_an_unconfigured_kms_bucket_reports_the_key_row(world):
+    from botocore.exceptions import ClientError
+    world.encrypt("aws:kms", KEY_ARN)
+    denied = ClientError({"Error": {"Code": "AccessDenied", "Message": "x"}}, "GetObject")
+    with mock.patch.object(world.module.dataCatalogPreflight, "run_preflight", side_effect=denied):
+        refused(world.run(), "DataCatalogBucketKeyNotConfigured")
+        world.module.BUCKET_KMS_KEY_ARNS = {BUCKET: KEY_ARN}
+        with pytest.raises(ClientError):
+            world.run()
+    world.module.BUCKET_KMS_KEY_ARNS = {}
 
 
 def test_capability_absent(world):
@@ -262,6 +307,16 @@ def test_bucket_key_not_configured(world):
     world.module.BUCKET_KMS_KEY_ARNS = {}
     world.encrypt("AES256")
     assert "run" in world.run()
+
+
+def test_the_key_map_may_come_in_the_state_instead_of_the_environment(world):
+    world.encrypt("aws:kms", KEY_ARN)
+    refused(world.run(), "DataCatalogBucketKeyNotConfigured")
+    assert "run" in world.run(world.state(bucketKmsKeyArns={BUCKET: KEY_ARN}))
+    refused(world.run(world.state(bucketKmsKeyArns={"another-bucket": KEY_ARN})), "DataCatalogBucketKeyNotConfigured")
+    world.module.BUCKET_KMS_KEY_ARNS = {BUCKET: KEY_ARN}
+    assert "run" in world.run(world.state(bucketKmsKeyArns=None))
+    world.module.BUCKET_KMS_KEY_ARNS = {}
 
 
 def test_vams_bucket_under_the_shared_cmk_proceeds(world):
@@ -402,13 +457,13 @@ def test_a_retried_gate_takes_one_open_run_slot(world):
 def test_gate_order(world):
     """A fixture that fails every check reports the first row's code; fixing each row in turn reveals the next."""
     world.raw.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Suspended"})
-    world.put_template({"schemaVersion": 1, "reason": "bogus", "runId": ""})
     world.asset(assetCapabilities=[], assetLocation={"Key": "moved/a1/"}, locationBucket=BUCKET,
                 locationKey="moved/a1/")
     world.assets.put_item(Item=shared_row(locationKey="moved/a1/"))
     world.raw.put_object(Bucket=BUCKET, Key="moved/a1/catalog/schema.json", Body=b"bad")
     world.encrypt("aws:kms", KEY_ARN)
-    state = world.state(assetRootS3Key="a1/", excludeLocations=["moved/a1/catalog/"])
+    state = world.state(assetRootS3Key="a1/", excludeLocations=["moved/a1/catalog/"],
+                        systemExecutionContext={"v": 1, "reason": "direct", "runId": "r"})
     expected = []
 
     def step(code, fix):
@@ -418,7 +473,7 @@ def test_gate_order(world):
 
     step("DataCatalogAssetBucketNotVersioned", lambda: world.raw.put_bucket_versioning(
         Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"}))
-    step("DataCatalogTemplateValueInvalid", lambda: world.put_template())
+    step("DataCatalogTemplateValueInvalid", lambda: state.update(systemExecutionContext=None))
     step("AssetNotSetForDataCatalog", lambda: world.asset(assetLocation={"Key": "moved/a1/"},
                                                            locationBucket=BUCKET, locationKey="moved/a1/"))
     world.put_asset_record(state="deregistered")

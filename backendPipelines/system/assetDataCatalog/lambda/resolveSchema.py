@@ -30,7 +30,8 @@ import catalogState
 import dataCatalogKeys
 import executionLogKeys
 import manifestHelper
-from catalogConstants import (ERROR_CATALOG_FOLDER_CONFLICT, LISTING_SKIPS_MAX, SKIP_EMPTY_SEGMENT)
+from catalogConstants import (ERROR_CATALOG_FOLDER_CONFLICT, LISTING_SKIPS_MAX, SKIP_EMPTY_SEGMENT,
+                              TASK_FAILURE_ERROR)
 from catalogInference import infer_schema, match_table
 from catalogOutcome import recorded_failure
 from catalogSchema import CatalogSchemaInvalid, parse_catalog_schema
@@ -50,6 +51,9 @@ PLAN_FOLDER = "catalog-plan/"
 ITEMS_NAME = "items.json"
 HINT_REFRESH_NAME = "hint-refresh.json"
 LISTING_SKIPS_NAME = "listing-skips.json"
+INFERENCE_SKIPS_NAME = "inference-skips.json"
+UNMATCHED_MAX = 10000
+CAUSE_PLAN_FAILED = "The catalog plan could not be built."
 SCHEMA_NAME = "schema.json"
 MAP_RESULTS_FOLDER = "map-results/"
 WHOLE_ASSET_KEY = "/"
@@ -241,6 +245,8 @@ def _list_latest_versions(bucket: str, asset_root: str) -> List[Dict[str, Any]]:
         arguments["KeyMarker"] = page.get("NextKeyMarker")
         if page.get("NextVersionIdMarker"):
             arguments["VersionIdMarker"] = page["NextVersionIdMarker"]
+        else:
+            arguments.pop("VersionIdMarker", None)
 
 
 def _file_rows(database_id: str, asset_id: str) -> Dict[str, List[Dict[str, Any]]]:
@@ -290,7 +296,7 @@ def _single_file(run: Dict[str, Any], state: Dict[str, Any], bucket: str, root: 
     """The one file of a single-file run: ``(files, empty_segment_paths, all_keys)``. A path with an empty segment is
     recorded and planned for nothing; a file that is not a file of the asset plans nothing."""
     relative_key = state["relativeFileKey"]
-    if dataCatalogKeys.has_empty_segment(relative_key):
+    if catalogPlan.is_uncatalogable_path(relative_key):
         return [], [relative_key], []
     if not catalogPlan.candidate_keys([relative_key]):
         return [], [], [relative_key]
@@ -373,12 +379,15 @@ def lambda_handler(state, context=None):
     result.update(
         planS3Key=plan_prefix + ITEMS_NAME, mapResultPrefix=plan_prefix + MAP_RESULTS_FOLDER,
         hintRefreshS3Key=plan_prefix + HINT_REFRESH_NAME, listingSkipsS3Key=plan_prefix + LISTING_SKIPS_NAME,
+        inferenceSkipsS3Key=plan_prefix + INFERENCE_SKIPS_NAME,
         planBucket=aux_bucket, planKey=plan_key + ITEMS_NAME)
 
     if resolution.status == catalogResolve.STATUS_SCHEMA_MISSING:
         # A user schema was removed: the last registration stays, and nothing is planned.
         _put_json(aux_bucket, plan_key + ITEMS_NAME, [])
         _put_json(aux_bucket, plan_key + HINT_REFRESH_NAME, {})
+        _put_json(aux_bucket, plan_key + INFERENCE_SKIPS_NAME, {"skipped": [], "skippedTotal": 0, "unmatched": [],
+                                                               "unmatchedTotal": 0})
         record = asset_record or {}
         result.update(itemCount=0, counts={"considered": len(files), "skippedAlreadyCatalogued": 0,
                                            "emptySegment": len(empty_segment)},
@@ -388,22 +397,34 @@ def lambda_handler(state, context=None):
                               "status": resolution.status})
         return result
 
-    exclusivity = catalogPlan.apply_exclusivity(resolution.document, resolution.schema_source, all_keys)
-    planning = exclusivity.document
-    planning_hash = dataCatalogKeys.schema_hash(planning)
-    write_required = (resolution.schema_source == catalogResolve.SOURCE_INFERRED
-                      and (resolution.write_inferred or planning_hash != resolution.schema_hash))
+    try:
+        exclusivity = catalogPlan.apply_exclusivity(resolution.document, resolution.schema_source, all_keys)
+        planning = exclusivity.document
+        planning_hash = dataCatalogKeys.schema_hash(planning)
+        write_required = (resolution.schema_source == catalogResolve.SOURCE_INFERRED
+                          and (resolution.write_inferred or planning_hash != resolution.schema_hash))
 
-    previous = _previous_document(asset_record, schema_file, bucket, root)
-    classification = catalogPlan.classify_columns(previous, planning)
-    carry_from = dataCatalogKeys.schema_hash(previous) if classification.additive_only and previous else None
+        previous = _previous_document(asset_record, schema_file, bucket, root)
+        classification = catalogPlan.classify_columns(previous, planning)
+        carry_from = dataCatalogKeys.schema_hash(previous) if classification.additive_only and previous else None
 
-    lookup = S3ReuseLookup(s3, bucket, root, state_table, asset_table)
-    plan = catalogPlan.build_plan(
-        files, planning, planning_hash, _file_rows(database_id, asset_id), reason,
-        state["relativeFileKey"] if single_file else None, lookup,
-        additive_carry_from=carry_from, context={"databaseId": database_id, "assetId": asset_id},
-        tables_to_deregister=exclusivity.tables_to_deregister, column_changes=classification.column_changes)
+        lookup = S3ReuseLookup(s3, bucket, root, state_table, asset_table)
+        plan = catalogPlan.build_plan(
+            files, planning, planning_hash, _file_rows(database_id, asset_id), reason,
+            state["relativeFileKey"] if single_file else None, lookup,
+            additive_carry_from=carry_from, context={"databaseId": database_id, "assetId": asset_id},
+            tables_to_deregister=exclusivity.tables_to_deregister, column_changes=classification.column_changes)
+    except catalogPlan.DATA_ERRORS:
+        # A condition of the data (a key, a row, a document) that no per-file guard caught ends the run with a
+        # recorded failure the state machine routes; it never leaves the step unhandled. The type is logged.
+        logger.exception("The catalog plan could not be built")
+        return dict(state, outcome=recorded_failure(TASK_FAILURE_ERROR, CAUSE_PLAN_FAILED))
+
+    unmatched = [item["relativeFileKey"] for item in plan.items if item["mode"] == catalogPlan.MODE_INDEX_ONLY]
+    _put_json(aux_bucket, plan_key + INFERENCE_SKIPS_NAME, {
+        "skipped": resolution.skipped + plan.skipped,
+        "skippedTotal": resolution.skipped_total + sum(entry.get("moreSkipped", 1) for entry in plan.skipped),
+        "unmatched": unmatched[:UNMATCHED_MAX], "unmatchedTotal": len(unmatched)})
 
     document_key = plan_key + SCHEMA_NAME
     _put_json(aux_bucket, document_key, planning)
@@ -414,7 +435,8 @@ def lambda_handler(state, context=None):
         itemCount=len(plan.items),
         counts={"considered": plan.counts["considered"],
                 "skippedAlreadyCatalogued": plan.counts["skippedAlreadyCatalogued"],
-                "emptySegment": len(empty_segment)},
+                "emptySegment": len(empty_segment),
+                "inferenceSkipped": resolution.skipped_total + len(plan.skipped), "unmatched": len(unmatched)},
         schema={"schemaHash": planning_hash, "schemaSource": resolution.schema_source,
                 "schemaVersionId": resolution.schema_version_id or "", "writeRequired": write_required,
                 "documentS3Key": plan_prefix + SCHEMA_NAME, "tablesToDeregister": plan.tables_to_deregister,

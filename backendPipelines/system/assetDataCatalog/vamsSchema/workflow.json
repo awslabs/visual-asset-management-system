@@ -19,6 +19,14 @@
         "outputTarget": {
             "locationType": "asset",
             "allowOverride": false
+        },
+        "metadataInputs": {
+            "assetMetadata": false,
+            "fileMetadata": false,
+            "fileAttributes": false,
+            "databaseMetadata": false,
+            "assetFileMetadata": false,
+            "metadataSchema": false
         }
     }
 }

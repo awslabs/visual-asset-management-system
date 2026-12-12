@@ -25,9 +25,10 @@ from customLogging.logger import safeLogger
 logger = safeLogger(service="VamsExecuteAssetDataCatalogPipeline")
 
 # The open-pipeline invoke is synchronous and not safe to repeat: each call starts a state machine run on the same
-# task token. So botocore neither retries it nor gives up on it while openPipeline runs (the #1205 rule): the read
-# timeout is above openPipeline's 900 s timeout, and only a throttle the function never ran for is retried
-# (invoke_open_pipeline).
+# task token. So botocore neither retries it nor gives up on it while openPipeline runs (the #1205 rule), and only a
+# throttle the function never ran for is retried (invoke_open_pipeline). The read timeout is above openPipeline's own
+# timeout so that the client never gives up first; this function's own timeout (set by the CDK, above openPipeline's)
+# is what ends a call that does not return.
 OPEN_PIPELINE_THROTTLE_ATTEMPTS = 4
 OPEN_PIPELINE_THROTTLE_BACKOFF_SECONDS = 1
 lambda_client = catalogClients.open_pipeline_invoke_client()
@@ -40,6 +41,13 @@ OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 SYSTEM_EXECUTION_CONTEXT_MANIFEST_KEY = "systemExecutionContext"
 SYSTEM_USER = "SYSTEM_USER"
 CAUSE_LIMIT = 256
+# The cause of a start failure that none of this module's own checks raised: an AWS or manifest error text can carry
+# a role, an account id or a key, so it is logged and never sent.
+START_FAILED_CAUSE = "The catalog pipeline could not be started."
+
+
+class StartRefused(Exception):
+    """A check of this module refused the start. Its message is fixed text and is the cause the workflow sees."""
 
 
 def abort_external_workflow(error, cause, task_token):
@@ -132,7 +140,10 @@ def lambda_handler(event, context):
             raise ValueError("The Asset Data Catalog pipeline needs the workflow run manifest")
         executionLogKeys.bind_execution_ids(logger, {"orchestrationEventPrefix":
                                                      resolved.get("orchestrationEventPrefix", "")})
-        manifestHelper.enforce_single_input_file(resolved)
+        try:
+            manifestHelper.enforce_single_input_file(resolved)
+        except Exception as arity:
+            raise StartRefused(str(arity)) from None
         try:
             manifestHelper.enforce_same_region_io(resolved)
         except Exception:
@@ -143,9 +154,10 @@ def lambda_handler(event, context):
         logger.info("Starting the catalog pipeline")
         response = invoke_open_pipeline(payload)
         if response.get("StatusCode") != 200 or response.get("FunctionError"):
-            raise Exception("Invoke Open Pipeline Lambda Failed: " + str(response.get("FunctionError")))
+            raise StartRefused("Invoke Open Pipeline Lambda Failed: " + str(response.get("FunctionError")))
         return {"statusCode": 200, "body": "Success"}
     except Exception as e:
         logger.exception(e)
-        abort_external_workflow(TASK_FAILURE_ERROR, str(e), external_task_token)
+        abort_external_workflow(TASK_FAILURE_ERROR, str(e) if isinstance(e, StartRefused) else START_FAILED_CAUSE,
+                                external_task_token)
         return {"statusCode": 500, "body": json.dumps({"message": "Internal Server Error"})}

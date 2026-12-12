@@ -20,6 +20,14 @@
         "inputFileFilters": {
             "allow": ["*"],
             "exclude": ["*.previewFile.*"]
+        },
+        "metadataInputs": {
+            "assetMetadata": false,
+            "fileMetadata": false,
+            "fileAttributes": false,
+            "databaseMetadata": false,
+            "assetFileMetadata": false,
+            "metadataSchema": false
         }
     }
 }
