@@ -655,8 +655,9 @@ export class MirisUploadConstruct extends Construct {
                     reason:
                         "Cancelling the .sync Batch task terminates a job whose id is generated at submit " +
                         "time, so batch:TerminateJob is granted on job ARNs (job/*) in this account and " +
-                        "Region. The breadth is intentional so the policy also applies to pipelines outside " +
-                        "VAMS's own workflows; tighter per-workflow scoping is planned for a later revision.",
+                        "Region. The grant is this state machine's own, for its .sync Batch task: when an " +
+                        "execution stops, Step Functions cancels the Batch job that execution submitted, " +
+                        "and only that job.",
                     appliesTo: [{ regex: MIRIS_UPLOAD_BATCH_JOB_REGEX }],
                 },
             ],
