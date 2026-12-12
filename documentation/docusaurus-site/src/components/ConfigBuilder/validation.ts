@@ -1111,7 +1111,7 @@ function bedrockProfilePrefixRules(
             severity: "error",
             fieldPaths: [path, "env.region"],
             appliesWhen: (c) => issue(c) === "foreign-prefix",
-            message: `${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp." and "in." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
+            message: `${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp.", "in." and "ca." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
         },
         {
             id: `${idPrefix}-prefix-unverified`,
@@ -4239,7 +4239,7 @@ const CORE_RULES: Rule[] = [
                 severity: "error",
                 fieldPaths: [path, "env.region"],
                 appliesWhen: (c) => issue(c) === "foreign-prefix",
-                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp." and "in." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
+                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp.", "in." and "ca." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
             },
             {
                 id: `system-genai-${name}-model-prefix-unverified`,

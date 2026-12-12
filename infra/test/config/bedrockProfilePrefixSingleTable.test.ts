@@ -29,7 +29,7 @@ const ROOTS = [
 ];
 const SELF = path.resolve(__filename);
 
-const P = "(?:global|us-gov|us|eu|apac|au|jp|in)";
+const P = "(?:global|us-gov|us|eu|apac|au|jp|in|ca)";
 const PATTERNS: [string, RegExp][] = [
     ["a regex alternation of profile prefixes", new RegExp(`\\(\\??:?${P}(?:\\|${P})+\\)`)],
     ["a startsWith() test of a profile prefix", new RegExp(`startsWith\\(\\s*["'\`]${P}\\.["'\`]`)],

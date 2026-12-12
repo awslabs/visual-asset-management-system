@@ -37,7 +37,7 @@ jest.mock("fs", () => {
 type Outcome = "accepted" | "warns" | "refused";
 
 const MODEL = "anthropic.claude-sonnet-4-5-20250929-v1:0";
-const PREFIXES = ["global", "us", "us-gov", "eu", "apac", "au", "jp", "in"] as const;
+const PREFIXES = ["global", "us", "us-gov", "eu", "apac", "au", "jp", "in", "ca"] as const;
 
 /** What each partition does with each prefix (and with a bare model id). */
 const EXPECTED: Record<string, Record<(typeof PREFIXES)[number] | "bare", Outcome>> = {
@@ -50,6 +50,7 @@ const EXPECTED: Record<string, Record<(typeof PREFIXES)[number] | "bare", Outcom
         au: "accepted",
         jp: "accepted",
         in: "accepted",
+        ca: "accepted",
         bare: "accepted",
     },
     "aws-us-gov": {
@@ -61,6 +62,7 @@ const EXPECTED: Record<string, Record<(typeof PREFIXES)[number] | "bare", Outcom
         au: "refused",
         jp: "refused",
         in: "refused",
+        ca: "refused",
         bare: "accepted",
     },
     "aws-eusc": {
@@ -72,6 +74,7 @@ const EXPECTED: Record<string, Record<(typeof PREFIXES)[number] | "bare", Outcom
         au: "refused",
         jp: "refused",
         in: "refused",
+        ca: "refused",
         bare: "accepted",
     },
 };
