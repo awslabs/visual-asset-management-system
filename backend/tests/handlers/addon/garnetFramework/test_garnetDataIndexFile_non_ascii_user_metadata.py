@@ -1,10 +1,11 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Garnet file indexer carries every non-system S3 user-metadata value as its text (#2698).
+"""The Garnet file indexer's file information holds every non-system S3 user-metadata value as its text (#2698).
 
-Amazon S3 returns a non-ASCII user-metadata value as RFC 2047 encoded words. The entity property for a custom
-key must hold the text, as the primary type's does; on a tree without the decoding it holds the encoded words.
+Amazon S3 returns a non-ASCII user-metadata value as RFC 2047 encoded words. The file information for a custom
+key must hold the text, as the search file indexer's does; on a tree without the decoding it holds the encoded
+words. The Garnet entity itself carries no S3 user metadata.
 """
 
 import pytest
