@@ -80,6 +80,14 @@ describe("checkIamRoleHeadroom", () => {
         expect(checkIamRoleHeadroom(CONFIG, REGION, exec, {}).status).toBe("WARN");
     });
 
+    it("warns with the numbers, and does not fail, when the stack tree was not identified", () => {
+        const { exec } = fakeExec({ roles: 900, quota: 1000 });
+        const r = checkIamRoleHeadroom(CONFIG, REGION, exec, {}, 272, false);
+        expect(r.status).toBe("WARN");
+        expect(r.message).toContain("900 of 1000");
+        expect(r.message).toContain("272");
+    });
+
     it("does not fail an update of an existing stack", () => {
         const { exec } = fakeExec({ roles: 990, quota: 1000, stack: true });
         expect(checkIamRoleHeadroom(CONFIG, REGION, exec, {}).status).toBe("OK");
@@ -113,7 +121,54 @@ describe("countSynthesizedRoles", () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cdkout-"));
         write(dir, "a.template.json", ["AWS::IAM::Role", "AWS::S3::Bucket"]);
         write(dir, "a.nested.template.json", ["AWS::IAM::Role", "AWS::IAM::Role"]);
-        expect(countSynthesizedRoles(dir, 0)).toBe(3);
+        expect(countSynthesizedRoles(dir, 0)).toEqual({ roles: 3, confident: false });
+    });
+
+    const writeNested = (dir: string, core: string, nestedFile: string | undefined) =>
+        fs.writeFileSync(
+            path.join(dir, `${core}.template.json`),
+            JSON.stringify({
+                Resources: {
+                    role: { Type: "AWS::IAM::Role" },
+                    nested: {
+                        Type: "AWS::CloudFormation::Stack",
+                        Metadata: nestedFile ? { "aws:asset:path": nestedFile } : {},
+                    },
+                },
+            })
+        );
+
+    it("counts only the selected configuration's stack tree when two configurations share cdk.out", () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cdkout-"));
+        writeNested(dir, "vams-core-a-us-east-1", "a.nested.template.json");
+        write(dir, "a.nested.template.json", ["AWS::IAM::Role", "AWS::IAM::Role"]);
+        writeNested(dir, "vams-core-b-us-east-1", "b.nested.template.json");
+        write(dir, "b.nested.template.json", ["AWS::IAM::Role", "AWS::IAM::Role"]);
+        expect(countSynthesizedRoles(dir, 0, "vams-core-a-us-east-1")).toEqual({
+            roles: 3,
+            confident: true,
+        });
+        expect(countSynthesizedRoles(dir, 0, "vams-core-b-us-east-1")?.roles).toBe(3);
+    });
+
+    it("counts one configuration in cdk.out as before", () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cdkout-"));
+        writeNested(dir, "vams-core-a-us-east-1", "a.nested.template.json");
+        write(dir, "a.nested.template.json", ["AWS::IAM::Role"]);
+        expect(countSynthesizedRoles(dir, 0, "vams-core-a-us-east-1")).toEqual({
+            roles: 2,
+            confident: true,
+        });
+    });
+
+    it("is not confident when a nested template cannot be identified", () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cdkout-"));
+        writeNested(dir, "vams-core-a-us-east-1", undefined);
+        write(dir, "other.template.json", ["AWS::IAM::Role"]);
+        expect(countSynthesizedRoles(dir, 0, "vams-core-a-us-east-1")).toEqual({
+            roles: 2,
+            confident: false,
+        });
     });
 
     it("ignores a synth older than the configuration", () => {
@@ -127,7 +182,7 @@ describe("countSynthesizedRoles", () => {
         write(dir, "other-core-x-us-east-1.template.json", ["AWS::IAM::Role"]);
         expect(countSynthesizedRoles(dir, 0, "vams-core-demo-us-east-1")).toBeUndefined();
         write(dir, "vams-core-demo-us-east-1.template.json", ["AWS::IAM::Role"]);
-        expect(countSynthesizedRoles(dir, 0, "vams-core-demo-us-east-1")).toBe(2);
+        expect(countSynthesizedRoles(dir, 0, "vams-core-demo-us-east-1")?.roles).toBe(1);
     });
 
     it("returns undefined for a missing directory", () => {

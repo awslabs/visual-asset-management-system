@@ -483,30 +483,61 @@ export interface RoleCheckResult {
     message: string;
 }
 
+export interface SynthRoleCount {
+    roles: number;
+    /** true when the count covers only this configuration's core stack and its nested stacks */
+    confident: boolean;
+}
+
 /**
- * Counts `AWS::IAM::Role` resources in the templates of `cdkOutDir` (the stack and its nested stacks),
- * or undefined when the directory holds none, a template is older than the configuration file (a
- * stale synth), or `coreStackName` is given and its template is absent (a synth of another configuration).
+ * Counts `AWS::IAM::Role` resources of the core stack `coreStackName` and the nested stacks its template
+ * references (`aws:asset:path` metadata), so templates of another configuration in the same `cdkOutDir`
+ * are not counted. When no core stack name is given, or a nested stack cannot be resolved to a template
+ * file, the count covers every template in the directory and `confident` is false. Returns undefined when
+ * the directory holds no template, a counted template is older than the configuration file (a stale
+ * synth), or the core stack's template is absent (a synth of another configuration).
  */
 export function countSynthesizedRoles(
     cdkOutDir: string,
     configMtimeMs: number,
     coreStackName?: string
-): number | undefined {
+): SynthRoleCount | undefined {
     try {
         const files = fs.readdirSync(cdkOutDir).filter((f) => f.endsWith(".template.json"));
         if (files.length === 0) return undefined;
         if (coreStackName && !files.includes(`${coreStackName}.template.json`)) return undefined;
-        let roles = 0;
-        for (const f of files) {
+        const countRoles = (resources: any): number =>
+            Object.values(resources ?? {}).filter((r: any) => r?.Type === "AWS::IAM::Role").length;
+        const load = (f: string): any => {
             const full = path.join(cdkOutDir, f);
-            if (fs.statSync(full).mtimeMs < configMtimeMs) return undefined;
-            const resources = JSON.parse(fs.readFileSync(full, "utf8")).Resources ?? {};
-            roles += Object.values(resources).filter(
-                (r: any) => r?.Type === "AWS::IAM::Role"
-            ).length;
+            if (fs.statSync(full).mtimeMs < configMtimeMs) throw new Error("stale");
+            return JSON.parse(fs.readFileSync(full, "utf8"));
+        };
+        let roles = 0;
+        let confident = false;
+        if (coreStackName) {
+            confident = true;
+            const seen = new Set<string>();
+            const queue = [`${coreStackName}.template.json`];
+            while (queue.length > 0) {
+                const f = queue.pop() as string;
+                if (seen.has(f)) continue;
+                seen.add(f);
+                const resources = load(f).Resources ?? {};
+                roles += countRoles(resources);
+                for (const r of Object.values<any>(resources)) {
+                    if (r?.Type !== "AWS::CloudFormation::Stack") continue;
+                    const nested = r?.Metadata?.["aws:asset:path"];
+                    if (typeof nested === "string" && files.includes(nested)) queue.push(nested);
+                    else confident = false;
+                }
+            }
         }
-        return roles > 0 ? roles : undefined;
+        if (!confident) {
+            roles = 0;
+            for (const f of files) roles += countRoles(load(f).Resources);
+        }
+        return roles > 0 ? { roles, confident } : undefined;
     } catch {
         return undefined;
     }
@@ -526,7 +557,8 @@ export function checkIamRoleHeadroom(
     region: string,
     exec: ExecFn = runAws,
     env: NodeJS.ProcessEnv = process.env,
-    synthesizedRoles?: number
+    synthesizedRoles?: number,
+    synthesisConfident = true
 ): RoleCheckResult {
     let summary: { Roles?: number; RolesQuota?: number };
     try {
@@ -578,12 +610,19 @@ export function checkIamRoleHeadroom(
             message: `IAM roles in the account: ${used} of ${quota} (${headroom} free), a fresh stack needs about ${needed} (${source})`,
         };
     }
-    if (synthesizedRoles === undefined || config?.app?.iamRoleConfig?.useCustomVamsStackRoles) {
+    if (
+        synthesizedRoles === undefined ||
+        !synthesisConfident ||
+        config?.app?.iamRoleConfig?.useCustomVamsStackRoles
+    ) {
         return {
             status: "WARN",
             message:
                 `the account has ${used} of ${quota} IAM roles (${headroom} free) and a fresh stack needs ` +
                 `about ${needed} (${source}). The count is not confirmed: run the synth for this configuration ` +
+                (synthesisConfident
+                    ? ""
+                    : "(the synthesized figure counts every template in cdk.out because this configuration's stack tree could not be identified, so it may include other configurations) ") +
                 "for an exact figure; with app.iamRoleConfig.useCustomVamsStackRoles the stack creates few roles.",
         };
     }
@@ -681,20 +720,22 @@ function main(): void {
     if (subnetsResult.status === "UNKNOWN") process.exitCode = 2;
     if (subnetsResult.status === "FAIL") failures.push(subnetsResult.message);
 
+    const synthCount = countSynthesizedRoles(
+        path.join(__dirname, "..", "cdk.out"),
+        configMtimeMs(),
+        config?.name && (config?.app?.baseStackName || process.env.STACK_NAME)
+            ? `${config.name}-core-${
+                  config?.app?.baseStackName || process.env.STACK_NAME
+              }-${region}`
+            : undefined
+    );
     const roles = checkIamRoleHeadroom(
         config,
         region,
         runAws,
         process.env,
-        countSynthesizedRoles(
-            path.join(__dirname, "..", "cdk.out"),
-            configMtimeMs(),
-            config?.name && (config?.app?.baseStackName || process.env.STACK_NAME)
-                ? `${config.name}-core-${
-                      config?.app?.baseStackName || process.env.STACK_NAME
-                  }-${region}`
-                : undefined
-        )
+        synthCount?.roles,
+        synthCount?.confident
     );
     console.log(`  ${roles.status === "OK" ? "OK  " : roles.status} ${roles.message}`);
     if (roles.status === "OK") checked++;
