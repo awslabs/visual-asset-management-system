@@ -242,6 +242,15 @@ _ts_module = _s3mk_importlib_util.module_from_spec(_ts_spec)
 _ts_spec.loader.exec_module(_ts_module)
 sys.modules['common.timestamps'] = _ts_module
 sys.modules['common'].timestamps = _ts_module
+# userRoleListing is the pure key helper of the user-role listing index (stdlib only), loaded real.
+_url_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.userRoleListing',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'userRoleListing.py')
+)
+_url_module = _s3mk_importlib_util.module_from_spec(_url_spec)
+_url_spec.loader.exec_module(_url_module)
+sys.modules['common.userRoleListing'] = _url_module
+sys.modules['common'].userRoleListing = _url_module
 # dynamoDbMetadataKeys is pure constants (no AWS deps), so load the REAL module
 # by path rather than a MagicMock (same approach as s3MetadataKeys above).
 _ddbmk_spec = _s3mk_importlib_util.spec_from_file_location(

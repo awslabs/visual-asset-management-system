@@ -308,6 +308,13 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                     object__type: {
                         S: "userRole",
                     },
+                    // Keys of the user-role listing index (backend/common/userRoleListing.py).
+                    allListPartition: {
+                        S: "userRole",
+                    },
+                    userListKey: {
+                        S: `${AUTH_DEFAULTS_SEED_TIMESTAMP}#${SYSTEM_USER_ID}`,
+                    },
                 },
                 //ConditionExpression: "attribute_not_exists(userId)",
             },
@@ -341,6 +348,13 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                     },
                     object__type: {
                         S: "userRole",
+                    },
+                    // Keys of the user-role listing index (backend/common/userRoleListing.py).
+                    allListPartition: {
+                        S: "userRole",
+                    },
+                    userListKey: {
+                        S: `${AUTH_DEFAULTS_SEED_TIMESTAMP}#${props.config.app.adminUserId}`,
                     },
                 },
                 //ConditionExpression: "attribute_not_exists(userId)",
