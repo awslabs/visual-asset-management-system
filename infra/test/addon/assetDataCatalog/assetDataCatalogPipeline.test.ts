@@ -677,7 +677,29 @@ describe("least privilege of the five functions whose handlers exist", () => {
 });
 
 describe("the item cap bounds the Map below the machine timeout", () => {
-    /** The worst case of a run: every state at its bound, every item at its full timeouts, no slack. */
+    /**
+     * The most one Task state can take: its own bound plus the waits of every retrier on it (the Step Functions
+     * defaults where a field is absent). A retrier that matches a timeout would run a timed-out attempt again, so
+     * none may.
+     */
+    function cost(state: any): number {
+        expect(state.TimeoutSeconds).toBeGreaterThan(0);
+        let waits = 0;
+        for (const r of (state.Retry ?? []) as any[]) {
+            for (const e of ["States.ALL", "States.Timeout", "Sandbox.Timedout"]) {
+                expect(r.ErrorEquals).not.toContain(e);
+            }
+            for (let i = 0; i < (r.MaxAttempts ?? 3); i++) {
+                waits += Math.min(
+                    (r.IntervalSeconds ?? 1) * (r.BackoffRate ?? 2) ** i,
+                    r.MaxDelaySeconds ?? Infinity
+                );
+            }
+        }
+        return state.TimeoutSeconds + waits;
+    }
+
+    /** The worst case of a run: every state at its bound and every retrier at its waits, no slack. */
     function worstCase(def: any, env: Record<string, string>) {
         const s = def.States;
         const top = [
@@ -687,20 +709,9 @@ describe("the item cap bounds the Map below the machine timeout", () => {
             "WriteReportTask",
             "PipelineEndTask",
         ];
-        const tops = top.map((n) => s[n].TimeoutSeconds);
-        expect(tops.every((t: number) => t > 0)).toBe(true);
-        // The commit's lease retrier waits 15 s doubling to the 300 s cap, 12 times.
-        const retry = (s.CommitTask.Retry as any[]).find((r) =>
-            r.ErrorEquals.includes("CommitLeaseHeld")
-        );
-        let wait = 0;
-        for (let i = 0; i < retry.MaxAttempts; i++) {
-            wait += Math.min(retry.IntervalSeconds * retry.BackoffRate ** i, retry.MaxDelaySeconds);
-        }
-        const nonMap = tops.reduce((a: number, b: number) => a + b, 0) + wait;
+        const nonMap = top.map((n) => cost(s[n])).reduce((a: number, b: number) => a + b, 0);
         const child = s.ExtractMap.ItemProcessor.States;
-        const lambdaItem =
-            child.ClaimAndRouteTask.TimeoutSeconds + child.ExtractFileTask.TimeoutSeconds;
+        const lambdaItem = cost(child.ClaimAndRouteTask) + cost(child.ExtractFileTask);
         const concurrency = s.ExtractMap.MaxConcurrency;
         const lambdaItems = Number(env.DATA_CATALOG_RUN_ITEMS_MAX);
         const fargateItems = Number(env.DATA_CATALOG_RUN_FARGATE_ITEMS_MAX);
@@ -709,9 +720,9 @@ describe("the item cap bounds the Map below the machine timeout", () => {
         expect(fargateItems).toBeLessThanOrEqual(concurrency);
         const fargateWave =
             fargateItems > 0
-                ? child.ClaimAndRouteTask.TimeoutSeconds +
-                  child.FargateExtractJob.TimeoutSeconds +
-                  child.CollectFargateResultTask.TimeoutSeconds
+                ? cost(child.ClaimAndRouteTask) +
+                  cost(child.FargateExtractJob) +
+                  cost(child.CollectFargateResultTask)
                 : 0;
         const map = fargateWave + Math.ceil(lambdaItems / concurrency) * lambdaItem;
         return { total: nonMap + map, nonMap, map, lambdaItems, fargateItems };
@@ -726,7 +737,22 @@ describe("the item cap bounds the Map below the machine timeout", () => {
         expect(w.total).toBeLessThanOrEqual(def.TimeoutSeconds);
         expect([w.lambdaItems, w.fargateItems]).toEqual([130, 0]);
         // Control: one more wave would not fit.
-        expect(w.total + 1020).toBeGreaterThan(def.TimeoutSeconds);
+        expect(w.total + 1048).toBeGreaterThan(def.TimeoutSeconds);
+        // Every Lambda state has the short service-error retrier, not CDK's default of 6 attempts.
+        const child = def.States.ExtractMap.ItemProcessor.States;
+        for (const st of [...Object.values(def.States), ...Object.values(child)] as any[]) {
+            if (
+                st.Type !== "Task" ||
+                !String(JSON.stringify(st.Resource)).includes("lambda:invoke")
+            )
+                continue;
+            const service = (st.Retry as any[]).filter((r) =>
+                r.ErrorEquals.includes("Lambda.ServiceException")
+            );
+            expect(service).toEqual([
+                expect.objectContaining({ MaxAttempts: 3, IntervalSeconds: 2, BackoffRate: 2 }),
+            ]);
+        }
         const constants = fs.readFileSync(
             path.join(REPO, "backendPipelines/system/assetDataCatalog/lambda/catalogConstants.py"),
             "utf-8"
@@ -744,7 +770,7 @@ describe("the item cap bounds the Map below the machine timeout", () => {
         const w = worstCase(def, env);
         expect([w.lambdaItems, w.fargateItems]).toEqual([60, 10]);
         expect(w.total).toBeLessThanOrEqual(def.TimeoutSeconds);
-        expect(w.total + 1020).toBeGreaterThan(def.TimeoutSeconds);
+        expect(w.total + 1048).toBeGreaterThan(def.TimeoutSeconds);
         // The Batch state bound and the job's attempt both fit one Fargate item inside the Map's budget.
         const job = def.States.ExtractMap.ItemProcessor.States.FargateExtractJob;
         expect(job.TimeoutSeconds).toBe(7200);

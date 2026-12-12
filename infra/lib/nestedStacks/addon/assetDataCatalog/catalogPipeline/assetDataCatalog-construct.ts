@@ -78,33 +78,58 @@ export const CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = 20700;
 export const CATALOG_EXTRACT_ATTEMPTS = 3;
 
 /**
- * The time the states outside the Map may take at worst, each bounded by its own `TimeoutSeconds` (its function's
- * timeout plus the 30 s margin): the gate 330, the schema step 930, the commit 930 plus its `CommitLeaseHeld`
- * retrier's waits (15 s doubling to the 300 s cap, 12 attempts: 2,565 s), the report 930 and the pipeline end 930.
+ * The Lambda service-error retrier of every Lambda Task state (in place of CDK's default of 6 attempts, which waits
+ * up to 126 s): `CATALOG_LAMBDA_RETRY_ERRORS`, 3 attempts after 2, 4 and 8 s, so at most 14 s of waits per state.
+ * It never matches `States.Timeout`, so a timed-out attempt is not run again.
  */
-export const CATALOG_NON_MAP_SECONDS = 330 + 930 + (930 + 2565) + 930 + 930;
-/** What is left of the machine timeout for the Map: 20,700 - 6,615 = 14,085 s. */
+export const CATALOG_LAMBDA_RETRY_ERRORS = [
+    "Lambda.ClientExecutionTimeoutException",
+    "Lambda.ServiceException",
+    "Lambda.AWSLambdaException",
+    "Lambda.SdkClientException",
+];
+export const CATALOG_LAMBDA_RETRY_ATTEMPTS = 3;
+export const CATALOG_LAMBDA_RETRY_INTERVAL_SECONDS = 2;
+export const CATALOG_LAMBDA_RETRY_WAIT_SECONDS = 2 + 4 + 8;
+
+/**
+ * The time the states outside the Map may take at worst, each bounded by its own `TimeoutSeconds` (its function's
+ * timeout plus the 30 s margin) plus its service-error retrier's 14 s of waits: the gate 330, the schema step 930,
+ * the commit 930 plus its `CommitLeaseHeld` retrier's waits (15 s doubling to the 300 s cap, 12 attempts: 2,565 s),
+ * the report 930 and the pipeline end 930; 6,685 s in all.
+ */
+export const CATALOG_NON_MAP_SECONDS =
+    330 + 930 + (930 + 2565) + 930 + 930 + 5 * CATALOG_LAMBDA_RETRY_WAIT_SECONDS;
+/** What is left of the machine timeout for the Map: 20,700 - 6,685 = 14,015 s. */
 export const CATALOG_MAP_BUDGET_SECONDS =
     CATALOG_STATE_MACHINE_TIMEOUT_SECONDS - CATALOG_NON_MAP_SECONDS;
-/** The longest one Lambda-routed item can hold a Map slot: the claim (90 s) then the extraction (930 s). */
-export const CATALOG_ITEM_LAMBDA_SECONDS = 90 + 930;
-/** The longest one Fargate-routed item can hold a Map slot: the claim, the Batch state's bound, the result step. */
-export const CATALOG_ITEM_FARGATE_SECONDS = 90 + CATALOG_EXTRACT_STATE_SECONDS + 90;
+/**
+ * The longest one Lambda-routed item can hold a Map slot: the claim (90 s) then the extraction (930 s), each with
+ * its retrier's waits: 1,048 s.
+ */
+export const CATALOG_ITEM_LAMBDA_SECONDS = 90 + 930 + 2 * CATALOG_LAMBDA_RETRY_WAIT_SECONDS;
+/**
+ * The longest one Fargate-routed item can hold a Map slot: the claim, the Batch state's bound (no retrier), the
+ * result step, and the two Lambda retriers' waits: 7,408 s.
+ */
+export const CATALOG_ITEM_FARGATE_SECONDS =
+    90 + CATALOG_EXTRACT_STATE_SECONDS + 90 + 2 * CATALOG_LAMBDA_RETRY_WAIT_SECONDS;
 
 /**
  * The most Map items one run plans: `lambda` Lambda-routed items (resolveSchema's `DATA_CATALOG_RUN_ITEMS_MAX`)
  * and, with the Fargate extractor, `fargate` Fargate-routed items (`DATA_CATALOG_RUN_FARGATE_ITEMS_MAX`); the
  * ItemReader's `MaxItems` is their sum. Worst case, every item takes its full timeouts: the Fargate-routed items,
  * at most one per slot, run in the first wave (resolveSchema plans them first), and the Lambda-routed items run in
- * `ceil(lambda / concurrency)` waves of 1,020 s after them, so
+ * `ceil(lambda / concurrency)` waves of 1,048 s after them (a slot holds at most one Fargate item, so greedy
+ * dispatch ends by the longest Fargate item plus the Lambda waves), so
  *
- *     fargate > 0 ? 7,380 : 0  +  ceil(lambda / concurrency) x 1,020  <=  14,085 (the Map's budget).
+ *     fargate > 0 ? 7,408 : 0  +  ceil(lambda / concurrency) x 1,048  <=  14,015 (the Map's budget).
  *
- * Without the extractor: 10 x floor(14,085 / 1,020) = 130 at concurrency 10 (13 waves, 13,260 s). With it: 10
- * Fargate-routed items and 10 x floor((14,085 - 7,380) / 1,020) = 60 Lambda-routed items (7,380 + 6 x 1,020 =
- * 13,500 s). A run therefore cannot reach the machine timeout (which would end it TIMED_OUT, skipping every Catch).
- * Files past the caps are left for a later run (`leftForLaterRun`), never failed. The Lambda service-error retriers
- * of each Lambda state (up to 126 s of waits) come out of the margin (825 s, or 585 s with the extractor).
+ * Without the extractor: 10 x floor(14,015 / 1,048) = 130 at concurrency 10 (13 waves, 13,624 s). With it: 10
+ * Fargate-routed items and 10 x floor((14,015 - 7,408) / 1,048) = 60 Lambda-routed items (7,408 + 6 x 1,048 =
+ * 13,696 s). Every retrier's waits are inside these figures, so a run cannot reach the machine timeout (which would
+ * end it TIMED_OUT, skipping every Catch). Files past the caps are left for a later run (`leftForLaterRun`), never
+ * failed.
  */
 export function catalogRunItemsMax(
     concurrency: number,
@@ -127,6 +152,17 @@ function stateTimeout(fn: lambda.Function): sfn.Timeout {
     return sfn.Timeout.duration(
         Duration.seconds((fn.timeout?.toSeconds() ?? 900) + STATE_TIMEOUT_MARGIN_SECONDS)
     );
+}
+
+/** The service-error retrier the item caps count (`CATALOG_LAMBDA_RETRY_WAIT_SECONDS`). */
+function withServiceRetry(task: tasks.LambdaInvoke): tasks.LambdaInvoke {
+    task.addRetry({
+        errors: CATALOG_LAMBDA_RETRY_ERRORS,
+        interval: Duration.seconds(CATALOG_LAMBDA_RETRY_INTERVAL_SECONDS),
+        backoffRate: 2,
+        maxAttempts: CATALOG_LAMBDA_RETRY_ATTEMPTS,
+    });
+    return task;
 }
 
 /** Reason for the Distributed Map's child-execution wildcards. */
@@ -250,11 +286,14 @@ export class AssetDataCatalogConstruct extends Construct {
 
         // ------------------------------------------------------------------ states
         const invoke = (stateId: string, fn: lambda.Function) =>
-            new tasks.LambdaInvoke(this, stateId, {
-                lambdaFunction: fn,
-                outputPath: "$.Payload",
-                taskTimeout: stateTimeout(fn),
-            });
+            withServiceRetry(
+                new tasks.LambdaInvoke(this, stateId, {
+                    lambdaFunction: fn,
+                    outputPath: "$.Payload",
+                    taskTimeout: stateTimeout(fn),
+                    retryOnServiceExceptions: false,
+                })
+            );
 
         const handleCatalogError = new sfn.Pass(this, "HandleCatalogError", {
             comment: "A raised error: the run ends through PipelineEndTask with SendTaskFailure.",
@@ -271,7 +310,9 @@ export class AssetDataCatalogConstruct extends Construct {
             }),
             outputPath: "$.Payload",
             taskTimeout: stateTimeout(fns.CommitTask),
+            retryOnServiceExceptions: false,
         });
+        withServiceRetry(commitTask);
         commitTask.addRetry({
             errors: ["CommitLeaseHeld"],
             interval: Duration.seconds(15),
