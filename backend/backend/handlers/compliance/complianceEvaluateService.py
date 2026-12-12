@@ -522,6 +522,10 @@ def sweep_schema(event, schema_name, starting_token=None):
         return authorization_error()
     if schema_item is None:
         return general_error(body={"message": "Schema not found"}, event=event)
+    if starting_token:
+        position = _restarted_after_binding_change(
+            position, [database_id for database_id in store.databases_bound_to_schema(schema_name)
+                       if not databaseRetirement.is_deleted_scope(database_id)])
 
     # The evaluation object depends only on the database, so one verdict serves every asset in it.
     database_allowed = {}
@@ -551,7 +555,7 @@ def sweep_schema(event, schema_name, starting_token=None):
                 continue
             cursor = walk.register(database_id, schema_name, cursor)
             if cursor is not None:
-                return walk.answer(event, _sweep_token(position.started_at, SWEEP_PHASE_REGISTER,
+                return walk.answer(event, _position_token(position, SWEEP_PHASE_REGISTER,
                                                       database_id, cursor),
                                    schemaName=schema_name)
         position = position.evaluating()
@@ -603,12 +607,12 @@ def sweep_schema(event, schema_name, starting_token=None):
             walk.evaluate(archived, database_id, asset_id, schema_name, actor)
         if walk.stopped_in_page:
             # The page is read again by the next call, which skips what this one evaluated.
-            return walk.answer(event, _sweep_token(position.started_at, SWEEP_PHASE_EVALUATE,
+            return walk.answer(event, _position_token(position, SWEEP_PHASE_EVALUATE,
                                                    None, cursor), schemaName=schema_name)
         if "LastEvaluatedKey" not in response:
             return walk.answer(event, None, schemaName=schema_name)
         cursor = response["LastEvaluatedKey"]
-    return walk.answer(event, _sweep_token(position.started_at, SWEEP_PHASE_EVALUATE, None, cursor),
+    return walk.answer(event, _position_token(position, SWEEP_PHASE_EVALUATE, None, cursor),
                        schemaName=schema_name)
 
 
@@ -664,12 +668,14 @@ def evaluate_database(event, database_id, starting_token=None):
     db_item = store.get_database_item(database_id)
     if not db_item:
         return general_error(body={"message": "Database not found"}, event=event)
+    if starting_token:
+        position = _restarted_after_binding_change(position, [database_id])
 
     if position.phase == SWEEP_PHASE_REGISTER:
         if db_item.get("complianceSchemaName"):
             cursor = walk.register(database_id, db_item["complianceSchemaName"], position.cursor)
             if cursor is not None:
-                return walk.answer(event, _sweep_token(position.started_at, SWEEP_PHASE_REGISTER,
+                return walk.answer(event, _position_token(position, SWEEP_PHASE_REGISTER,
                                                       database_id, cursor),
                                    databaseId=database_id, database=True)
         position = position.evaluating()
@@ -706,13 +712,13 @@ def evaluate_database(event, database_id, starting_token=None):
             walk.evaluate(archived, database_id, asset_id, row["schemaName"], actor,
                           name_schema=True)
         if walk.stopped_in_page:
-            return walk.answer(event, _sweep_token(position.started_at, SWEEP_PHASE_EVALUATE,
+            return walk.answer(event, _position_token(position, SWEEP_PHASE_EVALUATE,
                                                    None, cursor),
                                databaseId=database_id, database=True)
         if "LastEvaluatedKey" not in response:
             return walk.answer(event, None, databaseId=database_id, database=True)
         cursor = response["LastEvaluatedKey"]
-    return walk.answer(event, _sweep_token(position.started_at, SWEEP_PHASE_EVALUATE, None, cursor),
+    return walk.answer(event, _position_token(position, SWEEP_PHASE_EVALUATE, None, cursor),
                        databaseId=database_id, database=True)
 
 
@@ -842,6 +848,9 @@ class _SweepWalk:
 
 # The field of a sweep's continuation token: the instant its first call started.
 SWEEP_TOKEN_FIELD = "sweepStartedAt"
+# The field of the instant up to which the walk has taken binding changes into account: its start,
+# or the call that last went back to its first page after a change (`_restarted_after_binding_change`).
+SWEEP_BINDINGS_SEEN_FIELD = "bindingsSeenAt"
 # The purpose a sweep's or Evaluate All's token is sealed for, so a listing token is never one.
 SWEEP_TOKEN_PURPOSE = "complianceSweep"
 
@@ -861,14 +870,57 @@ class _SweepPosition:
     """Where a walk goes on: when it started, its phase, the database it registers (registration)
     and the key of the page it continues from (None from the start of the phase)."""
 
-    def __init__(self, started_at, phase, database_id=None, cursor=None):
+    def __init__(self, started_at, phase, database_id=None, cursor=None, bindings_seen_at=None):
         self.started_at = started_at
         self.phase = phase
         self.database_id = database_id
         self.cursor = cursor
+        # Binding changes begun after this instant send the walk back to its first page.
+        self.bindings_seen_at = bindings_seen_at or started_at
 
     def evaluating(self):
-        return _SweepPosition(self.started_at, SWEEP_PHASE_EVALUATE)
+        return _SweepPosition(self.started_at, SWEEP_PHASE_EVALUATE,
+                              bindings_seen_at=self.bindings_seen_at)
+
+
+def _restarted_after_binding_change(position, database_ids):
+    """The position a continued walk goes on from: its first page when the binding of one of
+    `database_ids` began to change (a binding set, changed or removed, the apply of
+    `complianceBindingApply` whose `startedAt` the database's apply record keeps) after the walk
+    last took binding changes into account, else `position` itself.
+
+    A change marks the records it reaches `pending_evaluation` (a quarantined record stays
+    quarantined, awaiting re-evaluation), including the records of the pages the walk had already
+    read, which the walk would not read again (#2567). Going back to the first page reads them
+    again; `_sweep_candidates` evaluates a record again only when its last evaluation began before
+    its binding changed, so the records evaluated since the change are not evaluated twice. The
+    walk's start is kept, and the instant of this check becomes the one it has seen changes up to,
+    so the same change sends it back once.
+
+    A change still being applied (a schema sweep is not refused while one runs, as Evaluate All is)
+    marks pending the records it reaches after the walk has passed their place too, so it is not
+    counted as seen: the instant the walk has seen changes up to stays just before the start of the
+    earliest such change, so each call while it runs goes back to the first page too (the records
+    evaluated since the change are left out), and the first call after it ends goes back once
+    more."""
+    now = datetime.now(timezone.utc)
+    seen_at = None
+    for database_id in database_ids:
+        record = binding_apply.current_record(database_id)
+        began = _parse_instant((record or {}).get("startedAt"))
+        if began is None or began <= position.bindings_seen_at:
+            continue
+        logger.info(f"The binding of database {database_id} changed at {began.isoformat()}, "
+                    f"after the walk saw binding changes up to "
+                    f"{position.bindings_seen_at.isoformat()}: going back to its first page")
+        if seen_at is None:
+            seen_at = now
+        if binding_apply.active_phase(record) is not None:
+            # Still running: the walk goes back again once it has ended.
+            seen_at = min(seen_at, began - timedelta(microseconds=1))
+    if seen_at is None:
+        return position
+    return _SweepPosition(position.started_at, SWEEP_PHASE_REGISTER, bindings_seen_at=seen_at)
 
 
 def _string_key(value, keys):
@@ -896,6 +948,12 @@ def _sweep_position(starting_token, cursor_keys, cursor_matches):
     started_at = _parse_instant(decoded.get(SWEEP_TOKEN_FIELD))
     if started_at is None or started_at > now + timedelta(minutes=5):
         return None
+    bindings_seen_at = None
+    if SWEEP_BINDINGS_SEEN_FIELD in decoded:
+        bindings_seen_at = _parse_instant(decoded[SWEEP_BINDINGS_SEEN_FIELD])
+        if (bindings_seen_at is None or bindings_seen_at < started_at
+                or bindings_seen_at > now + timedelta(minutes=5)):
+            return None
     phase = decoded.get("phase")
     database_id = decoded.get("databaseId")
     cursor = decoded.get("cursor")
@@ -912,13 +970,22 @@ def _sweep_position(starting_token, cursor_keys, cursor_matches):
             return None
     else:
         return None
-    return _SweepPosition(started_at, phase, database_id, cursor)
+    return _SweepPosition(started_at, phase, database_id, cursor, bindings_seen_at)
 
 
-def _sweep_token(started_at, phase, database_id, cursor):
-    """The continuation token of a walk: its start, its phase, and where it goes on, sealed to
-    this caller and request (`common.pagingToken`), so it names no row and cannot be made by hand."""
+def _position_token(position, phase, database_id, cursor):
+    """The continuation token of the walk at `position` (`_sweep_token`)."""
+    return _sweep_token(position.started_at, phase, database_id, cursor,
+                        bindings_seen_at=position.bindings_seen_at)
+
+
+def _sweep_token(started_at, phase, database_id, cursor, bindings_seen_at=None):
+    """The continuation token of a walk: its start, the instant it has seen binding changes up to
+    (left out while that is its start), its phase, and where it goes on, sealed to this caller and
+    request (`common.pagingToken`), so it names no row and cannot be made by hand."""
     token = {SWEEP_TOKEN_FIELD: started_at.isoformat(), "phase": phase}
+    if bindings_seen_at is not None and bindings_seen_at != started_at:
+        token[SWEEP_BINDINGS_SEEN_FIELD] = bindings_seen_at.isoformat()
     if database_id:
         token["databaseId"] = database_id
     if cursor:
@@ -933,14 +1000,17 @@ def _sweep_candidates(rows, started_at, key):
     and each call that leaves rows to read returns a token naming that instant. Every evaluation
     records its start on the row (`lastEvaluatedAt`) before it evaluates anything, so a row
     evaluated since the sweep started (by an earlier call of it, a page this call reads again, or an
-    evaluation of the trigger meanwhile) is done and left out. Order within the page:
+    evaluation of the trigger meanwhile) is done and left out, unless its binding changed after
+    that evaluation began (`engine.began_before_binding_change`): it ran under the binding before
+    the change, so the row is evaluated again (#2567). Order within the page:
     `pending_evaluation` rows first, then the least recently evaluated (never evaluated first), then
     `key`. Returns `(candidates, evaluated since the sweep started)`."""
     candidates = []
     evaluated = 0
     for row in rows:
         last = _parse_instant(row.get("lastEvaluatedAt"))
-        if last is not None and last >= started_at:
+        if (last is not None and last >= started_at
+                and not engine.began_before_binding_change(row, row.get("lastEvaluatedAt"))):
             evaluated += 1
         else:
             candidates.append(row)
