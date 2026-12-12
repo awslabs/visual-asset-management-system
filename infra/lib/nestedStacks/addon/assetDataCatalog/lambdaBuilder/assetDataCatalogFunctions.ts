@@ -7,9 +7,11 @@
  */
 
 import * as path from "path";
-import { Duration, Stack } from "aws-cdk-lib";
+import { Duration, Size, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
+import * as ecr_assets from "aws-cdk-lib/aws-ecr-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -271,10 +273,10 @@ export function grantAssetDataCatalogGlue(
     ]);
 }
 
-const dynamoStatement = (actions: string[], resources: string[]) =>
+export const dynamoStatement = (actions: string[], resources: string[]) =>
     new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources });
 
-const DYNAMO_STATE_WRITE_CALLS = [
+export const DYNAMO_STATE_WRITE_CALLS = [
     "dynamodb:GetItem",
     "dynamodb:Query",
     "dynamodb:PutItem",
@@ -553,4 +555,84 @@ export function grantAssetDataCatalogFunctions(
         ],
     });
     (fns.assetDataCatalogReconcileSweep.role as iam.IRole).attachInlinePolicy(selfInvoke);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The catalog pipeline's container-image functions
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The catalog pipeline's source directory: the zip functions' code and the one container image's build context. */
+export const CATALOG_LAMBDA_DIR = path.join(
+    __dirname,
+    "../../../../../../backendPipelines/system/assetDataCatalog/lambda"
+);
+
+/**
+ * The ten catalog functions' handlers, by the state each one runs (`vamsExecute` and `OpenPipeline` are not
+ * states). The zip handlers run from `CATALOG_LAMBDA_DIR` with the common base layer; the image handlers are the
+ * image's `CMD`. The state names are the ASL state names, which `openPipeline.py` registers as log sources.
+ */
+export const CATALOG_HANDLERS = {
+    vamsExecute: "vamsExecuteAssetDataCatalogPipeline.lambda_handler",
+    OpenPipeline: "openPipeline.lambda_handler",
+    ClaimAndRouteTask: "claimAndRoute.lambda_handler",
+    CollectFargateResultTask: "collectFargateResult.lambda_handler",
+    WriteReportTask: "writeReport.lambda_handler",
+    PipelineEndTask: "pipelineEnd.lambda_handler",
+    CatalogGateTask: "catalogGate.lambda_handler",
+    ResolveSchemaTask: "resolveSchema.lambda_handler",
+    ExtractFileTask: "extractFile.lambda_handler",
+    CommitTask: "commitCatalog.lambda_handler",
+} as const;
+
+/** What `buildCatalogImageFunction` takes. */
+export interface CatalogImageFunctionProps {
+    config: Config.Config;
+    vpc: ec2.IVpc;
+    isolatedSubnets: ec2.ISubnet[];
+    kmsKey?: kms.IKey;
+    /** The image `CMD`, for example `catalogGate.lambda_handler`. */
+    handler: string;
+    memorySize: number;
+    timeout: Duration;
+    ephemeralStorage?: Size;
+    environment: Record<string, string>;
+    recursiveLoop?: lambda.RecursiveLoop;
+}
+
+/**
+ * One catalog container-image function. Every catalog image function is built from the one image asset in
+ * `CATALOG_LAMBDA_DIR` (so they share one image hash), with its own `CMD`, on `linux/amd64`. No `functionName` is
+ * set: CloudFormation derives it from the stack name, which carries the deployment name, so the workflow role's
+ * `*{config.name}*` invoke grant covers it.
+ *
+ * Runs the calls every Lambda builder makes. Grants stay with the caller. The function is placed in the isolated
+ * subnets only when every Lambda is (`useGlobalVpc.enabled && useForAllLambdas`).
+ */
+export function buildCatalogImageFunction(
+    scope: Construct,
+    id: string,
+    props: CatalogImageFunctionProps
+): lambda.DockerImageFunction {
+    const { config } = props;
+    const inVpc = config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas;
+    const fn = new lambda.DockerImageFunction(scope, id, {
+        code: lambda.DockerImageCode.fromImageAsset(CATALOG_LAMBDA_DIR, {
+            cmd: [props.handler],
+            platform: ecr_assets.Platform.LINUX_AMD64,
+        }),
+        architecture: lambda.Architecture.X86_64,
+        memorySize: props.memorySize,
+        timeout: props.timeout,
+        ephemeralStorageSize: props.ephemeralStorage,
+        vpc: inVpc ? props.vpc : undefined,
+        vpcSubnets: inVpc ? { subnets: props.isolatedSubnets } : undefined,
+        recursiveLoop: props.recursiveLoop,
+        environment: props.environment,
+    });
+    kmsKeyLambdaPermissionAddToResourcePolicy(fn, props.kmsKey);
+    globalLambdaEnvironmentsAndPermissions(fn, config);
+    suppressCdkNagErrorsByGrantReadWrite(scope);
+    suppressCdkNagLambda(fn);
+    return fn;
 }

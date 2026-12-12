@@ -16,7 +16,6 @@ to ``openRuns``; that append fails with ``OpenRunsFull``, which is raised and no
 The reason codes echo no key, no value and no table name: a cause is a fixed sentence.
 """
 
-import json
 import os
 import time
 from datetime import datetime, timezone
@@ -48,9 +47,6 @@ logger = safeLogger(service="CatalogGate")
 ASSET_TABLE_NAME = os.environ["ASSET_STORAGE_TABLE_NAME"]
 BUCKETS_TABLE_NAME = os.environ["S3_ASSET_BUCKETS_STORAGE_TABLE_NAME"]
 STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
-# {bucketName: kmsKeyArn} of every eligible bucket (spec 7.3); a KMS-encrypted bucket not in it is refused. The
-# state's ``bucketKmsKeyArns`` takes its place when the state machine passes one (see ``_key_map``).
-BUCKET_KMS_KEY_ARNS = json.loads(os.environ.get("DATA_CATALOG_BUCKET_KMS_KEY_ARNS") or "{}")
 
 s3 = catalogClients.client("s3")
 asset_table = catalogClients.table(ASSET_TABLE_NAME)
@@ -115,12 +111,11 @@ def _bucket_algorithm(bucket: str) -> str:
     return default.get("SSEAlgorithm", "")
 
 
-def _key_map(state: Dict[str, Any]) -> Dict[str, str]:
-    """``{bucketName: kmsKeyArn}``: the map the state machine's definition passes in ``bucketKmsKeyArns`` (it has no
-    size limit that matters at hundreds of buckets), else the ``DATA_CATALOG_BUCKET_KMS_KEY_ARNS`` environment value
-    (Lambda's 4 KB environment limit caps that near 30 buckets)."""
-    passed = state.get("bucketKmsKeyArns")
-    return passed if isinstance(passed, dict) else BUCKET_KMS_KEY_ARNS
+def _key_configured(bucket_row: Optional[Dict[str, Any]]) -> bool:
+    """Whether the deployment holds a key for the bucket: its registration row carries ``bucketKmsKeyArn`` (the
+    populator writes ``kmsKeyArn || registrationKmsKeyArn`` there). The row is the one the gate already read, so
+    no map travels in an environment value or in the state machine definition."""
+    return bool((bucket_row or {}).get("bucketKmsKeyArn"))
 
 
 def _schema_is_valid(raw: bytes) -> bool:
@@ -201,7 +196,7 @@ def lambda_handler(state, context=None):
         root = None
 
     # The encryption configuration is read before any object, so a KMS bucket with no key in the map is known first.
-    key_unconfigured = _bucket_algorithm(bucket) in KMS_ALGORITHMS and bucket not in _key_map(state)
+    key_unconfigured = _bucket_algorithm(bucket) in KMS_ALGORITHMS and not _key_configured(bucket_row)
 
     if root is not None:
         exclude = state.get("excludeLocations") or []
