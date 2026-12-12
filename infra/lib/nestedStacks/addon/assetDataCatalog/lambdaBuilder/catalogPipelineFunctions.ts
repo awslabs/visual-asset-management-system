@@ -18,9 +18,7 @@ import { LAMBDA_PYTHON_RUNTIME } from "../../../../../config/config";
 import {
     addIamNagSuppressions,
     catalogEligibleAssetBucketRecords,
-    globalLambdaEnvironmentsAndPermissions,
     grantCatalogAccessToAllAssetBuckets,
-    kmsKeyLambdaPermissionAddToResourcePolicy,
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
@@ -39,7 +37,7 @@ import {
     grantAssetDataCatalogGlue,
 } from "./assetDataCatalogFunctions";
 
-/** The zip functions' timeout. vamsExecute keeps the Lambda maximum, 900 s. */
+/** The zip functions' Lambda timeout. vamsExecute keeps the Lambda maximum, 900 s. */
 const ZIP_TIMEOUT = Duration.seconds(900);
 /**
  * openPipeline's timeout. It starts one execution and puts one event, so it ends in seconds. It is kept well below
@@ -47,6 +45,11 @@ const ZIP_TIMEOUT = Duration.seconds(900);
  * that never returns is ended by openPipeline's own timeout while vamsExecute can still report it on the token.
  */
 export const OPEN_PIPELINE_TIMEOUT = Duration.seconds(300);
+/** The Map child's two bookkeeping steps (claim, collect): DynamoDB and small S3 reads, seconds each. */
+export const CATALOG_CHILD_STEP_TIMEOUT = Duration.seconds(60);
+
+/** Each state's own `TimeoutSeconds` is its function's timeout plus this margin (invoke and cold start). */
+export const STATE_TIMEOUT_MARGIN_SECONDS = 30;
 
 /**
  * The Glue actions of the commit step (spec 3.5 "Catalog pipeline Lambdas": table and partition get, create,
@@ -66,11 +69,12 @@ export const CATALOG_COMMIT_GLUE_ACTIONS = [
     "BatchDeletePartition",
 ];
 
-/** The environment every catalog function carries. */
+/** The environment every catalog function and the Fargate extractor carry. */
 export function catalogPipelineEnvironment(
     config: Config.Config,
     storage: storageResources,
-    glueDatabaseName: string
+    glueDatabaseName: string,
+    runItemsMax: number
 ): Record<string, string> {
     const dynamo = storage.dynamo;
     return {
@@ -81,9 +85,55 @@ export function catalogPipelineEnvironment(
         WORKFLOW_EXECUTION_STORAGE_TABLE_V2_NAME: dynamo.workflowExecutionsStorageTableV2.tableName,
         ASSET_DATA_CATALOG_GLUE_DATABASE: glueDatabaseName,
         ASSET_AUXILIARY_BUCKET_NAME: storage.s3.assetAuxiliaryBucket.bucketName,
+        // The most Map items one run plans (resolveSchema); the state machine's ItemReader caps at the same value.
+        DATA_CATALOG_RUN_ITEMS_MAX: String(runItemsMax),
         // Conditional CopyObject is confirmed in aws only (UA-09); the restricted partitions copy unconditionally.
         DATA_CATALOG_CONDITIONAL_COPY_SUPPORTED: config.env.partition === "aws" ? "true" : "false",
     };
+}
+
+/** The AWS services a catalog principal reaches data encrypted with the deployment key through. */
+export type CatalogKmsService = "dynamodb" | "s3" | "sqs" | "events";
+
+/**
+ * The deployment key, only through the services a principal uses it by (`kms:ViaService`), and grants only for AWS
+ * resources (`kms:GrantIsForAWSResource`, the grant DynamoDB creates for a table under a customer managed key). No
+ * pipeline handler calls AWS KMS directly, so no statement allows a direct call, and none lists keys or aliases
+ * (those actions have no resource type).
+ */
+export function grantCatalogKms(
+    grantee: iam.IGrantable,
+    kmsKey: kms.IKey | undefined,
+    services: CatalogKmsService[]
+): void {
+    if (!kmsKey || services.length === 0) return;
+    const principal = grantee.grantPrincipal;
+    principal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: [
+                "kms:Decrypt",
+                "kms:Encrypt",
+                "kms:ReEncrypt*",
+                "kms:GenerateDataKey*",
+                "kms:DescribeKey",
+            ],
+            resources: [kmsKey.keyArn],
+            conditions: {
+                StringLike: { "kms:ViaService": services.map((service) => `${service}.*`) },
+            },
+        })
+    );
+    if (services.includes("dynamodb")) {
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["kms:CreateGrant"],
+                resources: [kmsKey.keyArn],
+                conditions: { Bool: { "kms:GrantIsForAWSResource": "true" } },
+            })
+        );
+    }
 }
 
 /** What every catalog function builder takes. */
@@ -95,11 +145,16 @@ export interface CatalogPipelineFunctionProps {
     isolatedSubnets: ec2.ISubnet[];
     kmsKey?: kms.IKey;
     environment: Record<string, string>;
+    /** The image code of one handler: the local image asset, or the CodeBuild-built ECR image. */
+    imageCode?: (handler: string) => lambda.DockerImageCode;
 }
 
 /**
- * A catalog zip function: the pipeline's `lambda/` directory without the image-only files, the common base layer,
- * and the calls every Lambda builder makes. No `functionName`: CloudFormation derives it from the stack name.
+ * A catalog zip function: the pipeline's `lambda/` directory without the image-only files and the common base
+ * layer. No `functionName`: CloudFormation derives it from the stack name. The pipeline's code reads no Parameter
+ * Store value and no core handler setting, so the functions carry neither the resource-name grants nor the core
+ * handler environment (`globalLambdaEnvironmentsAndPermissions`). Its nag entries are written by
+ * `finishCatalogFunction` once every grant exists.
  */
 function catalogZipFunction(
     scope: Construct,
@@ -110,13 +165,14 @@ function catalogZipFunction(
     const { handler, timeout } = spec;
     const { config } = props;
     const inVpc = config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas;
-    const fn = new lambda.Function(scope, id, {
+    return new lambda.Function(scope, id, {
         code: lambda.Code.fromAsset(CATALOG_LAMBDA_DIR, {
             exclude: [
                 "tests",
                 "Dockerfile",
                 ".dockerignore",
                 "catalogEntrypoint.sh",
+                "buildspec.yml",
                 "requirements.txt",
                 "pyproject.toml",
                 "uv.lock",
@@ -132,16 +188,19 @@ function catalogZipFunction(
         vpcSubnets: inVpc ? { subnets: props.isolatedSubnets } : undefined,
         environment: props.environment,
     });
-    kmsKeyLambdaPermissionAddToResourcePolicy(fn, props.kmsKey);
-    globalLambdaEnvironmentsAndPermissions(fn, config);
-    suppressCdkNagErrorsByGrantReadWrite(scope);
+}
+
+/** The nag entries every Lambda builder writes, after the function's grants exist. */
+export function finishCatalogFunction(fn: lambda.Function): void {
+    suppressCdkNagErrorsByGrantReadWrite(fn);
     suppressCdkNagLambda(fn);
-    return fn;
 }
 
 /**
  * The task-token callback scope: SendTaskSuccess and SendTaskFailure have no resource type in the Service
  * Authorization Reference, so the narrowest form is this account and Region (`taskTokenFailureGrants.test.ts`).
+ * One form for both actions and all three callers; the first live failure callback (2026-12-12) was made by
+ * pipelineEnd with it.
  */
 function taskTokenStatement(fn: lambda.Function, actions: string[]): iam.PolicyStatement {
     return new iam.PolicyStatement({
@@ -223,9 +282,16 @@ function grantEligibleBuckets(
                 effect: iam.Effect.ALLOW,
                 actions: ["kms:Decrypt"],
                 resources: keys,
+                conditions: { StringLike: { "kms:ViaService": "s3.*" } },
             })
         );
     }
+}
+
+/** Whether the default bucket is one of the eligible buckets (its objects are then already readable). */
+function runIoBucketIsEligible(region: string): boolean {
+    const area = catalogRunIoArea();
+    return catalogEligibleAssetBucketRecords(region).includes(area.record);
 }
 
 /** `s3:GetObject` (and with `write`, `s3:PutObject`) on the run-I/O area of the default asset bucket. */
@@ -238,13 +304,14 @@ function grantRunIo(fn: lambda.Function, write: boolean): void {
             resources: [area.record.bucket.arnForObjects(area.key)],
         })
     );
-    const key = area.record.kmsKeyArn || area.record.registrationKmsKeyArn;
-    if (key) {
+    // An external default bucket's own key; the VAMS bucket's key is the deployment key (grantCatalogKms, s3).
+    if (area.record.kmsKeyArn) {
         fn.addToRolePolicy(
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,
                 actions: write ? ["kms:Decrypt", "kms:GenerateDataKey"] : ["kms:Decrypt"],
-                resources: [key],
+                resources: [area.record.kmsKeyArn],
+                conditions: { StringLike: { "kms:ViaService": "s3.*" } },
             })
         );
     }
@@ -258,19 +325,19 @@ function grantRunIo(fn: lambda.Function, write: boolean): void {
 }
 
 /** `actions` on the auxiliary bucket's `pipelines/*` objects (the run's plan files and Map results). */
-function grantAuxiliaryPipelines(
-    fn: iam.IGrantable & Construct,
+export function grantAuxiliaryPipelines(
+    grantee: iam.IGrantable & Construct,
     aux: s3.IBucket,
     actions: string[]
-) {
-    fn.grantPrincipal.addToPrincipalPolicy(
+): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions,
             resources: [aux.arnForObjects("pipelines/*")],
         })
     );
-    addIamNagSuppressions(fn, [
+    addIamNagSuppressions(grantee, [
         {
             id: "AwsSolutions-IAM5",
             reason: DATA_CATALOG_RUN_IO_NAG_REASON,
@@ -305,6 +372,7 @@ export function buildCatalogVamsExecuteFunction(
         }
     );
     grantRunIo(fun, false);
+    grantCatalogKms(fun, props.kmsKey, ["s3"]);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
@@ -313,6 +381,7 @@ export function buildCatalogVamsExecuteFunction(
         })
     );
     fun.addToRolePolicy(taskTokenStatement(fun, ["states:SendTaskFailure"]));
+    finishCatalogFunction(fun);
     return fun;
 }
 
@@ -360,8 +429,11 @@ export function buildCatalogOpenPipelineFunction(
             },
         }
     );
-    // A failed start is reported on the parent workflow's token.
+    // The orchestration bus is encrypted with the deployment key (commercial partition, key on).
+    grantCatalogKms(fun, props.kmsKey, ["events"]);
+    // A failed start is reported on the parent workflow's token; the same form as pipelineEnd's.
     fun.addToRolePolicy(taskTokenStatement(fun, ["states:SendTaskFailure"]));
+    finishCatalogFunction(fun);
     return fun;
 }
 
@@ -379,6 +451,7 @@ export function buildCatalogPipelineEndFunction(
     fun.addToRolePolicy(
         taskTokenStatement(fun, ["states:SendTaskSuccess", "states:SendTaskFailure"])
     );
+    finishCatalogFunction(fun);
     return fun;
 }
 
@@ -428,10 +501,12 @@ export interface CatalogStepGrantProps {
 }
 
 /**
- * Builds the eight state functions and grants each its own statements. The five whose handlers exist (gate,
- * resolveSchema, pipelineEnd here; openPipeline and vamsExecute above) get exactly the calls their code makes;
- * the five whose handlers land with Tasks 37 to 45 (claimAndRoute, extractFile, collectFargateResult, commit,
- * writeReport) get the spec 3.5 "Catalog pipeline Lambdas" row (`catalogWrite`) until then.
+ * Builds the eight state functions and grants each its own statements. The handlers that exist (gate,
+ * resolveSchema, pipelineEnd here; openPipeline and vamsExecute above) get exactly the calls their code makes.
+ * Of the five whose handlers land with Tasks 37 to 45, only the two that write catalog parts reach the asset
+ * buckets: extractFile stages parts (`catalogStage`: read, list versions, put, no version delete) and the commit
+ * prunes superseded parts (`catalogWrite`, the only role with `s3:DeleteObjectVersion`). claimAndRoute,
+ * collectFargateResult and writeReport get no asset-bucket grant until their handlers need one.
  */
 export function buildCatalogStepFunctions(
     scope: Construct,
@@ -446,25 +521,22 @@ export function buildCatalogStepFunctions(
     const buckets = dynamo.s3AssetBucketsStorageTable.tableArn;
     const aux = storage.s3.assetAuxiliaryBucket;
 
-    const image = (stateName: keyof typeof IMAGE_SIZES, id: string, extra = {}) =>
-        buildCatalogImageFunction(scope, id, {
+    const image = (stateName: keyof typeof IMAGE_SIZES, id: string, extra = {}) => {
+        const handler = CATALOG_HANDLERS[stateName as keyof typeof CATALOG_HANDLERS];
+        return buildCatalogImageFunction(scope, id, {
             config,
             vpc: props.vpc,
             isolatedSubnets: props.isolatedSubnets,
-            kmsKey: props.kmsKey,
-            handler: CATALOG_HANDLERS[stateName as keyof typeof CATALOG_HANDLERS],
+            handler,
+            code: props.imageCode?.(handler),
             memorySize: IMAGE_SIZES[stateName].memorySize,
             timeout: IMAGE_SIZES[stateName].timeout,
             ephemeralStorage: IMAGE_SIZES[stateName].ephemeral,
             environment: { ...props.environment, ...extra },
         });
-    const zip = (stateName: keyof typeof CATALOG_HANDLERS, id: string) =>
-        catalogZipFunction(
-            scope,
-            id,
-            { handler: CATALOG_HANDLERS[stateName], timeout: ZIP_TIMEOUT },
-            props
-        );
+    };
+    const zip = (stateName: keyof typeof CATALOG_HANDLERS, id: string, timeout = ZIP_TIMEOUT) =>
+        catalogZipFunction(scope, id, { handler: CATALOG_HANDLERS[stateName], timeout }, props);
 
     // CatalogGateTask (catalogGate.py, dataCatalogPreflight.py, catalogTemplate.py, catalogState.py).
     const gate = image("CatalogGateTask", "AssetDataCatalogCatalogGate");
@@ -474,7 +546,9 @@ export function buildCatalogStepFunctions(
         ["s3:GetBucketVersioning", "s3:GetEncryptionConfiguration", "s3:ListBucket"],
         ["s3:GetObject"]
     );
-    grantRunIo(gate, false); // the template configuration (inputConfigurationS3Location)
+    // The template configuration (inputConfigurationS3Location) is in the run-I/O area of the default bucket,
+    // already readable when that bucket is eligible.
+    if (!runIoBucketIsEligible(region)) grantRunIo(gate, false);
     gate.addToRolePolicy(dynamoStatement(["dynamodb:GetItem"], [asset]));
     gate.addToRolePolicy(
         dynamoStatement(["dynamodb:Query"], [`${asset}/index/${ASSET_LOCATION_INDEX}`])
@@ -483,6 +557,7 @@ export function buildCatalogStepFunctions(
     gate.addToRolePolicy(
         dynamoStatement(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], [state])
     );
+    grantCatalogKms(gate, props.kmsKey, ["dynamodb", "s3"]);
 
     // ResolveSchemaTask (resolveSchema.py, catalogResolve.py, catalogState.py).
     const resolve = image("ResolveSchemaTask", "AssetDataCatalogResolveSchema");
@@ -497,22 +572,37 @@ export function buildCatalogStepFunctions(
         dynamoStatement(["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"], [state])
     );
     resolve.addToRolePolicy(dynamoStatement(["dynamodb:GetItem"], [asset]));
+    grantCatalogKms(resolve, props.kmsKey, ["dynamodb", "s3"]);
 
-    // The five steps whose handlers land later: the spec 3.5 row.
-    const claim = zip("ClaimAndRouteTask", "AssetDataCatalogClaimAndRoute");
+    // The five steps whose handlers land later.
+    const claim = zip(
+        "ClaimAndRouteTask",
+        "AssetDataCatalogClaimAndRoute",
+        CATALOG_CHILD_STEP_TIMEOUT
+    );
     const extract = image("ExtractFileTask", "AssetDataCatalogExtractFile");
-    const collect = zip("CollectFargateResultTask", "AssetDataCatalogCollectFargateResult");
+    const collect = zip(
+        "CollectFargateResultTask",
+        "AssetDataCatalogCollectFargateResult",
+        CATALOG_CHILD_STEP_TIMEOUT
+    );
     const commit = image("CommitTask", "AssetDataCatalogCommitCatalog", {
         ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL: grants.assetSyncQueueUrl,
     });
     const report = zip("WriteReportTask", "AssetDataCatalogWriteReport");
+    grantCatalogAccessToAllAssetBuckets(
+        extract,
+        "catalogStage",
+        region,
+        DATA_CATALOG_CATALOG_WRITE_NAG_REASON
+    );
+    grantCatalogAccessToAllAssetBuckets(
+        commit,
+        "catalogWrite",
+        region,
+        DATA_CATALOG_CATALOG_WRITE_NAG_REASON
+    );
     for (const fn of [claim, extract, collect, commit, report]) {
-        grantCatalogAccessToAllAssetBuckets(
-            fn,
-            "catalogWrite",
-            region,
-            DATA_CATALOG_CATALOG_WRITE_NAG_REASON
-        );
         fn.addToRolePolicy(dynamoStatement(CATALOG_STATE_READ_WRITE, [state]));
         fn.addToRolePolicy(dynamoStatement(["dynamodb:GetItem"], [asset]));
         fn.addToRolePolicy(dynamoStatement(["dynamodb:Query"], [buckets]));
@@ -526,8 +616,15 @@ export function buildCatalogStepFunctions(
     grantRunIo(report, true);
     grantAssetDataCatalogGlue(commit, config, grants.glueDatabaseName, CATALOG_COMMIT_GLUE_ACTIONS);
     grants.grantAssetSyncSend(commit);
+    for (const fn of [claim, extract, collect, report]) {
+        grantCatalogKms(fn, props.kmsKey, ["dynamodb", "s3"]);
+    }
+    grantCatalogKms(commit, props.kmsKey, ["dynamodb", "s3", "sqs"]);
 
     const end = buildCatalogPipelineEndFunction(scope, props);
+    for (const fn of [gate, resolve, claim, extract, collect, commit, report]) {
+        finishCatalogFunction(fn);
+    }
 
     return {
         CatalogGateTask: gate,

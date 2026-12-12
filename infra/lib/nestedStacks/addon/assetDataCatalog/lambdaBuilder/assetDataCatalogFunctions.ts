@@ -11,7 +11,6 @@ import { Duration, Size, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as ecr_assets from "aws-cdk-lib/aws-ecr-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
-import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -61,7 +60,7 @@ function upperSnake(keyPath: string): string {
 
 /**
  * One `DATA_CATALOG_{UPPER_SNAKE(path)}` entry per configuration key of the add-on except `enabled`
- * (13 entries). Booleans are `"true"` or `"false"`.
+ * (14 entries). Booleans are `"true"` or `"false"`.
  */
 export function dataCatalogConfigEnvironment(config: Config.Config): Record<string, string> {
     const block = config.app.addons.useAssetDataCatalog as unknown as Record<string, unknown>;
@@ -590,9 +589,10 @@ export interface CatalogImageFunctionProps {
     config: Config.Config;
     vpc: ec2.IVpc;
     isolatedSubnets: ec2.ISubnet[];
-    kmsKey?: kms.IKey;
     /** The image `CMD`, for example `catalogGate.lambda_handler`. */
     handler: string;
+    /** The image; by default the local image asset of `CATALOG_LAMBDA_DIR` with `cmd: [handler]`. */
+    code?: lambda.DockerImageCode;
     memorySize: number;
     timeout: Duration;
     ephemeralStorage?: Size;
@@ -606,8 +606,9 @@ export interface CatalogImageFunctionProps {
  * set: CloudFormation derives it from the stack name, which carries the deployment name, so the workflow role's
  * `*{config.name}*` invoke grant covers it.
  *
- * Runs the calls every Lambda builder makes. Grants stay with the caller. The function is placed in the isolated
- * subnets only when every Lambda is (`useGlobalVpc.enabled && useForAllLambdas`).
+ * Grants, the deployment-key statement and the nag entries stay with the caller (`catalogPipelineFunctions.ts`):
+ * the pipeline reads no Parameter Store value, so the function carries no resource-name grant. The function is
+ * placed in the isolated subnets only when every Lambda is (`useGlobalVpc.enabled && useForAllLambdas`).
  */
 export function buildCatalogImageFunction(
     scope: Construct,
@@ -617,10 +618,12 @@ export function buildCatalogImageFunction(
     const { config } = props;
     const inVpc = config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas;
     const fn = new lambda.DockerImageFunction(scope, id, {
-        code: lambda.DockerImageCode.fromImageAsset(CATALOG_LAMBDA_DIR, {
-            cmd: [props.handler],
-            platform: ecr_assets.Platform.LINUX_AMD64,
-        }),
+        code:
+            props.code ??
+            lambda.DockerImageCode.fromImageAsset(CATALOG_LAMBDA_DIR, {
+                cmd: [props.handler],
+                platform: ecr_assets.Platform.LINUX_AMD64,
+            }),
         architecture: lambda.Architecture.X86_64,
         memorySize: props.memorySize,
         timeout: props.timeout,
@@ -630,9 +633,5 @@ export function buildCatalogImageFunction(
         recursiveLoop: props.recursiveLoop,
         environment: props.environment,
     });
-    kmsKeyLambdaPermissionAddToResourcePolicy(fn, props.kmsKey);
-    globalLambdaEnvironmentsAndPermissions(fn, config);
-    suppressCdkNagErrorsByGrantReadWrite(scope);
-    suppressCdkNagLambda(fn);
     return fn;
 }

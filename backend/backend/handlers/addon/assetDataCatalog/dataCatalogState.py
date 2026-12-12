@@ -40,8 +40,10 @@ CATALOG_LIST_PARTITION = "assetCatalog"
 
 # The commit lease outlives the longest commit step (the commit Lambda's 900 s timeout) plus a margin.
 COMMIT_LEASE_SECONDS = 960
-# Twice the catalog state machine's 20,700 s timeout, inside the reconciler's 43,200 s abort lookback.
-CLAIM_TTL_SECONDS = 41400
+# The catalog state machine's 20,700 s timeout plus 900 s (the bundle's task timeout): a claim outlives every run that can
+# hold it, and a run that ends TIMED_OUT (which skips its Catch) blocks a retry for at most that long. Inside the
+# reconciler's 43,200 s abort lookback.
+CLAIM_TTL_SECONDS = 21600
 OPEN_RUNS_MAX = 20
 # A reprocess is deduplicated by its own attribute (``pendingReprocessRunId``), never by this one.
 WHOLE_ASSET_PENDING_REASONS = ("schemaChange", "capabilityEnabled", "reconcile", "coalesced")

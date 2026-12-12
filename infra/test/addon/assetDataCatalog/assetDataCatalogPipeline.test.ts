@@ -262,6 +262,7 @@ describe("ExtractMap runs standard children", () => {
             "ExtractFileTask",
             "SkipTooLargePass",
             "SkippedClaimedPass",
+            "UnknownRoutePass",
             "ExtractTimeoutPass",
             "ExtractErrorPass",
         ];
@@ -281,6 +282,8 @@ describe("ExtractMap runs standard children", () => {
             route("tooLarge", "SkipTooLargePass"),
             route("skippedClaimed", "SkippedClaimedPass"),
         ]);
+        // An unknown route records one failed item instead of failing the Map (tolerated failure 0).
+        expect(child.SizeChoice.Default).toBe("UnknownRoutePass");
         const params = (reason: string, status: string) => ({
             status,
             reason,
@@ -293,6 +296,16 @@ describe("ExtractMap runs standard children", () => {
         expect(child.SkippedClaimedPass.Parameters).toEqual(params("skippedClaimed", "skipped"));
         expect(child.ExtractTimeoutPass.Parameters).toEqual(params("extractTimeout", "failed"));
         expect(child.ExtractErrorPass.Parameters).toEqual(params("extractError", "failed"));
+        expect(child.UnknownRoutePass.Parameters).toEqual(params("extractRouteUnknown", "failed"));
+        // The Lambda extraction has its own bound, so a hung invocation raises States.Timeout inside the child.
+        expect(child.ExtractFileTask.TimeoutSeconds).toBe(930);
+        expect(child.ClaimAndRouteTask.TimeoutSeconds).toBe(90);
+        // The item cap: the ItemReader's backstop equals the value resolveSchema plans to.
+        const resolveEnv = catalogFunction(s, "resolveSchema.lambda_handler").properties.Environment
+            .Variables;
+        expect(map.ItemReader.ReaderConfig.MaxItems).toBe(
+            Number(resolveEnv.DATA_CATALOG_RUN_ITEMS_MAX)
+        );
         expect(child.ExtractFileTask.Catch).toEqual([
             { ErrorEquals: ["States.Timeout"], ResultPath: "$.error", Next: "ExtractTimeoutPass" },
             { ErrorEquals: ["States.ALL"], ResultPath: "$.error", Next: "ExtractErrorPass" },
@@ -423,8 +436,17 @@ describe("the ASL is structurally sound", () => {
         const def = asl(s);
         expect(checkGraph(def.States, def.StartAt)).toEqual([]);
         const child = def.States.ExtractMap.ItemProcessor;
-        // SizeChoice has no Default on purpose (an unknown route is an error the Map catches).
-        expect(checkGraph(child.States, child.StartAt)).toEqual(["SizeChoice: no Default"]);
+        expect(checkGraph(child.States, child.StartAt)).toEqual([]);
+        // Every Task state has its own bound, so each Catch on States.ALL also catches its timeout.
+        const allTasks = [
+            ...Object.entries(def.States),
+            ...(Object.entries(child.States) as [string, any][]),
+        ].filter(([, st]: [string, any]) => st.Type === "Task");
+        expect(
+            allTasks
+                .filter(([, st]: [string, any]) => st.TimeoutSeconds === undefined)
+                .map(([n]) => n)
+        ).toEqual([]);
         // No unbounded Map concurrency anywhere.
         expect(def.States.ExtractMap.MaxConcurrency).toBeGreaterThan(0);
         expect(def.States.ExtractMap.MaxConcurrency).toBeLessThanOrEqual(100);
@@ -649,6 +671,59 @@ describe("least privilege of the five functions whose handlers exist", () => {
     });
 });
 
+describe("the item cap bounds the Map below the machine timeout", () => {
+    test("the cap, the budget and the Python default agree", () => {
+        const def = asl(commercial);
+        const s = def.States;
+        const top = [
+            "CatalogGateTask",
+            "ResolveSchemaTask",
+            "CommitTask",
+            "WriteReportTask",
+            "PipelineEndTask",
+        ];
+        const tops = top.map((n) => s[n].TimeoutSeconds);
+        expect(tops.every((t: number) => t > 0)).toBe(true);
+        // The commit's lease retrier waits 15 s doubling to the 300 s cap, 12 times.
+        const retry = (s.CommitTask.Retry as any[]).find((r) =>
+            r.ErrorEquals.includes("CommitLeaseHeld")
+        );
+        let wait = 0;
+        for (let i = 0; i < retry.MaxAttempts; i++) {
+            wait += Math.min(retry.IntervalSeconds * retry.BackoffRate ** i, retry.MaxDelaySeconds);
+        }
+        const nonMap = tops.reduce((a: number, b: number) => a + b, 0) + wait;
+        const child = s.ExtractMap.ItemProcessor.States;
+        const perItem =
+            child.ClaimAndRouteTask.TimeoutSeconds + child.ExtractFileTask.TimeoutSeconds;
+        const cap = s.ExtractMap.ItemReader.ReaderConfig.MaxItems;
+        const waves = Math.ceil(cap / s.ExtractMap.MaxConcurrency);
+        // Every Lambda-routed item at its full timeouts, then every other state at its own: inside the machine.
+        expect(nonMap + waves * perItem).toBeLessThanOrEqual(def.TimeoutSeconds + perItem);
+        expect(nonMap + (cap / s.ExtractMap.MaxConcurrency) * perItem).toBeLessThanOrEqual(
+            def.TimeoutSeconds
+        );
+        expect(cap).toBe(138);
+        const constants = fs.readFileSync(
+            path.join(REPO, "backendPipelines/system/assetDataCatalog/lambda/catalogConstants.py"),
+            "utf-8"
+        );
+        expect(/^RUN_ITEMS_MAX_DEFAULT = (\d+)$/m.exec(constants)?.[1]).toBe(String(cap));
+        expect(/^CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = (\d+)$/m.exec(constants)?.[1]).toBe(
+            String(def.TimeoutSeconds)
+        );
+    });
+
+    test("the cap follows the Map concurrency", () => {
+        const wide = assetDataCatalogSynth("commercial", {
+            mutate: (c: any) =>
+                (c.app.addons.useAssetDataCatalog.catalog.distributedMapMaxConcurrency = 100),
+            mutateKey: "catalogConcurrency100",
+        });
+        expect(asl(wide).States.ExtractMap.ItemReader.ReaderConfig.MaxItems).toBe(1380);
+    });
+});
+
 describe("the five later steps take the spec 3.5 catalogWrite row", () => {
     const LATER = [
         "claimAndRoute.lambda_handler",
@@ -658,12 +733,17 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
         "writeReport.lambda_handler",
     ];
     test("writes only under */catalog/* on the asset buckets (adapted plan test)", () => {
-        // Adapted from the plan's "every catalog role has PutObject on */catalog/*": only these five, whose
-        // handlers will write catalog parts, carry it; the five handlers that exist get their own calls only.
+        // Adapted from the plan's "every catalog role has PutObject on */catalog/*": only the two steps that
+        // write catalog parts carry it (extract stages them, commit prunes them); only the commit deletes versions.
+        const WRITERS = ["extractFile.lambda_handler", "commitCatalog.lambda_handler"];
         for (const handler of ALL_HANDLERS) {
             const sts = fnStatements(commercial, handler);
             const catalogPut = has(sts, "s3:PutObject", (r) => r.endsWith("/catalog/*"));
-            expect([handler, catalogPut]).toEqual([handler, LATER.includes(handler)]);
+            expect([handler, catalogPut]).toEqual([handler, WRITERS.includes(handler)]);
+            expect([handler, actions(sts).has("s3:DeleteObjectVersion")]).toEqual([
+                handler,
+                handler === "commitCatalog.lambda_handler",
+            ]);
             for (const st of sts) {
                 if (!st.actions.some((a) => ["s3:PutObject", "s3:DeleteObjectVersion"].includes(a)))
                     continue;
@@ -672,7 +752,7 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                 }
             }
         }
-        for (const handler of LATER) {
+        for (const handler of WRITERS) {
             const sts = fnStatements(commercial, handler);
             const versions = sts.filter((st) => st.actions.includes("s3:ListBucketVersions"));
             expect(versions.length).toBeGreaterThan(0);
@@ -680,6 +760,18 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                 expect(st.raw.Condition).toBeUndefined();
                 expect(st.resources.every((r) => !r.endsWith("/*"))).toBe(true);
             }
+        }
+    });
+
+    test("the three bookkeeping steps reach no asset bucket's catalog folders", () => {
+        for (const handler of [
+            "claimAndRoute.lambda_handler",
+            "collectFargateResult.lambda_handler",
+            "writeReport.lambda_handler",
+        ]) {
+            const sts = fnStatements(commercial, handler);
+            const reach = sts.some((st) => st.resources.some((r) => r.endsWith("/catalog/*")));
+            expect([handler, reach]).toEqual([handler, false]);
         }
     });
 
@@ -750,6 +842,7 @@ describe("the Fargate job role", () => {
         const sts = roleStatements(fargate, roleId);
         expect(has(sts, "s3:GetObjectVersion")).toBe(true);
         expect(has(sts, "s3:PutObject", (r) => r.endsWith("/catalog/*"))).toBe(true);
+        expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
         const versions = sts.filter((st) => st.actions.includes("s3:ListBucketVersions"));
         expect(versions.length).toBeGreaterThan(0);
         expect(versions.every((st) => st.raw.Condition === undefined)).toBe(true);
@@ -761,6 +854,162 @@ describe("the Fargate job role", () => {
             expect(actions(sts).has(a)).toBe(false);
         }
         expect([...actions(sts)].filter((a) => a.startsWith("glue:"))).toEqual([]);
+    });
+});
+
+describe("the Fargate job carries the names its modules read at import", () => {
+    test("every os.environ[...] read of a module the container runs is set on the job definition", () => {
+        const dir = path.join(REPO, "backendPipelines/system/assetDataCatalog/lambda");
+        // The zip-only entry modules never run in the image's batch mode.
+        const ZIP_ONLY = new Set([
+            "vamsExecuteAssetDataCatalogPipeline.py",
+            "openPipeline.py",
+            "pipelineEnd.py",
+            "catalogImageBuildWait.py",
+        ]);
+        const required = new Set<string>();
+        for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".py") && !ZIP_ONLY.has(n))) {
+            const text = fs.readFileSync(path.join(dir, f), "utf-8");
+            for (const m of text.matchAll(/^[A-Z_]+ = os\.environ\["([A-Z0-9_]+)"\]/gm))
+                required.add(m[1]);
+        }
+        // Control: the gate's and the schema step's names are read at import.
+        expect([...required]).toEqual(
+            expect.arrayContaining([
+                "ASSET_STORAGE_TABLE_NAME",
+                "DATASET_CATALOG_STATE_STORAGE_TABLE_NAME",
+                "ASSET_AUXILIARY_BUCKET_NAME",
+            ])
+        );
+        const jobDef = inAddon(fargate.ofType("AWS::Batch::JobDefinition"))[0];
+        const env = Object.fromEntries(
+            (jobDef.properties.ContainerProperties.Environment as any[]).map((e) => [
+                e.Name,
+                e.Value,
+            ])
+        );
+        for (const name of required) expect([name, env[name] !== undefined]).toEqual([name, true]);
+        // The job's environment is the Lambda functions' plus the batch run mode.
+        const lambdaEnv = catalogFunction(fargate, "extractFile.lambda_handler").properties
+            .Environment.Variables;
+        for (const name of Object.keys(lambdaEnv))
+            expect([name, env[name] !== undefined]).toEqual([name, true]);
+        expect(env.CATALOG_RUN_MODE).toBe("batch");
+    });
+});
+
+describe("the deployment key and Parameter Store", () => {
+    test.each([
+        ["key on", "commercial-kms"],
+        ["key on, Fargate", "fargate-kms"],
+    ])("%s: no direct key use, grants only for AWS resources, no SSM", (_label, cell) => {
+        const s =
+            cell === "commercial-kms"
+                ? assetDataCatalogSynth("commercial", {
+                      mutate: (c: any) => (c.app.useKmsCmkEncryption.enabled = true),
+                      mutateKey: "catalogKms",
+                  })
+                : assetDataCatalogSynth("commercial", {
+                      mutate: (c: any) => {
+                          c.app.useKmsCmkEncryption.enabled = true;
+                          c.app.useGlobalVpc.enabled = true;
+                          c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+                      },
+                      mutateKey: "catalogKmsFargate",
+                  });
+        const roles: [string, Statement[]][] = ALL_HANDLERS.map((h) => [h, fnStatements(s, h)]);
+        roles.push([
+            "stateMachine",
+            roleStatements(s, machine(s).properties.RoleArn["Fn::GetAtt"][0]),
+        ]);
+        if (cell === "fargate-kms") {
+            const jobDef = inAddon(s.ofType("AWS::Batch::JobDefinition"))[0];
+            roles.push([
+                "fargateJob",
+                roleStatements(
+                    s,
+                    jobDef.properties.ContainerProperties.JobRoleArn["Fn::GetAtt"][0]
+                ),
+            ]);
+        }
+        let viaService = 0;
+        for (const [name, sts] of roles) {
+            for (const st of sts) {
+                const kmsActions = st.actions.filter((a) => a.startsWith("kms:"));
+                const ssm = st.actions.filter((a) => a.startsWith("ssm:"));
+                expect([name, ssm]).toEqual([name, []]);
+                if (kmsActions.length === 0) continue;
+                expect([
+                    name,
+                    kmsActions.filter((a) => ["kms:ListKeys", "kms:ListAliases"].includes(a)),
+                ]).toEqual([name, []]);
+                const onSharedKey = st.resources.some(
+                    (r) => /Key|KmsKey|kms:.*:key\//.test(r) && !/111122223333/.test(r)
+                );
+                if (kmsActions.includes("kms:CreateGrant")) {
+                    expect([name, st.raw.Condition?.Bool?.["kms:GrantIsForAWSResource"]]).toEqual([
+                        name,
+                        "true",
+                    ]);
+                } else if (onSharedKey && kmsActions.some((a) => a !== "kms:Decrypt")) {
+                    expect([
+                        name,
+                        st.raw.Condition?.StringLike?.["kms:ViaService"] !== undefined,
+                    ]).toEqual([name, true]);
+                    viaService += 1;
+                }
+            }
+        }
+        // Control: the key statements were read.
+        expect(viaService).toBeGreaterThanOrEqual(8);
+    });
+});
+
+describe("the state machine role reaches only the auxiliary bucket's pipelines/ prefix", () => {
+    test("a Deny on every other object key", () => {
+        const roleId = machine(commercial).properties.RoleArn["Fn::GetAtt"][0];
+        const policies = inAddon([...commercial.ofType("AWS::IAM::Policy")]).filter((p) =>
+            JSON.stringify(p.properties.Roles ?? []).includes(`"${roleId}"`)
+        );
+        const denies = policies
+            .flatMap((p) => p.properties.PolicyDocument.Statement as any[])
+            .filter((st) => st.Effect === "Deny");
+        expect(denies).toHaveLength(1);
+        expect([].concat(denies[0].Action)).toEqual(
+            expect.arrayContaining(["s3:GetObject", "s3:PutObject"])
+        );
+        expect(SynthResult.flatten(denies[0].NotResource)).toMatch(/\/pipelines\/\*$/);
+    });
+});
+
+describe("the image builds in AWS CodeBuild with catalog.useCodeBuild", () => {
+    test("one project, the four image functions and the Fargate job use its repository and wait for its build", () => {
+        const s = assetDataCatalogSynth("commercial", {
+            mutate: (c: any) => {
+                c.app.useGlobalVpc.enabled = true;
+                c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+                c.app.addons.useAssetDataCatalog.catalog.useCodeBuild = true;
+            },
+            mutateKey: "catalogCodeBuild",
+        });
+        expect(inAddon(s.ofType("AWS::CodeBuild::Project"))).toHaveLength(1);
+        const repos = inAddon(s.ofType("AWS::ECR::Repository"));
+        expect(repos).toHaveLength(1);
+        const build = inAddon(s.ofType("AWS::CloudFormation::CustomResource")).filter((r) =>
+            JSON.stringify(r.properties).includes("SourceHash")
+        );
+        expect(build).toHaveLength(1);
+        for (const handler of IMAGE_HANDLERS) {
+            const fn = catalogFunction(s, handler);
+            expect(JSON.stringify(fn.properties.Code.ImageUri)).toContain(repos[0].logicalId);
+            expect([].concat(fn.raw.DependsOn ?? [])).toContain(build[0].logicalId);
+        }
+        const jobDef = inAddon(s.ofType("AWS::Batch::JobDefinition"))[0];
+        expect(JSON.stringify(jobDef.properties.ContainerProperties.Image)).toContain(
+            repos[0].logicalId
+        );
+        // Off by default: no project, the local image asset.
+        expect(inAddon(commercial.ofType("AWS::CodeBuild::Project"))).toHaveLength(0);
     });
 });
 

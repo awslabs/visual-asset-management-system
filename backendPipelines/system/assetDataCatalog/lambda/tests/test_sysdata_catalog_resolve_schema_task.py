@@ -176,7 +176,7 @@ def test_whole_asset_drops_nested_assets_and_empty_segments(world):
         result = world.run(world.state(excludeLocations=["a1/sub/b2/"]))
     assert [i["relativeFileKey"] for i in world.items()] == ["/sub/y.csv", "/x.csv"]
     assert result["counts"] == {"considered": 2, "skippedAlreadyCatalogued": 0, "emptySegment": 1,
-                                "inferenceSkipped": 0, "unmatched": 1}
+                                "inferenceSkipped": 0, "unmatched": 1, "leftForLaterRun": 0}
     assert world.read_json(PLAN + "listing-skips.json") == [{"relativeFileKey": "//x.csv", "reason": "emptySegment"}]
     assert seen == [["/sub/y.csv", "/x.csv"]] or sorted(seen[0]) == ["/sub/y.csv", "/x.csv"]
     assert all("b2" not in key and "//" not in key for key in seen[0])

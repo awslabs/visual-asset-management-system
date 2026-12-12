@@ -11,6 +11,7 @@ import { Duration, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
+import * as ecrAssets from "aws-cdk-lib/aws-ecr-assets";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import * as logs from "aws-cdk-lib/aws-logs";
@@ -29,7 +30,6 @@ import {
     NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
     addIamNagSuppressions,
     grantCatalogAccessToAllAssetBuckets,
-    kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
     suppressCdkNagErrorsByGrantReadWrite,
 } from "../../../../helper/security";
@@ -46,17 +46,21 @@ import {
 import { StateTimeoutBatchSubmitJob } from "../../../pipelines/constructs/stateTimeoutBatchSubmitJob";
 import { VamsSchemaRegistration } from "../../../pipelines/constructs/vamsSchemaRegistration-construct";
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
+import { CatalogImageCodeBuildConstruct } from "../constructs/catalogImageCodeBuild-construct";
 import {
+    CATALOG_LAMBDA_DIR,
     DATA_CATALOG_CATALOG_WRITE_NAG_REASON,
     dynamoStatement,
 } from "../lambdaBuilder/assetDataCatalogFunctions";
 import {
     CATALOG_STATE_READ_WRITE,
-    DATA_CATALOG_RUN_IO_NAG_REASON,
+    STATE_TIMEOUT_MARGIN_SECONDS,
     buildCatalogOpenPipelineFunction,
     buildCatalogStepFunctions,
     buildCatalogVamsExecuteFunction,
     catalogPipelineEnvironment,
+    grantAuxiliaryPipelines,
+    grantCatalogKms,
 } from "../lambdaBuilder/catalogPipelineFunctions";
 
 /**
@@ -70,13 +74,47 @@ export const CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = 20700;
 /** Attempts of an extraction job whose task failed to start (L-14). */
 export const CATALOG_EXTRACT_ATTEMPTS = 3;
 
+/**
+ * The time the states outside the Map may take at worst, each bounded by its own `TimeoutSeconds` (its function's
+ * timeout plus the 30 s margin): the gate 330, the schema step 930, the commit 930 plus its `CommitLeaseHeld`
+ * retrier's waits (15 s doubling to the 300 s cap, 12 attempts: 2,565 s), the report 930 and the pipeline end 930.
+ */
+export const CATALOG_NON_MAP_SECONDS = 330 + 930 + (930 + 2565) + 930 + 930;
+/** What is left of the machine timeout for the Map: 20,700 - 6,615 = 14,085 s. */
+export const CATALOG_MAP_BUDGET_SECONDS =
+    CATALOG_STATE_MACHINE_TIMEOUT_SECONDS - CATALOG_NON_MAP_SECONDS;
+/** The longest one Lambda-routed item can hold a Map slot: the claim (90 s) then the extraction (930 s). */
+export const CATALOG_ITEM_LAMBDA_SECONDS = 90 + 930;
+
+/**
+ * The most Map items one run plans (resolveSchema's `DATA_CATALOG_RUN_ITEMS_MAX`, the ItemReader's `MaxItems`):
+ * as many Lambda-routed items as `concurrency` slots finish inside the Map's budget even when every item takes its
+ * full timeouts, so a run whose items all go through Lambda cannot reach the machine timeout (which would end it
+ * TIMED_OUT, skipping every Catch). 138 at the default concurrency of 10, 1,380 at 100. Files past it are left for a
+ * later run (`leftForLaterRun`), never failed. The state at the cap stays far below 256 KiB: the items are in the
+ * auxiliary bucket, and the Map's result is a small manifest.
+ */
+export function catalogRunItemsMax(concurrency: number): number {
+    return Math.max(
+        1,
+        Math.floor((concurrency * CATALOG_MAP_BUDGET_SECONDS) / CATALOG_ITEM_LAMBDA_SECONDS)
+    );
+}
+
+/** A Task state's own bound: its function's timeout plus the margin, so `States.Timeout` can be caught. */
+function stateTimeout(fn: lambda.Function): sfn.Timeout {
+    return sfn.Timeout.duration(
+        Duration.seconds(fn.timeout!.toSeconds() + STATE_TIMEOUT_MARGIN_SECONDS)
+    );
+}
+
 /** Reason for the Distributed Map's child-execution wildcards. */
 const DISTRIBUTED_MAP_NAG_REASON =
     "Child executions of the extract Distributed Map are named by Step Functions at run time, so the execution ARNs are scoped to this state machine with a trailing wildcard.";
 
 /** Reason for the state machine role's own wildcards. */
 const STATE_MACHINE_ROLE_NAG_REASON =
-    "The CloudWatch Logs delivery actions the ALL-level execution log needs and the X-Ray trace actions publish no resource type; the Distributed Map reads its items from and writes its results under run-time keys of the auxiliary bucket's pipelines/ prefix; with the Fargate extractor, batch:DescribeJobs has no resource type and the .sync job's id is generated at submit, so TerminateJob names this account's job/*.";
+    "The CloudWatch Logs delivery actions the ALL-level execution log needs and the X-Ray trace actions publish no resource type; the Distributed Map's item and result grants name the auxiliary bucket's objects, and a Deny on every other key limits them to its pipelines/ prefix, where each run's keys are named at run time; with the Fargate extractor, batch:DescribeJobs has no resource type and the .sync job's id is generated at submit, so TerminateJob names this account's job/*.";
 
 export interface AssetDataCatalogConstructProps {
     config: Config.Config;
@@ -115,7 +153,34 @@ export class AssetDataCatalogConstruct extends Construct {
         const aux = storage.s3.assetAuxiliaryBucket;
         const stack = Stack.of(this);
 
-        const environment = catalogPipelineEnvironment(config, storage, props.glueDatabaseName);
+        const runItemsMax = catalogRunItemsMax(catalog.distributedMapMaxConcurrency);
+        const environment = catalogPipelineEnvironment(
+            config,
+            storage,
+            props.glueDatabaseName,
+            runItemsMax
+        );
+
+        // The image: built in AWS CodeBuild into a VAMS-owned repository with catalog.useCodeBuild, otherwise a
+        // local Docker image asset. Lambda validates an image when a function is created, so every image function
+        // waits for the build.
+        const codeBuild = catalog.useCodeBuild
+            ? new CatalogImageCodeBuildConstruct(this, "CatalogImageCodeBuild", {
+                  config,
+                  kmsKey: props.kmsKey,
+              })
+            : undefined;
+        const imageCode = (handler: string) =>
+            codeBuild
+                ? lambda.DockerImageCode.fromEcr(codeBuild.repository, {
+                      tagOrDigest: codeBuild.imageTag,
+                      cmd: [handler],
+                  })
+                : lambda.DockerImageCode.fromImageAsset(CATALOG_LAMBDA_DIR, {
+                      cmd: [handler],
+                      platform: ecrAssets.Platform.LINUX_AMD64,
+                  });
+
         const functionProps = {
             config,
             storageResources: storage,
@@ -124,24 +189,47 @@ export class AssetDataCatalogConstruct extends Construct {
             isolatedSubnets: props.isolatedSubnets,
             kmsKey: props.kmsKey,
             environment,
+            imageCode,
         };
         const fns = buildCatalogStepFunctions(this, functionProps, {
             config,
             storageResources: storage,
             glueDatabaseName: props.glueDatabaseName,
             assetSyncQueueUrl: props.assetSyncQueue.queueUrl,
-            grantAssetSyncSend: (fn) => props.assetSyncQueue.grantSendMessages(fn),
+            // An exact send statement; the deployment key through SQS comes from grantCatalogKms.
+            grantAssetSyncSend: (fn) =>
+                fn.addToRolePolicy(
+                    new iam.PolicyStatement({
+                        effect: iam.Effect.ALLOW,
+                        actions: ["sqs:SendMessage"],
+                        resources: [props.assetSyncQueue.queueArn],
+                    })
+                ),
         });
+        if (codeBuild) {
+            for (const fn of [
+                fns.CatalogGateTask,
+                fns.ResolveSchemaTask,
+                fns.ExtractFileTask,
+                fns.CommitTask,
+            ]) {
+                fn.node.addDependency(codeBuild.imageBuild);
+            }
+        }
 
         // ------------------------------------------------------------------ the Fargate extractor (opt-in)
         let batchPipeline: BatchFargatePipelineConstruct | undefined;
         if (catalog.useFargateExtractor) {
-            batchPipeline = this.buildFargateExtractor(props);
+            batchPipeline = this.buildFargateExtractor(props, environment, codeBuild);
         }
 
         // ------------------------------------------------------------------ states
-        const invoke = (stateId: string, fn: lambda.IFunction) =>
-            new tasks.LambdaInvoke(this, stateId, { lambdaFunction: fn, outputPath: "$.Payload" });
+        const invoke = (stateId: string, fn: lambda.Function) =>
+            new tasks.LambdaInvoke(this, stateId, {
+                lambdaFunction: fn,
+                outputPath: "$.Payload",
+                taskTimeout: stateTimeout(fn),
+            });
 
         const handleCatalogError = new sfn.Pass(this, "HandleCatalogError", {
             comment: "A raised error: the run ends through PipelineEndTask with SendTaskFailure.",
@@ -157,6 +245,7 @@ export class AssetDataCatalogConstruct extends Construct {
                 "retryCount.$": "$$.State.RetryCount",
             }),
             outputPath: "$.Payload",
+            taskTimeout: stateTimeout(fns.CommitTask),
         });
         commitTask.addRetry({
             errors: ["CommitLeaseHeld"],
@@ -181,6 +270,7 @@ export class AssetDataCatalogConstruct extends Construct {
         const extractErrorPass = pass("ExtractErrorPass", "failed", "extractError");
         const skipTooLargePass = pass("SkipTooLargePass", "skipped", "fileTooLargeForLambda");
         const skippedClaimedPass = pass("SkippedClaimedPass", "skipped", "skippedClaimed");
+        const unknownRoutePass = pass("UnknownRoutePass", "failed", "extractRouteUnknown");
 
         const claimTask = invoke("ClaimAndRouteTask", fns.ClaimAndRouteTask);
         claimTask.addCatch(extractErrorPass, catchError);
@@ -227,7 +317,10 @@ export class AssetDataCatalogConstruct extends Construct {
         }
         sizeChoice
             .when(sfn.Condition.stringEquals("$.route", "tooLarge"), skipTooLargePass)
-            .when(sfn.Condition.stringEquals("$.route", "skippedClaimed"), skippedClaimedPass);
+            .when(sfn.Condition.stringEquals("$.route", "skippedClaimed"), skippedClaimedPass)
+            // A route no branch names (or "fargate" without the extractor) records one failed item; it never
+            // fails the Map, whose tolerated failure is 0.
+            .otherwise(unknownRoutePass);
         claimTask.next(sizeChoice);
 
         const extractMap = new sfn.DistributedMap(this, "ExtractMap", {
@@ -237,6 +330,8 @@ export class AssetDataCatalogConstruct extends Construct {
             itemReader: new sfn.S3JsonItemReader({
                 bucket: aux,
                 key: sfn.JsonPath.stringAt("$.planKey"),
+                // A backstop: resolveSchema plans at most this many items already.
+                maxItems: runItemsMax,
             }),
             itemSelector: {
                 "item.$": "$$.Map.Item.Value",
@@ -287,9 +382,21 @@ export class AssetDataCatalogConstruct extends Construct {
         });
 
         // The Map's items file and result manifest are encrypted with the deployment key when it is on.
-        if (props.kmsKey) {
-            this.stateMachine.addToRolePolicy(kmsKeyPolicyStatementGenerator(props.kmsKey));
-        }
+        grantCatalogKms(this.stateMachine, props.kmsKey, ["s3"]);
+        // The Distributed Map's item reader and result writer grant their actions on every object of the
+        // auxiliary bucket (CDK names `<bucket>/*`); this Deny limits them to the run prefixes under pipelines/.
+        this.stateMachine.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.DENY,
+                actions: [
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:AbortMultipartUpload",
+                    "s3:ListMultipartUploadParts",
+                ],
+                notResources: [aux.arnForObjects("pipelines/*")],
+            })
+        );
         if (batchPipeline) {
             // Stopping the machine cancels the .sync job, which needs DescribeJobs and TerminateJob.
             this.stateMachine.addToRolePolicy(
@@ -391,7 +498,9 @@ export class AssetDataCatalogConstruct extends Construct {
      * role") and the infrastructure-fault retry.
      */
     private buildFargateExtractor(
-        props: AssetDataCatalogConstructProps
+        props: AssetDataCatalogConstructProps,
+        environment: Record<string, string>,
+        codeBuild: CatalogImageCodeBuildConstruct | undefined
     ): BatchFargatePipelineConstruct {
         const config = props.config;
         const storage = props.storageResources;
@@ -412,9 +521,10 @@ export class AssetDataCatalogConstruct extends Construct {
         const jobRole = new iam.Role(this, "FargateExtractJobRole", {
             assumedBy: Service("ECS_TASKS").Principal,
         });
+        // Stages catalog parts like the extract Lambda: no version delete (the commit alone prunes).
         grantCatalogAccessToAllAssetBuckets(
             jobRole,
-            "catalogWrite",
+            "catalogStage",
             config.env.region,
             DATA_CATALOG_CATALOG_WRITE_NAG_REASON
         );
@@ -423,22 +533,11 @@ export class AssetDataCatalogConstruct extends Construct {
                 storage.dynamo.datasetCatalogStateStorageTable.tableArn,
             ])
         );
-        jobRole.addToPrincipalPolicy(
-            new iam.PolicyStatement({
-                effect: iam.Effect.ALLOW,
-                actions: ["s3:GetObject", "s3:PutObject"],
-                resources: [storage.s3.assetAuxiliaryBucket.arnForObjects("pipelines/*")],
-            })
-        );
-        if (props.kmsKey) {
-            jobRole.addToPrincipalPolicy(
-                new iam.PolicyStatement({
-                    effect: iam.Effect.ALLOW,
-                    actions: ["kms:Decrypt", "kms:GenerateDataKey*"],
-                    resources: [props.kmsKey.keyArn],
-                })
-            );
-        }
+        grantAuxiliaryPipelines(jobRole, storage.s3.assetAuxiliaryBucket, [
+            "s3:GetObject",
+            "s3:PutObject",
+        ]);
+        grantCatalogKms(jobRole, props.kmsKey, ["dynamodb", "s3"]);
 
         const batchPipeline = new BatchFargatePipelineConstruct(this, "FargateExtract", {
             config,
@@ -467,7 +566,11 @@ export class AssetDataCatalogConstruct extends Construct {
             ephemeralStorageGiB: 200,
             attemptDuration: Duration.seconds(CATALOG_EXTRACT_ATTEMPT_SECONDS),
             logGroup: props.fargateExtractLogGroup,
-            environment: { CATALOG_RUN_MODE: "batch" },
+            // The modules the container imports read the same names as the Lambda functions.
+            environment: { ...environment, CATALOG_RUN_MODE: "batch" },
+            ecrImage: codeBuild
+                ? { repository: codeBuild.repository, tag: codeBuild.imageTag }
+                : undefined,
             retry: infrastructureFaultRetry(CATALOG_EXTRACT_ATTEMPTS),
         });
 
@@ -478,15 +581,11 @@ export class AssetDataCatalogConstruct extends Construct {
         addIamNagSuppressions(jobRole, [
             {
                 id: "AwsSolutions-IAM5",
-                reason: DATA_CATALOG_RUN_IO_NAG_REASON,
-                appliesTo: [{ regex: "/^Resource::.*\\/pipelines\\/\\*$/g" }],
-            },
-            {
-                id: "AwsSolutions-IAM5",
-                reason: "Allow permissions for KMS data-key generation on the deployment key.",
-                appliesTo: ["Action::kms:GenerateDataKey*"],
+                reason: "The deployment key's data-key and re-encrypt actions, only through Amazon S3 and Amazon DynamoDB.",
+                appliesTo: [{ regex: "/^Action::kms:(.*)\\*$/g" }],
             },
         ]);
+        if (codeBuild) batchPipeline.node.addDependency(codeBuild.imageBuild);
         return batchPipeline;
     }
 }

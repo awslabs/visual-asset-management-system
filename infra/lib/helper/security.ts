@@ -1297,8 +1297,15 @@ export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambd
  * - `catalogWrite`: reads, lists versions, checks a bucket's versioning and default encryption, and writes and
  *   deletes versions at any key under the registration's base prefix that has a `catalog/` folder segment (the handlers confine them to each asset's own folder).
  * - `subscriberRead`: reads, and lists versions anywhere in the bucket (current truth lists any file key).
+ * - `catalogStage`: `catalogWrite` without the versioning and encryption checks and without version deletes: it
+ *   reads, lists versions and writes new objects under a `catalog/` folder segment (a step that stages parts and
+ *   never removes one).
  */
-export type CatalogBucketAccessMode = "queryRead" | "catalogWrite" | "subscriberRead";
+export type CatalogBucketAccessMode =
+    | "queryRead"
+    | "catalogWrite"
+    | "catalogStage"
+    | "subscriberRead";
 
 /**
  * Reason for the object-ARN wildcard of `queryRead` and `subscriberRead`.
@@ -1351,6 +1358,7 @@ function catalogBasePrefix(prefix: string | undefined): string {
  * | --- | --- | --- | --- | --- |
  * | queryRead | GetObject, GetObjectVersion | ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
  * | catalogWrite | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, GetBucketVersioning, GetEncryptionConfiguration, ListBucketVersions | PutObject, PutObjectAcl, DeleteObjectVersion, AbortMultipartUpload | Decrypt, GenerateDataKey*, DescribeKey |
+ * | catalogStage | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, ListBucketVersions | PutObject, PutObjectAcl, AbortMultipartUpload | Decrypt, GenerateDataKey*, DescribeKey |
  * | subscriberRead | GetObject, GetObjectVersion | ListBucketVersions, ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
  *
  * `s3:ListBucketVersions` is granted on the bucket ARN with no prefix condition, as `ListObjectVersions` is
@@ -1369,11 +1377,13 @@ export function grantCatalogAccessToAllAssetBuckets(
     if (records.length === 0) {
         return;
     }
-    const write = mode === "catalogWrite";
+    const write = mode === "catalogWrite" || mode === "catalogStage";
+    const deletesVersions = mode === "catalogWrite";
     const listVersions = mode !== "queryRead";
     const bucketActions = ["s3:ListBucket", "s3:GetBucketLocation"];
     if (listVersions) bucketActions.push("s3:ListBucketVersions");
-    if (write) bucketActions.push("s3:GetBucketVersioning", "s3:GetEncryptionConfiguration");
+    if (deletesVersions)
+        bucketActions.push("s3:GetBucketVersioning", "s3:GetEncryptionConfiguration");
 
     const principal = grantee.grantPrincipal;
     principal.addToPrincipalPolicy(
@@ -1400,7 +1410,7 @@ export function grantCatalogAccessToAllAssetBuckets(
                 actions: [
                     "s3:PutObject",
                     "s3:PutObjectAcl",
-                    "s3:DeleteObjectVersion",
+                    ...(deletesVersions ? ["s3:DeleteObjectVersion"] : []),
                     "s3:AbortMultipartUpload",
                 ],
                 resources: records.map((record) =>
@@ -1425,6 +1435,8 @@ export function grantCatalogAccessToAllAssetBuckets(
                     ? ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"]
                     : ["kms:Decrypt", "kms:DescribeKey"],
                 resources: keyArns,
+                // The bucket keys are used only through Amazon S3 (Athena's reads too, by forward access session).
+                conditions: { StringLike: { "kms:ViaService": "s3.*" } },
             })
         );
     }

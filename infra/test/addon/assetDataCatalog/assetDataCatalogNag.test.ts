@@ -81,6 +81,24 @@ describe("no unsuppressed AwsSolutions finding in the add-on stack", () => {
         expect(findings.map((e) => `${e.path}: ${e.message}`)).toEqual([]);
     });
 
+    test("commercial with the image built in CodeBuild, the Fargate extractor and the shared key", () => {
+        const s = synthTemplate("commercial", {
+            nag: true,
+            mutate: (c: any) => {
+                enableAssetDataCatalog(c);
+                c.app.useKmsCmkEncryption.enabled = true;
+                c.app.useGlobalVpc.enabled = true;
+                c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+                c.app.addons.useAssetDataCatalog.catalog.useCodeBuild = true;
+            },
+            mutateKey: "assetDataCatalogNagCodeBuild",
+        });
+        expect(s.countOfType("AWS::CodeBuild::Project")).toBeGreaterThan(0);
+        expect(s.infos.some((i) => IN_ADDON_STACK.test(i.path))).toBe(true);
+        const findings = s.errors.filter((e) => IN_ADDON_STACK.test(e.path));
+        expect(findings.map((e) => `${e.path}: ${e.message}`)).toEqual([]);
+    });
+
     test("[control] the Glue table wildcard is raised and reported suppressed", () => {
         const s = synthTemplate("commercial", {
             nag: true,

@@ -47,6 +47,9 @@ VENDORED = {
     "workflowProvenance.py": os.path.join(REPO_ROOT, "backend", "backend", "common", "workflows",
                                           "workflowProvenance.py"),
     "__init__.py": os.path.join(GENAI_LAMBDA, "__init__.py"),
+    # The CodeBuild image wait handler (catalog.useCodeBuild), the CAD STEP agent pipeline's.
+    "catalogImageBuildWait.py": os.path.join(REPO_ROOT, "backendPipelines", "genAi", "cadStepAgent", "lambda",
+                                             "imageBuildCustomResource.py"),
 }
 
 

@@ -81,7 +81,7 @@ def test_partition_and_record_keys():
     assert (st.STATE_ENABLING, st.STATE_ENABLED, st.STATE_DEREGISTERING, st.STATE_DEREGISTERED) == (
         "enabling", "enabled", "deregistering", "deregistered")
     assert st.CATALOG_LIST_PARTITION == "assetCatalog"
-    assert (st.COMMIT_LEASE_SECONDS, st.CLAIM_TTL_SECONDS, st.OPEN_RUNS_MAX) == (960, 41400, 20)
+    assert (st.COMMIT_LEASE_SECONDS, st.CLAIM_TTL_SECONDS, st.OPEN_RUNS_MAX) == (960, 21600, 20)
     assert st.WHOLE_ASSET_PENDING_REASONS == ("schemaChange", "capabilityEnabled", "reconcile", "coalesced")
 
 
