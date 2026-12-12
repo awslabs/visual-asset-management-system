@@ -14,11 +14,17 @@ condition is an answer, never an error.
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from botocore.exceptions import ClientError
 
+from boto3.dynamodb.conditions import Key
+
+from common import assetLocations
+from common.bucketRegistrations import bucket_status, require_connected
 from common.resourceNames import ResourceKeys, get_table_name
+from common.s3 import bucket_region_fields
+from models.common import VAMSGeneralErrorResponse
 from customLogging.logger import safeLogger
 
 from .catalogLaunch import SYSTEM_LAUNCH_SCHEMA_VERSION, CatalogLaunchMessageModel
@@ -100,6 +106,24 @@ def query_partition_items(table: Any, database_id: str, asset_id: str) -> List[d
         "KeyConditionExpression": "#p = :p",
         "ExpressionAttributeNames": {"#p": "databaseId:assetId"},
         "ExpressionAttributeValues": {":p": partition_key(database_id, asset_id)},
+        "ConsistentRead": True,
+    }
+    while True:
+        response = table.query(**kwargs)
+        items.extend(response.get("Items", []))
+        if "LastEvaluatedKey" not in response:
+            return items
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def query_table_records(table: Any, database_id: str, asset_id: str) -> List[dict]:
+    """The ``TABLE#`` records of the asset's partition, all pages (the ``FILE#`` and ``CLAIM#`` rows of a large
+    asset are never read)."""
+    items: List[dict] = []
+    kwargs: Dict[str, Any] = {
+        "KeyConditionExpression": "#p = :p AND begins_with(recordKey, :t)",
+        "ExpressionAttributeNames": {"#p": "databaseId:assetId"},
+        "ExpressionAttributeValues": {":p": partition_key(database_id, asset_id), ":t": "TABLE#"},
         "ConsistentRead": True,
     }
     while True:
@@ -226,3 +250,65 @@ def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, d
                    f"(database {database_id}, asset {asset_id}, reason {reason})")
     _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason)
     return SENT_UNRECORDED
+
+
+# --------------------------------------------------------------------------------------------------------------
+# What the API routes read: the A1 status and an asset's bucket registration (spec 9.1)
+# --------------------------------------------------------------------------------------------------------------
+
+STATUS_NOT_ENABLED = "notEnabled"
+STATUS_BUILDING = "building"
+STATUS_READY = "ready"
+STATUS_DEREGISTERED = "deregistered"
+STATUS_FAILED = "failed"
+
+
+def catalog_status(asset_record: Optional[dict], capability_present: bool) -> str:
+    """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins (spec 9.1, 7.6): no record is
+    ``notEnabled`` whether or not the capability is present (the record is written by asset sync, so an asset that
+    just gained the capability has none yet); ``deregistering`` or ``deregistered`` is ``deregistered``; a
+    ``failureReason`` is ``failed``; ``enabling``, or ``enabled`` with an open run or a pending run, is
+    ``building``; otherwise ``ready``. ``capability_present`` does not change the answer: a record that outlives
+    a removed capability is reported as the record says, and asset sync deregisters it."""
+    if not asset_record:
+        return STATUS_NOT_ENABLED
+    state = asset_record.get("state")
+    if state in (STATE_DEREGISTERING, STATE_DEREGISTERED):
+        return STATUS_DEREGISTERED
+    if asset_record.get("failureReason"):
+        return STATUS_FAILED
+    if state == STATE_ENABLING:
+        return STATUS_BUILDING
+    if state == STATE_ENABLED and (asset_record.get("openRuns") or asset_record.get("pendingWholeAssetRunId")
+                                   or asset_record.get("pendingReprocessRunId")):
+        return STATUS_BUILDING
+    return STATUS_READY if state == STATE_ENABLED else STATUS_NOT_ENABLED
+
+
+def derive_catalog_status(asset_record: Optional[dict], capability_present: bool) -> Tuple[str, Optional[str]]:
+    """``(catalogStatus, failureReason)``. The reason is the stored pipeline code (PascalCase), never an HTTP
+    ``code``."""
+    return catalog_status(asset_record, capability_present), (asset_record or {}).get("failureReason")
+
+
+def asset_bucket_details(asset_row: Optional[dict], *, buckets_table: Any) -> Dict[str, Any]:
+    """The asset's bucket registration, the one place the add-on's routes read it. Call it after Tier 2, never
+    before. A registration that is not connected raises ``BucketNotConnectedError`` (the core 409); an asset row
+    without ``bucketId``, a missing registration or one without ``bucketName`` raises
+    ``VAMSGeneralErrorResponse("Error getting bucket details.")``."""
+    bucket_id = (asset_row or {}).get("bucketId")
+    if not bucket_id:
+        raise VAMSGeneralErrorResponse("Error getting bucket details.")
+    items = buckets_table.query(KeyConditionExpression=Key("bucketId").eq(bucket_id)).get("Items", [])
+    row = items[0] if items else None
+    if not row or not row.get("bucketName"):
+        raise VAMSGeneralErrorResponse("Error getting bucket details.")
+    require_connected(row)
+    return {
+        "bucketId": row["bucketId"],
+        "bucketName": row["bucketName"],
+        "baseAssetsPrefix": assetLocations.normalize_base_prefix(row.get("baseAssetsPrefix")),
+        "bucketStatus": bucket_status(row),
+        **assetLocations.layout_fields(row),
+        **bucket_region_fields(row),
+    }

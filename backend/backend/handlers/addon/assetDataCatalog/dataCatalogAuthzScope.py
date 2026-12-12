@@ -342,10 +342,16 @@ def _authorize_database(claims_and_roles: Dict[str, Any], database_id: str, enfo
 
 def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mode: str, *, max_assets: int,
                          catalog_table, asset_table_name: str, dynamodb, enforcer=None,
-                         clock: Callable[[], float] = time.monotonic) -> ScopeResult:
+                         clock: Callable[[], float] = time.monotonic,
+                         exclude_quarantined: bool = True) -> ScopeResult:
     """The scope of a database query for this caller (spec 8.5). Raises ``DataCatalogScopeForbidden`` when the
     caller may not read the database or none of its assets, ``DataCatalogScopeTooLarge`` for an aggregate over the
-    cap or the budget, and ``DataCatalogScopeUnavailable`` when the scope cannot be decided in full."""
+    cap or the budget, and ``DataCatalogScopeUnavailable`` when the scope cannot be decided in full.
+
+    ``exclude_quarantined`` is ``True`` for every scope a query reads. A5 (the database schema) passes ``False``:
+    it counts the assets the database catalogs, a count that moves no data, and a quarantined asset is catalogued
+    (quarantine applies to what a query returns). With ``False`` no compliance read is made and no
+    ``excluded:quarantined`` warning is raised."""
     if mode not in _MODES:
         raise ValueError("mode must be aggregate, rows or files")
     if isinstance(max_assets, bool) or not isinstance(max_assets, int) or max_assets < 1:
@@ -388,7 +394,7 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
                 readable.append(asset_id)
             # Quarantine last, on the assets the caller may read, so the warning never tells a caller about an
             # asset they are denied. One batch read per page, inside the enumeration budget.
-            quarantined = quarantined_among(database_id, readable)
+            quarantined = quarantined_among(database_id, readable) if exclude_quarantined else frozenset()
             for asset_id in readable:
                 if asset_id in quarantined:
                     quarantine_dropped = True

@@ -41,12 +41,12 @@ def _sqs_event():
     ]}
 
 
-@pytest.mark.parametrize("module", ["assetDataCatalogService", "dataCatalogQueryService"])
+@pytest.mark.parametrize("module", ["dataCatalogQueryService"])
 def test_api_shells_answer_404_to_a_caller_holding_the_route(module):
     mod = _module(module)
     enforcer = MagicMock()
     enforcer.enforceAPI.return_value = True
-    event = _api_event("/addon/data-catalog/database/d1/assets/a1/status", "GET")
+    event = _api_event("/addon/data-catalog/database/d1/assets/a1/queries", "POST")
     with patch.object(mod, "CasbinEnforcer", return_value=enforcer), \
             patch.object(mod, "request_to_claims", return_value={"tokens": ["u"]}):
         response = mod.lambda_handler(event, None)

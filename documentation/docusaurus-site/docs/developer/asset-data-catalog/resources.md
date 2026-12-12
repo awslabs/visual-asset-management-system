@@ -101,11 +101,19 @@ Five alarms have no action: VAMS has no notification topic, so an operator attac
 
 ### API routes
 
-The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). In this release every route answers 404 to a caller who holds the route (and 403 to one who does not) until its handler ships. The permission templates for the routes are described in the [user guide](user-guide.md).
+The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). In this release the asset status, asset schema, asset reprocess and database schema routes answer; the other routes answer 404 to a caller who holds the route (and 403 to one who does not) until their handlers ship. The permission templates for the routes are described in the [user guide](user-guide.md).
 
 ### Objects in the asset buckets
 
 Each catalogued asset's `catalog/` folder stays in its asset bucket and goes with that bucket.
+
+## AWS WAF exemption for database queries
+
+The shipped web ACL policy carries no SQL injection managed rule group, so a query body, which holds caller literals, passes. The Common Rule Set body rules for cross-site scripting and server-side request forgery and the Known Bad Inputs body rules stay in force on every route: a literal of that shape gets a 403 with `blockedBy: "waf"`.
+
+An operator who adds `AWSManagedRulesSQLiRuleSet` in block mode would block valid queries, because the group reads a quoted literal in a JSON body as an injection. With the add-on on, the add-on therefore relaxes two rules of that group, `SQLi_BODY` and `SQLiExtendedPatterns_BODY`, under the path prefix `/api/addon/data-catalog/database`, in both web ACLs. The prefix covers the asset and database routes (status, schema, reprocess, database schema and the two query-start routes) and not the routes under `/api/addon/data-catalog/queries` (status, results, resolve, cancel), which take no caller literal. The rule `AssetDataCatalogSqliBodyReblock` blocks the two labels on every other path, so the rest of the API keeps the group's protection, and the group's other rules (query arguments, header, cookie, URI path) keep their action everywhere.
+
+The compiler never concatenates a literal into SQL as written: each literal is rendered, quoted and escaped as one execution parameter, and each compiled statement is checked against the request before it runs. The exemption is inert under the shipped policy, which has no SQL injection group, and it applies in both web ACLs, the regional one and, with CloudFront, the CloudFront one.
 
 ## Data model
 

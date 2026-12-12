@@ -1,0 +1,938 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The Asset Data Catalog asset and database routes (A1 status, A2 schema, A3 reprocess, A5 database schema):
+authorization order, the status derivation, the schema read, the reprocess pre-flight and dedupe, the disconnected
+bucket 409, the audit records and the logging rule. Tables are moto; Glue, S3 and SQS are fakes."""
+
+import hashlib
+import io
+import json
+import os
+import re
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import boto3
+import pytest
+from botocore.exceptions import ClientError
+from moto import mock_aws
+
+from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE
+from backend.backend.common.eventLogSummary import event_log_summary
+from backend.backend.handlers.addon.assetDataCatalog import assetDataCatalogService as svc
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogAuthzScope as scope
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogKeys
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogState as st
+from backend.backend.handlers.addon.assetDataCatalog.catalogLaunch import CatalogLaunchMessageModel
+from backend.backend.models.addon import assetDataCatalog as models
+from models.common import BucketNotConnectedError, VAMSGeneralErrorResponse
+
+pytestmark = pytest.mark.unit
+
+REGION = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
+D, A, BUCKET = "db1", "a1", "vams-assets"
+CLAIMS = {"tokens": ["u1"], "roles": ["r"], "username": "u1"}
+NOW = "2026-11-07T12:00:00Z"
+CAP = "dataCatalogued"
+VALID_SCHEMA = json.dumps({"schemaVersion": 1, "tables": []}).encode()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Events
+# --------------------------------------------------------------------------------------------------------------
+
+def _event(method, path, path_parameters, body=None):
+    return {"version": "2.0", "rawPath": path, "pathParameters": path_parameters, "queryStringParameters": None,
+            "body": body, "requestContext": {"http": {"method": method, "path": path}, "requestId": "r1"}}
+
+
+def _rest_event(method, path, path_parameters, body=None):
+    """The REST API (v1) shape: top-level method and path, no ``requestContext.http``."""
+    return {"httpMethod": method, "path": path, "pathParameters": path_parameters, "queryStringParameters": None,
+            "body": body, "requestContext": {"requestId": "r1", "identity": {"sourceIp": "1.2.3.4"}}}
+
+
+def _a1(database=D, asset=A):
+    return _event("GET", f"/addon/data-catalog/database/{database}/assets/{asset}/status",
+                  {"databaseId": database, "assetId": asset})
+
+
+def _a2(database=D, asset=A):
+    return _event("GET", f"/addon/data-catalog/database/{database}/assets/{asset}/schema",
+                  {"databaseId": database, "assetId": asset})
+
+
+def _a3(body=None, database=D, asset=A):
+    return _event("POST", f"/addon/data-catalog/database/{database}/assets/{asset}/reprocess",
+                  {"databaseId": database, "assetId": asset}, None if body is None else json.dumps(body))
+
+
+def _a5(database=D):
+    return _event("GET", f"/addon/data-catalog/database/{database}/schema", {"databaseId": database})
+
+
+def _body(response):
+    return json.loads(response["body"])
+
+
+# --------------------------------------------------------------------------------------------------------------
+# World
+# --------------------------------------------------------------------------------------------------------------
+
+class FakeEnforcer:
+    def __init__(self, tier1=True, tier2=True, classes=None):
+        self.tier1, self.tier2, self.classes = tier1, tier2, classes or {}
+        self.enforce_calls = []
+
+    def enforceAPI(self, event):
+        return self.tier1
+
+    def enforce(self, obj, act):
+        self.enforce_calls.append((obj, act))
+        return self.tier2
+
+    def classify(self, object_type, act, database_ids):
+        return {d: self.classes.get(d, "FULL") for d in database_ids}
+
+    def policy_unavailable(self):
+        return False
+
+    def effective_object_policies(self, object_type, action):
+        return None
+
+
+class FakeBody:
+    def __init__(self, data):
+        self._data = data
+
+    def read(self):
+        return self._data
+
+
+def _client_error(code, operation="Op"):
+    return ClientError({"Error": {"Code": code, "Message": "raw text naming vams-assets"}}, operation)
+
+
+class FakeS3:
+    """list_objects_v2, get_object and head_object over a dict of key -> bytes."""
+
+    def __init__(self, objects=None):
+        self.objects = dict(objects or {})
+        self.calls = []
+        self.heads = []
+
+    def list_objects_v2(self, **kwargs):
+        self.calls.append(("list_objects_v2", kwargs))
+        prefix = kwargs["Prefix"]
+        keys = sorted(k for k in self.objects if k.startswith(prefix))
+        return {"Contents": [{"Key": k} for k in keys], "IsTruncated": False}
+
+    def get_object(self, **kwargs):
+        self.calls.append(("get_object", kwargs))
+        if kwargs["Key"] not in self.objects:
+            raise _client_error("NoSuchKey", "GetObject")
+        return {"Body": FakeBody(self.objects[kwargs["Key"]])}
+
+    def head_object(self, **kwargs):
+        self.calls.append(("head_object", kwargs))
+        self.heads.append(kwargs["Key"])
+        if kwargs["Key"] not in self.objects:
+            raise _client_error("404", "HeadObject")
+        return {"VersionId": "v1"}
+
+
+class FakeGlue:
+    def __init__(self, tables=None):
+        self.tables = tables or {}
+        self.calls = []
+
+    def get_table(self, DatabaseName, Name):
+        self.calls.append((DatabaseName, Name))
+        if Name not in self.tables:
+            raise _client_error("EntityNotFoundException", "GetTable")
+        return {"Table": self.tables[Name]}
+
+
+def glue_table(name, columns):
+    return {"Name": name, "StorageDescriptor": {"Columns": [{"Name": n, "Type": t} for n, t in columns]},
+            "PartitionKeys": [{"Name": "db_key", "Type": "string"}, {"Name": "asset_key", "Type": "string"}]}
+
+
+class World:
+    def __init__(self):
+        ddb = boto3.resource("dynamodb", region_name=REGION)
+        self.ddb = ddb
+        self.assets = ddb.create_table(
+            TableName="t-assets", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "databaseId", "KeyType": "HASH"}, {"AttributeName": "assetId", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "databaseId", "AttributeType": "S"},
+                                  {"AttributeName": "assetId", "AttributeType": "S"}])
+        self.buckets = ddb.create_table(
+            TableName="t-buckets", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "bucketId", "KeyType": "HASH"},
+                       {"AttributeName": "bucketName:baseAssetsPrefix", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "bucketId", "AttributeType": "S"},
+                                  {"AttributeName": "bucketName:baseAssetsPrefix", "AttributeType": "S"}])
+        self.catalog = ddb.create_table(
+            TableName="t-catalog", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "databaseId:assetId", "KeyType": "HASH"},
+                       {"AttributeName": "recordKey", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "databaseId:assetId", "AttributeType": "S"},
+                                  {"AttributeName": "recordKey", "AttributeType": "S"},
+                                  {"AttributeName": "catalogedDatabaseId", "AttributeType": "S"},
+                                  {"AttributeName": "assetId", "AttributeType": "S"}],
+            GlobalSecondaryIndexes=[{"IndexName": "CatalogedAssetsByDatabaseGSI",
+                                     "KeySchema": [{"AttributeName": "catalogedDatabaseId", "KeyType": "HASH"},
+                                                   {"AttributeName": "assetId", "KeyType": "RANGE"}],
+                                     "Projection": {"ProjectionType": "ALL"}}])
+        self.enforcer = FakeEnforcer()
+        self.s3 = FakeS3({f"{A}/": b"", f"{A}/x.csv": b"1"})
+        self.glue = FakeGlue()
+        self.sqs = MagicMock()
+        self.nested_holder = lambda key: None
+        self.register()
+
+    def register(self, bucket_id="b1", **extra):
+        self.buckets.put_item(Item={"bucketId": bucket_id, "bucketName:baseAssetsPrefix": f"{BUCKET}:/",
+                                    "bucketName": BUCKET, "baseAssetsPrefix": "/", **extra})
+
+    def asset(self, asset_id=A, database_id=D, caps=(CAP,), location=None, **fields):
+        row = {"databaseId": database_id, "assetId": asset_id, "assetCapabilities": list(caps), "bucketId": "b1",
+               "assetLocation": {"Key": location or f"{asset_id}/"}, **fields}
+        self.assets.put_item(Item=row)
+        return row
+
+    def record(self, asset_id=A, database_id=D, **fields):
+        self.catalog.put_item(Item={**st.catalog_state_key(database_id, asset_id, "ASSET"), "databaseId": database_id,
+                                    "assetId": asset_id, "state": "enabled", "generation": 3, **fields})
+
+    def table_row(self, name, source="extract", glue_name=None, asset_id=A, database_id=D):
+        self.catalog.put_item(Item={**st.catalog_state_key(database_id, asset_id, f"TABLE#{name}"),
+                                    "glueTableName": glue_name or name, "source": source})
+
+    def pending(self, asset_id=A, database_id=D):
+        return self.catalog.get_item(Key=st.catalog_state_key(database_id, asset_id, "ASSET")).get("Item", {})
+
+
+@pytest.fixture
+def world():
+    with mock_aws():
+        w = World()
+        nested = MagicMock()
+        nested.holder.side_effect = lambda key: w.nested_holder(key)
+        with patch.object(svc, "asset_table", w.assets), patch.object(svc, "buckets_table", w.buckets), \
+                patch.object(svc, "catalog_state_table", w.catalog), patch.object(svc, "dynamodb", w.ddb), \
+                patch.object(svc, "glue_client", w.glue), patch.object(svc, "sqs_client", w.sqs), \
+                patch.object(svc, "s3_client_for_bucket", lambda details: w.s3), \
+                patch.object(svc, "request_to_claims", return_value=CLAIMS), \
+                patch.object(svc, "CasbinEnforcer", side_effect=lambda claims: w.enforcer), \
+                patch.object(scope, "CasbinEnforcer", side_effect=lambda claims: w.enforcer), \
+                patch.object(svc, "nested_locations_of_asset", return_value=nested), \
+                patch.object(svc, "_now_iso", return_value=NOW), \
+                patch.object(svc, "log_action") as audit:
+            w.audit = audit
+            w.nested = nested
+            yield w
+
+
+def _run(event):
+    return svc.lambda_handler(event, None)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Bucket details
+# --------------------------------------------------------------------------------------------------------------
+
+def test_asset_bucket_details_fields(world):
+    world.register(baseAssetsPrefix="/assets", assetLayout="{databaseId}/{assetId}", bucketRegion="us-west-2")
+    row = world.asset()
+    details = st.asset_bucket_details(row, buckets_table=world.buckets)
+    assert details["bucketId"] == "b1" and details["bucketName"] == BUCKET
+    assert details["baseAssetsPrefix"] == "assets/"
+    assert details["bucketStatus"] == "active"
+    assert details["assetLayout"] == "{databaseId}/{assetId}"
+    assert details["bucketRegion"] == "us-west-2"
+    world.register(baseAssetsPrefix="/")
+    assert st.asset_bucket_details(row, buckets_table=world.buckets)["assetLayout"] == "{assetId}"
+
+
+def test_asset_bucket_details_disconnected_raises_409(world):
+    world.register(retired=True)
+    with pytest.raises(BucketNotConnectedError) as raised:
+        st.asset_bucket_details(world.asset(), buckets_table=world.buckets)
+    assert raised.value.status_code == 409
+    assert raised.value.user_message == BUCKET_NOT_CONNECTED_MESSAGE
+
+
+def test_asset_bucket_details_missing_row_raises_general_error(world):
+    for row in ({"assetId": A}, {**world.asset(), "bucketId": "absent"}):
+        with pytest.raises(VAMSGeneralErrorResponse) as raised:
+            st.asset_bucket_details(row, buckets_table=world.buckets)
+        assert not isinstance(raised.value, BucketNotConnectedError)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Authorization
+# --------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("event", [_a1(), _a2(), _a3(), _a5()])
+def test_tier1_denied_returns_403(world, event):
+    world.enforcer.tier1 = False
+    world.asset()
+    assert _run(event)["statusCode"] == 403
+    assert world.enforcer.enforce_calls == []
+
+
+def test_empty_tokens_returns_403(world):
+    with patch.object(svc, "request_to_claims", return_value={"tokens": []}), \
+            patch.object(svc, "CasbinEnforcer") as never:
+        assert _run(_a1())["statusCode"] == 403
+    never.assert_not_called()
+
+
+def test_tier2_denied_returns_403_before_existence(world):
+    world.enforcer.tier2 = False
+    assert _run(_a1(asset="missing"))["statusCode"] == 403  # a missing asset under a denying role: 403, not 404
+    assert _run(_a2(asset="missing"))["statusCode"] == 403
+    assert _run(_a3(asset="missing"))["statusCode"] == 403
+
+
+def test_missing_asset_returns_404(world):
+    for event in (_a1(asset="missing"), _a2(asset="missing"), _a3(asset="missing")):
+        response = _run(event)
+        assert response["statusCode"] == 404 and _body(response) == {"message": "Asset not found"}
+
+
+def test_archived_asset_returns_404(world):
+    world.asset(status="archived")
+    assert _run(_a1())["statusCode"] == 404
+
+
+def test_tier2_uses_get_for_reads_and_post_for_reprocess(world):
+    world.asset()
+    _run(_a1())
+    _run(_a3())
+    assert [act for _, act in world.enforcer.enforce_calls][:1] == ["GET"]
+    assert world.enforcer.enforce_calls[-1][1] == "POST"
+    assert world.enforcer.enforce_calls[0][0]["object__type"] == "asset"
+
+
+def test_invalid_ids_return_400(world):
+    assert _run(_a1(database="bad id!"))["statusCode"] == 400
+
+
+def test_unknown_route_is_404(world):
+    event = _event("GET", "/addon/data-catalog/queries/q1", {})
+    assert _run(event)["statusCode"] == 404 or _run(event)["statusCode"] == 400
+
+
+def test_rest_event_shape_a1_get(world):
+    world.asset()
+    world.record()
+    event = _rest_event("GET", f"/addon/data-catalog/database/{D}/assets/{A}/status", {"databaseId": D, "assetId": A})
+    response = _run(event)
+    assert response["statusCode"] == 200
+    assert _body(response)["catalogStatus"] == "ready"
+
+
+def test_rest_event_shape_a3_post(world):
+    world.asset()
+    world.record()
+    event = _rest_event("POST", f"/addon/data-catalog/database/{D}/assets/{A}/reprocess", {"databaseId": D, "assetId": A})
+    assert event["body"] is None
+    response = _run(event)
+    assert response["statusCode"] == 200 and _body(response)["status"] == "queued"
+    assert world.sqs.send_message.call_count == 1
+
+
+# --------------------------------------------------------------------------------------------------------------
+# A1
+# --------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("record,expected", [
+    (None, "notEnabled"),
+    ({"state": "deregistering"}, "deregistered"),
+    ({"state": "deregistered"}, "deregistered"),
+    ({"state": "enabled", "failureReason": "DataCatalogFolderConflict"}, "failed"),
+    ({"state": "enabling", "failureReason": "DataCatalogFolderConflict"}, "failed"),
+    ({"state": "deregistering", "failureReason": "DataCatalogFolderConflict"}, "deregistered"),
+    ({"state": "enabling"}, "building"),
+    ({"state": "enabled", "openRuns": [{"runId": "r"}]}, "building"),
+    ({"state": "enabled", "pendingWholeAssetRunId": "r"}, "building"),
+    ({"state": "enabled", "pendingReprocessRunId": "r"}, "building"),
+    ({"state": "enabled"}, "ready"),
+])
+def test_a1_status_derivation(world, record, expected):
+    world.asset()
+    if record is not None:
+        world.record(**{"state": "enabled", **record})
+    body = _body(_run(_a1()))
+    assert body["catalogStatus"] == expected
+    if record and record.get("failureReason"):
+        # The pipeline code, PascalCase, never the UPPER_SNAKE HTTP code.
+        assert body["failureReason"] == "DataCatalogFolderConflict"
+
+
+def test_a1_capability_absent_is_200_with_capability_false(world):
+    world.asset(caps=())
+    response = _run(_a1())
+    assert response["statusCode"] == 200
+    assert _body(response)["capabilityEnabled"] is False and _body(response)["catalogStatus"] == "notEnabled"
+    world.record(state="deregistered")
+    assert _body(_run(_a1()))["catalogStatus"] == "deregistered"
+
+
+def test_a1_lists_tables_with_source_including_file_index(world):
+    world.asset()
+    world.record()
+    world.table_row("file_index")
+    world.table_row("events", source="inPlace")
+    tables = _body(_run(_a1()))["tables"]
+    assert tables == [{"table": "file_index", "source": "extract"}, {"table": "events", "source": "inPlace"}]
+
+
+def test_a1_file_index_only_asset_is_ready_with_one_table(world):
+    world.asset()
+    world.record()
+    world.table_row("file_index")
+    body = _body(_run(_a1()))
+    assert body["catalogStatus"] == "ready"
+    assert body["tables"] == [{"table": "file_index", "source": "extract"}]
+
+
+def test_a1_body_keys(world):
+    world.asset()
+    world.record(schemaHash="h", schemaSource="user", lastCatalogExecutionId="e1", lastCatalogCompletedAt="2026-01-01T00:00:00Z")
+    body = _body(_run(_a1()))
+    assert set(body) == {"databaseId", "assetId", "capabilityEnabled", "catalogStatus", "generation", "schemaHash",
+                         "schemaSource", "lastCatalogExecutionId", "lastCatalogCompletedAt", "tables", "failureReason"}
+    assert body["generation"] == 3 and body["failureReason"] is None
+    world.catalog.delete_item(Key=st.catalog_state_key(D, A, "ASSET"))
+    absent = _body(_run(_a1()))
+    assert set(absent) == set(body) and absent["generation"] is None and absent["schemaHash"] is None
+
+
+def test_a1_and_a5_do_not_read_the_bucket_row(world):
+    world.asset()
+    world.record()
+    broken = MagicMock()
+    with patch.object(svc, "buckets_table", broken), \
+            patch.object(svc, "DatabaseAccessManager") as manager, \
+            patch.object(svc, "classify_database_asset_access", return_value={D: "FULL"}):
+        manager.get_accessible_database.return_value = D
+        assert _run(_a1())["statusCode"] == 200
+        assert _run(_a5())["statusCode"] == 200
+    broken.query.assert_not_called()
+    broken.get_item.assert_not_called()
+
+
+# --------------------------------------------------------------------------------------------------------------
+# A2
+# --------------------------------------------------------------------------------------------------------------
+
+def _schema_json(description="Event rows", nullable=False):
+    return json.dumps({"schemaVersion": 1, "tables": [{
+        "name": "events", "source": "catalog", "format": "parquet", "location": "catalog/tables/events/",
+        "columns": [{"name": "ts", "type": "bigint", "nullable": nullable, "description": description}]}]}).encode()
+
+
+def _a2_world(world, schema=None):
+    world.asset()
+    world.record(schemaHash="h1")
+    world.table_row("file_index")
+    world.table_row("events", source="catalog", glue_name="g_events")
+    world.glue.tables = {
+        "file_index": glue_table("file_index", [("database_id", "string"), ("asset_id", "string"), ("size_bytes", "bigint")]),
+        "g_events": glue_table("g_events", [("ts", "bigint"), ("name", "string")]),
+    }
+    if schema is not None:
+        world.s3.objects[f"{A}/catalog/schema.json"] = schema
+
+
+def test_a2_capability_absent_400_not_enabled(world):
+    world.asset(caps=())
+    response = _run(_a2())
+    assert response["statusCode"] == 400
+    assert _body(response) == {"message": "Asset is not set for Data Catalog", "code": "DATA_CATALOG_NOT_ENABLED_FOR_ASSET"}
+
+
+def test_a2_schema_types_from_glue_and_descriptions_from_live_schema_json(world):
+    _a2_world(world, _schema_json())
+    body = _body(_run(_a2()))
+    assert body["schemaHash"] == "h1"
+    by_table = {t["table"]: t for t in body["tables"]}
+    assert [t["table"] for t in body["tables"]][0] == "file_index"
+    ts = by_table["events"]["columns"][0]
+    assert ts == {"name": "ts", "type": "bigint", "nullable": False, "description": "Event rows"}
+    assert by_table["events"]["columns"][1] == {"name": "name", "type": "string", "nullable": True, "description": ""}
+    assert by_table["events"]["source"] == "catalog"
+    assert by_table["file_index"]["columns"][2]["description"] == svc.FILE_INDEX_COLUMN_DESCRIPTIONS["size_bytes"]
+    assert world.glue.calls[0][0] == os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"]
+
+
+def test_a2_never_returns_db_key_or_asset_key_columns(world):
+    _a2_world(world, _schema_json())
+    world.glue.tables["g_events"]["StorageDescriptor"]["Columns"] += [
+        {"Name": "db_key", "Type": "string"}, {"Name": "asset_key", "Type": "string"}]
+    names = {c["name"] for t in _body(_run(_a2()))["tables"] for c in t["columns"]}
+    assert not names & {"db_key", "asset_key"}
+
+
+@pytest.mark.parametrize("schema", [None, b"{not json"])
+def test_a2_missing_or_invalid_schema_json_gives_nullable_true(world, schema):
+    _a2_world(world, schema)
+    response = _run(_a2())
+    assert response["statusCode"] == 200
+    for table in _body(response)["tables"]:
+        for column in table["columns"]:
+            assert column["nullable"] is True
+            if table["table"] == "events":
+                assert column["description"] == ""
+
+
+def test_a2_skips_a_table_glue_does_not_have(world):
+    _a2_world(world, None)
+    del world.glue.tables["g_events"]
+    assert [t["table"] for t in _body(_run(_a2()))["tables"]] == ["file_index"]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Disconnected bucket
+# --------------------------------------------------------------------------------------------------------------
+
+def test_a2_disconnected_bucket_409_not_the_schema_fallback(world):
+    _a2_world(world, None)
+    world.register(retired=True)
+    with patch.object(svc, "bucket_not_connected_error", wraps=svc.bucket_not_connected_error) as spy:
+        response = _run(_a2())
+    assert response["statusCode"] == 409 and _body(response) == {"message": BUCKET_NOT_CONNECTED_MESSAGE}
+    assert spy.call_count == 1 and spy.call_args.args[1]["requestContext"]["requestId"] == "r1"
+    assert world.s3.calls == []
+
+
+@pytest.mark.parametrize("body", [None, {"relativeFileKey": "/x.csv"}])
+def test_a3_disconnected_bucket_409_queues_nothing(world, body):
+    world.asset()
+    world.record()
+    world.register(retired=True)
+    response = _run(_a3(body))
+    assert response["statusCode"] == 409 and _body(response) == {"message": BUCKET_NOT_CONNECTED_MESSAGE}
+    assert world.s3.calls == []
+    world.sqs.send_message.assert_not_called()
+    assert "pendingReprocessRunId" not in world.pending()
+
+
+def test_disconnected_bucket_checked_after_tier2(world):
+    world.asset()
+    world.register(retired=True)
+    world.enforcer.tier2 = False
+    assert _run(_a2())["statusCode"] == 403
+    assert _run(_a3())["statusCode"] == 403
+
+
+# --------------------------------------------------------------------------------------------------------------
+# A3
+# --------------------------------------------------------------------------------------------------------------
+
+def _sent(world):
+    return json.loads(world.sqs.send_message.call_args.kwargs["MessageBody"])
+
+
+def test_a3_whole_asset_queued(world):
+    world.asset()
+    world.record()
+    response = _run(_a3())
+    body = _body(response)
+    assert response["statusCode"] == 200 and body["status"] == "queued"
+    run_id = body["runId"]
+    stored = world.pending()
+    assert stored["pendingReprocessRunId"] == run_id and stored["pendingReprocessSince"] == NOW
+    message = _sent(world)
+    CatalogLaunchMessageModel(**message)
+    assert message["relativeFileKey"] == "/" and message["versionId"] == "" and message["reason"] == "reprocess"
+    assert message["chunk"] == 0 and message["deferCount"] == 0 and "triggerType" not in message
+    assert body["executionGroupId"] == "ana-" + hashlib.sha1(run_id.encode()).hexdigest()[:16]
+    assert world.sqs.send_message.call_args.kwargs["QueueUrl"] == os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"]
+
+
+@pytest.mark.parametrize("body", [None, {}, {"relativeFileKey": "/"}])
+def test_a3_empty_bodies_mean_the_whole_asset(world, body):
+    world.asset()
+    world.record()
+    assert _body(_run(_a3(body)))["status"] == "queued"
+    assert _sent(world)["relativeFileKey"] == "/"
+
+
+def test_a3_already_queued_returns_pending_run_id(world):
+    world.asset()
+    world.record(pendingReprocessRunId="r-old", pendingReprocessSince="2026-11-07T11:00:00Z")
+    response = _run(_a3())
+    body = _body(response)
+    assert response["statusCode"] == 200 and body == {"runId": "r-old", "status": "alreadyQueued"}
+    world.sqs.send_message.assert_not_called()
+    assert world.pending()["pendingReprocessRunId"] == "r-old"
+
+
+def test_a3_single_file_reads_version_with_head_object_and_skips_dedupe(world):
+    world.asset()
+    world.record(pendingReprocessRunId="r-old")
+    response = _run(_a3({"relativeFileKey": "/x.csv"}))
+    assert _body(response)["status"] == "queued"
+    assert ("head_object", {"Bucket": BUCKET, "Key": "a1/x.csv"}) in world.s3.calls
+    message = _sent(world)
+    assert message["versionId"] == "v1" and message["relativeFileKey"] == "/x.csv"
+    assert world.pending()["pendingReprocessRunId"] == "r-old"  # the whole-asset dedupe is untouched
+
+
+def test_a3_single_file_missing_object_404(world):
+    world.asset()
+    world.record()
+    response = _run(_a3({"relativeFileKey": "/absent.csv"}))
+    assert response["statusCode"] == 404 and _body(response) == {"message": "File not found"}
+    world.sqs.send_message.assert_not_called()
+
+
+@pytest.mark.parametrize("value,key,relative", [
+    ("/runs/b.csv", "a1/runs/b.csv", "/runs/b.csv"),
+    ("a1/runs/b.csv", "a1/runs/b.csv", "/runs/b.csv"),
+    ("runs/b.csv", "a1/runs/b.csv", "/runs/b.csv"),
+])
+def test_a3_single_file_key_resolution(world, value, key, relative):
+    world.asset()
+    world.record()
+    world.s3.objects[key] = b"1"
+    assert _run(_a3({"relativeFileKey": value}))["statusCode"] == 200
+    assert ("head_object", {"Bucket": BUCKET, "Key": key}) in world.s3.calls
+    assert _sent(world)["relativeFileKey"] == relative
+
+
+def test_a3_single_file_key_resolution_on_a_layout_registration(world):
+    world.register(baseAssetsPrefix="team1/", assetLayout="{databaseId}/{assetId}")
+    world.asset(asset_id="a9", database_id="dbA", location="team1/dbA/a9/")
+    world.s3.objects["team1/dbA/a9/x.csv"] = b"1"
+    assert _run(_a3({"relativeFileKey": "/x.csv"}, database="dbA", asset="a9"))["statusCode"] == 200
+    assert ("head_object", {"Bucket": BUCKET, "Key": "team1/dbA/a9/x.csv"}) in world.s3.calls
+    assert _sent(world)["relativeFileKey"] == "/x.csv"
+
+
+@pytest.mark.parametrize("value", ["//x.csv", "a1//x.csv"])
+def test_a3_empty_segment_path_400(world, value):
+    world.asset()
+    world.record()
+    world.s3.objects["a1//x.csv"] = b"1"
+    response = _run(_a3({"relativeFileKey": value}))
+    assert response["statusCode"] == 400
+    assert dataCatalogKeys.EMPTY_SEGMENT_REASON in _body(response)["message"]
+    assert world.s3.heads == []
+    world.sqs.send_message.assert_not_called()
+    world.s3.objects["a1/x.csv"] = b"1"
+    assert _run(_a3({"relativeFileKey": "/x.csv"}))["statusCode"] == 200  # control
+    assert ("head_object", {"Bucket": BUCKET, "Key": "a1/x.csv"}) in world.s3.calls
+
+
+def test_empty_segment_message_names_the_reason():
+    assert dataCatalogKeys.EMPTY_SEGMENT_REASON in models.RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE
+
+
+def test_a3_path_that_names_no_key_400(world):
+    world.asset()
+    world.record()
+    with patch.object(svc.assetLocations, "object_key_for_request", return_value=None):
+        response = _run(_a3({"relativeFileKey": "/x.csv"}))
+    assert response["statusCode"] == 400 and _body(response) == {"message": models.RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE}
+    world.sqs.send_message.assert_not_called()
+
+
+def test_a3_single_file_held_by_a_nested_asset_404(world):
+    world.asset()
+    world.record()
+    world.s3.objects["a1/sub/x.csv"] = b"1"
+    world.nested_holder = lambda key: "a1/sub/" if key == "a1/sub/x.csv" else None
+    response = _run(_a3({"relativeFileKey": "/sub/x.csv"}))
+    assert response["statusCode"] == 404 and _body(response) == {"message": "File not found"}
+    assert world.s3.heads == []
+    world.sqs.send_message.assert_not_called()
+    world.nested_holder = lambda key: None  # control
+    assert _run(_a3({"relativeFileKey": "/sub/x.csv"}))["statusCode"] == 200
+
+
+def test_a3_preflight_conflict_400(world):
+    world.asset()
+    world.record()
+    world.s3.objects.update({"a1/catalog/schema.json": VALID_SCHEMA, "a1/catalog/notes.txt": b"x"})
+    response = _run(_a3())
+    assert response["statusCode"] == 400
+    assert _body(response) == {"message": models.DATA_CATALOG_ERROR_MESSAGES["DATA_CATALOG_CATALOG_FOLDER_CONFLICT"],
+                               "code": "DATA_CATALOG_CATALOG_FOLDER_CONFLICT"}
+    world.sqs.send_message.assert_not_called()
+    assert "pendingReprocessRunId" not in world.pending()
+
+
+def test_a3_preflight_validates_schema_with_the_backend_parser(world):
+    world.asset()
+    world.record()
+    world.s3.objects["a1/catalog/schema.json"] = b'{"schemaVersion": 2, "tables": []}'
+    assert _run(_a3())["statusCode"] == 400
+    world.s3.objects["a1/catalog/schema.json"] = VALID_SCHEMA
+    world.s3.objects["a1/catalog/tables/t/part-0.parquet"] = b"x"
+    assert _run(_a3())["statusCode"] == 200  # control: a valid schema with objects only under catalog/tables/
+
+
+def test_a3_preflight_ignores_files_a_nested_asset_holds(world):
+    world.asset()
+    world.record()
+    world.s3.objects.update({"a1/catalog/schema.json": VALID_SCHEMA, "a1/catalog/notes.txt": b"x"})
+    world.nested_holder = lambda key: "a1/catalog/" if key.endswith("notes.txt") else None
+    assert _run(_a3())["statusCode"] == 200
+
+
+def test_a3_capability_absent_400(world):
+    world.asset(caps=())
+    response = _run(_a3())
+    assert response["statusCode"] == 400 and _body(response)["code"] == "DATA_CATALOG_NOT_ENABLED_FOR_ASSET"
+    world.sqs.send_message.assert_not_called()
+
+
+def test_a3_send_failure_clears_pending_and_returns_500(world):
+    world.asset()
+    world.record()
+    world.sqs.send_message.side_effect = _client_error("ServiceUnavailable", "SendMessage")
+    response = _run(_a3())
+    assert response["statusCode"] == 500
+    stored = world.pending()
+    assert "pendingReprocessRunId" not in stored and "pendingReprocessSince" not in stored
+    # The clear is conditioned on the run id: another run's marker is left alone.
+    world.record(pendingReprocessRunId="other")
+    world.catalog.update_item(Key=st.catalog_state_key(D, A, "ASSET"), UpdateExpression="REMOVE pendingReprocessRunId")
+    assert "pendingReprocessRunId" not in world.pending()
+    svc._clear_pending_reprocess(D, A, "not-the-run")
+    world.catalog.update_item(Key=st.catalog_state_key(D, A, "ASSET"), UpdateExpression="SET pendingReprocessRunId = :r",
+                              ExpressionAttributeValues={":r": "keep"})
+    svc._clear_pending_reprocess(D, A, "not-the-run")
+    assert world.pending()["pendingReprocessRunId"] == "keep"
+
+
+def test_a3_without_asset_record_sends_unrecorded(world):
+    world.asset()
+    response = _run(_a3())
+    assert response["statusCode"] == 200 and _body(response)["status"] == "queued"
+    world.sqs.send_message.assert_called_once()
+    assert world.pending() == {}
+    changes = world.audit.call_args.kwargs.get("changes")
+    assert changes is None
+
+
+def test_a3_requires_asset_post(world):
+    world.asset()
+    world.enforcer.tier2 = False
+    assert _run(_a3())["statusCode"] == 403
+    world.sqs.send_message.assert_not_called()
+
+
+def test_a3_invalid_body_is_400_and_after_tier2(world):
+    world.asset()
+    world.record()
+    assert _run(_a3("not an object"))["statusCode"] == 400
+    bad = _a3()
+    bad["body"] = "{not json"
+    assert _run(bad)["statusCode"] == 400
+    world.enforcer.tier2 = False
+    assert _run(bad)["statusCode"] == 403
+
+
+# --------------------------------------------------------------------------------------------------------------
+# A5
+# --------------------------------------------------------------------------------------------------------------
+
+def _a5_world(world, classification="FULL"):
+    world.glue.tables = {"file_index": glue_table("file_index", [("database_id", "string"), ("asset_id", "string")])}
+    manager = patch.object(svc, "DatabaseAccessManager")
+    started = manager.start()
+    started.get_accessible_database.return_value = D
+    world.manager = started
+    world.enforcer.classes = {D: classification}
+    return manager
+
+
+def test_a5_full_counts_gsi(world):
+    manager = _a5_world(world)
+    try:
+        table = MagicMock()
+        table.query.side_effect = [{"Count": 2, "LastEvaluatedKey": {"k": 1}}, {"Count": 3}]
+        with patch.object(svc, "catalog_state_table", table):
+            body = _body(_run(_a5()))
+        assert body["catalogedAssetCount"] == 5
+        first, second = table.query.call_args_list
+        assert first.kwargs["Select"] == "COUNT" and "ExclusiveStartKey" not in first.kwargs
+        assert second.kwargs["ExclusiveStartKey"] == {"k": 1}
+        assert first.kwargs["IndexName"] == "CatalogedAssetsByDatabaseGSI"
+    finally:
+        manager.stop()
+
+
+def test_a5_partial_counts_authorised_capped(world):
+    manager = _a5_world(world, "PARTIAL")
+    try:
+        with patch.object(svc, "build_database_scope") as build:
+            build.return_value = MagicMock(asset_count=7)
+            body = _body(_run(_a5()))
+        assert body["catalogedAssetCount"] == 7
+        assert build.call_args.kwargs["max_assets"] == 5000
+        assert build.call_args.args[:3] == (CLAIMS, D, "rows")
+    finally:
+        manager.stop()
+
+
+def test_a5_partial_count_keeps_quarantined_assets(world):
+    manager = _a5_world(world, "PARTIAL")
+    try:
+        with patch.object(svc, "build_database_scope", wraps=svc.build_database_scope) as spy, \
+                patch.object(scope, "quarantined_among") as quarantined:
+            _run(_a5())
+        assert spy.call_args.kwargs["exclude_quarantined"] is False
+        quarantined.assert_not_called()
+    finally:
+        manager.stop()
+
+
+def test_a5_none_403(world):
+    manager = _a5_world(world, "NONE")
+    try:
+        assert _run(_a5())["statusCode"] == 403
+    finally:
+        manager.stop()
+
+
+def test_a5_database_get_denied_403(world):
+    manager = _a5_world(world)
+    try:
+        world.manager.get_accessible_database.return_value = None
+        table = MagicMock()
+        with patch.object(svc, "catalog_state_table", table):
+            assert _run(_a5())["statusCode"] == 403
+        table.query.assert_not_called()
+    finally:
+        manager.stop()
+
+
+def test_a5_unresolved_asset_rows_503(world):
+    manager = _a5_world(world, "PARTIAL")
+    try:
+        with patch.object(svc, "build_database_scope", side_effect=scope.DataCatalogScopeUnavailable("x")), \
+                patch.object(svc, "service_unavailable", wraps=svc.service_unavailable) as spy:
+            response = _run(_a5())
+        assert response["statusCode"] == 503 and _body(response) == {"message": "Service unavailable"}
+        assert spy.call_args.kwargs["event"]["requestContext"]["requestId"] == "r1"
+    finally:
+        manager.stop()
+
+
+def test_a5_lists_file_index_columns_with_fixed_descriptions(world):
+    manager = _a5_world(world)
+    try:
+        with patch.object(svc, "_count_cataloged_assets", return_value=0):
+            body = _body(_run(_a5()))
+        assert body["tables"][0]["table"] == "file_index"
+        assert body["tables"][0]["columns"][0] == {"name": "database_id", "type": "string", "nullable": True,
+                                                   "description": svc.FILE_INDEX_COLUMN_DESCRIPTIONS["database_id"]}
+        world.glue.tables = {}
+        with patch.object(svc, "_count_cataloged_assets", return_value=0):
+            assert _body(_run(_a5()))["tables"] == []
+    finally:
+        manager.stop()
+
+
+def test_file_index_column_descriptions_match_the_infra_column_list():
+    text = (Path(__file__).resolve().parents[5] / "infra/lib/nestedStacks/addon/assetDataCatalog/fileIndexColumns.ts").read_text()
+    block = text.split("FILE_INDEX_COLUMNS", 1)[1].split("];", 1)[0]
+    names = re.findall(r'name:\s*"([^"]+)"', block)
+    assert list(svc.FILE_INDEX_COLUMN_DESCRIPTIONS) == names
+    assert names[0] == "database_id" and "db_key" not in names and "asset_key" not in names
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Errors, audit, logging
+# --------------------------------------------------------------------------------------------------------------
+
+def test_raw_glue_error_never_returned(world):
+    _a2_world(world, None)
+    world.glue.get_table = MagicMock(side_effect=_client_error("AccessDeniedException", "GetTable"))
+    response = _run(_a2())
+    assert response["statusCode"] == 500
+    assert BUCKET not in response["body"] and "raw text" not in response["body"]
+
+
+@pytest.mark.parametrize("event,action", [
+    (_a1(), "assetDataCatalogStatusGet"), (_a2(), "assetDataCatalogSchemaGet"),
+    (_a3(), "assetDataCatalogReprocess"), (_a5(), "databaseDataCatalogSchemaGet")])
+def test_each_route_records_its_action_on_success(world, event, action):
+    world.asset()
+    world.record()
+    world.glue.tables = {"file_index": glue_table("file_index", [("database_id", "string")])}
+    world.table_row("file_index")
+    manager = patch.object(svc, "DatabaseAccessManager")
+    started = manager.start()
+    started.get_accessible_database.return_value = D
+    try:
+        with patch.object(svc, "_count_cataloged_assets", return_value=1):
+            response = _run(event)
+    finally:
+        manager.stop()
+    assert response["statusCode"] == 200
+    assert world.audit.call_count == 1
+    call = world.audit.call_args
+    assert call.args[0] is event and call.args[1] == action
+    assert call.kwargs["database_id"] == D
+    if action != "databaseDataCatalogSchemaGet":
+        assert call.kwargs["asset_id"] == A
+
+
+def test_a3_records_what_it_wrote(world):
+    world.asset()
+    world.record()
+    body = _body(_run(_a3()))
+    call = world.audit.call_args
+    assert call.kwargs["changes"] == {"pendingReprocessRunId": body["runId"], "pendingReprocessSince": NOW}
+    assert call.kwargs["details"] == {"relativeFileKey": "/", "result": "queued", "executionGroupId": body["executionGroupId"]}
+    world.audit.reset_mock()
+    _run(_a3())
+    again = world.audit.call_args
+    assert again.kwargs.get("changes") is None and again.kwargs["details"]["result"] == "alreadyQueued"
+
+
+def test_error_answers_record_no_action_in_the_handler(world):
+    world.asset(caps=())
+    assert _run(_a2())["statusCode"] == 400
+    assert _run(_a1(asset="missing"))["statusCode"] == 404
+    manager = _a5_world(world, "PARTIAL")
+    try:
+        with patch.object(svc, "build_database_scope", side_effect=scope.DataCatalogScopeUnavailable("x")):
+            assert _run(_a5())["statusCode"] == 503
+    finally:
+        manager.stop()
+    world.audit.assert_not_called()
+
+
+def test_entry_logs_the_event_summary(world):
+    world.asset()
+    world.record()
+    secret = "runs/secret-name-that-must-not-be-logged.csv"
+    world.s3.objects["a1/" + secret] = b"1"
+    event = _a3({"relativeFileKey": "/" + secret})
+    spy = MagicMock()
+    with patch.object(svc, "logger", spy):
+        assert _run(event)["statusCode"] == 200
+    first = spy.info.call_args_list[0]
+    assert event_log_summary(event) in str(first)
+    assert secret not in str(spy.mock_calls)
+    control = MagicMock()
+    control.info("x", extra={"body": event["body"]})
+    assert secret in str(control.mock_calls)  # the scan does find a logged body
+
+
+def test_the_function_environment_names_the_handler_reads_are_seeded():
+    for name in ("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL", "ASSET_DATA_CATALOG_GLUE_DATABASE",
+                 "DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY"):
+        assert os.environ.get(name)
+    assert io is not None

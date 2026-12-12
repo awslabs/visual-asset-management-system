@@ -1310,3 +1310,79 @@ The key material is never stored, logged, or audited. Responses carry `Cache-Con
 ### Authorization
 
 Both routes enforce Tier 1 on the route (`objectType: "api"`) and Tier 2 `GET` on the `databaseId` / `assetId` combination (`objectType: "asset"`) before any metadata is read; the viewer key route checks `GET` because a viewer key grants streaming only. The Database Admin, Database User, Database Read-Only, and Global Read-Only permission templates grant both routes, and the seeded `basicReadOnly` role gains both when the add-on is enabled.
+
+## Asset Data Catalog add-on
+
+The Asset Data Catalog add-on keeps a queryable catalog of an opted-in asset's tabular and robotics files; see the [Asset Data Catalog](../developer/asset-data-catalog/overview.md) developer guide. The routes below are only deployed when `app.addons.useAssetDataCatalog.enabled` is `true`. Each route needs Tier 1 access to the route and Tier 2 access on the asset (or the database), so a role without it receives `403` before any other answer, and the asset capability is checked on the live asset record on every call.
+
+### Common error responses
+
+| HTTP  | Meaning                                                                                                                                                              |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400` | A path identifier is malformed, the body is invalid, or one of the codes below.                                                                                      |
+| `403` | The caller lacks API-tier or object-tier access, or the web ACL blocked the request (`blockedBy: "waf"`).                                                            |
+| `404` | `Asset not found` (answered only after the caller passed the object-tier check, so a denied caller learns nothing) or, on a single-file reprocess, `File not found`. |
+| `409` | The asset's bucket registration is disconnected or retired (asset schema and reprocess only).                                                                        |
+| `500` | Unexpected server error. Raw Glue, S3 and DynamoDB text is never returned.                                                                                           |
+| `503` | The caller's readable assets could not be decided in full (database schema); retry.                                                                                  |
+
+Error bodies that carry a `code` use these UPPER_SNAKE values:
+
+| `code`                                 | HTTP | Message                                                              |
+| -------------------------------------- | ---- | -------------------------------------------------------------------- |
+| `DATA_CATALOG_NOT_ENABLED_FOR_ASSET`   | 400  | Asset is not set for Data Catalog                                    |
+| `DATA_CATALOG_CATALOG_FOLDER_CONFLICT` | 400  | The asset has a catalog/ folder without a valid catalog/schema.json. |
+
+The remaining codes belong to the query routes. The 409 answer is the one core answer for a disconnected bucket, `{"message": "The storage bucket of this asset is not connected to this deployment. ..."}`, returned by the asset schema and reprocess routes after the object-tier check and before any bucket read or write. The status and database schema routes read no bucket and keep answering for such an asset.
+
+The `failureReason` of the status route is a catalog pipeline code, never a `code`: `AssetNotSetForDataCatalog`, `DataCatalogFolderConflict`, `DataCatalogSchemaIncompatible`, `DataCatalogBucketKeyNotConfigured`, `DataCatalogAssetLocationNotSupported`, `DataCatalogCommitConflict`, `DataCatalogCommitFailed`, `DataCatalogAssetBucketCrossRegion`, `DataCatalogAssetBucketNotVersioned`, `DataCatalogTemplateValueInvalid`, `DataCatalogTableRegistrationFailed`, `DataCatalogGlueCatalogAccessDenied` and `DataCatalogAssetLocationShared`.
+
+### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/status
+
+Needs `GET` on the asset. Always answers `200` for such a caller, including when the capability is absent (`capabilityEnabled: false`).
+
+```json
+{
+    "databaseId": "my-database",
+    "assetId": "my-asset",
+    "capabilityEnabled": true,
+    "catalogStatus": "ready",
+    "generation": 3,
+    "schemaHash": "<sha256>",
+    "schemaSource": "inferred",
+    "lastCatalogExecutionId": "<execution id>",
+    "lastCatalogCompletedAt": "2026-11-07T12:00:00Z",
+    "tables": [{ "table": "file_index", "source": "extract" }],
+    "failureReason": null
+}
+```
+
+`catalogStatus` is the first match of: no catalog record, `notEnabled`; a `deregistering` or `deregistered` record, `deregistered`; a `failureReason`, `failed`; an `enabling` record, or an `enabled` one with an open run or a pending run, `building`; otherwise `ready`. Poll with a back-off (1, 2 and 4 seconds, then every 10) while the status is `building`.
+
+### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/schema
+
+Needs `GET` on the asset and the capability (`400` `DATA_CATALOG_NOT_ENABLED_FOR_ASSET` otherwise). Returns each registered table with `source` and `columns` of `name`, `type`, `nullable` and `description`. Types come from the AWS Glue table; `nullable` and `description` come from the live `catalog/schema.json`, with `nullable: true` and an empty description when it is missing or invalid. Partition keys are never listed.
+
+### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess
+
+Needs `POST` on the asset, which is the capability's governing route, and the capability. The body is optional.
+
+| Field             | Type   | Description                                                                                              |
+| ----------------- | ------ | -------------------------------------------------------------------------------------------------------- |
+| `relativeFileKey` | string | `/` (the default) for the whole asset, a path in the asset with one leading `/`, or the file's full key. |
+
+```json
+{ "runId": "<32 hex>", "executionGroupId": "ana-<16 hex>", "status": "queued" }
+```
+
+When a whole-asset reprocess is already pending, the answer is `200` with the pending `runId`, `status: "alreadyQueued"` and no `executionGroupId`, and nothing is sent. The asset's `catalog/` folder must be empty, or hold a valid `catalog/schema.json` with every other object under `catalog/tables/`; otherwise the answer is `400` `DATA_CATALOG_CATALOG_FOLDER_CONFLICT`.
+
+Path rules for a single file: a path with an empty folder name (such as `//x.csv`) is refused with a `400` whose message names `emptySegment`, since such a file is not catalogued; a value that names no file in the asset is a `400` with `relativeFileKey names no file in this asset`; a file that belongs to an asset nested in this one, or that does not exist, is a `404` with `File not found`.
+
+### GET /addon/data-catalog/database/{databaseId}/schema
+
+Needs `GET` on the database and on at least one asset in it. Returns the `file_index` columns, each with a fixed description, and `catalogedAssetCount`: every catalogued asset when the caller may read all assets of the database, otherwise the assets the caller may read, up to the deployment's per-query asset cap. A quarantined asset stays in the count.
+
+### Read-only roles
+
+A read-only role reaches the status, schema and database schema routes. Reprocess needs write access to the asset and is denied to it.

@@ -640,6 +640,17 @@ The EDH Workstations add-on registers these routes only when `app.addons.useEdhW
 | `/addon/edh/containers/jobs`                                        | GET, POST        | `edhContainer`: `GET` per listed job; `POST` against the request's job definition                                                                                                                                          | `edhJobDefinition`                                                         |
 | `/addon/edh/containers/jobs/{jobId}`                                | DELETE           | `edhContainer` (`DELETE`), from the listed job's definition                                                                                                                                                                | `edhJobDefinition`                                                         |
 
+#### Asset Data Catalog routes
+
+The Asset Data Catalog add-on registers these routes only when `app.addons.useAssetDataCatalog.enabled` is `true`, and it adds no object type.
+
+| Route                                                                  | Methods | Tier 2 Object Type                                         | Tier 2 Fields                                  |
+| ---------------------------------------------------------------------- | ------- | ---------------------------------------------------------- | ---------------------------------------------- |
+| `/addon/data-catalog/database/{databaseId}/assets/{assetId}/status`    | GET     | `asset` (`GET`)                                            | `assetName`, `databaseId`, `assetType`, `tags` |
+| `/addon/data-catalog/database/{databaseId}/assets/{assetId}/schema`    | GET     | `asset` (`GET`)                                            | `assetName`, `databaseId`, `assetType`, `tags` |
+| `/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess` | POST    | `asset` (`POST`)                                           | `assetName`, `databaseId`, `assetType`, `tags` |
+| `/addon/data-catalog/database/{databaseId}/schema`                     | GET     | `database` (`GET`), then `asset` (`GET`) per asset counted | `databaseId`; the asset fields                 |
+
 Routes of other add-ons are listed on each add-on's page.
 
 ### Compliance routes

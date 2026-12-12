@@ -172,18 +172,19 @@ ADDON_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     **route_entries(API_ADDON_MIRIS_VIEWER_KEY, {
         POST: spec("mirisViewerKeyMint", "file", group=GROUP_AUTH_OTHER, legacy_type="mirisViewerKeyMint"),
     }),
+    # Asset Data Catalog: the asset and database routes. The query routes stay exempt until their handlers record.
+    **route_entries(API_ADDON_DATA_CATALOG_ASSET_STATUS, {GET: read("assetDataCatalogStatusGet", "asset")}),
+    **route_entries(API_ADDON_DATA_CATALOG_ASSET_SCHEMA, {GET: read("assetDataCatalogSchemaGet", "asset")}),
+    **route_entries(API_ADDON_DATA_CATALOG_ASSET_REPROCESS, {POST: spec("assetDataCatalogReprocess", "asset")}),
+    **route_entries(API_ADDON_DATA_CATALOG_DATABASE_SCHEMA, {GET: read("databaseDataCatalogSchemaGet", "database")}),
 }
 
-# Asset Data Catalog route-methods: handler shells until the tasks that implement each handler move the
-# entries into ADDON_AUDIT_ROUTE_ACTIONS.
+# Asset Data Catalog query route-methods: handler shells until the tasks that implement each handler move the
+# entries into ADDON_AUDIT_ROUTE_ACTIONS (A1, A2, A3 and A5 are recorded above).
 _DATA_CATALOG_SHELL_REASON = "handler shell; the task that implements the handler records it"
 
 ADDON_AUDIT_EXEMPT: Dict[RouteMethod, str] = {
-    (API_ADDON_DATA_CATALOG_ASSET_STATUS.path, GET): _DATA_CATALOG_SHELL_REASON,
-    (API_ADDON_DATA_CATALOG_ASSET_SCHEMA.path, GET): _DATA_CATALOG_SHELL_REASON,
-    (API_ADDON_DATA_CATALOG_ASSET_REPROCESS.path, POST): _DATA_CATALOG_SHELL_REASON,
     (API_ADDON_DATA_CATALOG_ASSET_QUERIES.path, POST): _DATA_CATALOG_SHELL_REASON,
-    (API_ADDON_DATA_CATALOG_DATABASE_SCHEMA.path, GET): _DATA_CATALOG_SHELL_REASON,
     (API_ADDON_DATA_CATALOG_DATABASE_QUERIES.path, POST): _DATA_CATALOG_SHELL_REASON,
     (API_ADDON_DATA_CATALOG_QUERY.path, GET): _DATA_CATALOG_SHELL_REASON,
     (API_ADDON_DATA_CATALOG_QUERY.path, DELETE): _DATA_CATALOG_SHELL_REASON,

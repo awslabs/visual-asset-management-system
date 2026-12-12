@@ -697,6 +697,22 @@ def test_the_page_read_is_sized_by_the_page_not_by_the_quarantined_set(quarantin
     assert seen == [("t-compliance", 2)]
 
 
+def test_a_scope_that_keeps_quarantined_assets_reads_no_compliance_state(quarantine, monkeypatch):
+    """A5 counts what the database catalogs: with ``exclude_quarantined=False`` the quarantined asset stays in the
+    count, no compliance read is made and no warning is raised. The default still drops it."""
+    for a in ("a1", "a2", "a3"):
+        quarantine.catalog_row(a)
+    kept = quarantine.build(FakeEnforcer(), exclude_quarantined=False)
+    dropped = quarantine.build(FakeEnforcer())
+    assert (kept.asset_count, kept.warnings) == (3, ())
+    assert (dropped.asset_count, dropped.warnings) == (2, (scope.QUARANTINE_EXCLUDED_WARNING,))
+    reads = MagicMock()
+    monkeypatch.setattr(scope, "batch_get_items", MagicMock(wraps=scope.batch_get_items))
+    monkeypatch.setattr(scope, "quarantined_among", reads)
+    quarantine.build(FakeEnforcer(), exclude_quarantined=False)
+    reads.assert_not_called()
+
+
 def test_quarantined_among_reads_nothing_while_the_block_is_off_or_for_no_ids(quarantine, monkeypatch):
     reads = MagicMock()
     monkeypatch.setattr(scope, "batch_get_items", reads)

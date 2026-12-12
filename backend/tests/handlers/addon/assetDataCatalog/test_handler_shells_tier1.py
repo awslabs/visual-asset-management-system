@@ -52,10 +52,15 @@ def test_there_are_ten_route_methods():
 
 
 @pytest.mark.parametrize("route,method", PAIRS, ids=lambda x: getattr(x, "path", x))
-def test_a_role_holding_the_route_reaches_the_shell_404(route, method, template_enforcer):  # noqa: F811
+def test_a_role_holding_the_route_reaches_the_shell_or_handler(route, method, template_enforcer):  # noqa: F811
     response, audit = _call(route, method, _stored_constraints("asset-data-catalog-user.json"), template_enforcer)
-    assert response["statusCode"] == 404
-    assert json.loads(response["body"]) == {"message": "Not Found"}
+    if route in SERVICE:
+        # The handler replaced the shell: a role holding the route passes Tier 1 and reaches the handler, which
+        # answers 400 to this event (it carries no path parameters), never the generic 403.
+        assert response["statusCode"] == 400
+    else:
+        assert response["statusCode"] == 404
+        assert json.loads(response["body"]) == {"message": "Not Found"}
     assert audit.call_args[0][1] is True
 
 
