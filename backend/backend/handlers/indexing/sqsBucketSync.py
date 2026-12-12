@@ -3119,16 +3119,26 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                         raise RecordRedrive(f"Deferred auto-create of asset {asset_id}",
                                             DEFERRED_AUTO_CREATE_VISIBILITY_SECONDS)
 
+                # Guard against recreating a ghost asset from a stale / redelivered ObjectCreated event: if
+                # the object no longer exists (deleted since the event was enqueued), write nothing, neither
+                # the asset nor the database it would go in (#2709). It is checked before the database is
+                # resolved, since resolving it can create the registration's fallback database. A genuinely
+                # new file still exists here and proceeds to creation as intended. The record is still
+                # forwarded to the indexers (should_index=True) so OpenSearch and other registered indexers
+                # can reconcile their records for the file.
+                if not object_still_exists(bucket_name, object_key):
+                    logger.info(
+                        f"Object {object_key} no longer exists; skipping asset (re)creation for {asset_id} "
+                        "but forwarding event to indexers"
+                    )
+                    return True, True, f"Skipped stale create event for {object_key}"
+
                 # Get or create database for this bucket/prefix: on a {databaseId}/{assetId} registration the
                 # folder's database when it is assigned here (or created for it), else the fallback database.
                 location_for_create = None
                 if folder_db is not None and folder_db.action == 'use':
                     database_id_to_use = folder_db.database_id
                 elif folder_db is not None and folder_db.action == 'create':
-                    if not object_still_exists(bucket_name, object_key):
-                        logger.info(f"Object {object_key} no longer exists; not creating database "
-                                    f"{folder_db.database_id}")
-                        return True, True, f"Skipped stale create event for {object_key}"
                     created_db = create_folder_database(bucket_id, folder_db.database_id, registration)
                     if created_db.action == 'reject':
                         return reject_record(record, bucket_name, object_key, created_db.reason, [])
@@ -3144,19 +3154,6 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                 if not database_id_to_use:
                     logger.error(f"Could not get or create database for bucket {bucket_id} (may be archived)")
                     return False, True, f"Could not get or create database for bucket {bucket_id}"
-
-                # Guard against recreating a ghost asset from a stale / redelivered
-                # ObjectCreated event: if the object no longer exists (deleted since the
-                # event was enqueued), do not recreate the asset. A genuinely new file
-                # still exists here and proceeds to creation as intended. The record is
-                # still forwarded to the indexers (should_index=True) so OpenSearch and
-                # other registered indexers can reconcile their records for the file.
-                if not object_still_exists(bucket_name, object_key):
-                    logger.info(
-                        f"Object {object_key} no longer exists; skipping asset (re)creation for {asset_id} "
-                        "but forwarding event to indexers"
-                    )
-                    return True, True, f"Skipped stale create event for {object_key}"
 
                 # Create the asset
                 logger.info(f"Creating new asset {asset_id} in database {database_id_to_use}")
