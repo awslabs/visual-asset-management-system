@@ -140,10 +140,11 @@ def lambda_handler(event, context):
             raise ValueError("The Asset Data Catalog pipeline needs the workflow run manifest")
         executionLogKeys.bind_execution_ids(logger, {"orchestrationEventPrefix":
                                                      resolved.get("orchestrationEventPrefix", "")})
-        try:
-            manifestHelper.enforce_single_input_file(resolved)
-        except Exception as arity:
-            raise StartRefused(str(arity)) from None
+        count = len(resolved.get("inputFiles") or [])
+        if count > 1:
+            raise StartRefused(f"This pipeline processes a single input file per execution, but the workflow manifest "
+                               f"supplied {count} input files.")
+        manifestHelper.enforce_single_input_file(resolved)
         try:
             manifestHelper.enforce_same_region_io(resolved)
         except Exception:
