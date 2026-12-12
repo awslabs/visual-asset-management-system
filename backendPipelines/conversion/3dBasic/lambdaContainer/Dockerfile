@@ -48,12 +48,13 @@ FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50
 
 #Note: Lambda containers automatically use a non-root user that is created in the base image
 
-# The digest's Amazon Linux release lock predates the security updates of rpm, glibc, gpgme, krb5 and sqlite,
-# so those packages are upgraded from one named Amazon Linux 2023 release, which keeps two builds of one
-# commit on the same packages. dnf upgrade never downgrades: once the pinned base carries these versions the
-# step installs nothing, and it can go with the next digest move.
+# The digest's Amazon Linux release lock predates the security updates of rpm, glibc, gpgme, krb5, sqlite and
+# libyaml, so those packages are upgraded from one named Amazon Linux 2023 release, which keeps two builds of
+# one commit on the same packages. dnf upgrade never downgrades: once the pinned base carries these versions
+# the step installs nothing, and it can go with the next digest move.
 RUN dnf upgrade -y --releasever=2023.12.20261209 \
         rpm rpm-libs glibc glibc-common glibc-langpack-en glibc-minimal-langpack gpgme krb5-libs sqlite-libs \
+        libyaml \
     && dnf clean all && rm -rf /var/cache/dnf
 
 # STEP input (app.pipelines.useConversion3dBasic.enableStepInput, passed by CDK as this build argument).
