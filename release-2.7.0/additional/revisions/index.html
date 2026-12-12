@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Document Revision History | Visual Asset Management System (VAMS)</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" name="twitter:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" property="og:url" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/additional/revisions"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Document Revision History | Visual Asset Management System (VAMS)"><meta data-rh="true" name="description" content="This page tracks the version history of the Visual Asset Management System (VAMS). Each release includes a summary of key changes, new features, and important upgrade notes."><meta data-rh="true" property="og:description" content="This page tracks the version history of the Visual Asset Management System (VAMS). Each release includes a summary of key changes, new features, and important upgrade notes."><link data-rh="true" rel="icon" href="/visual-asset-management-system/release-2.7.0/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/additional/revisions"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/additional/revisions" hreflang="en"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/additional/revisions" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Document Revision History","item":"https://awslabs.github.io/visual-asset-management-system/release-2.7.0/additional/revisions"}]}</script><link rel="stylesheet" href="/visual-asset-management-system/release-2.7.0/assets/css/styles.e6a99d95.css">
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.453f48e1.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.8c82b671.js" defer="defer"></script>
 <script src="/visual-asset-management-system/release-2.7.0/assets/js/main.3c9acf7f.js" defer="defer"></script>
 </head>
 <body>
@@ -721,13 +721,13 @@
 <p><strong>Subscription roles drop an undefined SNS action</strong> — The subscription Lambda functions no longer list <code>sns:BatchUnsubscribe</code>, an action AWS does not define, in their IAM policies. (<a href="https://github.com/awslabs/visual-asset-management-system/issues/2595" target="_blank" rel="noopener noreferrer" class="">#2595</a>)</p>
 </li>
 <li class="">
-<p><strong>Non-ASCII asset IDs, file names and user IDs in object metadata</strong> — Files upload into an asset whose ID has non-ASCII characters (as bucket sync creates for such a folder), and folders are created and files moved or copied in it; a file whose name has non-ASCII characters can be moved, renamed or copied, a non-ASCII primary type can be set, and a user whose ID has non-ASCII characters can upload. These requests failed with <code>500</code> because Amazon S3 object metadata must be ASCII; VAMS now stores such a value as an RFC 2047 encoded word and reads it back as text, and a request whose metadata Amazon S3 cannot store answers <code>400</code>. (issue #2578)</p>
+<p><strong>Non-ASCII and oversized S3 user metadata</strong> — Files upload into an asset whose ID has non-ASCII characters, and such files can be moved, renamed or copied, a non-ASCII primary type set and a user with a non-ASCII ID upload: VAMS stores such a value as an RFC 2047 encoded word and reads it back as text, and the SYSTEM GenAI metadata pipeline records it decoded in <code>sys_file.s3Metadata</code>. A request whose metadata Amazon S3 cannot store answers <code>400</code>, and a copy, move or rename over the 2 KB limit answers <code>400</code> with the message that names the limit. (issue #2578, issue #2593, PR #2659, issue #2665, PR #2721)</p>
 </li>
 <li class="">
 <p><strong>User-role listing pages each user once</strong> — <code>GET /user-roles</code> returns each user once when paged with <code>maxItems</code>, also when users share a <code>createdOn</code> (the two seeded users do), instead of repeating a page forever or skipping users. (issue #2554)</p>
 </li>
 <li class="">
-<p><strong>Version row buttons follow the role&#x27;s permissions</strong> — On an asset&#x27;s Versions tab, each version&#x27;s Edit, Download, Archive and Unarchive buttons are offered only to a role that may call the route its own action calls, and are greyed with the reason otherwise; an Unarchive the API refuses shows why above the table. (issue #2553)</p>
+<p><strong>Page edits follow the role</strong> — Version row buttons, the workflow builder, File Metadata, the workflow trigger list and the asset-link metadata editor offer an edit only to a role whose API route permissions allow it, and are read-only or greyed out with the reason otherwise. (issue #981, issue #1176, issue #1886, issue #2510, issue #2553)</p>
 </li>
 <li class="">
 <p><strong>Preview file extension after each marker</strong> — A preview file whose name holds <code>.previewFile.</code> more than once is checked on the extension after each marker, so its own extension (the text after the last marker) must be an allowed preview image extension; the search file indexer records a file&#x27;s preview only when its name passes the same check. (#2528)</p>
@@ -742,16 +742,10 @@
 <p><strong>Backend</strong> Per-asset notification topics get collision-free names; an operator utility gives assets that share a topic their own topic. (#2492)</p>
 </li>
 <li class="">
-<p><strong>Notification recipients checked at send time</strong> — Asset notifications check each recipient at send time and honor an unsubscribe that was made while its confirmation was still pending; a subscriber ID that is not an email address is always checked. (#2484)</p>
+<p><strong>Subscriptions and notifications</strong> — An asset gets its notification topic on its first subscription; a subscription is saved only after its email subscriptions exist; a user with no VAMS profile is subscribed with their Cognito email; unsubscribing removes the email subscription of a user whose profile email differs from their user ID; and notifications go only to subscribers who can still open the asset, checked at send time, with an unsubscribe made while its confirmation was pending honored. (issue #1354, issue #1557, issue #2028, PR #2101, issue #2203, issue #2205, PR #2484)</p>
 </li>
 <li class="">
-<p><strong>Sync of a just-created asset&#x27;s folder</strong> — Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (PR #2486)</p>
-</li>
-<li class="">
-<p><strong>Sync fallback database check</strong> — Bucket sync&#x27;s fallback database lookup checks that the database is assigned to the bucket registration. (PR #2486)</p>
-</li>
-<li class="">
-<p><strong>Workflow shown read-only without the update route</strong> — A workflow opened by a role that may not update it is shown read-only, and the templates of pipelines the role cannot read are not requested. (issue #1176)</p>
+<p><strong>Bucket sync databases and attribution</strong> — A new folder&#x27;s asset goes to the database assigned to the bucket or its default sync database, and the fallback lookup checks the assignment; a database bucket sync creates is described as <code>Created by bucket sync</code>; a write into a location two assets claim goes to a rejected-record queue; a new file is not attributed to an asset deleted in the last minute; a record is looked up again when another worker created its asset or fallback database a moment earlier; and a create event for an object already deleted creates nothing. (issue #1207, issue #1860, issue #1999, issue #2116, issue #2211, PR #2486, issue #2709, PR #2717)</p>
 </li>
 <li class="">
 <p><strong>Execute dialog describes whole-asset and folder selections</strong> — The execute dialog describes whole-asset and folder selections correctly and shows a loading state, with Retry on failure, for the workflow list. (issue #1144)</p>
@@ -793,16 +787,13 @@
 <p><strong>Archived toggle wraps on narrow panels</strong> — The file tree&#x27;s &quot;Show archived files&quot; toggle wraps on narrow panels instead of clipping. (issue #2117)</p>
 </li>
 <li class="">
-<p><strong>Refused asset edit names the role</strong> — An asset edit the API refuses for the role leads with &quot;Your role does not allow editing this asset.&quot;, followed by the API&#x27;s reason. (issue #2451)</p>
-</li>
-<li class="">
-<p><strong>File Metadata read-only without write routes</strong> — File Metadata is read-only for a role that may not write file metadata. (issue #1886)</p>
+<p><strong>Asset Metadata table scrolls from the keyboard</strong> — On a narrow screen, the Asset Metadata table&#x27;s sideways scroll region, which holds its columns and row actions, can be focused and scrolled with the keyboard and is named for screen readers. (issue #1119)</p>
 </li>
 <li class="">
 <p><strong>File version Revert To and Download follow the role&#x27;s routes</strong> — File versions&#x27; Revert To and Download are disabled, with the reason, for a role whose routes do not allow them; Download is also disabled for an asset that is not distributable (issue #1162). (issue #2146)</p>
 </li>
 <li class="">
-<p><strong>Execute Workflow follows the execute route</strong> — The file manager&#x27;s Execute Workflow action is disabled, with the reason, for a role that may not run workflows. (issue #1037)</p>
+<p><strong>File manager actions follow the role</strong> — Execute Workflow, Unarchive Selected, folder and file operations, permanent delete, Create New Version and Delete preview file are offered only to a role whose API route permissions allow the call each makes, and greyed out with the reason otherwise; a refused or unreachable operation shows its reason. (issue #943, issue #1037, issue #1687, issue #1720, issue #2259, issue #2269, issue #2294)</p>
 </li>
 <li class="">
 <p><strong>Broken execution link message</strong> — A broken execution link shows a plain message instead of the API&#x27;s validation pattern. (issue #1164)</p>
@@ -868,25 +859,10 @@
 <p><strong>Asset unarchive restores empty folders</strong> — Unarchiving an asset with its files also restores its empty folders. Assets archived before this release keep their folders archived. (issue #1775)</p>
 </li>
 <li class="">
-<p><strong>Bucket sync and a recently deleted asset</strong> — Bucket sync no longer attributes a new file to an asset permanently deleted within the last minute. (issue #1999)</p>
-</li>
-<li class="">
-<p><strong>Bucket sync and a folder name with control characters</strong> — Bucket sync refuses a folder name with control characters for an auto-created asset, as asset create does. (issue #2152)</p>
-</li>
-<li class="">
-<p><strong>Bucket sync and a file at the base prefix</strong> — Bucket sync no longer creates an empty asset for a file placed directly under a bucket&#x27;s base prefix; the file belongs to no asset. (issue #1986)</p>
+<p><strong>Bucket sync asset names</strong> — A new folder with non-ASCII characters in its name gets an asset, with characters an asset name does not allow replaced by <code>_</code>; a folder name with control characters or a refused last character gets none; and a file directly under a bucket&#x27;s base prefix belongs to no asset instead of creating an empty one. (issue #1813, issue #1946, issue #1986, issue #2152)</p>
 </li>
 <li class="">
 <p><strong>Failed asset create leaves no blocking folder</strong> — A failed asset create no longer leaves an empty folder that blocks the asset ID; the folder marker and the initial version record it wrote are removed. The upgrade report lists folders left by earlier failures. (issue #1385)</p>
-</li>
-<li class="">
-<p><strong>Subscribing a user with no profile</strong> — With Amazon Cognito and Lambda functions outside the VPC, a user who has no VAMS user profile is subscribed with the email of their Cognito user instead of being refused with &quot;does not have a valid email to use&quot;. (issue #1354)</p>
-</li>
-<li class="">
-<p><strong>Subscription row after the email subscriptions</strong> — A subscription is saved after its email subscriptions exist, so a failed subscribe no longer leaves a row that blocks the retry, and a topic created for an asset that was archived or deleted meanwhile is removed. (issue #2205, #2203)</p>
-</li>
-<li class="">
-<p><strong>Asset notification topic on first subscription</strong> — An asset gets its email-notification topic on its first subscription instead of at creation, so asset creation no longer counts against the Amazon SNS topic quota; topics that exist stay. (issue #1557)</p>
 </li>
 <li class="">
 <p><strong>Report of overlapping locations after the upgrade</strong> — The v2.6 to v2.7 migration gains the report-only step <code>auxBaseCollisionsReport</code>, which lists assets of one database in different buckets whose locations overlap and so share preview and viewer data. (<a href="https://github.com/awslabs/visual-asset-management-system/issues/2355" target="_blank" rel="noopener noreferrer" class="">#2355</a>)</p>
@@ -910,7 +886,7 @@
 <p><strong>A change source for every file version</strong> — Every version of an asset file and every delete marker shows a change source in file info, the file listing, File Versions, VamsCLI and the MCP tools. A file written or deleted straight in Amazon S3 reads &quot;Direct S3&quot; for its first version and later changes, a folder import records every version of its existing files, and the new <code>fileVersionHistoryBackfill</code> migration step records the versions written before the upgrade. (issue #2151)</p>
 </li>
 <li class="">
-<p><strong>Splat Toolbox jobs on a warm GPU instance</strong> — A job that lands on an instance which already ran another Splat Toolbox job no longer fails on that job&#x27;s camera model: each job gets a work folder of its own, emptied when the job ends. (issue #2167)</p>
+<p><strong>Gaussian Splat Toolbox runs</strong> — Both splat templates train <code>splatfacto-mcmc</code> with at most 3,000,000 Gaussians (the new <strong>Maximum number of Gaussians</strong> field), which bounds the GPU memory training needs, and a run that still runs out of GPU memory says so; each job gets a work folder of its own, so a job on an instance that already ran another no longer fails on that job&#x27;s camera model; a run with camera reconstruction and splat training both off, the blur filter on and no pose prior fails at once with the reason instead of running until it is stopped; and two VAMS stacks in one account and Region can both enable the pipeline, which sets no fixed CloudFormation export name. (issue #1357, issue #2167, issue #2225, issue #2235)</p>
 </li>
 <li class="">
 <p><strong>Viewer scene panel and wide/fullscreen buttons on a narrow window</strong> — On a narrow window, the 3D viewers&#x27; wide and fullscreen buttons no longer cover the scene panel&#x27;s controls: the panel ends above the buttons. (issue #1163)</p>
@@ -919,7 +895,7 @@
 <p><strong>CLI Changed From path</strong> — <code>vamscli file info --include-versions</code> prints a copied, moved or renamed version&#x27;s &quot;Changed From&quot; source as <code>&lt;databaseId&gt;/&lt;assetId&gt;/&lt;file path&gt;</code>, with one slash after the asset ID instead of two; a path that starts with an empty segment (<code>//x</code>) is still printed in full. (issue #2147)</p>
 </li>
 <li class="">
-<p><strong>CLI API errors</strong> — A not-found, already-exists or invalid-input answer from the API reaches the user as its own message instead of a generic API error (asset, database, tag, version, link, role and other commands); the <code>error_type</code> in <code>--json-output</code> stays <code>APIError</code>. (issue #372)</p>
+<p><strong>CLI API errors</strong> — A not-found, already-exists or invalid-input answer from the API reaches the user as its own message instead of a generic API error (asset, database, tag, version, link, role and other commands); the <code>error_type</code> in <code>--json-output</code> stays <code>APIError</code>. A <code>403</code>, such as <code>vamscli user cognito list</code> for a role without that route, is reported as a permission denial without a prompt to sign in again. (issue #372, issue #884)</p>
 </li>
 <li class="">
 <p><strong>CLI file previews</strong> — <code>vamscli assets download --file-previews</code> downloads the preview the server names for each file, saved beside the file as <code>&lt;file&gt;.previewFile.&lt;ext&gt;</code>; a file with no preview is reported as <code>skipped_previews</code>. (issue #1310)</p>
@@ -937,22 +913,19 @@
 <p><strong>Remote MCP setup with an Application Load Balancer web URL</strong> — <code>vams-mcp setup-remote --vams-url</code> accepts an Application Load Balancer web URL: the command follows the load balancer&#x27;s redirect to the API, up to three redirects, each held to the same <code>https</code> rule, and refuses a redirect to plain <code>http</code>, a redirect loop or a longer chain. It uses an OpenID Connect discovery document only when the document names a key set and either the issuer it is read for or the issuer <code>--issuer</code> names. (issue #1328)</p>
 </li>
 <li class="">
-<p><strong>Isaac Lab evaluation metrics.csv</strong> — An evaluation run always writes <code>&lt;executionId&gt;/metrics.csv</code>; when the run logs no TensorBoard events, as with Isaac Lab&#x27;s built-in tasks, it is a <code>metric,value</code> summary of the run. (issue #1316, issue #2108)</p>
+<p><strong>Isaac Lab Training runs</strong> — An evaluation always writes <code>&lt;executionId&gt;/metrics.csv</code> (a <code>metric,value</code> summary when the run logs no TensorBoard events) and uploads its recorded video with the rl_games and skrl libraries; a heartbeat timeout failure says the job sent no heartbeat within 45 minutes and may have waited for GPU capacity or crashed; and <code>trainingConfig.stageAssetPaths</code> stages the whole asset for <code>/</code> and otherwise only files of the run&#x27;s own asset, not of an asset stored inside its folder, with a <code>checkpointPath</code> or <code>customEnvironmentPath</code> that names such a file, or is not a plain path to a file in the asset, refused. While the asset location index is not ready, a run that uses these paths fails before its job is submitted. (issue #1305, issue #1313, issue #1316, issue #2108, PR #2531, issue #2542)</p>
 </li>
 <li class="">
 <p><strong>VamsCLI sign-in records the profile email</strong> — A user who has only signed in with VamsCLI, such as one created through the API, can subscribe to assets. When the user&#x27;s profile has no email, <code>vamscli auth login</code> and <code>vamscli auth set-override</code> record it as the web application&#x27;s sign-in does, from the sign-in token; the CLI never supplies an address of its own. A sign-in without an email warns that none is recorded, a stored email is left unchanged, and a VAMS API key only reads the profile. (issue #1354)</p>
 </li>
 <li class="">
-<p><strong>Read-only roles export assets</strong> — The <code>database-readonly</code> and <code>global-readonly</code> permission templates and the seeded <code>basicReadOnly</code> role grant <code>POST</code> on the asset export route, which failed with <code>403</code> for them. The seeded role receives the grant on the next deployment; a role imported from an earlier template version needs the template&#x27;s <code>&lt;role&gt;-api-routes-export</code> constraint added. (issue #1392, issue #1403)</p>
+<p><strong>Read-only roles export assets</strong> — The <code>database-readonly</code> and <code>global-readonly</code> permission templates and the seeded <code>basicReadOnly</code> role grant <code>POST</code> on the asset export route, which failed with <code>403</code> for them. The seeded role receives the grant on the next deployment; a role imported from an earlier template version needs the template&#x27;s <code>&lt;role&gt;-api-routes-export</code> constraint added. (issue #1392)</p>
 </li>
 <li class="">
 <p><strong>CodeBuild build check</strong> — The coordinate transform troubleshooting step and the CodeBuild stack outputs check the newest build&#x27;s status instead of looking for a <code>latest</code> tag, and the 2.7.0 upgrade notes&#x27; build check no longer fails with <code>Invalid build ID</code>. (issues #565, #574)</p>
 </li>
 <li class="">
-<p><strong>Archive of asset IDs with two dots in a row</strong> — Archiving or unarchiving an asset whose ID holds two dots in a row (such as <code>..part</code> or <code>a..b</code>) archives or restores its files, and its permanent delete removes its auxiliary files; the archive answered success and left every file live. An archive, unarchive or permanent delete of an asset whose stored location is not valid answers <code>400</code> and changes nothing. A new asset ID cannot contain two dots in a row. (issue #2184)</p>
-</li>
-<li class="">
-<p><strong>Asset ID rule</strong> — A new asset ID&#x27;s last character now follows the same rule as the rest of the ID (not only <code>!</code> and <code>#</code>). Assets created earlier are not affected: an ID ending in <code>#</code> stays readable, editable and deletable. Upgrade note: bucket sync creates no asset for a new first-level folder whose name ends in a character the rule refuses there (such as <code>#</code> or <code>%</code>), and logs each file written there at INFO, as for any other folder name the rule refuses, so such a file belongs to no asset. To import the files, copy them to a folder whose name the rule accepts. (issue #1946)</p>
+<p><strong>Asset IDs with two dots in a row</strong> — An asset whose ID holds <code>..</code> (such as <code>..part</code> or <code>a..b</code>) is archived, unarchived and permanently deleted with its files, and its page shows its preview and files instead of a validation error; a new asset ID cannot contain two dots in a row. (issue #2184, issue #2210)</p>
 </li>
 <li class="">
 <p><strong>Unique metadata schema names</strong> — Creating a metadata schema, or renaming one, with a name another schema of that database and entity type carries answers <code>400</code>. Surrounding spaces are trimmed from the name, and a rename is also authorized on the new name, so a role limited to some schema names cannot rename a schema to a name outside them. Schemas that already share a name stay as they are. (issue #2107)</p>
@@ -982,7 +955,7 @@
 <p><strong>Web folder download of a file and a folder of one name</strong> — <strong>Download Folder</strong> with <strong>Keep Asset Paths on Download</strong> refuses to start when the folder holds a file and a folder of the same name, such as <code>/a.txt</code> and <code>/a.txt/b.txt</code>, and names both, instead of failing one of them after three retries with no reason. A failed file shows its reason, and the summary no longer shows the success icon when a file failed. (issue #2074)</p>
 </li>
 <li class="">
-<p><strong>Web folder download of <code>/x</code> and <code>//x</code></strong> — <strong>Download Folder</strong> with <strong>Keep Asset Paths on Download</strong> writes <code>/x</code> and marks <code>//x</code> (a key with an empty segment after the asset&#x27;s folder) Failed with the reason that another file of this download is saved at the same local path, instead of writing both to one file. (issue #2084)</p>
+<p><strong>Files with an empty segment after the folder</strong> — A file whose key is <code>A1//x.glb</code> (listed at <code>//x.glb</code>) is its own file, apart from <code>A1/x.glb</code>: it is listed and streamed on its own, its permanent delete removes its own metadata, a metadata change syncs it to the Garnet Framework and Physna add-ons (Physna keeps a copy for each file), a workflow run reads it and writes to <code>//x.glb</code>, file search gives it its own entry and re-indexes it from its own key, and a copy, move or rename to such a path writes its preview beside it. Pipeline outputs of <code>/a//b.glb</code> land in <code>/a//</code>, and a web <strong>Download Folder</strong> that keeps asset paths writes <code>/x</code> and reports <code>//x</code> as failed instead of writing both to one file. (issue #1977, issue #2084, issue #2103, issue #2127, issue #2128, issue #2136, issue #2144, issue #2149, issue #2258, issue #2470)</p>
 </li>
 <li class="">
 <p><strong>Paths of files outside a bucket-root asset folder</strong> — For an asset whose folder is not <code>{assetId}/</code> at the bucket root (an external bucket with a base prefix, or the <code>{databaseId}/{assetId}</code> layout), <code>POST /ingest-asset</code> (the asset ingestion page and every other caller) stores each file in the asset&#x27;s folder instead of a subfolder named after the asset, the workflow wizard&#x27;s bulk file picker records a file&#x27;s path in its asset when its folder box is filled, and the Needle USD and Three.js viewers resolve the files a model references within the asset&#x27;s folder, never above it. (issue #2087)</p>
@@ -1036,31 +1009,16 @@
 <p><strong>Registrations by ID everywhere</strong> — Bucket sync, indexing, triggers, compliance, reindexing and large-file uploads identify a registration by its ID; the execution detail&#x27;s <code>renderedConfigLocation</code> adds <code>bucketId</code> and <code>relativeKey</code>. (issue #1891)</p>
 </li>
 <li class="">
-<p><strong>Database for auto-created assets</strong> — An asset bucket sync creates for a new folder written directly to S3 goes to the one database assigned to the bucket, or else to its default sync database, never an arbitrary one. (issue #1207)</p>
+<p><strong>Assets on an existing key</strong> — A <code>bucketExistingKey</code> folder without a folder-marker object is imported; the files already there are imported and give the asset its type; files written directly to S3 in the asset&#x27;s custom root location are indexed, trigger workflows, are evaluated by compliance, sync to the Physna and Garnet add-ons and leave search when permanently deleted; and every reader of a registration&#x27;s base prefix normalizes it the same way. (issue #366)</p>
 </li>
 <li class="">
-<p><strong>Auto-created asset names</strong> — A new folder written directly to S3 whose name has non-ASCII characters, such as an accented letter or a no-break space, becomes an asset like any other folder; 2.6.8 skips it. Its ID is the folder name and its name replaces each character an asset name does not allow with <code>_</code>. (issue #1813)</p>
-</li>
-<li class="">
-<p><strong>Folder import without a marker object</strong> — A <code>bucketExistingKey</code> that names a folder with objects but no folder-marker object is imported as that folder. (issue #366)</p>
-</li>
-<li class="">
-<p><strong>Rejected-record queue</strong> — A direct write into a location two assets claim goes to a new bucket-sync rejected-record queue with an alarm instead of being attributed to either, and so does a direct write into a top-level folder named by the ID of an asset stored elsewhere in the bucket&#x27;s database, which no longer creates a second asset with that ID there; an asset with that ID in another database or bucket does not stop the folder from becoming a new asset. (issues #1207, #1860)</p>
-</li>
-<li class="">
-<p><strong>Asset IDs are not reused within a database</strong> — Creating an asset with an ID an archived asset of the same database holds is refused, and so is unarchiving an asset while the database holds a live asset with its ID, so no asset inherits another&#x27;s comments, subscription, versions or metadata. (issue #1860)</p>
+<p><strong>Asset IDs are not reused within a database</strong> — Creating an asset with an ID an archived asset of the same database holds is refused, and so is unarchiving an asset while the database holds a live asset with its ID, so no asset inherits another&#x27;s comments, subscription, versions or metadata. (issue #369, issue #1860, PR #1878)</p>
 </li>
 <li class="">
 <p><strong>Fewer reads on delete events</strong> — Bucket sync reads the asset table once per delete event and caches an archived auto-created database. (issue #374)</p>
 </li>
 <li class="">
-<p><strong>Custom root locations indexed and synced</strong> — Files written directly to S3 in an asset&#x27;s custom root location are indexed for search and semantic search, start <code>fileUpload</code> triggers, sync to the Physna and Garnet add-ons, and are reached by a reindex. (issue #366)</p>
-</li>
-<li class="">
 <p><strong>Copies belong where they land</strong> — A file copied in S3 into another asset&#x27;s folder belongs to that asset, not to the asset it was copied from. (issue #1207)</p>
-</li>
-<li class="">
-<p><strong>Permanent deletes in custom root locations</strong> — A file permanently deleted from a custom root location leaves search and semantic search. (issue #366)</p>
 </li>
 <li class="">
 <p><strong>Nested assets keep their files</strong> — Files of an asset stored inside another asset&#x27;s folder belong to the nested asset, and the containing asset&#x27;s listings, downloads, archive, delete and indexing leave them alone. (PR #1785)</p>
@@ -1087,46 +1045,31 @@
 <p><strong>Trigger retries</strong> — A <code>fileUpload</code> trigger event whose bucket registration or asset lookup cannot be read for the moment is retried instead of dropped. (issue #1207)</p>
 </li>
 <li class="">
-<p><strong>One version per throttled upload</strong> — A file upload or workflow output that Amazon S3 throttled after it had already stored the file no longer leaves a second, identical file version. A file of up to 1 GiB written by an upload or a workflow carries the system metadata key <code>vams-copyuploadtoken</code>, as large outputs and zip archives already do; it is not indexed or shown. (issue #1848)</p>
+<p><strong>One version per throttled upload</strong> — A file upload or workflow output that Amazon S3 throttled after it had already stored the file no longer leaves a second, identical file version. A file of up to 1 GiB written by an upload or a workflow carries the system metadata key <code>vams-copyuploadtoken</code>, as large outputs and zip archives already do; it is not indexed or shown. (issue #1848, PR #1925)</p>
 </li>
 <li class="">
 <p><strong>Extension restrictions with <code>_</code> and multi-part extensions</strong> — A database&#x27;s file extension restriction accepts <code>_</code> in an extension (<code>.x_t</code>, <code>.x_b</code>) and matches a multi-part extension such as <code>.tar.gz</code> by the end of the file name, in the API, the web upload page and database form, and VamsCLI. The web upload pages also treat <code>.all</code> anywhere in the list as no restriction, in the upload pre-check and the restriction banner, as the API and VamsCLI do. (issue #371)</p>
 </li>
 <li class="">
-<p><strong>No copy of directly written files</strong> — Bucket sync no longer copies a directly written file onto itself; the object keeps its version, dates, headers, storage class, tags and owner, and each synced version gets the <code>VAMS:databaseId</code> and <code>VAMS:assetId</code> object tags. (issues #1207, #365)</p>
+<p><strong>Bucket sync writes nothing back</strong> — Bucket sync no longer copies a directly written file or a VAMS folder marker onto itself; synced files get the <code>VAMS:databaseId</code> and <code>VAMS:assetId</code> object tags instead, and the bucket-sync functions keep AWS Lambda recursive loop detection on. (issue #365, issue #1060, issue #1207)</p>
 </li>
 <li class="">
 <p><strong>Tag switch per bucket</strong> — <code>tagSyncedObjects</code> (default on) turns the VAMS object tags off for a bucket registration. (issue #1207)</p>
 </li>
 <li class="">
-<p><strong>Recursive loop detection on</strong> — The bucket-sync functions no longer opt out of AWS Lambda recursive loop detection. (issue #1207)</p>
-</li>
-<li class="">
 <p><strong>Tag earlier synced files</strong> — <code>reindex_utility.py --tag-synced</code> tags files synced by earlier releases; never automatic. (issue #1207)</p>
-</li>
-<li class="">
-<p><strong>Compliance for custom root locations</strong> — Compliance evaluates direct writes into an asset&#x27;s custom root location. (issue #366)</p>
 </li>
 <li class="">
 <p><strong>Init marker imports existing files</strong> — An <code>init</code> marker sets the asset type and imports, indexes and tags the files already in its folder, without starting upload workflows; an asset stored inside the folder keeps its own files. (issue #1770)</p>
 </li>
 <li class="">
-<p><strong>Existing-key imports</strong> — An asset created on an existing key imports the files already there and gets its asset type from them. (issue #366)</p>
-</li>
-<li class="">
 <p><strong>Quieter auto-create refusals</strong> — An auto-create refused for an overlapping location is one WARNING and an <code>AutoCreateRefused</code> count, not four ERROR lines per object. (issue #1207)</p>
-</li>
-<li class="">
-<p><strong>One base-prefix normalization</strong> — Every reader of a registration&#x27;s base prefix normalizes it the same way. (issue #366)</p>
 </li>
 <li class="">
 <p><strong>Three.js Viewer CAD files without geometry</strong> — A STEP, IGES or BREP file that opens but has no part with geometry shows a message suggesting a conversion to GLB (for STEP, with the 3D Basic Conversion pipeline) instead of a blank canvas; when only some parts are empty, the others are drawn. Meshes with more than 65,535 vertices also draw correctly. (issue #1734)</p>
 </li>
 <li class="">
 <p><strong>External bucket ARNs name one bucket</strong> — An <code>externalAssetBuckets</code> <code>bucketArn</code> must be <code>arn:&lt;partition&gt;:s3:::&lt;bucket-name&gt;</code>; any other value fails at configuration load with <code>Configuration Error: external bucket ARN &quot;&lt;arn&gt;&quot; is not valid.</code> Upgrade note: a <code>bucketArn</code> with a trailing slash or a key path used to import as the bucket name and now fails. (issue #1650)</p>
-</li>
-<li class="">
-<p><strong>Cross-Region bucket warning for in-VPC search</strong> — Configuration validation and the ConfigBuilder warn about an external asset bucket in another Region with <code>app.useGlobalVpc.addCrossRegionS3Endpoints</code> set to <code>false</code> whenever Lambda functions that read asset objects run in the VPC: with <code>useForAllLambdas</code>, and also when a provisioned OpenSearch domain or a private OpenSearch Serverless collection places the search and indexing functions there. The warning names the affected functions, what fails, the fix that works in the deployment&#x27;s partition and the dead-letter queue redrive. (issue #2112)</p>
 </li>
 <li class="">
 <p><strong>Version resolution errors</strong> — Asset version resolution errors no longer repeat the requested asset version ID or alias. (issue #1134)</p>
@@ -1168,9 +1111,6 @@
 <p><strong>GenAI pipelines grant every inference-profile prefix</strong> — The GenAI CAD STEP agent, Video SOP/BOM extraction and Image to 3D Blender agent pipelines grant the Amazon Bedrock model behind every cross-Region inference-profile prefix, including <code>jp.</code>, <code>au.</code> and <code>in.</code>, so such a model id is no longer refused with <code>AccessDeniedException</code>. Their model-id checks refuse a prefix the deployment&#x27;s partition does not offer and accept <code>us.</code> in AWS GovCloud (US) with a warning. (issue #1526)</p>
 </li>
 <li class="">
-<p><strong>Notifications follow access</strong> — Asset change and compliance notifications go only to subscribers who can still open the asset (its API route and the asset itself), not to every address on the asset&#x27;s notification topic. An email-only recipient is not checked, and when the check cannot be completed no notification is sent for that event. (PR #2101)</p>
-</li>
-<li class="">
 <p><strong>OBJ material libraries in the Three.js viewer</strong> — An OBJ file&#x27;s <code>.mtl</code> library and its textures load from the asset, so the model renders with its materials. (issue #923)</p>
 </li>
 <li class="">
@@ -1189,7 +1129,7 @@
 <p><strong>Search counts follow permissions</strong> — Search totals and facet counts include only records the caller can open, the total is no longer capped at the fetch window, and a total some rules cannot count in advance is shown as a minimum (<code>N+</code>) in the web app, the VamsCLI search table output and the VAMS MCP search results. (PR #1013, issue #364)</p>
 </li>
 <li class="">
-<p><strong>Workflow execution roles under the IAM policy limit</strong> — The execution service and execute Lambda roles no longer exceed IAM&#x27;s inline policy limit in the GovCloud and EU Sovereign templates. Permanent delete of an execution runs on its own Lambda function, the only role that can delete execution records; during the update a permanent delete may fail with 500 or 404 for a few minutes, with nothing partly deleted. Deployments using pre-created stack roles need a role for the new function. (issue #1001)</p>
+<p><strong>Workflow execution roles under the IAM policy limit</strong> — The execution service and execute Lambda roles no longer exceed IAM&#x27;s inline policy limit in the GovCloud and EU Sovereign templates. Permanent delete of an execution runs on its own Lambda function, the only role that can delete execution records; during the update a permanent delete may fail with 500 or 404 for a few minutes, with nothing partly deleted. Deployments using pre-created stack roles need a role for the new function. (issue #1001, issue #1058)</p>
 </li>
 <li class="">
 <p><strong>Search paging reaches every readable record</strong> — Following search pages no longer skips records a caller can open when some of their permission rules are checked after the query, also when searching assets and files together, and such searches stay within about 10 seconds. (issues #1029, #588)</p>
@@ -1213,7 +1153,10 @@
 <p><strong>GPU pipeline Batch containers run as non-root</strong> — The Cosmos 3, Predict v1, Predict v2.5, Reason, Transfer, GR00T, and Isaac Lab training containers now run as non-root user (uid/gid 10000:10000). The shared Hugging Face model cache is owned by this uid/gid via the launch-template userdata (Cosmos and GR00T), and the Isaac Lab checkpoint volume mounts through an EFS access point that owns its root directory, so containers read/write the cache and checkpoints without root privileges. (issue #327)</p>
 </li>
 <li class="">
-<p><strong>Potree point cloud viewer pipeline</strong> — The container job role can send the workflow task-token heartbeat (<code>states:SendTaskHeartbeat</code>, scoped to the deployment account and region), so a long PDAL/Potree conversion keeps its parent task alive instead of logging an <code>AccessDeniedException</code> on every heartbeat. (issue #330)</p>
+<p><strong>Potree viewer runs</strong> — The container job role can send the workflow task-token heartbeat (<code>states:SendTaskHeartbeat</code>, scoped to the deployment account and region) instead of logging an <code>AccessDeniedException</code> on every heartbeat; a failed run&#x27;s error carries the <code>Pipeline Failure:</code> prefix once; two E57/PLY runs on one file no longer fail each other, each keeping its intermediate LAZ file in a working folder of its own, and the previous preview stays until a run publishes its replacement; and a run that spans a deploy changing the container images finishes on the new job definition. (issue #330, issue #1028, issue #1033, issue #1217)</p>
+<ul>
+<li class="">Note: a run already in progress during the update that brings this change still uses the previous state machine definition and can fail at its second job; rerun it.</li>
+</ul>
 </li>
 <li class="">
 <p><strong>One search per submit</strong> — A search submitted with Enter or the Search button just after a filter change is no longer run a second time by the page&#x27;s auto-refresh, and a filter change made just before typing no longer searches the half-typed text; the refresh runs only the query it was armed with. (issue #1075)</p>
@@ -1244,9 +1187,6 @@
 </li>
 <li class="">
 <p><strong>&quot;About this count&quot; by keyboard</strong> — The &quot;About this count&quot; icon can be reached and opened with the keyboard and has an accessible name. (issue #1136)</p>
-</li>
-<li class="">
-<p><strong>Unarchive Selected for roles that may not unarchive</strong> — <strong>Unarchive Selected</strong> is disabled with its reason for a role that may not unarchive. (issue #943)</p>
 </li>
 <li class="">
 <p><strong>Filter counts in a filtered search</strong> — In a filtered search, the type and tag filters show the counts of the results on screen. (issue #1137)</p>
@@ -1282,6 +1222,9 @@
 <p><strong>Phrases in keyword search</strong> — A keyword search term in double quotes is searched as a phrase instead of finding nothing; other words in the query still match on their own. (issue #1309)</p>
 </li>
 <li class="">
+<p><strong>Keyword search within the clause limit</strong> — A keyword search with more than 40 distinct words or phrases, or a request whose text, metadata values, tags, filters and permission filter together pass a budget of 1,000 of OpenSearch&#x27;s 1,024 clauses, answers <code>400</code> with the reason instead of an OpenSearch error. (issue #2206, issue #2418)</p>
+</li>
+<li class="">
 <p><strong>Search totals past 1,000 databases</strong> — <code>aggregationTotal</code> counts the records in every database. (issue #770)</p>
 </li>
 <li class="">
@@ -1291,13 +1234,7 @@
 <p><strong>Deleted and archived records leave search</strong> — An index write that lands after a delete or archive no longer leaves the record in search as live. (issue #789)</p>
 </li>
 <li class="">
-<p><strong>Map view keeps your filters</strong> — A keyword search on the search page&#x27;s Map view returns only results that have a location, on top of your filters, and no longer adds location metadata filters or changes your metadata mode or AND / OR choice. (issue #651)</p>
-</li>
-<li class="">
-<p><strong>Map view popups stay inside the map</strong> — A result&#x27;s popup on the search page&#x27;s Map view opens on the side of the result where it fits, instead of being cut off near the map&#x27;s edge. (issue #1303)</p>
-</li>
-<li class="">
-<p><strong>Map view pins mark their location</strong> — The tip of each pin on the search page&#x27;s Map view sits on the result&#x27;s location instead of above and to the left of it. (issue #1306)</p>
+<p><strong>Search Map view</strong> — The Map view keeps the user&#x27;s filters and returns only located results; it is a flat map that frames every located result; pins sit on their location; popups stay inside the map and open at the click on the smallest footprint under it; and MultiPoint and GeometryCollection points get one marker each. (issue #651, issue #1303, issue #1306, issue #1680, issue #1683, issue #2324)</p>
 </li>
 <li class="">
 <p><strong>Clear all filters only when something is set</strong> — <strong>Clear all filters</strong> appears once a query, a filter or a metadata filter is set, and on a database&#x27;s page it keeps that database. (issue #1076)</p>
@@ -1321,9 +1258,6 @@
 <p><strong>The splat viewer names an SPZ version it cannot open</strong> — The BabylonJS Gaussian Splat viewer states that it cannot open an SPZ format version 4 file, or a file that is not an SPZ or PLY splat, instead of staying on &quot;Downloading asset...&quot; after an uncaught error. SPZ version 2 and 3 files and PLY files open as before. (issue #800)</p>
 </li>
 <li class="">
-<p><strong>Gaussian splat runs fit the GPU</strong> — Both splat templates train <code>splatfacto-mcmc</code> with at most 3,000,000 Gaussians (the new <strong>Maximum number of Gaussians</strong> field), which bounds the GPU memory training needs; with <code>splatfacto</code> the count grew until a capture of 165 large photos ran out of GPU memory near the end of training. A run that still runs out of GPU memory says so in its failure message. (issue #1357)</p>
-</li>
-<li class="">
 <p><strong>3D Basic Conversion PLY template and documentation</strong> — A Convert to PLY template is registered, and the pipeline page states the five output formats, the manifest-based inputs, which targets keep point clouds and the multi-file model rules; the architecture page lists its compute, and that of the CAD/Mesh Metadata Extraction pipeline, as an AWS Lambda container image. (issue #511)</p>
 </li>
 <li class="">
@@ -1336,7 +1270,7 @@
 <p><strong>VAMS CLI profile files written whole</strong> — <code>ProfileManager</code> writes each profile file to a temporary file beside it and swaps it in with <code>os.replace</code>, so a concurrent reader sees the previous or the new document and never a truncated one, two writers leave one whole document, and a write that fails part way leaves the previous file intact. The credential files (<code>auth_profile.json</code>, <code>credentials.json</code>) are owner-only before the swap; other files keep the mode of the file they replace. On Windows a swap refused while another process holds the file open is retried briefly. (issue #544)</p>
 </li>
 <li class="">
-<p><strong>Isaac Sim connector</strong> — Opening or importing a USD layer, URDF or MJCF file downloads the whole asset, so its sublayers, references, textures and meshes resolve. (issue #543)</p>
+<p><strong>Isaac Sim connector</strong> — Opening or importing a USD layer, URDF or MJCF file downloads the whole asset, so its sublayers, references, textures and meshes resolve; URDF and MJCF import work on Isaac Sim 6.2 as well as 5.1 (6.0 and 6.1 are untested), with the robot added to the stage as a reference under the same parent prim on both and a failed import leaving the stage unchanged; and an MJCF file that declares a document type (<code>&lt;!DOCTYPE ...&gt;</code>), which MJCF does not use, is refused before the importer runs, as a file that is not well-formed XML already is. (issue #543, PR #865, issue #965)</p>
 </li>
 <li class="">
 <p><strong>Search map location checks</strong> — The Search map checks stored location coordinates against the valid latitude and longitude ranges, and the Databases page no longer logs the database list to the browser console. (PR 2482)</p>
@@ -1346,12 +1280,6 @@
 </li>
 <li class="">
 <p><strong>Execution input files by their path in the asset in the CLI and Isaac Sim</strong> — The text output of <code>execution details</code>, <code>execution details files</code> and <code>workflow list-executions</code> shows an execution&#x27;s input file by its path in the asset instead of its full bucket key, on every asset layout (at the bucket root, <code>/{assetId}/top.obj</code> is now <code>/top.obj</code>); the Isaac Sim connector&#x27;s execution history does the same for an asset under a base prefix, on the <code>{databaseId}/{assetId}</code> layout or on an existing bucket folder, where it showed the whole key. While the asset&#x27;s location cannot be read, the stored key is shown. (issue #2353)</p>
-</li>
-<li class="">
-<p><strong>Isaac Sim connector MJCF document type</strong> — An MJCF file that declares a document type (<code>&lt;!DOCTYPE ...&gt;</code>), which MJCF does not use, is refused before the MJCF importer runs, as a file that is not well-formed XML already is, and the status line says so. (PR #865)</p>
-</li>
-<li class="">
-<p><strong>Isaac Sim connector on Isaac Sim 6.x</strong> — URDF and MJCF import work on Isaac Sim 6.2 as well as 5.1. On 6.x the robot is converted into a private temporary directory and added to the stage as a reference under the same parent prim as on 5.1, and a failed import leaves the stage unchanged; Isaac Sim 6.0 and 6.1 are untested. (issue #965)</p>
 </li>
 <li class="">
 <p><strong>AWS WAF blocks reported as blocks</strong> — A request the regional web ACL blocks at the API Gateway stage is answered <code>403</code> with a <code>WAF_FILTERED</code> body that names the web ACL and carries API Gateway&#x27;s extended request ID. (issue #539)</p>
@@ -1369,55 +1297,19 @@
 <p><strong>CodeBuild build log groups in the uninstall guide</strong> — The uninstall guide and the AWS resources page list the <code>/aws/codebuild/&lt;project name&gt;</code> log groups that AWS CodeBuild creates and stack deletion leaves behind, with the commands to find and delete them. (issue #552)</p>
 </li>
 <li class="">
-<p><strong>3D preview thumbnails keep a transparent background on every frame</strong> — The renderer takes each frame&#x27;s colour and alpha from one render instead of a second depth-buffer pass, so an animated preview no longer flickers to an opaque grey background on some frames, and the alpha matches the colour image along edges. Every GIF frame declares a transparent index inside its own palette. (issue #463)</p>
+<p><strong>3D preview thumbnail framing</strong> — Every frame of an animated preview keeps its transparent background; the preview shows the front three-quarter view, frames a mesh on its full bounds and a model on a large ground plane instead of the plane, and renders the meshes of a scene that holds a point cloud; and the newest preview is attached when a file has several. (issue #463, issue #466, issue #1422)</p>
 </li>
 <li class="">
-<p><strong>3D preview thumbnails show the front, frame meshes whole and stay current</strong> — A still preview renders the front three-quarter view rather than the back of the model; meshes are framed on their full bounds while point clouds keep percentile framing; a scene that mixes meshes and a point cloud renders all of it; and when a re-render in another format leaves several previews beside a file, the file listing and the asset export use the most recently written one. (issue #466)</p>
+<p><strong>3D preview thumbnails fetch referenced files</strong> — The container fetches the files an input references from its own asset, including files in a folder above the input&#x27;s own (<code>../textures/</code>), and refuses references outside the asset; a run that could not fetch some of them reports the preview as incomplete, with each skipped file in the job log and a <code>preview-incomplete.json</code> result. (issue #464, issue #1415, issue #1458)</p>
 </li>
 <li class="">
-<p><strong>3D preview thumbnails fetch referenced files</strong> — Before loading an input, the container fetches the files it references from the same asset (glTF buffers and images, USD sublayers, references, payloads and texture paths, OBJ materials and textures, FBX textures), so multi-file USD stages render instead of failing and OBJ files keep their materials. Only relative paths that stay inside the asset are fetched, bounded at 2,000 files and 50 GiB; a skipped or missing reference does not fail the run. (issue #464)</p>
+<p><strong>USD thumbnails</strong> — The 3D Preview Thumbnail composes a USD stage as a renderer does (instances and point instancers at every instance, invisible, guide and proxy prims skipped, implicit shapes drawn, animated stages read at their start time, display colours applied, only the diffuse texture colouring a mesh); a root prim beside the default prim that clearly is a rig (at least 50 times larger and holding both a camera and a light) is left out; NVIDIA <code>OmniPBR</code> and <code>OmniSurface</code> MDL materials show their colours; and the job log and the incomplete-preview result list the point, curve, patch, plane and tetrahedral-mesh prims it does not draw; a Gaussian splat stored in USD completes with a no-preview result instead of failing. (issue #465, issue #1445, issue #1547, issue #1559, issue #1632, issue #1635)</p>
 </li>
 <li class="">
-<p><strong>Incomplete 3D preview thumbnails are reported</strong> — A run that could not fetch some referenced files still succeeds, but says the preview is incomplete, lists the skipped files in its job log and shows them under Output Results. (issue #1415)</p>
-</li>
-<li class="">
-<p><strong>3D preview thumbnails compose USD stages like a renderer</strong> — Instanced geometry and point instancers are drawn at every instance, invisible, guide and proxy prims are skipped, implicit shapes (cube, sphere, cylinder, cone, capsule) are drawn, animated stages are read at their start time, indexed and per-face display colours are applied, an uncoloured prim no longer removes the colour of the rest of the stage, and only the diffuse texture colours a mesh. (issue #465)</p>
-</li>
-<li class="">
-<p><strong>Textured glTF thumbnails keep their colours</strong> — A model whose base-colour texture is a palette, greyscale or 16-bit PNG, such as the Khronos Duck, renders in its texture&#x27;s colours instead of black. (issue #476)</p>
-</li>
-<li class="">
-<p><strong>USD thumbnails draw the default prim&#x27;s content</strong> — A USD stage with a default prim leaves out a root prim beside it that clearly is a rig (at least 50 times larger than the default prim and holding both a camera and a light), so a thumbnail rig no longer frames the preview or hides the model. Every other root prim is drawn as before, as is a stage without a usable default prim, and a referenced file only a left-out root uses, with nothing drawn depending on it, is not reported as missing. (issue #1632)</p>
-</li>
-<li class="">
-<p><strong>USD thumbnails name the point and curve prims they do not draw</strong> — The job log and the incomplete-preview result list the <code>Points</code>, <code>BasisCurves</code>, <code>NurbsCurves</code>, <code>HermiteCurves</code>, <code>NurbsPatch</code>, <code>Plane</code> and <code>TetMesh</code> prims of a USD stage that are left out, with a count per type and the first prim paths, and a stage holding only such prims fails with a message saying so. The preview itself is unchanged. (issue #1635)</p>
-</li>
-<li class="">
-<p><strong>3D preview thumbnails frame the model, not its ground plane</strong> — A model standing on a large ground or environment plane, such as a robot on a simulation ground plane, fills the preview instead of rendering as a dot in the middle of the plane. Scenes without such a plane, flat models, and a small part in the corner of a large sheet are framed as before. (issue #1422)</p>
-</li>
-<li class="">
-<p><strong>glTF and OBJ thumbnails read files from parent folders</strong> — A glTF or OBJ that names files in a folder above its own inside the same asset (<code>../textures/</code>, <code>../materials/</code>) loads them instead of failing or losing its materials; files outside the asset are still refused. (issue #1458)</p>
-</li>
-<li class="">
-<p><strong>USD thumbnails show NVIDIA MDL material colours</strong> — USD files whose materials are NVIDIA <code>OmniPBR</code> or <code>OmniSurface</code> MDL shaders, as in NVIDIA Isaac Sim and Omniverse assets, are drawn with their diffuse texture or base colour instead of the default white or grey. A material from another MDL module, such as the <code>MI_*.mdl</code> materials of an Unreal Engine export, is coloured from its albedo texture or colour, as an approximation of the module&#x27;s own blend (issue #1559); a material with neither keeps the default colour, and the run log names its module. (issues #1547, #1559)</p>
-</li>
-<li class="">
-<p><strong>USD thumbnails bound their texture memory</strong> — Each texture of a USD file is read at most 1,024 pixels on its long side, and the decoded textures take at most 10% of the task&#x27;s memory, so a scene with hundreds of large textures no longer exhausts its task while it loads; a texture past that share is not read, and its surfaces are drawn in their material&#x27;s constant colour or the default colour. (issue #1584)</p>
-</li>
-<li class="">
-<p><strong>FARO scans no longer offered to 3D preview thumbnails</strong> — <code>.fls</code> and <code>.fws</code> are removed from the pipeline&#x27;s accepted files, its upload trigger and its documentation; no reader for them is available, so every such run failed. (issue #467)</p>
-</li>
-<li class="">
-<p><strong>Multi-scan E57 and PTX thumbnails show every scan</strong> — Every scan of an E57 or PTX file is read and placed by its pose or transform, E57 colours are scaled from their declared range, and a PTX file&#x27;s later scans are no longer misread. (issue #467)</p>
+<p><strong>3D preview thumbnail file formats</strong> — Palette, greyscale and 16-bit PNG textures of glTF, GLB and OBJ files keep their colours; multi-scan E57 and PTX files show every scan in the file&#x27;s frame; STEP thumbnails keep colours and assembly placement; FBX quad and polygon meshes are triangulated instead of loading as empty; a Draco point cloud (<code>.drc</code> without faces) renders as a point preview; and FARO scans (<code>.fls</code>, <code>.fws</code>), for which no reader is available, are no longer offered to the pipeline. (issue #467, issue #468, issue #476, issue #499, issue #501, issue #1116, issue #1509)</p>
 </li>
 <li class="">
 <p><strong>3D preview thumbnails of multi-GB inputs stay within memory and disk</strong> — The container sizes its point and triangle budgets to the task&#x27;s memory (on AWS Fargate, the tier&#x27;s memory) and vCPUs, decimates oversized meshes and keeps their colours, reads E57 scan by scan and streams PTX from Amazon S3, downloads in parallel after checking free disk (instead of a fixed 100 GB limit), and logs the input size, the compute tier when one is set, the budgets and each phase&#x27;s duration. (issues #470, #1130, #1131)</p>
-</li>
-<li class="">
-<p><strong>STEP thumbnails keep colours and assembly placement</strong> — STEP assemblies render with every part in place and with their part, component and face colours; free surfaces beside solids are drawn, and tessellation detail is relative to the model&#x27;s size, so a part modelled in metres is no longer faceted and one in millimetres no longer over-tessellated. (issues #468, #1116)</p>
-</li>
-<li class="">
-<p><strong>FBX thumbnails of quad and polygon meshes</strong> — An FBX whose faces are quads or n-gons, the usual export from modelling tools, is triangulated and rendered with every part in place and in its material colours instead of failing as empty; a scene that places the same part many times is expanded only up to the triangle budget, and a file whose scopes or node records nest deeper than 256 levels is refused before it is read. (issues #499, #501)</p>
 </li>
 <li class="">
 <p><strong>CLI download size</strong> — <code>vamscli assets download --json-output</code> reports <code>total_size</code> as the bytes the completed downloads wrote; a single-file or preview download reported 0. (issue #557)</p>
@@ -1579,7 +1471,7 @@
 <p><strong>Info-icon help stays on screen</strong> — The help text behind an info icon in the workflow, pipeline and execution views, such as the workflow builder&#x27;s Job Name help, opens on the side with room and scrolls when it is taller than that, so its first lines stay readable at phone width. (issue #907)</p>
 </li>
 <li class="">
-<p><strong>Refused actions are not offered</strong> — The database list, the asset page and the asset search list disable, with the reason, or hide the create, delete, upload and metadata-editing actions a role&#x27;s permissions refuse, instead of letting the request fail. The API still authorizes every request. (issue #892)</p>
+<p><strong>Refused actions are not offered</strong> — The database list, the asset page and the asset search list disable, with the reason, or hide the create, delete, upload and metadata-editing actions a role&#x27;s permissions refuse, instead of letting the request fail. The API still authorizes every request. (issue #892, PR #944)</p>
 </li>
 <li class="">
 <p><strong>Execution logs no longer show the launching request&#x27;s client details</strong> — An execution&#x27;s log no longer records the source IP address and user agent of the request that launched it, and the asset executions list and the execution logs endpoint mask that request&#x27;s client details (source IP address, user agent, API key ID, AWS account ID and API Gateway API ID) in the log text they return, including logs stored before this release. (PR #894)</p>
@@ -1591,9 +1483,6 @@
 <p><strong>Unarchive no longer re-runs file-upload triggers</strong> — A file or asset unarchive never fires file-upload triggers, so restoring a file does not re-run pipelines such as the 3D preview thumbnail on content they already processed; file revert, copy and move still fire them. (issue #950)</p>
 </li>
 <li class="">
-<p><strong>Trigger actions follow the role&#x27;s permissions</strong> — The workflow trigger list offers Add and Edit only to a role allowed to set a trigger, and Delete only to one allowed to delete it, instead of offering them to a read-only role that the API then refuses. (issue #981)</p>
-</li>
-<li class="">
 <p><strong>Pipelines read the launch version of their input</strong> — Every built-in pipeline reads its input file at the version the execution selected or recorded at launch, instead of the version current when its compute starts. A version deleted before the pipeline reads it fails the execution with a message naming the file and version. (issue #994)</p>
 <ul>
 <li class="">Note: a 3D Preview Thumbnail or Potree Point Cloud Viewer run on an older version of a file writes that version&#x27;s preview for the file, so when two runs on different versions of one file finish, the preview of the run that finished last is the one shown. An external bucket whose bucket policy was scoped down from <code>s3:*</code> must also allow <code>s3:GetObjectVersion</code>. The ModelOps pipeline reads an older version from a temporary copy in the auxiliary bucket, which it deletes when the run ends.</li>
@@ -1603,28 +1492,7 @@
 <p><strong>Core page corrections</strong> — The AWS resources page names the Lambda functions whose runtime, memory or timeout differs from the stated default, gives the core stack name the log retention script needs, and shows how to set retention on the AWS CodeBuild build log groups. (issues #971, #873)</p>
 </li>
 <li class="">
-<p><strong>Potree viewer runs on one file no longer collide</strong> — An E57/PLY run keeps its intermediate LAZ file in a working folder of its own, so two runs on one file no longer fail each other, and the previous point cloud preview stays until a run publishes its replacement; when several runs finish, the last one to finish is the preview. (issue #1028)</p>
-</li>
-<li class="">
-<p><strong>Potree viewer runs survive an update</strong> — An E57/PLY run that spans a deploy changing the pipeline&#x27;s container images finishes on the new job definition instead of failing at its second Batch job. (issue #1033)</p>
-<ul>
-<li class="">Note: a run already in progress during the update that brings this change still uses the previous state machine definition and can fail at its second job; rerun it.</li>
-</ul>
-</li>
-<li class="">
-<p><strong>Potree viewer reads E57 files from current E57 writers</strong> — The PDAL container moves from PDAL 2.7.0 to 2.10.2, whose E57 reader (libE57Format 3.3.0) reads the index packets current E57 writers add; PDAL 2.7.0 rejected those files with <code>PDAL: E57 exception</code>. The intermediate LAZ file keeps the LAS 1.2 / point format 3 layout it had, and an E57 that still cannot be read fails with <code>E57 file could not be read by the converter</code> and PDAL&#x27;s message. (issue #1203)</p>
-</li>
-<li class="">
-<p><strong>Potree viewer failure message prefix</strong> — A failed Potree point cloud viewer run&#x27;s error no longer starts with <code>Pipeline Failure: Pipeline Failure:</code>; the prefix appears once. (issue #1217)</p>
-</li>
-<li class="">
-<p><strong>Zip Archive refusal reason in a workflow run</strong> — A Zip Archive run started as a workflow that refuses a file, such as one with a blocked file type, reports the reason that names the file as the workflow execution&#x27;s cause, as a zip download does, instead of only &quot;See AWS cloudwatch logs for error cause.&quot; (issue #2059)</p>
-</li>
-<li class="">
-<p><strong>Potree viewer LAS point formats 8 to 10</strong> — LAS/LAZ files in point data record format 8, 9 or 10 (LAS 1.4 with near-infrared or waveform data) no longer fail with <code>unsupported LAS format</code>; the pipeline reads the format from the file&#x27;s header and converts them with PDAL first. The preview keeps position, intensity, returns, classification, GPS time and RGB; near-infrared, waveform data and Extra Bytes dimensions are not shown. (issue #1215)</p>
-</li>
-<li class="">
-<p><strong>Potree viewer Extra Bytes names and descriptions</strong> — LAS/LAZ files with an Extra Bytes field whose 32-byte name or description has no terminating NUL character no longer crash the Potree viewer pipeline on some runs; the pipeline reads the file&#x27;s header records and converts these files with PDAL first. Their Extra Bytes attributes are not shown in the preview. (issue #783)</p>
+<p><strong>Potree viewer input files</strong> — The PDAL container moves from PDAL 2.7.0 to 2.10.2, whose E57 reader (libE57Format 3.3.0) reads the index packets current E57 writers add (the intermediate LAZ file keeps its LAS 1.2 / point format 3 layout); LAS/LAZ files in point data record format 8, 9 or 10, or with an Extra Bytes field that has no terminating NUL in its name or description or has data type 0, are converted with PDAL first instead of failing, and the preview does not show near-infrared, waveform or Extra Bytes data; a <code>.ply</code> with fewer than two vertices is refused before any job starts, and a run that PotreeConverter stops with exit code 123 names the usual cause, a point cloud with no extent. (issue #783, issue #1203, issue #1215, issue #1222, issue #2230)</p>
 </li>
 <li class="">
 <p><strong>Extension-restricted schemas skip files with no extension</strong> — A metadata schema restricted to file extensions applies only to files with one of those extensions, so a file with no extension, such as <code>README</code> or <code>LICENSE</code>, is validated against and lists the fields of only the schemas with no file type restriction. File metadata and attribute writes to such a file that a restricted schema used to refuse now succeed. (issue #1036)</p>
@@ -1673,9 +1541,6 @@
 </li>
 <li class="">
 <p><strong>Output metadata keeps file metadata and attributes apart</strong> — An execution that writes the same key to a file as both file metadata and a file attribute records both rows instead of only the last one, and each output metadata row reports whether it is metadata or an attribute in the API, the execution detail page, the CLI and the MCP server. Executions recorded before this release read as before. (issue #503)</p>
-</li>
-<li class="">
-<p><strong>Folder markers arrive stamped</strong> — Folder markers that VAMS creates for a new asset or a new folder carry the asset metadata bucket sync checks, so bucket sync no longer copies each one onto itself. (issue #1060)</p>
 </li>
 <li class="">
 <p><strong>Databases list width</strong> — The Databases list wraps long values and hides the Base Bucket Prefix column by default (it can be shown again from the table preferences), so it fits the page at 1280 and 1440 px with the navigation open instead of scrolling sideways. (issue #864)</p>
@@ -1768,9 +1633,6 @@
 <p><strong>Route listings follow the enabled add-ons</strong> — The API route listing and the allowed-route check leave out the routes of an add-on the deployment has not enabled, such as the Physna viewer route without Physna Sync, so the constraint editor no longer offers them and no denial is recorded for them. (issue #1243)</p>
 </li>
 <li class="">
-<p><strong>Isaac Lab evaluation videos with rl_games and skrl</strong> — An Isaac Lab evaluation with the rl_games or skrl library uploads its recorded video when <code>recordVideo</code> is on. (issue #1313)</p>
-</li>
-<li class="">
 <p><strong>API key expiration date picker</strong> — The calendar button of the expiration date picker on the Create API Key and Update API Key pages says which date it chooses and which date is selected, instead of being announced only as &quot;button&quot;. (issue #1278)</p>
 </li>
 <li class="">
@@ -1780,7 +1642,7 @@
 <p><strong>Asset header after a version change</strong> — Current Last Version and the version selector in the asset header follow a version created, reverted to, edited, archived or unarchived on the Versions tab at once, instead of keeping the previous version until the page reloads. (issue #1311)</p>
 </li>
 <li class="">
-<p><strong>File view heading with a long file name</strong> — A long file name in the file view heading wraps onto further lines with even spacing instead of overlapping itself; a name without spaces breaks, and on a phone-width screen the heading takes the full width. (issue #1360)</p>
+<p><strong>File view heading with a long file name</strong> — A long file name in the file view heading wraps onto further lines with even spacing instead of overlapping itself; a name without spaces breaks, and on a phone-width screen the heading takes the full width. (issue #1167, issue #1360)</p>
 </li>
 <li class="">
 <p><strong>Validation errors logged at WARNING</strong> — The shared validation-error response logs a request refused with a 4xx at WARNING instead of ERROR, so it no longer adds an ERROR line for a request the caller got wrong; a 5xx stays at ERROR, and the audit entry and the response are unchanged; the shared authorization-error response logs a <code>403</code> at WARNING as well. (issues #1304, #1687)</p>
@@ -1852,9 +1714,6 @@
 <p><strong>Removing metadata keys needs the delete permission</strong> — A <code>replace_all</code> metadata update that removes existing keys also requires the delete permission on the same metadata route and is refused with <code>403</code> otherwise. (PR #1677)</p>
 </li>
 <li class="">
-<p><strong>Web actions follow the role&#x27;s permissions</strong> — Permanent deletion of assets and files, deleting a stored metadata field, and API key Create, Edit and Delete are offered only to roles allowed to make those changes. (issues #1687, #1720)</p>
-</li>
-<li class="">
 <p><strong>API Key Management fixes</strong> — The pager no longer offers a page past the last one, switching between All Keys and My Keys while the list loads no longer shows the other view&#x27;s keys, and an expired self-service key can be edited and deactivated. (issue #1687)</p>
 </li>
 <li class="">
@@ -1918,35 +1777,20 @@
 <p><strong>CLI verbose output masks credentials</strong> — <code>--verbose</code> replaces the values of credential-named request and response fields (passwords, tokens, API keys, connection URLs), credential-shaped values, and the <code>X-Amz-Signature</code> and <code>X-Amz-Security-Token</code> parameters of presigned URLs with <code>***REDACTED***</code>, keeping their names, and masks the error tracebacks it shows the same way. The log file, command output and <code>--json-output</code> are unchanged. (PR #1700)</p>
 </li>
 <li class="">
-<p><strong>CLI zip download hint</strong> — <code>vamscli zip-download create --wait</code> and <code>--download-to</code> no longer suggest a <code>vamscli zip-download download</code> command for a job that ended <code>FAILED</code> or <code>CANCELLED</code>, which has no archive; the command is still suggested after a wait that timed out or a failed transfer of a finished archive. (issue #2164)</p>
-</li>
-<li class="">
-<p><strong>Image to 3D images pinned and checked</strong> — The seven Image to 3D images build from digest-pinned base images, clone every upstream repository at a fixed commit the build verifies, install the AWS CLI, <code>torch</code>, <code>torchvision</code> and the mesh-repair packages at fixed versions, and check each file they download against a SHA-256. SAM 3D Objects carries its DINOv2 encoder in the image instead of fetching it on every run. (issue #1652)</p>
-</li>
-<li class="">
-<p><strong>Image to 3D Hugging Face commits</strong> — Every Hugging Face repository the pipeline loads, including the ones the model libraries load on their own, is read at a fixed commit; any other repository or revision is refused and the run fails naming it. The weight cache is checked for that commit, and an existing cache is reused. <code>SAM_MODEL_REPO</code> accepts only the three SAM checkpoints. (issue #1652)</p>
-</li>
-<li class="">
-<p><strong>Image to 3D containers run as non-root</strong> — The containers run as uid/gid 10000:10000 without privileged mode, each instance gives the shared model cache to that user at start-up, the Blender agent&#x27;s job no longer receives the Hugging Face token and its commands receive no task credentials, and the execution and job roles carry only what their holders use. (issue #1652)</p>
-</li>
-<li class="">
-<p><strong>Blender agent on CPU</strong> — The Image to 3D Blender agent runs on a CPU compute environment and queue of its own, created only when it is enabled, instead of holding a GPU instance. (issue #1652)</p>
-</li>
-<li class="">
-<p><strong>Image to 3D model cache generation</strong> — Raising the new <code>app.pipelines.useImageTo3d.modelCacheGeneration</code> starts every model on an empty cache in a new directory and prefix; the <code>INVALIDATE_MODEL_CACHE</code> run setting is removed. (issue #1652)</p>
+<p><strong>Image to 3D images and jobs</strong> — The seven images build from digest-pinned base images, clone every upstream repository at a fixed commit the build verifies, install the AWS CLI, <code>torch</code>, <code>torchvision</code> and the mesh-repair packages at fixed versions and check each download against a SHA-256, and SAM 3D Objects carries its DINOv2 encoder in the image; every Hugging Face repository the pipeline or a model library loads is read at a fixed commit, any other is refused naming it, and <code>SAM_MODEL_REPO</code> accepts only the three SAM checkpoints; the containers run as uid/gid 10000:10000 without privileged mode, the Blender agent&#x27;s job no longer receives the Hugging Face token and its commands receive no task credentials, and the execution and job roles carry only what their holders use; the Blender agent runs on a CPU compute environment and queue of its own; and raising <code>app.pipelines.useImageTo3d.modelCacheGeneration</code> starts every model on an empty cache, replacing the removed <code>INVALIDATE_MODEL_CACHE</code> run setting. (issue #1652)</p>
 </li>
 <li class="">
 <p><strong>Pipeline image locks</strong> — The CAD STEP agent, Video SOP/BOM, zip archive, coordinate transform and Potree (PDAL) images install their Python packages from hashed locks and the PDAL build environment from a conda lock with a SHA-256 per package; the CAD STEP agent and PDAL runtime images apply OS security updates; the Isaac Lab training and Potree converter images also install from hashed locks; the Cosmos and GR00T images install from their upstream uv lock (used as written for Cosmos 3) or a hashed lock; every pipeline base image is digest-pinned. (issue #1652)</p>
 </li>
 <li class="">
-<p><strong>Pipeline outputs follow the manifest</strong> — Built-in pipelines take an input&#x27;s place in its asset from the workflow manifest instead of searching its Amazon S3 key for the asset ID, so outputs land beside their input for an asset created on an existing bucket folder, in a bucket with a base prefix and in a chained workflow step, and same-named files in different folders no longer overwrite each other&#x27;s outputs. (issue #382)</p>
+<p><strong>Pipeline outputs follow the manifest</strong> — Built-in pipelines take an input&#x27;s place in its asset from the workflow manifest instead of searching its Amazon S3 key for the asset ID, so outputs land beside their input for an asset created on an existing bucket folder, in a bucket with a base prefix and in a chained workflow step, and same-named files in different folders no longer overwrite each other&#x27;s outputs. (issue #382, PR #1751)</p>
 <ul>
 <li class=""><strong>Pipelines covered</strong> — 3D thumbnail, coordinate transform, the NVIDIA Cosmos pipelines, ModelOps and RapidPipeline EKS keep the input&#x27;s subfolder; Cosmos Transfer reads its control input relative to the asset root; GR00T and Isaac Lab resolve the asset root in the asset&#x27;s own bucket. (issue #382)</li>
 <li class=""><strong>Manifest <code>assetRootBucket</code></strong> — Each input file entry also carries the bucket its <code>assetRootS3Key</code> is in; the schema version is unchanged. (issue #382)</li>
 </ul>
 </li>
 <li class="">
-<p><strong>GR00T image dependency updates</strong> — The NVIDIA GR00T fine-tuning image installs patched versions of its Python dependencies where the GR00T code allows (PyTorch 2.8.0, onnx 1.22.0, protobuf 5.29.6, Ray 2.56.0, Diffusers 0.38.0, PyArrow 23.0.1 and others) and no longer installs TensorFlow or Keras, which the pipeline does not use; Transformers stays at 4.51.3 for the GR00T model code. (PR #1812)</p>
+<p><strong>NVIDIA GR00T runs</strong> — Fine-tune and evaluation jobs each use the GPU Batch assigned, and a <code>numGpus</code> above 1 is refused at launch (each job reserves one GPU); error messages name a missing or misplaced dataset folder as the asset has it; the image installs patched versions of its Python dependencies where the GR00T code allows (PyTorch 2.8.0, onnx 1.22.0, protobuf 5.29.6, Ray 2.56.0, Diffusers 0.38.0, PyArrow 23.0.1 and others; Transformers stays at 4.51.3) and no longer installs TensorFlow or Keras; and a run downloads only the files of its own asset, not those of an asset stored inside its folder, refuses a <code>datasetPath</code> or <code>checkpointFolder</code> such an asset holds, and fails before its GPU job starts while the asset location index is not ready (after an upgrade, run the <code>assetLocationIndex</code> migration step first). Each step&#x27;s manifest lists those nested locations as <code>assetNestedLocations</code>. (issue #1779, PR #1812, issue #1840, PR #2676)</p>
 </li>
 <li class="">
 <p><strong>Permanent delete stops when Amazon S3 keeps files</strong> — An asset permanent delete, or a prefix file delete, fails with an error that says what to check when Amazon S3 does not delete every object version, and keeps the asset and its remaining files so the delete can be retried; it no longer reports success while the files stay in the bucket. An asset whose bucket no longer exists is still deleted. (issue #1768)</p>
@@ -1967,22 +1811,10 @@
 <p><strong>File operations keep other files&#x27; viewer data</strong> — A file delete, revert, move, rename or copy, an asset version revert and the auxiliary preview delete act on the file&#x27;s own viewer data only, not on the data of the files in a folder named like it, such as an asset stored in that folder. (issue #1870)</p>
 </li>
 <li class="">
-<p><strong>3D thumbnails for Draco point clouds</strong> — The 3D Preview Thumbnail pipeline loads a <code>.drc</code> file without faces as a point cloud and renders its points, instead of failing the run. (issue #1509)</p>
+<p><strong>NVIDIA Cosmos jobs</strong> — Cosmos 3, Predict, Reason and Transfer jobs on a multi-GPU instance each use the GPUs Batch assigned, where concurrent jobs shared the same first cards; the Cosmos Transfer container keeps the image&#x27;s locked NCCL wheel (nvidia-nccl-cu12 2.32.6) at job start instead of re-syncing upstream&#x27;s 2.26.2, and the job log names the installed NCCL version. (PR #1825, issue #2196)</p>
 </li>
 <li class="">
-<p><strong>Search Map view framing</strong> — The Map view is a flat map and frames every located result, including a footprint split at longitude 180 and results on several continents, instead of showing an empty area. (issue #1680)</p>
-</li>
-<li class="">
-<p><strong>Search Map view popup at the click</strong> — Clicking a file&#x27;s footprint on the Map view opens its popup at the click instead of at the centre of the footprint&#x27;s box, and where footprints overlap it opens the smallest one under the click. (issue #1683)</p>
-</li>
-<li class="">
-<p><strong>Cosmos Transfer keeps its locked NCCL at job start</strong> — The Cosmos Transfer container no longer re-syncs upstream&#x27;s Python environment when a job starts, a sync that would replace the image&#x27;s locked NCCL wheel (nvidia-nccl-cu12 2.32.6) with upstream&#x27;s 2.26.2. The job log names the installed NCCL version. (PR #1825)</p>
-</li>
-<li class="">
-<p><strong>Needle USD and ThatOpen IFC with external S3 buckets</strong> — The Needle USD and ThatOpen IFC viewers open files from an external S3 bucket whose CORS rule lists only the VAMS web origin. They now read each file, and each USD dependency, through a presigned URL, so the browser sends the web origin instead of <code>null</code>. (issue #1630)</p>
-</li>
-<li class="">
-<p><strong>Cesium tilesets with external S3 buckets</strong> — The Cesium 3D Tileset viewer opens a tileset from an external S3 bucket whose CORS rule lists only the VAMS web origin. It now reads the tileset file, nested tilesets, subtree files, tiles and the buffers and textures they name through presigned URLs, so the browser sends the web origin instead of <code>null</code>. (issue #1630)</p>
+<p><strong>Viewers with external S3 buckets</strong> — The Needle USD, ThatOpen IFC and Cesium 3D Tileset viewers read files through presigned URLs, so they open files from an external S3 bucket whose CORS rule lists only the VAMS web origin. (issue #1630)</p>
 </li>
 <li class="">
 <p><strong>Veerum with external S3 buckets</strong> — The external S3 bucket guide and the Veerum setup page say that the Veerum 3D Viewer reads through the streaming route, which needs <code>null</code> in the bucket&#x27;s CORS <code>AllowedOrigins</code> next to the web origin (preferred over <code>*</code>), and which viewers need only the web origin. (issue #1630)</p>
@@ -2000,52 +1832,10 @@
 </ul>
 </li>
 <li class="">
-<p><strong>Files with an empty segment after the folder</strong> — A file whose key is <code>A1//x</code> is its own file at <code>//x</code>, apart from <code>A1/x</code> at <code>/x</code>: the file list (and <code>prefix=//</code>), the web file manager (a folder named <code>/</code>), viewer data, workflow inputs, asset versions (create, compare, revert), version metadata snapshots, deletes and the file history keep the two apart, and the connectors no longer open the other file for it. (issue #1977)</p>
-</li>
-<li class="">
-<p><strong>File search re-index of an empty-segment file</strong> — When the metadata record of a file whose key is <code>A1//x</code> changes, the file search index re-indexes it from <code>A1//x</code>. It resolved the key with a rule that drops every leading <code>/</code>, so it read <code>A1/x</code>, another file, and wrote that file&#x27;s size and type into the <code>//x</code> document, or kept the document&#x27;s stale metadata when <code>A1/x</code> did not exist. The key is now resolved the way the file list reads the path, dropping exactly one leading <code>/</code>. (issues #2103, #2149)</p>
-</li>
-<li class="">
-<p><strong>Permanent delete of a <code>//x</code> file</strong> — A permanent delete of a file whose key is <code>A1//x</code> removes that file&#x27;s metadata and attributes instead of those of the other file <code>A1/x</code> at <code>/x</code>, whether it was deleted directly in the asset bucket or through VAMS. (issue #2127)</p>
-</li>
-<li class="">
-<p><strong>Add-on sync of an empty-segment file</strong> — A metadata or attribute change on a file whose key is <code>A1//x.glb</code> (listed at <code>//x.glb</code>) syncs that file to the Garnet Framework and Physna add-ons; both add-ons read <code>A1/x.glb</code>, another file, before. A re-index that runs before the location index is ready also refreshes <code>//x.glb</code> in an asset created on an existing key, instead of <code>/x.glb</code>, and no longer fails the other files written in the same batch. (issue #2128)</p>
-</li>
-<li class="">
 <p><strong>Links tree count with a link cycle</strong> — An asset&#x27;s link list with <code>childTreeView=true</code> counts a hidden child link once in <code>unauthorizedCounts</code> and <code>unresolvedCounts</code> when a link cycle leads two paths to the same asset; it counted that link once per path. (issue #2468)</p>
 </li>
 <li class="">
-<p><strong>Physna copies of <code>/x.glb</code> and <code>//x.glb</code></strong> — The Physna add-on keeps a separate Physna copy for the files <code>/x.glb</code> and <code>//x.glb</code> of an asset, so a sync or delete of one no longer overwrites or removes the other&#x27;s copy. A copy of a <code>//x.glb</code> file made before the upgrade is found at its earlier path and is created again at the new one on the next sync. (issue #2470)</p>
-</li>
-<li class="">
-<p><strong>Pipeline outputs of a path with an empty folder name</strong> — 3D Basic conversion, coordinate transform, ModelOps and RapidPipeline (ECS and EKS) write the outputs of an input whose path has an empty folder name inside it (<code>/a//b.glb</code>) beside it in <code>/a//</code>, instead of into <code>/a/</code>, a different folder. (issue #2136)</p>
-</li>
-<li class="">
-<p><strong>Workflow runs on a <code>//x</code> file</strong> — A workflow run on a file whose key is <code>A1//x.glb</code> (listed at <code>//x.glb</code>) reads that file and writes its outputs, file metadata and attributes to <code>//x.glb</code>, instead of reading the other file <code>A1/x.glb</code> and writing to <code>/x.glb</code>, or being refused with <code>404</code> when there is no <code>/x.glb</code>. (issue #2144)</p>
-</li>
-<li class="">
-<p><strong>Manifest asset root of an asset stored at a location starting with <code>/</code></strong> — For such an asset (such as <code>/scans/</code>), each workflow manifest input entry&#x27;s <code>assetRootS3Key</code> names <code>scans/</code>, so a file path a custom pipeline joins to it names the file&#x27;s key. Before, it named <code>/scans/</code>, which holds none of the asset&#x27;s files. (issue #2270)</p>
-</li>
-<li class="">
-<p><strong>Per-file metadata of a single-file asset&#x27;s companion folder</strong> — With <code>metadataInputs.assetFileMetadata</code> on, a workflow run that selects both a single-file asset (<code>/</code>) and a folder of its companion files adds one metadata record per file of the folder, as a run that selects the folder alone does. Before, the run carried no record for the folder&#x27;s files. (issue #2271)</p>
-</li>
-<li class="">
-<p><strong>Compliance rules on a <code>//x</code> file</strong> — File-structure, version-coverage and file metadata and attribute rules count and read a file whose key is <code>A1//x.glb</code> (listed at <code>//x.glb</code>) as its own file, apart from <code>A1/x.glb</code> at <code>/x.glb</code>. The two were one file, so a <code>maxFiles: 1</code> check passed on an asset holding both and one file&#x27;s metadata was read as the other&#x27;s. A path pattern is searched in <code>//x.glb</code> with only its first <code>/</code> removed, and a pipeline rule&#x27;s <code>explicit</code> key <code>//x.glb</code> names that file instead of <code>/x.glb</code>. (issue #2256)</p>
-</li>
-<li class="">
-<p><strong>File search entries of a <code>//x</code> file</strong> — File search gives a file whose key is <code>A1//x.glb</code> its own entry at <code>//x.glb</code>, apart from <code>A1/x.glb</code> at <code>/x.glb</code>; the two files shared one entry, which held the details of whichever file was indexed last. (issue #2149)</p>
-</li>
-<li class="">
-<p><strong>Create New Version with a <code>//x</code> file</strong> — The web&#x27;s <strong>Create New Version</strong> (select files, or modify from a version) sends a file whose key is <code>A1//x.glb</code> (listed at <code>//x.glb</code>) as <code>//x.glb</code>, shows that path in its file tables and lists that file&#x27;s own versions, instead of sending <code>/x.glb</code>, the path of the other file <code>A1/x.glb</code>, which left the file out of the new version or had the version refused for duplicate files when both were in it. (issue #2285)</p>
-</li>
-<li class="">
-<p><strong>Export preview path of a <code>//x</code> file</strong> — The asset export gives a file whose key is <code>A1//x.glb</code> its own preview path, <code>//x.glb.previewFile.png</code>, instead of <code>/x.glb.previewFile.png</code>, the preview path of the other file <code>A1/x.glb</code>. (issue #2257)</p>
-</li>
-<li class="">
-<p><strong>Preview of a file copied, moved or renamed to <code>//q</code></strong> — A copy, move or rename to <code>//q.glb</code> (key <code>A1//q.glb</code>), or to another path with an empty folder name, writes the file&#x27;s preview beside it at <code>//q.glb.previewFile.png</code>, instead of to <code>/q.glb.previewFile.png</code>, where it became a new version of the other file <code>/q.glb</code>&#x27;s preview when that file had one. (issue #2258)</p>
-</li>
-<li class="">
-<p><strong>Asset versions of a <code>//x</code> file</strong> — A file whose key is <code>A1//x.glb</code> is read under its own asset version entry, apart from <code>A1/x.glb</code>. The file list and the asset export flag it as changed since the current asset version only when it has changed, and a version&#x27;s file listing shows it at <code>//x.glb</code> with its own version id and preview, instead of with the version of <code>/x.glb</code>, which the detailed listing then left out, or at <code>/x.glb</code> in the basic listing. (issue #2268)</p>
+<p><strong>Assets stored at a location starting with <code>/</code></strong> — For such an asset (such as <code>/scans/</code>), the file list, asset versions, export, unarchive, permanent delete and whole-asset workflow runs act on the keys its files have (<code>scans/...</code>), and each manifest input entry&#x27;s <code>assetRootS3Key</code> names <code>scans/</code>; the file list showed none of the files, a permanent delete left them all in the bucket, and a workflow run found none of them. (issue #2240, issue #2254, issue #2255, issue #2270)</p>
 </li>
 <li class="">
 <p><strong>Token lifetime setting checked</strong> — With Amazon Cognito enabled, synthesis and the ConfigBuilder warn, naming the field, when <code>credTokenTimeoutSeconds</code> is not a whole number of minutes from 300 to 86400 seconds, the range the Amazon Cognito web app client accepts. (issue #378)</p>
@@ -2066,10 +1856,10 @@
 <p><strong>Permanent delete of a missing asset</strong> — Permanently deleting an asset that does not exist answers <code>404</code> &quot;Asset not found&quot; instead of <code>400</code>, as the asset <code>GET</code> does. (issue #1904)</p>
 </li>
 <li class="">
-<p><strong>Unsubscribe by profile email</strong> — Unsubscribing from an asset&#x27;s notifications removes the email subscription of a user whose profile email differs from their user ID, unless another entry on the subscription still resolves to that address; only the subscription record changed before, and the notifications kept arriving. (issue #2028)</p>
+<p><strong>Failed files in a folder download</strong> — A folder download creates each local file only after its contents have arrived, so a file that fails to download no longer leaves an empty file with its name in the chosen folder. (issue #2061)</p>
 </li>
 <li class="">
-<p><strong>Failed files in a folder download</strong> — A folder download creates each local file only after its contents have arrived, so a file that fails to download no longer leaves an empty file with its name in the chosen folder. (issue #2061)</p>
+<p><strong>Failed downloads shown as failed</strong> — The asset download page shows a file as failed, and counts it as failed in its summary, when Amazon S3 answers its download with an error, instead of Completed with an empty local file. (issue #2097)</p>
 </li>
 <li class="">
 <p><strong>Subscribe confirmation stays</strong> — The asset page&#x27;s subscribe confirmation, which asks the user to confirm the subscription from their inbox, stays until it is dismissed instead of closing after 5 seconds. Asset page messages are announced to screen readers, and their close button is named. (issue #2030)</p>
@@ -2084,16 +1874,10 @@
 <p><strong>Import markers on versioned buckets</strong> — Removing an asset folder&#x27;s <code>init</code> import marker on a bucket with versioning enabled deletes every version of the marker; when the cached versioning status had expired, the bucket registration read failed and only a plain delete was made, leaving a noncurrent version of the marker in the asset folder. (issue #1994)</p>
 </li>
 <li class="">
-<p><strong>Description of a database bucket sync creates</strong> — A database that bucket sync creates on its own is described as <code>Created by bucket sync</code>, not by the ID of its bucket registration. (issue #2116)</p>
-</li>
-<li class="">
 <p><strong>Uninstall keeps the web access-log bucket</strong> — Uninstalling a deployment completes and keeps the web app&#x27;s access-log bucket, with its logs, instead of stopping on it with <code>The bucket you tried to delete is not empty</code>. With the Application Load Balancer front end the bucket is named <code>&lt;domainHost&gt;-webappaccesslogs</code>, so a later deployment with the same <code>app.useAlb.domainHost</code> fails with <code>AlreadyExists</code> until it is deleted; with CloudFront each uninstall leaves one auto-named bucket. The uninstall page gives the steps to empty and delete it. (issue #2109)</p>
 </li>
 <li class="">
 <p><strong>NVIDIA cache cleanup spares running downloads</strong> — The NVIDIA Cosmos and GR00T pipelines no longer delete another running job&#x27;s partial model download from the shared model cache when a job starts: the start-up cleanup removes only files older than any live job. (issue #1689)</p>
-</li>
-<li class="">
-<p><strong>GR00T fine-tune jobs use their own GPU</strong> — GR00T fine-tune and evaluation jobs on a multi-GPU instance each use the GPU Batch assigned, where concurrent jobs trained on GPU 0 together, and a <code>numGpus</code> above 1 is refused at launch with the reason. (issue #1840) Each job reserves one GPU; <code>numGpus</code> above 1 earlier ran on the instance&#x27;s GPUs shared with other jobs and now fails at launch.</p>
 </li>
 <li class="">
 <p><strong>Failed NVIDIA and Image to 3D runs report a short cause</strong> — A failed Cosmos, GR00T or Image to 3D run reports a short cause to the workflow: the error message of a failing Lambda step, or, when the AWS Batch job fails, the job&#x27;s status reason, exit code and job id, where it showed the start of the raw error document with its stack trace or container instance ARN. (issue #1155)</p>
@@ -2102,25 +1886,13 @@
 <p><strong>Failed run errors no longer repeat the prefix or name a container path</strong> — The 3D Preview Thumbnail, Coordinate Transform and Gaussian Splat Toolbox pipelines report a failed run&#x27;s error once with the <code>Pipeline Failure:</code> prefix and the container&#x27;s own cause, and their error messages name the file, not a path inside the container. (issue #1779)</p>
 </li>
 <li class="">
-<p><strong>GR00T error messages name asset folders</strong> — GR00T fine-tune and evaluation error messages name a missing or misplaced dataset folder as the asset has it, not the path inside the container. (issue #1779)</p>
-</li>
-<li class="">
-<p><strong>Isaac Lab heartbeat timeout message</strong> — The Isaac Lab Training pipeline&#x27;s heartbeat timeout failure says the job sent no heartbeat within 45 minutes and may have waited for GPU capacity or crashed, and its documentation gives the 45-minute window. (issue #1305)</p>
-</li>
-<li class="">
 <p><strong>PlayCanvas viewer bundle names no build path</strong> — The PlayCanvas Gaussian Splat Viewer bundle no longer contains the file path of the machine that built it, and the viewer build fails if a bundle does. (issue #1165)</p>
-</li>
-<li class="">
-<p><strong>Potree viewer converts LAS files with unsupported Extra Bytes</strong> — Fixed the Potree point cloud viewer failing with <code>std::bad_function_call</code> on LAS/LAZ files with an Extra Bytes field of data type 0 (undocumented extra bytes): the pipeline reads each field&#x27;s data type from the file&#x27;s header and converts these files with PDAL first. (issue #1222) These files lose their Extra Bytes attributes in the preview.</p>
 </li>
 <li class="">
 <p><strong>Coordinate Transform keeps 8-bit LAS colours</strong> — Fixed the Coordinate Transform pipeline writing every colour as black for LAS/LAZ files that store 8-bit colour values in the 16-bit colour fields, as OpenDroneMap does: the pipeline decides the colour width over the whole file and keeps 8-bit values as they are. (issue #1406) Set the new <code>colorDepth</code> input (<code>auto</code> by default, <code>8</code> or <code>16</code>) for a very dark 16-bit scan whose values are all 255 or below, which <code>auto</code> reads as 8-bit and writes brighter; <code>16</code> keeps it dark.</p>
 </li>
 <li class="">
 <p><strong>3D conversion keeps companion references under a file-name prefix</strong> — 3D Basic Conversion writes the buffer and image references of a glTF output, and the material library and texture references of an OBJ output, with the names the workflow&#x27;s output path prefix gives the files (for example <code>/E_</code>), so a prefixed output loads with its buffers, materials and textures. (issue #1722)</p>
-</li>
-<li class="">
-<p><strong>Splat Toolbox can be enabled on two stacks in one account and Region</strong> — The Gaussian Splat Toolbox pipeline no longer sets a fixed CloudFormation export name on its function-name output, so two VAMS stacks in one account and Region can both enable it. (issue #2225)</p>
 </li>
 <li class="">
 <p><strong>Throttled output write-back is retried</strong> — A pipeline output write-back that Lambda throttled is retried until the throttle clears instead of failing the run. Every workflow is redeployed at its next launch to pick up the new retry rule. (issue #1857)</p>
@@ -2135,22 +1907,16 @@
 <p><strong>Ignored template tags are reported</strong> — The execute response warns when <code>templateTags</code> were sent for a pipeline that ran without a template. (issue #1151)</p>
 </li>
 <li class="">
-<p><strong>Unknown default template refused</strong> — Creating or updating a workflow, and saving a trigger, refuse a default template ID its pipeline does not have, and deleting a template warns about the workflow steps that name it. A saved workflow or trigger whose default template was deleted earlier still saves, with a warning. (issue #1411)</p>
+<p><strong>Unknown default template refused</strong> — Creating or updating a workflow, and saving a trigger, refuse a default template ID its pipeline does not have, and deleting a template warns about the workflow steps that name it. A saved workflow or trigger whose default template was deleted earlier still saves, with a warning. (issue #1411, issue #2198, issue #2199)</p>
+</li>
+<li class="">
+<p><strong>No metadata read for a selected folder</strong> — A workflow run on a folder selection no longer requests file metadata for the folder path itself. (issue #1040)</p>
 </li>
 <li class="">
 <p><strong>Missing database message on asset create</strong> — Creating an asset in a database that does not exist answers <code>VAMS General Error: Database does not exist</code>, with the prefix once instead of twice. (issue #2202)</p>
 </li>
 <li class="">
-<p><strong>Folder, unarchive and version actions follow the role</strong> — The file details panel greys out <strong>Create Sub-Folder</strong>, <strong>Delete Folder</strong> and <strong>Unarchive File(s)</strong>, and the Versions view greys out <strong>Create New Version</strong>, each with its reason, for a role whose API route permissions do not allow that action; a refused version create shows its reason. (issue #2294)</p>
-</li>
-<li class="">
 <p><strong>File list requests after a permanent delete</strong> — After a permanent delete from the asset page, the file manager stops loading the deleted asset&#x27;s file list as the page navigates away and requests no further page of its files. (issue #2218)</p>
-</li>
-<li class="">
-<p><strong>Delete preview file follows the role</strong> — The file details panel offers <strong>Delete preview file</strong>, under a file&#x27;s preview and under the asset&#x27;s preview, only to a role whose API route permissions allow that delete, and a refused or failed delete shows its reason in the dialog. (issue #2259)</p>
-</li>
-<li class="">
-<p><strong>File Operations follow the role</strong> — The file details panel&#x27;s <strong>File Operations</strong> menu greys out <strong>Rename File</strong>, <strong>Move/Copy File</strong> and <strong>Delete File</strong>, with the reason, for a role whose API route permissions do not allow that action; a file rename, move, copy, archive, permanent delete, unarchive or preview delete that cannot reach the service shows the shared network-failure message, and the preview delete dialog says that a file&#x27;s preview is archived and can be restored. (issue #2269)</p>
 </li>
 <li class="">
 <p><strong>Database User template description</strong> — The <code>database-user</code> permission template lists creating workflows among what the role cannot do, matching its scoped workflow constraint, which grants <code>GET</code> only. (issue #2200)</p>
@@ -2159,22 +1925,7 @@
 <p><strong>Asset version comment in the CLI</strong> — <code>vamscli asset-version create</code> accepts the comment from <code>--json-input</code> without <code>--comment</code>, and <code>asset-version revert</code> requires a comment from <code>--comment</code> or <code>--json-input</code>, as the API does. (issue #2209, issue #2153)</p>
 </li>
 <li class="">
-<p><strong>Listings of an asset stored at a location starting with <code>/</code></strong> — For an asset whose stored location key starts with <code>/</code> (such as <code>/scans/</code>), the file list, asset version create and read, asset export and asset unarchive read the files that uploads write and the file routes act on. Before, the file list showed none of them, a version held none, the export left them out and an unarchive left every file archived. (issue #2240)</p>
-</li>
-<li class="">
-<p><strong>Workflow inputs of an asset stored at a location starting with <code>/</code></strong> — For such an asset (such as <code>/scans/</code>), a workflow run on the whole asset reads the asset&#x27;s files, the keys the file list shows, and with <code>metadataInputs.assetFileMetadata</code> on, a whole-asset or folder selection adds one metadata record per file. Before, the whole-asset input named <code>/scans/</code>, where a pipeline found none of the files, and the run carried no per-file record for either selection. (issue #2255)</p>
-</li>
-<li class="">
-<p><strong>Permanent delete of an asset stored at a location starting with <code>/</code></strong> — A permanent delete of such an asset (such as <code>/scans/</code>) deletes every version and delete marker of its files and its preview. Before, it removed the asset&#x27;s records and left all its files in the bucket, where no asset could reach them. (issue #2254)</p>
-</li>
-<li class="">
-<p><strong>Pages of assets with <code>..</code> in their ID</strong> — The page of an asset whose ID contains two dots in a row, which earlier releases accepted, shows its preview and files again instead of a raw validation error. The download route ignores a <code>key</code> sent with an asset preview download, and its refusal of <code>..</code> in a file key now reads <code>Cannot contain &#x27;..&#x27;.</code> (issue #2210)</p>
-</li>
-<li class="">
 <p><strong>Archive fails when S3 does</strong> — Archiving an asset whose files cannot be archived in S3 answers an error and leaves the asset active with its files unchanged, instead of moving the record to the archived state. (issue #2204)</p>
-</li>
-<li class="">
-<p><strong>Companion file named like a single-file asset&#x27;s file</strong> — In a single-file asset, a companion file stored under the file&#x27;s key with the file&#x27;s own name resolves to its own path in the asset, as the backend lists it: the Physna viewer shows that file instead of the asset&#x27;s own file, the Three.js and Needle USD viewers resolve its referenced files from that path, and a workflow execution&#x27;s input file shows its path in the asset. (issue #2212)</p>
 </li>
 <li class="">
 <p><strong>Multi-file view offered only when a viewer can show it</strong> — With several files selected, the file manager offers View Asset Files only when an enabled viewer can show every selected file together, as the File Viewer icon does, instead of opening a page that answers <code>No compatible multi-file viewers found</code>. (issue #2232)</p>
@@ -2186,55 +1937,19 @@
 <p><strong>Execute Workflow download failure</strong> — A failed download of the Execute Workflow window no longer replaces the whole file manager with an error. The download is retried, and a download that keeps failing shows its error with a Reload button in the Automation group. (issue #2207)</p>
 </li>
 <li class="">
-<p><strong>Zip Archive run on a key with an empty path segment</strong> — A Zip Archive run started as a workflow without a pinned asset version reads a file or folder stored under a key with an empty path segment after the asset&#x27;s location (<code>//odd.txt</code>) at that key, as a pinned version does, instead of reporting it as not found or archiving the file beside it. (issue #2197)</p>
-</li>
-<li class="">
-<p><strong>Bucket sync fallback database created by two workers at once</strong> — When two sync workers create the fallback database of an <code>{assetId}</code> bucket registration at the same moment, the worker whose create finds the database already there reads it again and creates its asset in it, instead of dropping the record. (issue #2211)</p>
-</li>
-<li class="">
 <p><strong>Preview restored after a repeated archive</strong> — Archiving an asset whose preview is already archived leaves the preview&#x27;s delete marker as it is, so unarchiving the asset with its files restores the preview. (issue #2194)</p>
 </li>
 <li class="">
-<p><strong>EDH Workstations synth without an account</strong> — A <code>cdk synth</code> with the EDH Workstations add-on on and no account completes instead of stopping on CDK Nag <code>AwsSolutions-IAM5</code> errors for the add-on&#x27;s roles. (issue #2215)</p>
-</li>
-<li class="">
-<p><strong>Resource name lookup after a slow SSM client build</strong> — The time a function spends building its SSM client the first time no longer counts against the 4-second resource name read budget, so a build slowed past it (by a garbage collection, for one) no longer fails the lookup with <code>Resource name read did not finish within 4.0s</code> before the first Parameter Store call. Calls that outlast the budget still time out as before. (issue #2286)</p>
-</li>
-<li class="">
-<p><strong>Image to 3D error messages name the file in the asset</strong> — Image to 3D error messages for an input image that is missing, empty, not a PNG or JPEG image or not readable name the file by its path in the asset (for example <code>/inputs/bad.png</code>), not the path inside the container. (issue #2231)</p>
-</li>
-<li class="">
-<p><strong>Bulk download of long keys answers a clear refusal</strong> — A bulk download request whose presigned-URL response would be over 6 MiB less 64 KiB, which many long non-ASCII file keys can reach inside the 1,500-key limit, is refused with <code>400</code> &quot;Download request too large; split the keys across several requests&quot;, instead of failing on the 6 MB Lambda response limit with no reason. (issue #2056)</p>
-</li>
-<li class="">
-<p><strong>Reindex waits follow the queue</strong> — A file waiting for a reindex slot looks again after at most 3 seconds per file in the launch queue (at least 30 seconds), so the last files of a vector backfill start soon after a slot frees instead of up to 15 minutes later. (issue #2201)</p>
+<p><strong>Bulk download within the 6 MB Lambda limit</strong> — A bulk download request whose presigned-URL response would pass the 6 MB Lambda response limit answers <code>400</code> with the reason instead of failing without one, and the check before signing counts only the file list, so keys that do not exist or cannot be downloaded are reported as failed instead of the whole request being refused. (issue #2056, issue #2690, PR #2718)</p>
 </li>
 <li class="">
 <p><strong>Permanent delete of an asset stored at <code>/</code></strong> — A permanent delete of an asset whose stored location key holds only slashes deletes nothing in the auxiliary bucket, instead of the previews, thumbnails and pipeline outputs of every asset in the database. (issue #2304)</p>
 </li>
 <li class="">
-<p><strong>Compliance sweep and deleted databases</strong> — A compliance sweep registers no asset under a deleted database (<code>&lt;databaseId&gt;#deleted</code>), whose history stays read only, instead of adding a pending record there that no evaluation resolves. (issue #2311)</p>
-</li>
-<li class="">
-<p><strong>Zip Archive run on a single-file asset&#x27;s file and companion folder</strong> — A Zip Archive run that selects a single-file asset&#x27;s own file together with folders or files of its companion folder archives them in one archive, each under the name it has when selected alone, instead of failing with <code>A zipArchive run archives files of one asset</code>. (issue #2291)</p>
-</li>
-<li class="">
 <p><strong>Select Other Version on a path that starts with the asset&#x27;s location</strong> — In the Create New Version dialog, <strong>Select Other Version</strong> lists the S3 versions of the selected file when its path starts with the asset&#x27;s location key (such as <code>/A1/cloud.las</code> in an asset stored at <code>A1/</code>), instead of the versions of the file at the shorter path. (issue #2297)</p>
 </li>
 <li class="">
-<p><strong>Delete File for a role that may only permanently delete</strong> — The file details panel offers <strong>Delete File</strong> and <strong>Delete Files</strong> to a role that may permanently delete files but not archive them, as <strong>Delete Folder</strong> does, and the dialog opens set to permanent deletion. (issue #2303)</p>
-</li>
-<li class="">
 <p><strong><code>{{outputTargetAssetRootS3Key}}</code> template tag</strong> — The pipeline template tag renders the output asset&#x27;s location key in its bucket at every step of a workflow, instead of an empty value. (issue #2292)</p>
-</li>
-<li class="">
-<p><strong>Converted COG of a source named <code>*.cog.tif</code></strong> — The GeoTIFF Map Viewer and the Search map&#x27;s <strong>Show raster</strong> draw the converted COG of a source that is itself named <code>*.cog.tif</code> in a coordinate system other than EPSG:3857, instead of drawing the source with approximate placement. (issue #2323)</p>
-</li>
-<li class="">
-<p><strong>A write that got no reply says its outcome is unknown</strong> — A write whose reply never arrives says the request may have been carried out and asks for a refresh before another try, instead of saying the request could not reach the service. Reads keep the earlier wording. (issue #2293)</p>
-</li>
-<li class="">
-<p><strong>An asset export leaves out nested assets&#x27; files</strong> — Files of an asset whose location lies inside the exported asset&#x27;s location are not listed or signed as the exported asset&#x27;s. (<a href="https://github.com/awslabs/visual-asset-management-system/issues/2352" target="_blank" rel="noopener noreferrer" class="">#2352</a>)</p>
 </li>
 <li class="">
 <p><strong>One database cannot hold overlapping locations in two buckets</strong> — Creating or unarchiving an asset is refused when another asset of the same database in a different bucket holds an overlapping location (the same folder, a folder above or inside it, or a file next to a folder of its own name), so their preview and viewer data no longer share keys. (<a href="https://github.com/awslabs/visual-asset-management-system/issues/2355" target="_blank" rel="noopener noreferrer" class="">#2355</a>)</p>
@@ -2243,49 +1958,22 @@
 <p><strong>Three.js viewer canvas after a switch to fullscreen</strong> — The Three.js viewer&#x27;s canvas fills the viewer area after a switch to wide or fullscreen and back, instead of keeping the size it had before the switch. (issue #2343)</p>
 </li>
 <li class="">
-<p><strong>Potree preview of a point cloud with no extent</strong> — The Potree point cloud preview refuses a <code>.ply</code> file whose header declares fewer than two vertices before any job starts, and a run that PotreeConverter stops with exit code 123 names the usual cause, a point cloud with no extent (no points, or all of them at one position), and still points to the container logs for the other input errors that use that code. (issue #2230)</p>
-</li>
-<li class="">
 <p><strong>Fewer calls from a throttled Parameter Store read</strong> — A single-parameter read that stays throttled makes at most five calls inside its 4-second budget, instead of about 11, so it takes less of the account&#x27;s Parameter Store capacity from the reads that can succeed. (issue #1900)</p>
 </li>
 <li class="">
-<p><strong>MultiPoint locations on the Search map</strong> — The Search page&#x27;s Map view draws a MultiPoint location as one marker per point instead of a filled shape with a line through its points, and a LineString location as a line without a fill. A point outside the longitude and latitude range gets no marker, and one page draws at most 1,000 point markers. (issue #2324)</p>
-</li>
-<li class="">
-<p><strong>Viewer information boxes and the wide/fullscreen buttons</strong> — The Cesium viewer&#x27;s bottom-right boxes (the controls hint, the tileset count and the measurement hint) and the Needle USD and VEERUM viewers&#x27; information box shown with file errors sit above the viewer&#x27;s wide and fullscreen buttons, which covered them. (issue #2344)</p>
-</li>
-<li class="">
-<p><strong>Splat Toolbox run with both steps off</strong> — A Gaussian Splat Toolbox run with &quot;Run camera reconstruction&quot; and &quot;Run splat training&quot; both off while the blur filter is on and neither pose prior is on fails at once with the reason, instead of running without end until the job is stopped. (issue #2235)</p>
-</li>
-<li class="">
-<p><strong>Garnet bucket details carry the registration layout</strong> — The Garnet Framework add-on&#x27;s asset, database and file indexers pass <code>assetLayout</code> with the bucket details, so an asset row with no stored location on a <code>{databaseId}/{assetId}</code> registration resolves to its database folder. (issue #2397)</p>
-</li>
-<li class="">
-<p><strong>SAM 3D run stats name the upstream commit</strong> — An Image to 3D SAM 3D Objects run reads its upstream commit from the file the image build writes, so <code>upstreamCommit</code> in its run stats is the pinned commit instead of git&#x27;s &quot;dubious ownership&quot; error. (issue #2420)</p>
+<p><strong>Viewer overlays stay clear of their controls</strong> — The Cesium viewer&#x27;s controls hint and measurement instructions sit clear of its scene panel and the picked-feature box fits beside it, and the Cesium, Needle USD and VEERUM viewers&#x27; information boxes sit above the wide and fullscreen buttons, which covered them. (issue #1159, issue #2344)</p>
 </li>
 <li class="">
 <p><strong>Web actions for roles scoped to one database or asset</strong> — The asset page and its tabs, a database&#x27;s assets list, the database compliance page, and the pipeline, template, workflow and trigger pages read the route listing for the database or asset they act on, and the Databases, Pipelines, Workflows and Quarantine lists one per row database (up to 25), so a role whose permissions name one database or asset is offered the actions the API allows there. A database-user role no longer sees Create Template, or Create Pipeline and Create Workflow on a list opened for one database, which the API refused. (issue #2454)</p>
 </li>
 <li class="">
-<p><strong>NVIDIA Cosmos jobs use their own GPUs</strong> — Cosmos 3, Predict, Reason and Transfer jobs on a multi-GPU instance each use the GPUs Batch assigned, where concurrent jobs shared the same first cards of the instance. (issue #2196)</p>
-</li>
-<li class="">
 <p><strong>Bucket list kept out of the console</strong> — The Create and Update Database form does not write the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. (issue #2208)</p>
 </li>
 <li class="">
-<p><strong>Cosmos control paths stay in the run&#x27;s asset</strong> — A Cosmos 3 control video path is read only within the run&#x27;s asset, and a Cosmos Transfer control path is read only when the manifest names the asset root; a step whose input file an earlier step produced has no control path available. (PR #2481)</p>
+<p><strong>Update Database shows the stored bucket</strong> — The Update Database form shows the database&#x27;s stored default bucket, and names it as the current bucket when the role cannot list buckets or the bucket is not in the list, instead of &quot;Select a bucket&quot;. (issue #878)</p>
 </li>
 <li class="">
-<p><strong>Cosmos control paths skip nested assets</strong> — A Cosmos 3 or Cosmos Transfer control path must be a file of the run&#x27;s own asset, not a file of an asset stored inside its folder; no control path is available while the asset location index is not ready (after an upgrade, run the <code>assetLocationIndex</code> migration step before using control paths). Each step&#x27;s manifest lists those nested locations as <code>assetNestedLocations</code>. (PR #2514)</p>
-</li>
-<li class="">
-<p><strong>Isaac Lab skips nested assets&#x27; files</strong> — An Isaac Lab run that sets <code>trainingConfig.stageAssetPaths</code> stages only files of the run&#x27;s own asset, not files of an asset stored inside its folder, and those files do not count toward the staging limits. An evaluation&#x27;s checkpoint discovery passes over such files, and a <code>checkpointPath</code> or <code>customEnvironmentPath</code> that names one, or that is not a plain path to a file in the asset (a URI, <code>?</code>, <code>#</code>, or a <code>.</code>, <code>..</code> or empty segment), is refused. While the asset location index is not ready, a run that uses one of these fails before its job is submitted. (PR #2531)</p>
-</li>
-<li class="">
-<p><strong>Isaac Lab stages the whole asset</strong> — An Isaac Lab run whose <code>stageAssetPaths</code> names the whole asset (<code>/</code>) stages it instead of failing in the container. (issue #2542)</p>
-</li>
-<li class="">
-<p><strong>Physna file sync checks the forwarding registration</strong> — The Physna add-on carries each event&#x27;s registration stamp to file attribution, like the other file-indexer consumers, so a bucket registered twice no longer syncs one file from both registrations. (issue #2395)</p>
+<p><strong>Cosmos control paths stay in the run&#x27;s own asset</strong> — A Cosmos 3 control video path is read only within the run&#x27;s asset, and a Cosmos Transfer control path only when the manifest names the asset root; a control path must be a file of the run&#x27;s own asset, not of an asset stored inside its folder; and no control path is available for a step whose input file an earlier step produced, or while the asset location index is not ready (after an upgrade, run the <code>assetLocationIndex</code> migration step before using control paths). Each step&#x27;s manifest lists those nested locations as <code>assetNestedLocations</code>. (PR #2481, PR #2514)</p>
 </li>
 <li class="">
 <p><strong>Physna client does not follow redirects</strong> — The Physna Sync add-on&#x27;s client treats a <code>3xx</code> answer from the Physna API or its token endpoint as a failed request instead of following it. (PR #2533)</p>
@@ -2295,12 +1983,6 @@
 </li>
 <li class="">
 <p><strong>Garnet entities say where an asset&#x27;s files are</strong> — The Garnet Framework add-on&#x27;s <code>VAMSAsset</code> entity carries <code>assetLocation</code> (the stored location, or the folder the registration&#x27;s layout derives) and <code>VAMSDatabase</code> carries <code>assetLayout</code>, so a consumer can find an asset&#x27;s files on a <code>{databaseId}/{assetId}</code> registration or an existing bucket folder. (issue #2398)</p>
-</li>
-<li class="">
-<p><strong>Metadata edits follow the PUT grant</strong> — The asset and file metadata editors offer the controls that change or clear a stored field, and Bulk Edit, only to a role allowed PUT on the metadata route, and Add Row only to a role allowed POST, so a role with POST and no PUT is not offered a save the API refuses. (issue #2495)</p>
-</li>
-<li class="">
-<p><strong>Asset link metadata follows the role&#x27;s grants</strong> — The asset-link metadata editor offers Add Row only to a role allowed POST on its route, Edit, Clear and Bulk Edit only to one allowed PUT, and row delete only to one allowed DELETE, and is read-only for a role allowed none of them, instead of offering a save the API refuses. (issue #2510)</p>
 </li>
 <li class="">
 <p><strong>Physna Sync endpoint host check</strong> — The Physna Sync <code>apiBaseEndpoint</code> and <code>authTokenEndpoint</code> share the Miris API base URL&#x27;s host check: trailing dots are removed from the host name, and names with no dot, <code>.localdomain</code> names and unspecified, shared, IPv6 link-local, IPv4-mapped, IPv4-compatible and NAT64 addresses are refused as well. The EDH Workstations API endpoint check uses the same host name normalization and still accepts private addresses. It also refuses unspecified and IPv6 link-local addresses, host names that start <code>0.</code>, loopback, link-local and unspecified addresses written as IPv4-mapped, IPv4-translated, IPv4-compatible or NAT64 (<code>64:ff9b::/96</code>, and that layout in <code>64:ff9b:1::/48</code>) IPv6 addresses, and the loopback names of a default hosts file: <code>localhost4</code>, <code>localhost6</code>, <code>ip6-localhost</code>, <code>ip6-loopback</code>, and each of these or <code>localhost</code> followed by <code>.localdomain</code>, <code>.localdomain4</code> or <code>.localdomain6</code>. (PR #2498)</p>
@@ -2318,22 +2000,7 @@
 <p><strong>Backend validators, delete warnings and archive reporting</strong> — A template delete warning names a referencing workflow only to a caller who may read it and counts the others (the delete is unchanged). A bulk download request that is over the response budget from its keys alone is refused before any URL is signed. Cognito password reset, user update and user delete refuse the reserved system user ID, as create does. A failed asset archive reports how many delete markers could not be removed, and the archive error response carries that text. The permanent prefix delete refuses an empty or root prefix. (PR #2678)</p>
 </li>
 <li class="">
-<p><strong>Guardrail interventions leave a log marker; SNS route documented</strong> — A file or embedding that the Amazon Bedrock guardrail blocks is still reported skipped, and each time the GenAI metadata pipeline writes <code>analysis-skipped.json</code> or <code>embedding-skipped.json</code> it also logs one warning with <code>event</code> <code>guardrail_intervention</code>, the error <code>code</code> and the results file name as <code>step</code>, as top-level keys of the JSON log line, so the metric filter <code>{ $.event = &quot;guardrail_intervention&quot; }</code> can alarm on those skips. A video window the guardrail blocks logs a plain warning without the marker. The networking page names the Amazon SNS route that the notification, compliance, indexing, subscription and asset deletion functions need with <code>useForAllLambdas = true</code> and <code>addVpcEndpoints = false</code>. (PR #2674, PR #2682, issue #2680)</p>
-</li>
-<li class="">
-<p><strong>GR00T skips nested assets&#x27; files</strong> — A GR00T fine-tuning or evaluation run downloads only the files of its own asset, not the files of an asset stored inside its folder: they are left out of the asset download, of the newest-checkpoint discovery and of the checkpoint download, and a <code>datasetPath</code> or <code>checkpointFolder</code> that such an asset holds fails the run with a message. <code>checkpointFolder</code> must be a plain folder path within the asset (it need not start with <code>gr00tOutput_</code>). While the asset location index is not ready, a GR00T run fails before its GPU job starts (after an upgrade, run the <code>assetLocationIndex</code> migration step first). A run that used the files of a nested asset through its parent asset must run on that asset instead. Each step&#x27;s manifest lists those nested locations as <code>assetNestedLocations</code>. (PR #2676)</p>
-</li>
-<li class="">
-<p><strong>GenAI metadata records S3 user metadata as text</strong> — The SYSTEM GenAI metadata pipeline decodes a non-ASCII S3 user-metadata value (returned by Amazon S3 as RFC 2047 encoded words) before recording it in <code>sys_file.s3Metadata</code>, and cuts it to 500 characters of the decoded text, so no value is stored encoded or cut inside an encoded word. (PR #2659, issue #2593)</p>
-</li>
-<li class="">
-<p><strong>Copy, move and rename name the metadata limit</strong> — A copy, move or rename whose destination user metadata is over the 2 KB Amazon S3 limit answers <code>400</code> with the message that names the limit, as unarchive, version revert and set primary type do, instead of a generic failure. (PR #2721, issue #2665)</p>
-</li>
-<li class="">
-<p><strong>Bulk download keys that do not sign no longer count against the size check</strong> — The check that refuses an over-budget bulk download before any URL is signed counts only the file list, so a request with many long keys that do not exist or cannot be downloaded is answered with those keys reported as failed, instead of being refused as too large. (PR #2718, issue #2690)</p>
-</li>
-<li class="">
-<p><strong>No empty database from a late create event</strong> — Bucket sync checks that an object still exists before it resolves the database for a new asset, so a create event that arrives after the object was deleted no longer leaves an empty auto-generated database behind. (PR #2717, issue #2709)</p>
+<p><strong>Guardrail interventions leave a log marker; SNS route documented</strong> — A file or embedding that the Amazon Bedrock guardrail blocks is still reported skipped, and each time the GenAI metadata pipeline writes <code>analysis-skipped.json</code> or <code>embedding-skipped.json</code> it also logs one warning with <code>event</code> <code>guardrail_intervention</code>, the error <code>code</code> and the results file name as <code>step</code>, as top-level keys of the JSON log line, so the metric filter <code>{ $.event = &quot;guardrail_intervention&quot; }</code> can alarm on those skips. A video window the guardrail blocks logs a plain warning without the marker. The networking page names the Amazon SNS route that the notification, compliance, indexing, subscription and asset deletion functions need with <code>useForAllLambdas = true</code> and <code>addVpcEndpoints = false</code>. (PR #2674, PR #2682)</p>
 </li>
 </ul>
 <p><strong>Documentation:</strong></p>
