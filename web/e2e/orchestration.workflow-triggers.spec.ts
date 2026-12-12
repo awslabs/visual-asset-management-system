@@ -8,8 +8,8 @@
  * delete a file-upload trigger, and the form's own checks.
  *
  * Each case creates its own workflow in a scratch database (`support/scratchData.ts`), built on whichever
- * pipeline the deployment already lists, and removes it afterwards. It skips with the reason when the role
- * may not create databases or workflows, or the deployment lists no pipeline. Which controls the page
+ * GLOBAL pipeline the deployment already lists, and removes it afterwards. It skips with the reason when
+ * the role may not create databases or workflows, or the deployment lists no GLOBAL pipeline. Which controls the page
  * offers follows the role: the cases read the role's allowed routes from the API and expect the Add
  * button exactly when the trigger route is allowed.
  *
@@ -42,10 +42,20 @@ interface WorkflowSetup {
 }
 
 async function createWorkflow(scratch: Scratch): Promise<WorkflowSetup> {
-    const pipelines = itemsOf((await scratch.api.get("/pipelines")).body).filter(
-        (p: any) => p?.pipelineId && !p.archived
+    // A workflow may name only GLOBAL pipelines or pipelines of its own database: the API refuses
+    // a pipeline of another database with 400.
+    const pipelines = itemsOf((await scratch.api.get("/pipelines")).body).filter((p: any) => {
+        const databaseId = p?.databaseId ?? p?.pipelineDatabaseId;
+        return (
+            p?.pipelineId &&
+            !p.archived &&
+            (databaseId === "GLOBAL" || databaseId === scratch.databaseId)
+        );
+    });
+    test.skip(
+        pipelines.length === 0,
+        "This deployment lists no GLOBAL pipeline to build a workflow on"
     );
-    test.skip(pipelines.length === 0, "This deployment lists no pipeline to build a workflow on");
     const pipeline = pipelines[0];
     const pipelineDatabaseId = pipeline.databaseId ?? pipeline.pipelineDatabaseId;
     const templates = itemsOf(
