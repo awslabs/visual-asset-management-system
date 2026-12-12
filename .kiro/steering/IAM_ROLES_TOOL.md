@@ -1,0 +1,42 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["tools/VamsIamRoles/**"]
+---
+
+# vams-iam-roles (tools/VamsIamRoles) Development Rules
+
+`vams-iam-roles` is a standalone Python tool for IAM teams that must create every role before VAMS is deployed
+(`app.iamRoleConfig.useCustomVamsStackRoles` with `vamsStacks.precreatedRoles`). It reads a `cdk.out` folder produced by
+`npx cdk synth` and writes a plan of roles, a `precreatedRoles` mapping and a review file.
+
+> **Steering Document Sync (bidirectional):** This document mirrors `tools/VamsIamRoles/CLAUDE.md`. Whenever you change a rule, pattern or convention here, make the equivalent change in that file in the same change, and the other way round.
+
+## Project facts
+
+-   Not part of `vamscli`: it runs before any deployment and talks to no VAMS API. It does not import `vamscli`.
+-   Never runs CDK and never needs the VAMS repository: the input is the bundle the deploying team hands over.
+-   Standard library only (`dependencies = []`). Python `>=3.12`, the minimum `tools/VamsCLI` declares. `pathlib` only, no shell calls, output files written as bytes with `\n` line ends.
+-   Version bound to VAMS: `vams_iam_roles/__init__.py` `__version__` rolls with the other version files (root `CLAUDE.md` "Rolling the VAMS version"; `infra/test/config/vamsVersionSync.test.ts` checks it).
+-   Commands: `inspect`, `plan`, `diff`. Exit codes: 0 ok, 1 usage, 2 unsupported input, 3 unresolved reference or token, 4 policy findings, 5 trust guard refused, 10 diff additions or option changes, 11 diff removals or a trust change, 70 internal error.
+
+## Rules
+
+1.  No customer, sandbox or account names or ids in code, defaults, tests, fixtures or docs (fixtures use account `111111111111` and base stack name `example`).
+2.  Deterministic output: sorted keys, no timestamp or absolute path in the plan body, no CDK token number. A test compares two runs byte for byte.
+3.  Every reference resolves from `REF_TABLE` in `resolver.py` or is an error (exit 3). No `*<name>*` fallback. A new CloudFormation type or attribute is one table entry plus a test; a new CDK token kind is a new branch in `Resolver._token_resource` with a test.
+4.  The trust guard (`trust.py`) has no bypass flag. A change to it needs a test for the case it adds and keeps every case in `tests/test_trust.py` passing. A failed guard writes no file.
+5.  An Allow on `Resource: "*"` is no finding only for `NO_RESOURCE_LEVEL_ACTIONS` (an action that takes resource types is never on it); every other one, every leading wildcard, type-wide scope, token replaced by position, object placeholder and nameless role ARN is a REVIEW finding that `--fail-on-wildcard` turns into exit 4. A Deny on `*` is no finding.
+6.  Messages carry no secret: no CDK token text, no policy body, no credential at any log level.
+7.  Supported formats are an explicit list in `bundle.py`; a format outside it is exit 2. Adding one is an entry plus a golden bundle. `infra/test/config/vamsIamRolesToolFormat.test.ts` fails when the cloud assembly major that the installed `aws-cdk-lib` writes, or its major, is not in that list.
+8.  Golden bundles in `tests/fixtures/golden/<cell>/` are reduced real synths (`tests/fixtures/build_golden.py`); after an intended output change run `tests/fixtures/regenerate_expected.py` and review the diff of `expected/`.
+9.  A new or changed command, option, exit code or output file updates `README.md`, the docs-site user guide (documentation follows in a later change), `tools/VamsIamRoles/CLAUDE.md`, this document, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.
+10. The tool changes no VAMS authorization decision.
+
+## Testing
+
+```bash
+cd tools/VamsIamRoles
+python -m unittest discover -s tests -v
+```
+
+The suite is offline and needs no AWS credentials. CI runs it on Ubuntu with Python 3.12 (the minimum) and 3.13 (job `vamsiamroles-test`) and on Windows and macOS with 3.13 (job `vamsiamroles-desktop-test`; the setup-python manifest has no 3.12 build for those systems). `infra/test/ci/ciWorkflow.test.ts` allows that one job off Ubuntu and checks its Python release against a recorded list; every other job stays on the Ubuntu list.
