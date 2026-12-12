@@ -70,8 +70,12 @@ _PAD_BYTES = 64
 
 # Per-process state. "key" is the derived AES key and "aead" the AESGCM built from it, both made
 # once on the first token issued or read in the process; "client" is the Secrets Manager client.
-# Nothing is cached when the read fails, so the next request tries again.
-_state: Dict[str, Any] = {"binding": None, "key": None, "aead": None, "aead_key": None, "client": None}
+# A failed read caches no key. "failure" holds the failed read's error message and the monotonic time
+# it failed, so reads in the next KEY_FAILURE_RETRY_SECONDS fail at once instead of each waiting out
+# the connect timeouts again; after that window the next request reads again.
+_state: Dict[str, Any] = {"binding": None, "key": None, "aead": None, "aead_key": None, "client": None,
+                          "failure": None}
+KEY_FAILURE_RETRY_SECONDS = 5.0
 
 
 class InvalidPagingTokenError(VAMSGeneralErrorResponse):
@@ -135,12 +139,12 @@ def _secrets_client():
         import boto3
         from botocore.config import Config as BotoConfig
 
-        # botocore's standard retry mode (3 attempts with backoff). Short connect and read timeouts
+        # botocore's standard retry mode (2 attempts with backoff). Short connect and read timeouts
         # bound a read that cannot reach Secrets Manager (for example a VPC with no route to it) to
         # seconds, well inside the Lambda timeout.
         client = boto3.client(
             "secretsmanager",
-            config=BotoConfig(connect_timeout=2, read_timeout=5, retries={"mode": "standard"}),
+            config=BotoConfig(connect_timeout=2, read_timeout=5, retries={"mode": "standard", "max_attempts": 2}),
         )
         _state["client"] = client
     return client
@@ -193,7 +197,15 @@ def _derive_key(secret: str) -> bytes:
 def _key() -> bytes:
     key = _state.get("key")
     if key is None:
-        key = _derive_key(_read_secret())
+        failure = _state.get("failure")
+        if failure and time.monotonic() - failure[0] < KEY_FAILURE_RETRY_SECONDS:
+            raise PagingTokenUnavailableError(failure[1])
+        try:
+            key = _derive_key(_read_secret())
+        except PagingTokenUnavailableError as e:
+            _state["failure"] = (time.monotonic(), str(e))
+            raise
+        _state["failure"] = None
         _state["key"] = key
     return key
 

@@ -615,7 +615,7 @@ class TestPagingOnTheSealedToken:
 
     def test_a_key_that_cannot_be_read_is_a_500_naming_nothing(self, monkeypatch):
         monkeypatch.delenv(pagingToken.SECRET_ARN_ENV, raising=False)
-        pagingToken._state.update(key=None, aead=None, aead_key=None, client=None)
+        pagingToken._state.update(key=None, aead=None, aead_key=None, client=None, failure=None)
 
         status, body, _read = _call(self._ROWS, 2)
 
