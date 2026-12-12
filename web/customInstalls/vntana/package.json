@@ -20,6 +20,9 @@
         "webpack": "^5.112.2",
         "webpack-cli": "^5.1.4"
     },
+    "engines": {
+        "node": ">=22.12"
+    },
     "overrides": {
         "css-what": "8.1.0"
     }

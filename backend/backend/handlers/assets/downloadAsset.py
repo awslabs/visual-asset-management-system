@@ -4,6 +4,7 @@
 import os
 import boto3
 import json
+from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor
 from boto3.dynamodb.conditions import Key
 from botocore.config import Config
@@ -273,6 +274,22 @@ def bulk_response_bytes(response):
     """
     return len(json.dumps(json.dumps(response.dict())))
 
+def estimate_bulk_response_bytes(keys):
+    """A lower bound on the size of the bulk response for these keys, from the keys alone.
+
+    Counts, per key, its entry in the file list and its percent-encoded form in the URL, encoded the
+    way bulk_response_bytes measures them. Everything else in the response (URL host, prefix,
+    signature, disposition) is left out on purpose, so a request refused on this figure would also
+    be refused by the exact check after signing.
+    shortcut: a lower bound, so a request near the budget is still caught only after signing.
+    """
+    total = 0
+    for entry in keys:
+        raw_key = entry['key']
+        # json.dumps(json.dumps(k)) adds a 6-character wrapper that the whole response only pays once
+        total += len(json.dumps(json.dumps(raw_key))) - 6 + len(quote(raw_key, safe="/~"))
+    return total
+
 def download_asset_files_bulk(databaseId, assetId, request_model):
     """Generate download URLs for multiple files of the same asset
 
@@ -290,6 +307,14 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
         DownloadAssetResponseModel instance with per-file entries
     """
     asset_bucket, asset_base_key = get_distributable_asset_context(databaseId, assetId)
+
+    # Refuse an over-budget request before any URL is signed. The exact check after signing stays as
+    # the backstop; this one only saves the signing work and cannot refuse a request that would fit.
+    if estimate_bulk_response_bytes(request_model.keys) > MAX_DOWNLOAD_RESPONSE_BYTES:
+        logger.warning("Bulk download request over the response budget; request refused",
+                       extra={'keyCount': len(request_model.keys)})
+        raise VAMSGeneralErrorResponse(
+            "Download request too large; split the keys across several requests")
 
     def _sign_one(entry):
         # entry is {'key': str, 'versionId': Optional[str]} (normalized in the model)

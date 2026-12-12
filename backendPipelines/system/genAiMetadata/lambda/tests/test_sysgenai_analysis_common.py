@@ -15,6 +15,7 @@ cut, the whole-line budget) is pinned once here; the GeoJSON type names are pinn
 classifier's set the same way the status file name is pinned to the backend constant."""
 
 import importlib.util
+import io
 import json
 import os
 
@@ -110,6 +111,54 @@ class TestExecutionStatus:
         common.write_execution_status(s3, "s3://abkt/results/", common.ERROR_BEDROCK_MODEL, "x" * 5000)
         body = s3.json_at("abkt", "results/execution.status.json")
         assert len(body["cause"]) == common.STATUS_CAUSE_MAX_CHARS == 1024
+
+
+@pytest.mark.unit
+class TestGuardrailInterventionLogMarker:
+    def test_a_skipped_record_logs_the_fixed_marker_without_the_file_or_the_cause(self):
+        s3 = h.FakeS3()
+        common.logger.reset_mock()
+        common.write_skipped_record(s3, "s3://abkt/results/", common.ERROR_BEDROCK_GUARDRAIL_INTERVENED,
+                                    "prompt attack on secret-file.txt")
+        assert s3.json_at("abkt", "results/analysis-skipped.json")["status"] == "SKIPPED"
+        common.logger.warning.assert_called_once()
+        record = common.logger.warning.call_args.kwargs["extra"]
+        assert record["event"] == "guardrail_intervention"
+        assert record["code"] == "BedrockGuardrailIntervened"
+        assert record["step"] == "analysis-skipped.json"
+        assert "secret-file" not in json.dumps(record)
+
+    def test_the_embedding_step_is_named_by_its_results_file(self):
+        common.logger.reset_mock()
+        common.write_skipped_record(h.FakeS3(), "s3://abkt/results/", common.ERROR_BEDROCK_GUARDRAIL_INTERVENED, "x",
+                                    filename=common.EMBEDDING_SKIPPED_RESULTS_FILENAME)
+        assert common.logger.warning.call_args.kwargs["extra"]["step"] == "embedding-skipped.json"
+
+    def test_the_log_line_carries_the_marker_keys_at_the_top_level(self, monkeypatch):
+        """The documented metric filter ``{ $.event = "guardrail_intervention" }`` matches the emitted JSON line."""
+        pytest.importorskip("aws_lambda_powertools")
+        spec = importlib.util.spec_from_file_location(
+            "sysgenai_real_logger", os.path.join(h.LAMBDA_DIR, "customLogging", "logger.py"))
+        real = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(real)
+        stream = io.StringIO()
+        monkeypatch.setattr(common, "logger", real.safeLogger(service="ShapeTest", stream=stream))
+        common.write_skipped_record(h.FakeS3(), "s3://abkt/results/", common.ERROR_BEDROCK_GUARDRAIL_INTERVENED,
+                                    "prompt attack on secret-file.txt")
+        line = json.loads(stream.getvalue().strip().splitlines()[-1])
+        assert line["event"] == "guardrail_intervention"
+        assert line["code"] == "BedrockGuardrailIntervened"
+        assert line["step"] == "analysis-skipped.json"
+        assert line["level"] == "WARNING"
+        assert not isinstance(line["message"], dict)
+        assert "secret-file" not in stream.getvalue()
+
+    def test_other_bedrock_failures_write_no_skipped_record_and_no_marker(self):
+        s3 = h.FakeS3()
+        common.logger.reset_mock()
+        assert not common.is_content_filter_block(common.ERROR_BEDROCK_MODEL)
+        common.write_execution_status(s3, "s3://abkt/results/", common.ERROR_BEDROCK_MODEL, "boom")
+        common.logger.warning.assert_not_called()
 
 
 @pytest.mark.unit

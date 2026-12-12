@@ -1,0 +1,39 @@
+{
+  "Resources": {
+    "AOSOpenSearchDomainCFB4AC01": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-gov-west-1/SearchBuilder/AOS/OpenSearchDomain/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_317"
+            },
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_84"
+            }
+          ]
+        }
+      },
+      "Type": "AWS::OpenSearchService::Domain"
+    },
+    "AssetIndexerSqsQueue13459530": {
+      "Metadata": {
+        "aws:cdk:path": "vams-core-example-us-gov-west-1/SearchBuilder/AssetIndexerSqsQueue/Resource",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_27"
+            }
+          ]
+        }
+      },
+      "Properties": {
+        "QueueName": "vams-example-us-gov-west-1-assetIndexer"
+      },
+      "Type": "AWS::SQS::Queue"
+    }
+  }
+}

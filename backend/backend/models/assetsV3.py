@@ -6,6 +6,7 @@ import re
 import unicodedata
 from customLogging.logger import safeLogger
 from common.validators import (
+    has_dot_dot_segment,
     bucket_existing_key_pattern,
     filename_pattern,
     id_pattern,
@@ -354,7 +355,7 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
 
         # Reject path traversal sequences in bucketExistingKey (defense-in-depth)
         bucket_existing_key = values.get('bucketExistingKey', None)
-        if bucket_existing_key and '..' in bucket_existing_key:
+        if bucket_existing_key and has_dot_dot_segment(bucket_existing_key):
             message = "bucketExistingKey cannot contain path traversal sequences"
             logger.error(message)
             raise ValueError(message)

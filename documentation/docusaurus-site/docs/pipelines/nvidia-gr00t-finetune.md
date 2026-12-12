@@ -104,7 +104,7 @@ graph LR
 
 1. **Model Download and Caching (First Run Only)** -- On the first pipeline execution, the container downloads the GR00T-N1.5-3B model from HuggingFace to Amazon EFS. Subsequent runs reuse the cached model from EFS with S3 backup.
 
-2. **Asset Download** -- The container downloads all asset files from S3 to a local working directory, excluding any previous training output folders (`gr00tOutput_*`). Previous outputs are never deleted from S3 -- they are only excluded from the local download.
+2. **Asset Download** -- The container downloads all asset files from S3 to a local working directory, excluding any previous training output folders (`gr00tOutput_*`) and the files of assets stored inside the run's asset (see [Assets Stored Inside the Run Asset](#assets-stored-inside-the-run-asset)). Previous outputs are never deleted from S3 -- they are only excluded from the local download.
 
 3. **Configuration Resolution** -- Training configuration resolves through a 3-tier priority system:
 
@@ -381,6 +381,16 @@ By default, the pipeline looks for training data in a `dataset/` subfolder withi
 -   **`gr00t_config.json`:** Set `"datasetPath": "my-custom-folder"` (Priority 1)
 -   **Template configuration body:** Set `"datasetPath": "my-custom-folder"` (Priority 2)
 -   **Asset metadata:** Set the `GROOT_DATASET_PATH` key (Priority 3)
+
+### Assets Stored Inside the Run Asset
+
+An asset can be stored inside the S3 location of another asset (for example assets synced from folders of one bucket, or an asset registered on a folder of an existing bucket). A run on the outer asset downloads only the outer asset's own files: the files of every asset stored inside it are left out of the dataset download, of the checkpoint discovery and of the checkpoint download, whatever the role of the user who started the run. VAMS lists those assets in the run's input manifest (`assetNestedLocations`), and the container reads that list from the manifest, never from the pipeline definition.
+
+-   A `datasetPath` that names a folder of an asset stored inside the run asset (set in the template, in the asset metadata or in `gr00t_config.json`) fails the run with a message, before training starts. The default `dataset` folder counts too when another asset holds it. Run the pipeline on that asset instead, or move the dataset into the run asset.
+-   An evaluation never picks a `gr00tOutput_*` folder that another asset holds as the newest checkpoint, and a `checkpointFolder` that names a folder another asset holds fails the run. A `checkpointFolder` must be a plain folder path within the asset (no URI scheme, backslash, absolute path, control character, `.`, `..` or empty segment, encoded `%2e`, `%2f` or `%5c`, and at most 1,024 bytes). It does not have to start with `gr00tOutput_`, so a checkpoint you placed in the asset yourself can be evaluated.
+-   The run needs the list. While the asset location index is not ready, when its read fails, or when more than 2,000 assets are stored inside the run asset, the run fails before its GPU job starts with a message that names these causes. After an upgrade from a release without the index, run the `assetLocationIndex` migration step before starting a GR00T run.
+-   The container logs only how many locations it left out and, if its check of the downloaded files finds one that belongs to another asset, how many files it removed before it stops the run. It never logs a file name of another asset.
+-   Each pattern the container hands to `aws s3 sync` is checked for every downloaded file, so a run on an asset with very many files and nested assets spends extra time in the download step (about 10 seconds per 2,000 files for 2,000 stored locations on one core).
 
 ### gr00t_config.json
 

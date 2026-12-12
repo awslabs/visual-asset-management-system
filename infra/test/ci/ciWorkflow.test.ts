@@ -120,6 +120,15 @@ const PYTHON_BUILT_FOR_EVERY_UBUNTU_IMAGE = [
  * A pinned release must be on the list. A minor-only version (`3.13`) resolves to that minor's
  * newest release in the manifest, so it needs one release of that minor on the list.
  */
+/**
+ * Python releases the same manifest has windows x64 and macOS (arm64 and x64) builds for, read on
+ * 2026-12-10. Release 3.12.x has none for either system, so the desktop job runs 3.13. It is the one job
+ * allowed off Ubuntu: `vamsiamroles-desktop-test` runs the offline suite of tools/VamsIamRoles there, because
+ * that tool is run by IAM teams on any desktop system. Every other job is still checked against the Ubuntu list.
+ */
+const PYTHON_BUILT_FOR_DESKTOP_IMAGES = ["3.13.13", "3.13.14", "3.13.15", "3.13.16", "3.13.17"];
+const DESKTOP_JOB = "vamsiamroles-desktop-test";
+
 const hasBuildOnEveryUbuntuImage = (version: string): boolean =>
     /^\d+\.\d+\.\d+$/.test(version)
         ? PYTHON_BUILT_FOR_EVERY_UBUNTU_IMAGE.includes(version)
@@ -245,27 +254,50 @@ describe("CI workflow", () => {
     });
 
     describe("Python setup", () => {
-        const versions = setupPythonVersions(text);
+        const desktopJob =
+            new RegExp(`^ {4}${DESKTOP_JOB}:\\n[\\s\\S]*?(?=\\n {4}\\S|$(?![\\s\\S]))`, "m").exec(
+                text
+            )?.[0] ?? "";
+        // Every check below except the desktop one runs on the workflow without that job.
+        const ubuntuText = text.replace(desktopJob, "");
+        const versions = setupPythonVersions(ubuntuText);
 
         test("every setup-python step is found and sets python-version (control)", () => {
             expect(versions.length).toBeGreaterThan(0);
             expect(versions.length).toBe(
-                (text.match(/uses:\s*actions\/setup-python@/g) ?? []).length
+                (ubuntuText.match(/uses:\s*actions\/setup-python@/g) ?? []).length
             );
             versions.forEach((version) => expect(version).toMatch(/\S/));
         });
 
         test("every job runs on an Ubuntu image the recorded build list covers", () => {
-            const images = [...text.matchAll(/^\s+runs-on:\s*(\S+)\s*$/gm)].map((m) => m[1]);
+            const images = [...ubuntuText.matchAll(/^\s+runs-on:\s*(\S+)\s*$/gm)].map((m) => m[1]);
             expect(images.length).toBeGreaterThan(0);
             // A runs-on that is not a single literal label (a matrix expression, a list, a label
             // array) is not read above, so it would pass unchecked; every runs-on must be read.
-            expect(images.length).toBe((text.match(/^\s+runs-on:/gm) ?? []).length);
+            expect(images.length).toBe((ubuntuText.match(/^\s+runs-on:/gm) ?? []).length);
             images.forEach((image) => {
                 expect(["ubuntu-latest", "ubuntu-22.04", "ubuntu-24.04", "ubuntu-26.04"]).toContain(
                     image
                 );
             });
+        });
+
+        test("the one desktop job runs a matrix of Windows and macOS images on a recorded Python release", () => {
+            expect(desktopJob).not.toBe("");
+            expect(desktopJob).toMatch(/^\s+runs-on: \$\{\{ matrix\.os \}\}$/m);
+            const os = /^\s+os: \[([^\]]*)\]$/m.exec(desktopJob)?.[1] ?? "";
+            const images = os.split(",").map((image) => image.trim());
+            expect(images.length).toBeGreaterThan(0);
+            images.forEach((image) => expect(["windows-latest", "macos-latest"]).toContain(image));
+            const [version, ...more] = setupPythonVersions(desktopJob);
+            expect(more).toEqual([]);
+            expect(PYTHON_BUILT_FOR_DESKTOP_IMAGES).toContain(version);
+            // The suite is the one the Ubuntu job runs: same command, same directory.
+            expect(desktopJob).toContain("working-directory: tools/VamsIamRoles");
+            expect(desktopJob).toContain("python -m unittest discover -s tests -v");
+            // Control: the exemption covers this job only, so it grants nothing to another job.
+            expect(text.match(/^\s+runs-on:\s*\$\{\{/gm) ?? []).toHaveLength(1);
         });
 
         test("every setup-python version has a build on every Ubuntu runner image", () => {

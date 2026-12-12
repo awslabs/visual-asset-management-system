@@ -87,7 +87,8 @@ from models.assetsV3 import (
     CopyFileRequestModel, ArchiveFileRequestModel, UnarchiveFileRequestModel, DeleteFileRequestModel,
     FileOperationResponseModel, RevertFileVersionRequestModel, RevertFileVersionResponseModel,
     SetPrimaryFileRequestModel, SetPrimaryFileResponseModel, CreateFolderRequestModel, CreateFolderResponseModel,
-    DeleteAssetPreviewResponseModel, DeleteAuxiliaryPreviewAssetFilesRequestModel, DeleteAuxiliaryPreviewAssetFilesResponseModel
+    DeleteAssetPreviewResponseModel, DeleteAuxiliaryPreviewAssetFilesRequestModel, DeleteAuxiliaryPreviewAssetFilesResponseModel,
+    MAX_DOWNLOAD_RESPONSE_BYTES
 )
 from handlers.assets.assetVersions import validate_asset_version_exists, get_all_asset_versions
 from common.compliance.quarantineGuard import (
@@ -754,7 +755,8 @@ def classify_move_change_source(source_path, dest_path):
     dest_parent = dest_path.rsplit("/", 1)[0] if "/" in dest_path else ""
     return VAMS_CHANGE_SOURCE_FILE_RENAME if src_parent == dest_parent else VAMS_CHANGE_SOURCE_FILE_MOVE
 
-def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, source_asset_id: str = None, source_database_id: str = None, dest_asset_id: str = None, dest_database_id: str = None, change_source: str = None, change_user_id: str = None, source_rel_path: str = None) -> bool:
+def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, source_asset_id: str = None, source_database_id: str = None, dest_asset_id: str = None, dest_database_id: str = None, change_source: str = None, change_user_id: str = None, source_rel_path: str = None,
+                   raise_metadata_refusal: bool = False) -> bool:
     """Copy an S3 object from one location to another, handling large files with multipart copy
 
     Args:
@@ -769,9 +771,14 @@ def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
         change_source: Change source for provenance tracking (optional)
         change_user_id: User ID for provenance tracking (optional)
         source_rel_path: Source relative path for provenance tracking (optional)
+        raise_metadata_refusal: Raise the metadata refusal message instead of returning False when
+            Amazon S3 cannot store the destination's user metadata (optional)
 
     Returns:
         True if successful, False otherwise
+
+    Raises:
+        VAMSGeneralErrorResponse: With ``raise_metadata_refusal``, when the user metadata is refused
     """
     try:
         # Check if we need to update metadata (when copying to a different asset or tracking provenance)
@@ -825,6 +832,9 @@ def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
             )
         return True
     except Exception as e:
+        if raise_metadata_refusal and is_metadata_refusal(e):
+            logger.warning(f"Object metadata refused copying S3 object to {dest_key}: {type(e).__name__}")
+            raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
         logger.exception(f"Error copying S3 object from {source_key} to {dest_key}: {e}")
         return False
 
@@ -1207,10 +1217,16 @@ def delete_s3_prefix_all_versions(bucket: str, prefix: str, location: Optional[s
         List of deleted file keys
 
     Raises:
-        S3PrefixDeleteIncomplete: The prefix could not be listed, or a key keeps a version or delete
+        S3PrefixDeleteIncomplete: The prefix is empty or the root, or the prefix could not be listed, or a key keeps a version or delete
             marker. It names the keys that were deleted and the keys that were not. A bucket that does
             not exist is an empty listing, not a failure.
     """
+    # An empty or root prefix names the whole bucket, never one asset's files: refuse it before anything is
+    # listed, with nothing deleted. The same refusal applies to a root location, which would list from the root.
+    if not normalize_location(prefix) or not normalize_location(location if location is not None else prefix):
+        logger.error("Refusing to delete all versions under an empty or root prefix")
+        raise S3PrefixDeleteIncomplete([], [])
+
     # Collect unique keys across all pages (versions and delete markers)
     keys_to_delete = []
     processed_keys = set()
@@ -1391,7 +1407,7 @@ def validate_cross_asset_permissions(source_asset: Dict, dest_asset: Dict, claim
 
 def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, change_source: str = None,
                    change_user_id: str = None, from_db: str = None, from_asset: str = None, from_path: str = None,
-                   marker_history: Optional[Dict] = None) -> bool:
+                   marker_history: Optional[Dict] = None, raise_metadata_refusal: bool = False) -> bool:
     """Move an S3 object from one location to another
 
     Args:
@@ -1404,9 +1420,14 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
         from_db/from_asset/from_path: Source provenance for move/rename (optional)
         marker_history: databaseId, assetId, path (the source's listed path), changeSource and userId of the
             delete marker the move leaves at the source, recorded in the file version history (optional)
+        raise_metadata_refusal: Raise the metadata refusal message instead of returning False when
+            Amazon S3 cannot store the destination's user metadata; the source is left in place (optional)
 
     Returns:
         True if successful, False otherwise
+
+    Raises:
+        VAMSGeneralErrorResponse: With ``raise_metadata_refusal``, when the user metadata is refused
     """
     try:
         # Check if we need to update metadata for provenance tracking
@@ -1464,6 +1485,9 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
 
         return True
     except Exception as e:
+        if raise_metadata_refusal and is_metadata_refusal(e):
+            logger.warning(f"Object metadata refused moving S3 object to {dest_key}: {type(e).__name__}")
+            raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
         logger.exception(f"Error moving S3 object from {source_key} to {dest_key}: {e}")
         return False
 
@@ -3549,7 +3573,9 @@ def copy_file(databaseId: str, assetId: str, source_path: str, dest_path: str, d
         dest_database_id=effective_dest_db,
         change_source=VAMS_CHANGE_SOURCE_FILE_COPY,
         change_user_id=acting_user,
-        source_rel_path=source_path
+        source_rel_path=source_path,
+        # A copy whose metadata is over the Amazon S3 limit answers the message that names it
+        raise_metadata_refusal=True
     )
 
     if not success:
@@ -3734,6 +3760,8 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
         marker_history={'databaseId': databaseId, 'assetId': assetId,
                         'path': _relative_to_location(base_key, source_key),
                         'changeSource': change_source, 'userId': acting_user},
+        # A move or rename whose metadata is over the Amazon S3 limit answers the message that names it
+        raise_metadata_refusal=True,
     )
 
     if not success:
@@ -5912,6 +5940,15 @@ def handle_set_primary_file(event, context) -> APIGatewayProxyResponseV2:
         logger.exception(f"Internal error: {e}")
         return internal_error(event=event)
 
+LIST_FILES_TOO_LARGE_MESSAGE = "File list too large; request a smaller pageSize"
+
+
+def list_files_response_bytes(response) -> int:
+    """The size of a file list response as the Lambda proxy sends it: the JSON body, escaped once more
+    inside the proxy envelope (non-ASCII characters of a key cost six bytes each as \\uXXXX escapes)."""
+    return len(json.dumps(json.dumps(response.dict(), default=str)))
+
+
 def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
     """Handle GET /listFiles requests
     
@@ -5993,6 +6030,13 @@ def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
             show_archived=show_archived
         )
         
+        # Long non-ASCII keys can push a full page over the Lambda response limit, which API Gateway
+        # reports as an opaque 502. Refuse with a 400 the caller can act on, as bulk download does.
+        if list_files_response_bytes(response) > MAX_DOWNLOAD_RESPONSE_BYTES:
+            logger.warning("File list response over the response budget; request refused",
+                           extra={'itemCount': len(response.items)})
+            return validation_error(body={'message': LIST_FILES_TOO_LARGE_MESSAGE}, event=event)
+
         log_action(event, "fileList", database_id=path_params['databaseId'], asset_id=path_params['assetId'],
                    item_count=len(response.items),
                    request_parameters={**query_params, "showArchived": show_archived})

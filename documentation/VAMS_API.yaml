@@ -1174,7 +1174,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, user already exists, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, user already exists, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1211,7 +1211,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, no fields provided for update, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, no fields provided for update, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1248,7 +1248,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid userId parameter, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid userId parameter, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -1292,7 +1292,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/cognitoUserOperationResponse'
                 "400":
-                    description: Invalid parameters, confirmation not provided, the user does not exist, or Cognito user management is not available (Cognito is not enabled in this deployment).
+                    description: Invalid parameters, confirmation not provided, the user does not exist, a userId that is, or reads as, the reserved system identity (SYSTEM_USER, ignoring case, spacing and look-alike characters), or Cognito user management is not available (Cognito is not enabled in this deployment).
                     content:
                         application/json:
                             schema:
@@ -3551,7 +3551,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/fileOperationResponse"
                 "400":
-                    description: Invalid parameters, file already exists at destination, source file is archived, the source or the destination is the top-level asset folder (`/`, or a path that resolves to the asset's location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the source is the file of a single-file asset (it cannot be moved or renamed), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400.
+                    description: Invalid parameters, file already exists at destination, source file is archived, the source or the destination is the top-level asset folder (`/`, or a path that resolves to the asset's location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the source is the file of a single-file asset (it cannot be moved or renamed), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400. A move or rename whose destination object metadata would be over the 2 KB Amazon S3 limit answers the message that names the object metadata limit (it begins 'The file could not be stored'), and the source stays where it was.
                     content:
                         application/json:
                             schema:
@@ -3604,7 +3604,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/fileOperationResponse"
                 "400":
-                    description: Invalid parameters, file already exists at destination, the destination is the destination asset's top-level folder (`/`, or a path that resolves to its location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400. With app.compliance.quarantineBlocksDownload, a copy to another asset or database of a file whose asset is quarantined without an exception answers "Asset is quarantined and its files cannot be copied to another asset".
+                    description: Invalid parameters, file already exists at destination, the destination is the destination asset's top-level folder (`/`, or a path that resolves to its location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400. A copy whose destination object metadata would be over the 2 KB Amazon S3 limit answers the message that names the object metadata limit (it begins 'The file could not be stored'). With app.compliance.quarantineBlocksDownload, a copy to another asset or database of a file whose asset is quarantined without an exception answers "Asset is quarantined and its files cannot be copied to another asset".
                     content:
                         application/json:
                             schema:

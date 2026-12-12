@@ -1,0 +1,21 @@
+{
+  "vamsStacks": {
+    "generateReportOnly": false,
+    "precreatedRoles": {
+      "vams-core-example-us-east-1/AddonBuilder/AddonNestedStackEmptyLambda/ServiceRole": "vams-pcr-f0d0fc299401",
+      "vams-core-example-us-east-1/ApiBuilder/MetadataSchemaDefaultCustomResourceRole": "vams-pcr-b5e12d219299",
+      "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/BuildTrigger-CogConvert/ServiceRole": "vams-pcr-9b534c09002c",
+      "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/CodeBuild-CogConvert/Role": "vams-pcr-bc06ebd35cd7",
+      "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertContainerExecutionRole": "vams-pcr-7c6f9baabcbf",
+      "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/executeBatchJob/ServiceRole": "vams-pcr-f0ab98e72f36",
+      "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/pipelineEnd/ServiceRole": "vams-pcr-9eba7ceb4f7e",
+      "vams-core-example-us-east-1/PipelineBuilder/PcPotreeViewerBuilderNestedStack/PcPotreeViewerPipeline/PcPotreeViewerProcessing-StateMachine/Role": "vams-pcr-aa3796fc4ee3",
+      "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxCodeBuild/CodeBuild-splat-toolbox/Role": "vams-pcr-a3f78c537713",
+      "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/BatchPipeline_SplatToolbox/BatchInstanceRole": "vams-pcr-f1b20fed935f",
+      "vams-core-example-us-east-1/PipelineBuilder/SplatToolboxBuilderNestedStack/SplatToolboxPipeline/SplatToolboxProcessing-StateMachine/Role": "vams-pcr-b6d0e195de9c",
+      "vams-core-example-us-east-1/PipelineBuilder/VideoSopBomBuilderNestedStack/VideoSopBomPipeline/VideoSopBomContainerJobRole": "vams-pcr-a510b782a7d7",
+      "vams-core-example-us-east-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole": "vams-pcr-4bfaa24f5031",
+      "vams-core-example-us-east-1/VPCBuilder/Vpc/vpc-logs/IAMRole": "vams-pcr-5944544c7e5d"
+    }
+  }
+}
