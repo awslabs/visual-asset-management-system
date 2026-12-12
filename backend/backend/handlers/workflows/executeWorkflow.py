@@ -40,7 +40,7 @@ from boto3.dynamodb.conditions import Key
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 
-from common.validators import validate
+from common.validators import has_dot_dot_segment, validate
 from common.assetLocations import (
     derive_location, folder_listing_prefix, in_folder, is_folder_location, layout_fields,
     normalize_base_prefix, normalize_location, object_key_for_request, relative_path_in,
@@ -2171,12 +2171,12 @@ def _render_output_path_extension(extension, manifest, execution_context, metada
             f"template tags it repeats.")
     unescaped = _unescape_rendered_path(rendered)
     normalized = ope.normalize_output_path_extension(unescaped)
-    segments = [s for s in normalized.split("/") if s]
     # Checked on the RAW rendered text, not the normalized one: normalization collapses duplicate
     # separators, so a URI-valued tag's "s3://bucket/key" silently becomes "s3:/bucket/key" and no
     # longer looks wrong. A scheme in an output path prefix is always an authoring mistake.
     looks_like_uri = "://" in unescaped
-    invalid = (".." in segments or "\\" in normalized
+    # has_dot_dot_segment is the segment rule the output completion applies to each file key.
+    invalid = (has_dot_dot_segment(normalized) or "\\" in normalized
                or any(ord(c) < 0x20 for c in normalized)
                # A JSON-kind tag renders braces/brackets/quotes, which would become literal
                # characters in every output key.

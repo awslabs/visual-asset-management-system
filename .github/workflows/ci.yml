@@ -833,3 +833,116 @@ jobs:
             - name: Run VamsMCP pytest tests
               working-directory: tools/VamsMCP
               run: pytest -q --tb=short
+
+    # The vams-iam-roles suite (tools/VamsIamRoles), without boto3: the offline commands use the standard
+    # library only, and this job proves it (a test fails here if boto3 is importable). It runs on the tool's
+    # minimum Python (3.12) and on 3.13 here, and on Windows and macOS in the job below. The tests that
+    # need boto3 run in vamsiamroles-aws-test.
+    vamsiamroles-test:
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - name: Checkout repo
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/checkout@v4
+
+            - name: Setup Python Version (minimum)
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.12.16
+
+            - name: Run vams-iam-roles tests (Python 3.12)
+              working-directory: tools/VamsIamRoles
+              env:
+                  VAMS_IAM_ROLES_EXPECT_BOTO3: "0"
+              run: python -m unittest discover -s tests -v
+
+            - name: Setup Python Version (current)
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.13.17
+
+            - name: Run vams-iam-roles tests (Python 3.13)
+              working-directory: tools/VamsIamRoles
+              env:
+                  VAMS_IAM_ROLES_EXPECT_BOTO3: "0"
+              run: python -m unittest discover -s tests -v
+
+    # The same suite with boto3 from tools/VamsIamRoles/uv.lock (the `aws` extra), so the tests of the real
+    # Access Analyzer call shape, the client settings and the error translation run instead of being skipped.
+    vamsiamroles-aws-test:
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - name: Checkout repo
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/checkout@v4
+
+            - name: Setup Python Version (minimum)
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.12.16
+
+            # The uv version every pyproject.toml requires (`[tool.uv] required-version`), checked
+            # against the SHA-256 of its release archive. No cache: the suite installs from the lock.
+            - name: Setup uv
+              uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+              with:
+                  version: "0.13.8"
+                  checksum: 5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91 # pragma: allowlist secret
+                  enable-cache: false
+
+            - name: Install vams-iam-roles with the aws extra
+              working-directory: tools/VamsIamRoles
+              env:
+                  UV_PYTHON_DOWNLOADS: never
+              run: |
+                  uv sync --frozen --extra aws --python 3.12
+                  echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+            - name: Run vams-iam-roles tests with boto3 (Python 3.12)
+              working-directory: tools/VamsIamRoles
+              env:
+                  VAMS_IAM_ROLES_EXPECT_BOTO3: "1"
+              run: python -m unittest discover -s tests -v
+
+    # The same suite on Windows and macOS: IAM teams run the tool on any desktop system, its output is
+    # compared byte for byte, and no other job in this workflow runs off Ubuntu. Python 3.12 releases have
+    # no Windows or macOS build in the setup-python manifest, so this job runs 3.13
+    # (infra/test/ci/ciWorkflow.test.ts records the releases and allows this job only).
+    vamsiamroles-desktop-test:
+        if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 15
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [windows-latest, macos-latest]
+        steps:
+            - name: Checkout repo
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/checkout@v4
+
+            - name: Setup Python Version
+              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
+              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+              uses: actions/setup-python@v7
+              with:
+                  python-version: 3.13.17
+
+            - name: Run vams-iam-roles tests
+              working-directory: tools/VamsIamRoles
+              env:
+                  VAMS_IAM_ROLES_EXPECT_BOTO3: "0"
+              run: python -m unittest discover -s tests -v

@@ -6,7 +6,8 @@ The pipeline-side counterpart of ``backend/tests/common/test_nested_location_sit
 ``backend/`` only. A file belongs to the deepest stored location that contains it, so a pipeline that
 lists, fingerprints or downloads an asset's files leaves alone the files of another asset stored
 inside that location. A module that reads an asset's root or location and lists keys either handles
-the nested locations or is listed below with the reason it does not need them. A new such module
+the nested locations or is listed below with the reason it does not need them. So does a module that
+downloads the run's whole input prefix (`inputS3AssetPath`) with the CLI. A new such module
 fails here until it does one or the other.
 """
 
@@ -19,6 +20,11 @@ PIPELINES_ROOT = Path(__file__).resolve().parents[1]
 LOCATION_READ = re.compile(r"assetRoot|asset_root|assetLocation")
 KEY_ENUMERATION = re.compile(r"list_objects_v2|list_object_versions")
 NESTED_AWARE = re.compile(r"nested_locations|nestedLocations|NestedLocations")
+# A pipeline that reads the run's input prefix (`inputS3AssetPath`) and downloads everything under it with the
+# CLI (`aws s3 sync`, `--recursive`) never names an asset root or lists keys itself, so the first detector
+# does not see it: it fetches every key under the prefix, nested assets' files included.
+INPUT_PREFIX_READ = re.compile(r"inputS3AssetPath|input_s3_asset_path")
+BULK_DOWNLOAD = re.compile(r'"sync"|s3 sync|--recursive')
 
 # file -> why it needs no nested locations
 REVIEWED = {
@@ -33,7 +39,8 @@ def _sites():
         if "tests" in path.parts or "__pycache__" in path.parts:
             continue
         source = path.read_text(encoding="utf-8")
-        if LOCATION_READ.search(source) and KEY_ENUMERATION.search(source):
+        if (LOCATION_READ.search(source) and KEY_ENUMERATION.search(source)) or (
+                INPUT_PREFIX_READ.search(source) and BULK_DOWNLOAD.search(source)):
             found[path.relative_to(PIPELINES_ROOT).as_posix()] = bool(NESTED_AWARE.search(source))
     return found
 
@@ -44,6 +51,8 @@ class TestPipelineNestedLocationSites:
         sites = _sites()
         assert "addon/conversion/mirisUpload/container/__main__.py" in sites, (
             "no enumeration site found; the guard would be vacuous")
+        assert "genAi/nvidia/gr00t/container/__main__.py" in sites, (
+            "no bulk-download site found; the guard would be vacuous for the pipelines that sync an input prefix")
 
     def test_every_site_handles_the_nested_locations_or_is_reviewed(self):
         unreviewed = sorted(f for f, aware in _sites().items() if not aware and f not in REVIEWED)

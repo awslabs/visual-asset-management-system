@@ -1,0 +1,36 @@
+{
+  "vamsStacks": {
+    "generateReportOnly": false,
+    "precreatedRoles": {
+      "vams-core-example-eusc-de-east-1/AddonBuilder/AddonNestedStackEmptyLambda/ServiceRole": "vams-pcr-8fea8ad9def7",
+      "vams-core-example-eusc-de-east-1/ApiBuilder/MetadataSchemaDefaultCustomResourceRole": "vams-pcr-5ba4f71b3cb2",
+      "vams-core-example-eusc-de-east-1/ApiBuilder/addComment/ServiceRole": "vams-pcr-34f0e491ffe2",
+      "vams-core-example-eusc-de-east-1/ApiBuilder/assetExportService/ServiceRole": "vams-pcr-976d2fedb409",
+      "vams-core-example-eusc-de-east-1/ApiBuilder/assetService/ServiceRole": "vams-pcr-ddd69faa58f7",
+      "vams-core-example-eusc-de-east-1/ApiBuilder/cognitoUserService/ServiceRole": "vams-pcr-2c5e1ac60991",
+      "vams-core-example-eusc-de-east-1/ApiBuilder/databaseService/ServiceRole": "vams-pcr-f742c092f2d6",
+      "vams-core-example-eusc-de-east-1/ApiBuilder2/LargeObjectCopyPartsStateMachine/Role": "vams-pcr-052529c53479",
+      "vams-core-example-eusc-de-east-1/ApiBuilder2/LargeObjectCopyStateMachine/Role": "vams-pcr-b1a0483cb306",
+      "vams-core-example-eusc-de-east-1/ApiBuilder2/VAMSWorkflowIAMRole": "vams-pcr-0d7ec552a119",
+      "vams-core-example-eusc-de-east-1/ApiBuilder2/complianceAuditService/ServiceRole": "vams-pcr-af7f13806b6a",
+      "vams-core-example-eusc-de-east-1/ApiBuilder2/executionDetails/ServiceRole": "vams-pcr-d5847093d27c",
+      "vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole": "vams-pcr-79838fb40c30",
+      "vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole": "vams-pcr-522bcc704ba7",
+      "vams-core-example-eusc-de-east-1/ApiBuilder2/zipDownloadService/ServiceRole": "vams-pcr-50f4949b61c1",
+      "vams-core-example-eusc-de-east-1/AuthBuilder/Cognito/DefaultUnauthenticatedRole": "vams-pcr-ffe03001dcd8",
+      "vams-core-example-eusc-de-east-1/AuthBuilder/Cognito/UserPool/smsRole": "vams-pcr-fea9ffc0a871",
+      "vams-core-example-eusc-de-east-1/CloudTrail-VAMS/LogsRole": "vams-pcr-93a04c27cb66",
+      "vams-core-example-eusc-de-east-1/PipelineBuilder/Conversion3dBasicNestedStack/Conversion3dBasicPipeline/Conversion3dBasicRegistration/Provider/framework-onEvent/ServiceRole": "vams-pcr-4cb9c6befcc5",
+      "vams-core-example-eusc-de-east-1/RestApi/RestApiGateway/Api/CloudWatchRole": "vams-pcr-f584b548808a",
+      "vams-core-example-eusc-de-east-1/RestApi/RestApiGateway/RestAuthorizerInvokeRole": "vams-pcr-91f6b78a7e06",
+      "vams-core-example-eusc-de-east-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole": "vams-pcr-159e03525c6c",
+      "vams-core-example-eusc-de-east-1/SearchBuilder/VamsAwsCustomResourceRole": "vams-pcr-6cefa7068597",
+      "vams-core-example-eusc-de-east-1/SearchBuilder/assetIndexer/ServiceRole": "vams-pcr-f820269c4fbb",
+      "vams-core-example-eusc-de-east-1/StaticWeb/WebApp/GetVpcEndpointIpsFunction/ServiceRole": "vams-pcr-8014f69803d3",
+      "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole": "vams-pcr-04214bd4601e",
+      "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/assetIndexerSnsQueuing/ServiceRole": "vams-pcr-6fdf5098fa1d",
+      "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/sqsBucketSync-created-0/ServiceRole": "vams-pcr-2873a814e315",
+      "vams-core-example-eusc-de-east-1/VPCBuilder/Vpc/vpc-logs/IAMRole": "vams-pcr-ad9442e97cc2"
+    }
+  }
+}
