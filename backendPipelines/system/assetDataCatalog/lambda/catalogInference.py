@@ -83,6 +83,8 @@ GLOB_LIMIT = 1024
 MATCH_LIMIT = 32
 MAX_SKIPPED_ENTRIES = 1000             # entries kept in the skipped list; the rest are counted per reason
 MAX_UNMATCHED_ENTRIES = 10000          # entries kept in the unmatched list
+DOCUMENT_BYTES_BUDGET = 240000         # serialised bytes of the document (the schema limit is 262,144; the rest is margin)
+FOLDER_DEPTH_LIMIT = 64                # folder levels of a file that can be catalogued
 MAX_TOPIC_CHARS = 512                  # the schema's longest topic
 MCAP_SCHEMA_TOTAL_LIMIT = 8 * 1024 * 1024       # distinct message-definition bytes parsed from one file
 
@@ -101,8 +103,10 @@ REASON_UNREADABLE = "unreadableFile"
 REASON_EMPTY_SEGMENT = EMPTY_SEGMENT_REASON
 # Beyond the plan's list: raised only when a listing yields more candidate tables than a schema may hold.
 REASON_TABLE_LIMIT = "tableLimit"
+# Also beyond the plan's list: the document would pass ``DOCUMENT_BYTES_BUDGET`` (a schema file holds 262,144 bytes).
+REASON_DOCUMENT_TOO_LARGE = "documentTooLarge"
 SKIP_REASONS = (REASON_EMPTY_FILE, REASON_CSV_RAGGED, REASON_CSV_NO_HEADER, REASON_TRUNCATED, REASON_UNREADABLE,
-                REASON_EMPTY_SEGMENT, REASON_TABLE_LIMIT)
+                REASON_EMPTY_SEGMENT, REASON_TABLE_LIMIT, REASON_DOCUMENT_TOO_LARGE)
 
 _TIME_SUFFIXES = ("time", "timestamp", "_ts", "_at")
 _DATE_SUFFIXES = ("date", "day")
@@ -118,6 +122,13 @@ _clock: Callable[[], float] = time.monotonic
 
 class InferenceLimitExceeded(Exception):
     """The whole inference ran out of its time budget (``TOTAL_SECONDS_LIMIT``). The run fails closed."""
+
+
+class InferenceReadError(Exception):
+    """A read of the asset failed: an error raised by the caller's ``read_range`` or ``read_object`` (throttling,
+    a timeout, a 5xx answer, a reset connection). It is not a data condition: the run fails and may be retried,
+    and the file is never reported as ``unreadableFile``. ``infer_schema`` wraps whatever the readers raise, so a
+    caller need not; the message holds no file content and the original error is the ``__cause__``."""
 
 
 class InferenceDocumentInvalid(Exception):
@@ -161,6 +172,31 @@ class InferenceResult:
 # ---------------------------------------------------------------------------------------------------------------
 # Names
 # ---------------------------------------------------------------------------------------------------------------
+
+def serialise_schema(document: Dict[str, Any]) -> bytes:
+    """The bytes of a ``schema.json``: the one serialisation both the size budget and the writer use
+    (``catalogResolve.schema_file_bytes`` is this function)."""
+    return json.dumps(document, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+def validated_schema_bytes(document: Dict[str, Any], execution_id: Optional[str] = None,
+                           generated_at: Optional[str] = None) -> bytes:
+    """The exact bytes to write to ``catalog/schema.json`` for an inferred document, validated by
+    ``parse_catalog_schema`` in the form they are written (with the ``writtenBy`` stamp when ``execution_id`` and
+    ``generated_at`` are given). Task 36/37's writer must put these bytes, and no others, in the file: a document
+    this module returns is within ``DOCUMENT_BYTES_BUDGET`` unstamped, so the stamped bytes always fit the
+    262,144-byte limit. Raises ``InferenceDocumentInvalid`` (a defect, never a data condition)."""
+    stamped = document
+    if execution_id is not None:
+        stamped = dict(document, writtenBy={"kind": "inferred", "workflowId": "system-asset-data-catalog",
+                                            "executionId": execution_id, "generatedAt": generated_at or ""})
+    raw = serialise_schema(stamped)
+    try:
+        parse_catalog_schema(raw)
+    except CatalogSchemaInvalid as invalid:
+        raise InferenceDocumentInvalid(invalid.rule) from None
+    return raw
+
 
 def widen_type(first: str, second: str) -> Optional[str]:
     """Lossless widening of two column types: ``int`` and ``bigint`` give ``bigint``, ``float`` and ``double``
@@ -585,7 +621,7 @@ class _JsonBuilder:
             element = None
             for item in value:
                 element = self.merger.merge(element, self.node(item, level + 1))
-            return ("array", element if element is not None else "string")
+            return ("array", element)
         if isinstance(value, dict):
             if not value:
                 return "string"
@@ -658,7 +694,9 @@ def _read_jsonl(file: ListedFile, read_object) -> _Columns:
         raise _Skip(REASON_EMPTY_FILE)
     if _tree_size(row_nodes.values(), TYPE_NODE_LIMIT) > TYPE_NODE_LIMIT:
         raise _Skip(REASON_UNREADABLE)
-    exact = builder.exact and not builder.duplicate_keys
+    # Any conflict (1 with "a", 1 with 1.5, mixed array elements) keeps the table out of place, in one file as
+    # across files: a string column over non-string JSON values has no spike evidence.
+    exact = builder.exact and not builder.duplicate_keys and not merger.conflict
     return _Columns(names=order, nodes=[row_nodes[name] for name in order], exact=exact)
 
 
@@ -1329,15 +1367,53 @@ class _SkipLog:
         return listed
 
 
-def _guarded(read: Callable[..., Any], *arguments):
-    """Run one reader. A ``_Skip`` passes through; any other error of a reader (``ValueError``, ``OverflowError``,
-    ``RecursionError``, ``MemoryError``, a library's own class) makes the file ``unreadableFile``."""
-    try:
-        return read(*arguments)
-    except _Skip:
-        raise
-    except Exception as exc:  # noqa: BLE001 - untrusted bytes: no reader bug may stop the run
-        raise _Skip(REASON_UNREADABLE) from exc
+class _Readers:
+    """The caller's two readers, wrapped. An exception from a reader is not file content: it is recorded and raised
+    as ``InferenceReadError``, and ``guard`` raises it even when a library between the reader and the parser
+    (pyarrow, mcap) turned it into its own error or a skip."""
+
+    def __init__(self, read_range: Callable[..., bytes], read_object: Callable[..., bytes]):
+        self._read_range = read_range
+        self._read_object = read_object
+        self.error: Optional[InferenceReadError] = None
+
+    def _call(self, function, *arguments):
+        try:
+            return function(*arguments)
+        except InferenceReadError as exc:
+            self.error = exc
+            raise
+        except Exception as exc:  # noqa: BLE001 - whatever the transport raises
+            error = InferenceReadError("a read of the asset failed")
+            self.error = error
+            raise error from exc
+
+    def range(self, listed, start, end):
+        return self._call(self._read_range, listed, start, end)
+
+    def object(self, listed, limit):
+        return self._call(self._read_object, listed, limit)
+
+    def guard(self, read: Callable[..., Any], *arguments):
+        """Run one parser step. A ``_Skip`` passes through; a failed read raises ``InferenceReadError``; any other
+        error (``ValueError``, ``OverflowError``, ``RecursionError``, ``MemoryError``, a library's class) is a data
+        condition and makes the file ``unreadableFile``."""
+        self.error = None
+        try:
+            result = read(*arguments)
+        except InferenceReadError:
+            raise
+        except _Skip:
+            if self.error is not None:
+                raise self.error
+            raise
+        except Exception as exc:  # noqa: BLE001 - untrusted bytes: no parser bug may stop the run
+            if self.error is not None:
+                raise self.error from exc
+            raise _Skip(REASON_UNREADABLE) from exc
+        if self.error is not None:
+            raise self.error
+        return result
 
 
 @dataclass
@@ -1346,7 +1422,7 @@ class _Candidate:
     in_place_ok: bool
 
 
-def _csv_table(folder: str, kind_files: List[ListedFile], read_object, deadline: Callable[[], None],
+def _csv_table(folder: str, kind_files: List[ListedFile], readers: _Readers, deadline: Callable[[], None],
                skipped: _SkipLog) -> Optional[_Candidate]:
     sample = _sample_order(kind_files)[:TEXT_SAMPLE_FILES]
     merged: Dict[str, _CsvStats] = {}
@@ -1357,7 +1433,7 @@ def _csv_table(folder: str, kind_files: List[ListedFile], read_object, deadline:
     for item in sample:
         deadline()
         try:
-            result = _guarded(_read_csv, item, read_object)
+            result = readers.guard(_read_csv, item, readers.object)
         except _Skip as skip:
             skipped.add(item.relative_key, skip.reason)
             if skip.reason == REASON_CSV_RAGGED:
@@ -1386,7 +1462,7 @@ def _csv_table(folder: str, kind_files: List[ListedFile], read_object, deadline:
     return _Candidate(table, in_place)
 
 
-def _jsonl_table(folder: str, kind_files: List[ListedFile], read_object, deadline: Callable[[], None],
+def _jsonl_table(folder: str, kind_files: List[ListedFile], readers: _Readers, deadline: Callable[[], None],
                  skipped: _SkipLog) -> Optional[_Candidate]:
     sample = _sample_order(kind_files)[:TEXT_SAMPLE_FILES]
     merger = _Merger()
@@ -1396,7 +1472,7 @@ def _jsonl_table(folder: str, kind_files: List[ListedFile], read_object, deadlin
     for item in sample:
         deadline()
         try:
-            result = _guarded(_read_jsonl, item, read_object)
+            result = readers.guard(_read_jsonl, item, readers.object)
         except _Skip as skip:
             skipped.add(item.relative_key, skip.reason)
             continue
@@ -1420,7 +1496,7 @@ def _jsonl_table(folder: str, kind_files: List[ListedFile], read_object, deadlin
     return _Candidate(table, exact and not merger.conflict)
 
 
-def _parquet_table(folder: str, kind_files: List[ListedFile], read_range, deadline: Callable[[], None],
+def _parquet_table(folder: str, kind_files: List[ListedFile], readers: _Readers, deadline: Callable[[], None],
                    skipped: _SkipLog) -> Optional[_Candidate]:
     sample = _sample_order(kind_files)[:PARQUET_FOOTER_LIMIT]
     merger = _Merger()
@@ -1430,7 +1506,7 @@ def _parquet_table(folder: str, kind_files: List[ListedFile], read_range, deadli
     for item in sample:
         deadline()
         try:
-            result = _guarded(_read_parquet, item, read_range)
+            result = readers.guard(_read_parquet, item, readers.range)
         except _Skip as skip:
             skipped.add(item.relative_key, skip.reason)
             continue
@@ -1453,7 +1529,7 @@ def _parquet_table(folder: str, kind_files: List[ListedFile], read_range, deadli
     return _Candidate(table, exact and not merger.conflict)
 
 
-def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], read_range,
+def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], readers: _Readers,
                       deadline: Callable[[], None], skipped: _SkipLog, limit: int
                       ) -> Tuple[List[Tuple[str, _Candidate]], bool]:
     """One candidate per topic, in order of first appearance across the folder's (sampled) files, at most
@@ -1466,7 +1542,7 @@ def _container_tables(kind: str, folder: str, kind_files: List[ListedFile], read
     for item in sample:
         deadline()
         try:
-            topics = _guarded(_read_mcap if kind == "mcap" else _read_bag, item, read_range)
+            topics = readers.guard(_read_mcap if kind == "mcap" else _read_bag, item, readers.range)
         except _Skip as skip:
             skipped.add(item.relative_key, skip.reason)
             continue
@@ -1497,27 +1573,22 @@ def _overlaps(first: Dict[str, Any], second: Dict[str, Any]) -> bool:
     return first["location"].startswith(second["location"]) or second["location"].startswith(first["location"])
 
 
-def _first_owner(tables_by_location: Dict[str, List[Tuple[int, Dict[str, Any]]]], relative_key: str
-                 ) -> Optional[Dict[str, Any]]:
+def _first_owner(tables: Sequence[Dict[str, Any]], relative_key: str) -> Optional[Dict[str, Any]]:
     """The first table (declaration order) whose ``match`` fits ``relative_key``, for a document this module built:
-    every inferred glob starts with its table's escaped location, so only the tables at the key's folder and its
-    parents can match. Equal to ``match_table`` on such a document."""
-    best: Optional[Tuple[int, Dict[str, Any]]] = None
+    every inferred glob starts with its table's escaped location, so a table whose location is not a prefix of the
+    key cannot match. At most ``MAX_TABLES`` prefix tests per key, whatever the folder depth. Equal to
+    ``match_table`` on such a document."""
     candidate = relative_key[1:]
-    folder = _folder_of(relative_key)
-    while folder:
-        for index, table in tables_by_location.get(folder, ()):
-            if best is not None and index > best[0]:
-                continue
-            if any(fnmatch.fnmatchcase(candidate, pattern) for pattern in table["match"]):
-                best = (index, table)
-        folder = _parent_of(folder)
-    return best[1] if best else None
+    for table in tables:
+        if candidate.startswith(table["location"]) and any(
+                fnmatch.fnmatchcase(candidate, pattern) for pattern in table["match"]):
+            return table
+    return None
 
 
 def _valid_alone(table: Dict[str, Any]) -> bool:
     try:
-        parse_catalog_schema(json.dumps({"schemaVersion": 1, "tables": [table]}).encode("utf-8"))
+        parse_catalog_schema(serialise_schema({"schemaVersion": 1, "tables": [table]}))
         return True
     except CatalogSchemaInvalid:
         return False
@@ -1529,11 +1600,16 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
     ``catalog/``, folder markers dropped). Returns the document, the files no table matches and the files
     skipped with a reason. Raises ``InferenceLimitExceeded`` when the time budget of the whole inference is spent.
 
-    Every data condition ends as a skip with a reason, never as an exception: a reader error is
-    ``unreadableFile`` for its file, a table that would not validate is dropped with its files reported, and
-    names a schema would refuse (reserved extractor columns, over-long globs, topics) are renamed or skipped. A
-    document that still fails validation after that raises ``InferenceDocumentInvalid``, which is a defect."""
+    Every data condition ends as a skip with a reason, never as an exception: a parse error of a file is
+    ``unreadableFile`` for that file, a table that would not validate is dropped with its files reported, names a
+    schema would refuse (reserved extractor columns, over-long globs, topics) are renamed or skipped, and tables
+    stop being added when the serialised document would pass ``DOCUMENT_BYTES_BUDGET`` (the files of the tables
+    left out are reported with ``documentTooLarge``). A failed read is not a data condition: the error the
+    caller's readers raise comes out as ``InferenceReadError`` and fails the run. A document that still fails
+    validation raises ``InferenceDocumentInvalid``, which is a defect. Write ``validated_schema_bytes(document)``,
+    not another serialisation."""
     started = _clock()
+    readers = _Readers(read_range, read_object)
 
     def total_deadline():
         if _clock() - started > TOTAL_SECONDS_LIMIT:
@@ -1575,6 +1651,7 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
             fits = glob_fits[folder] = (len(folder) <= LOCATION_LIMIT
                                         and len(_escape_glob(folder)) + 9 <= GLOB_LIMIT
                                         and not _CONTROL.search(folder)
+                                        and folder.count("/") <= FOLDER_DEPTH_LIMIT
                                         and not any(part in (".", "..") for part in folder[:-1].split("/")))
         if not fits or _CONTROL.search(item.relative_key):
             skipped.add(item.relative_key, REASON_UNREADABLE)
@@ -1592,30 +1669,48 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
         return name
 
     ordered = sorted(groups, key=lambda key: (-key[0].count("/"), key[0], key[1]))
+    document_full = False
     for folder, kind in ordered:
         group = groups[(folder, kind)]
         total_deadline()
-        if len(tables) >= MAX_TABLES:
+        if len(tables) >= MAX_TABLES or document_full:
+            reason = REASON_TABLE_LIMIT if len(tables) >= MAX_TABLES else REASON_DOCUMENT_TOO_LARGE
             for item in group:        # the document is full: the rest are counted, not read
-                skipped.add(item.relative_key, REASON_TABLE_LIMIT)
+                skipped.add(item.relative_key, reason)
             continue
         last_segment = folder[:-1].rsplit("/", 1)[-1]
-        if kind in ("mcap", "bag"):
-            candidates, beyond = _container_tables(kind, folder, group, read_range, total_deadline, skipped,
-                                                   MAX_TABLES - len(tables))
-            named = [(name_for(topic), candidate) for topic, candidate in candidates]
-            if beyond:
-                for item in group:
-                    skipped.add(item.relative_key, REASON_TABLE_LIMIT)
-        else:
-            reader = {"parquet": lambda: _parquet_table(folder, group, read_range, total_deadline, skipped),
-                      "csv": lambda: _csv_table(folder, group, read_object, total_deadline, skipped),
-                      "jsonl": lambda: _jsonl_table(folder, group, read_object, total_deadline, skipped)}[kind]
-            candidate = reader()
-            named = [(name_for(last_segment), candidate)] if candidate is not None else []
+        beyond = False
+        try:
+            if kind in ("mcap", "bag"):
+                candidates, beyond = _container_tables(kind, folder, group, readers, total_deadline, skipped,
+                                                       MAX_TABLES - len(tables))
+                named = [(name_for(topic), candidate) for topic, candidate in candidates]
+            else:
+                build = {"parquet": _parquet_table, "csv": _csv_table, "jsonl": _jsonl_table}[kind]
+                candidate = build(folder, group, readers, total_deadline, skipped)
+                named = [(name_for(last_segment), candidate)] if candidate is not None else []
+        except (InferenceReadError, InferenceLimitExceeded):
+            raise
+        except Exception:  # noqa: BLE001 - building a table from what was read is not allowed to stop the run
+            for item in group:
+                skipped.add(item.relative_key, REASON_UNREADABLE)
+            continue
+        if beyond:
+            for item in group:
+                skipped.add(item.relative_key, REASON_TABLE_LIMIT)
         for name, candidate in named:
             candidate.table["name"] = name
             candidate.table["match"] = _globs(folder, group, kind)[:MATCH_LIMIT]
+            if len(serialise_schema({"schemaVersion": 1, "tables": tables + [candidate.table]})) > DOCUMENT_BYTES_BUDGET:
+                # Over the budget. A table that fits alone means the document is full (later tables are not read);
+                # one that never fits alone is left out and the next folder is tried.
+                if len(serialise_schema({"schemaVersion": 1, "tables": [candidate.table]})) <= DOCUMENT_BYTES_BUDGET:
+                    document_full = True
+                for item in group:
+                    skipped.add(item.relative_key, REASON_DOCUMENT_TOO_LARGE)
+                if document_full:
+                    break
+                continue
             tables.append(candidate.table)
             in_place_ok.append(candidate.in_place_ok)
             table_files.append(group)
@@ -1655,23 +1750,17 @@ def infer_schema(files: Sequence[ListedFile], read_range: Callable[..., bytes],
 
     document: Dict[str, Any] = {"schemaVersion": 1, "tables": tables}
     try:
-        parse_catalog_schema(json.dumps(document).encode("utf-8"))
-    except CatalogSchemaInvalid:
+        validated_schema_bytes(document)
+    except InferenceDocumentInvalid:
         for table in tables:
             table["source"] = "extract"
-        try:
-            parse_catalog_schema(json.dumps(document).encode("utf-8"))
-        except CatalogSchemaInvalid as invalid:
-            raise InferenceDocumentInvalid(invalid.rule) from None
+        validated_schema_bytes(document)
 
-    by_location: Dict[str, List[Tuple[int, Dict[str, Any]]]] = {}
-    for index, table in enumerate(tables):
-        by_location.setdefault(table["location"], []).append((index, table))
     unmatched = []
     for count, item in enumerate(usable):
         if count % 5000 == 0:
             total_deadline()
-        if _first_owner(by_location, item.relative_key) is None:
+        if _first_owner(tables, item.relative_key) is None:
             unmatched.append(item.relative_key)
     unmatched.extend(empty_segment_keys)
     unmatched = sorted(set(unmatched))

@@ -15,6 +15,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
+from catalogInference import serialise_schema, validated_schema_bytes  # noqa: F401 - re-exported for Task 36/37
 from catalogSchema import MAX_SCHEMA_BYTES, CatalogSchemaInvalid, parse_catalog_schema
 from dataCatalogKeys import schema_hash
 
@@ -87,8 +88,9 @@ def is_catalog_provenanced(metadata: Optional[Dict[str, str]]) -> bool:
 
 
 def schema_file_bytes(document: Dict[str, Any]) -> bytes:
-    """The bytes the catalog writes to ``catalog/schema.json``."""
-    return json.dumps(document, indent=2, ensure_ascii=False).encode("utf-8")
+    """The bytes the catalog writes to ``catalog/schema.json``: ``catalogInference.serialise_schema``, the same
+    serialisation the inference size budget measures. For an inferred document use ``validated_schema_bytes``."""
+    return serialise_schema(document)
 
 
 def with_written_by(document: Dict[str, Any], execution_id: str, generated_at: str) -> Dict[str, Any]:

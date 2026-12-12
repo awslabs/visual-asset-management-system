@@ -201,7 +201,7 @@ def test_jsonl_nested_types_and_mixed_scalars():
     assert types["m"] == "string"
     assert types["f"] == "string"        # spec 5.4: mixed scalar types (1.5 and 2) become string
     assert types["n"] == "string"
-    assert table["source"] == "inPlace"
+    assert table["source"] == "extract"      # a type conflict inside one file keeps the table out of place
 
 
 def test_jsonl_depth_five_is_string_at_the_fifth_level():
@@ -483,3 +483,8 @@ def test_sanitise_table_name_does_not_change_taken():
     ("int", "string", None), ("bigint", "double", None), ("smallint", "int", None), ("float", "bigint", None)])
 def test_widen_type(first, second, expected):
     assert inference.widen_type(first, second) == expected
+
+
+def test_jsonl_without_a_type_conflict_stays_in_place():
+    table = jsonl_table([{"a": 1, "o": {"b": "x"}, "l": [1, 2]}, {"a": 2, "o": {"b": "y"}, "l": []}])
+    assert table["source"] == "inPlace"
