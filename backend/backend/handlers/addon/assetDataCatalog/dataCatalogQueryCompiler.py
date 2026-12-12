@@ -298,14 +298,19 @@ def _decimal_digits(text: str) -> Tuple[int, int]:
     count (the model strips them), and a fraction keeps every digit it was written with."""
     unsigned = text[1:] if text.startswith("-") else text
     whole, _point, fraction = unsigned.partition(".")
-    return len(whole.lstrip("0")), len(fraction)
+    integer = whole.lstrip("0")
+    if not integer and not fraction:
+        return 1, 0  # Trino types DECIMAL '0' as decimal(1,0)
+    return len(integer), len(fraction)
 
 
 def _render_decimal(value: Any, hive: HiveType) -> str:
     """``DECIMAL '<value>'``, bounded by the column's ``decimal(p,s)``. Athena compares the column with the literal
     in their common type, ``decimal(max(p-s, li) + max(s, lf), max(s, lf))``, and refuses a comparison whose
     common type needs more than 38 digits (S0c: a 38-digit literal against ``decimal(10,2)`` failed with
-    INVALID_CAST_ARGUMENT). The compiler refuses exactly that case before any query. A literal with more
+    INVALID_CAST_ARGUMENT). The compiler refuses at least that case before any query: it is stricter for fraction digits
+    (DEC-08, DEC-12), and it counts ``0`` as one integer digit because Trino types ``DECIMAL '0'`` as
+    ``decimal(1,0)`` (DEC-13). A literal with more
     fractional digits than ``s`` is allowed while the common type fits: it compares exactly, so ``n = 1.234`` on
     ``decimal(10,2)`` matches no row."""
     text = value.value if isinstance(value, DataCatalogDecimalLiteralModel) else str(int(value))
@@ -516,7 +521,7 @@ class _Compiler:
         self.columns: List[Dict[str, str]] = []
         self.visible_aliases: List[str] = []
         self.alias_of: Dict[str, str] = {}
-        self.column_positions: Dict[Tuple[Any, ...], int] = {}  # 1-based select position of each column projection
+        self.map_key_positions: Dict[Tuple[Any, ...], List[int]] = {}  # 1-based select positions of each map-key projection
         self.hidden: Dict[str, str] = {}
         self.hidden_aliases: List[str] = []
 
@@ -623,7 +628,8 @@ class _Compiler:
                     wide += 1
                 sql, type_text = _wrap_projection(self._expr(resolved), resolved.hive)
                 name = item.as_ or _logical_name(item.ref)
-                self.column_positions.setdefault(_ref_identity(item.ref), index + 1)
+                if item.ref.mapKey is not None:
+                    self.map_key_positions.setdefault(_ref_identity(item.ref), []).append(index + 1)
             else:
                 sql, type_text = self._aggregate(item, where)
                 name = item.as_
@@ -717,26 +723,26 @@ class _Compiler:
         return " AND ".join(parts)
 
     def _group_by(self) -> str:
-        """``GROUP BY`` by select position. A group item that is a projected column is written as its 1-based
-        position in the select list: an integer the compiler counts, never caller text. S0c showed that
-        ``GROUP BY element_at(m, ?)`` fails as a parameter (each ``?`` is a separate parameter, so the select item and
-        the grouping expression differ), and S0d (2026-12-11, Athena engine v3) showed ``GROUP BY 1`` works for a
-        parameterised map key, bare or wrapped in ``substr``, with ``ORDER BY`` on the select aliases and with
-        ``LIMIT``; ``GROUP BY`` a select alias fails (Athena resolves names against input columns). A group item
-        that is not projected cannot be written by position: a plain column is grouped by its quoted expression, and
-        a map key (which would need a second parameter) is refused."""
+        """``GROUP BY``. A plain or struct-field column is grouped by its quoted expression, so the grouping keeps the
+        full value (a position would group by the 2,048-character projection and merge long strings) and an
+        ``ORDER BY`` on the column stays a grouping expression. A map key is grouped by select position: S0c
+        showed that ``GROUP BY element_at(m, ?)`` fails as a parameter (each ``?`` is a separate parameter, so the
+        select item and the grouping expression differ), and S0d (2026-12-11, Athena engine v3) showed ``GROUP BY 1``
+        works for a parameterised map key; ``GROUP BY`` a select alias fails. The position is an integer the compiler
+        counts, never caller text. A map key selected twice has a ``?`` per select item, so every position of that key
+        is listed (``GROUP BY 1, 2``). A map key that is not selected would need a second parameter and is refused."""
         parts = []
         for index, ref in enumerate(self.request.groupBy or []):
             resolved = _resolve_ref(self.table, ref, f"groupBy.{index}")
             if _is_wide(resolved.hive):
                 raise _invalid(f"groupBy.{index}: a grouping column must be a scalar type")
-            position = self.column_positions.get(_ref_identity(ref))
-            if position is not None:
-                parts.append(str(position))
-            elif ref.mapKey is not None:
-                raise _invalid(f"groupBy.{index}: grouping by a map key needs the same key in the select list")
-            else:
+            if ref.mapKey is None:
                 parts.append(self._expr(resolved))
+                continue
+            positions = self.map_key_positions.get(_ref_identity(ref))
+            if not positions:
+                raise _invalid(f"groupBy.{index}: grouping by a map key needs the same key in the select list")
+            parts.extend(str(position) for position in positions)
         return ", ".join(parts)
 
     def _order_by(self) -> str:
@@ -769,10 +775,10 @@ class _Compiler:
                     ordered_aliases.add(alias)
                 elif request.mode == "aggregate" and key.ref.mapKey is not None:
                     # the key is already a parameter in the select list; a second one would not be the same expression
-                    position = self.column_positions.get(_ref_identity(key.ref))
-                    if position is None:
+                    positions = self.map_key_positions.get(_ref_identity(key.ref))
+                    if not positions:
                         raise _invalid(f"{where}: ordering by a map key needs the same key in the select list")
-                    alias = f"c{position - 1}"
+                    alias = f"c{positions[0] - 1}"
                     target = _q(alias)
                     ordered_aliases.add(alias)
                 else:
@@ -1079,7 +1085,7 @@ class _Expected:
         self.visible: List[str] = []
         self.hidden: List[str] = []
         self.params: List[ParamExpectation] = []
-        self.positions: Dict[Tuple[Any, ...], int] = {}
+        self.positions: Dict[Tuple[Any, ...], List[int]] = {}
 
     def _literal(self, value: Any, kind: str, cast: Optional[str] = None) -> None:
         """Record what the parameter of ``value`` must be for a column (or cast) of ``kind``."""
@@ -1144,7 +1150,8 @@ class _Expected:
         self.names.setdefault(name, alias)
         self.visible.append(alias)
         if isinstance(item, DataCatalogColumnProjectionModel):
-            self.positions.setdefault((item.ref.column, tuple(item.ref.field or ()), item.ref.mapKey), index + 1)
+            if item.ref.mapKey is not None:
+                self.positions.setdefault((item.ref.column, tuple(item.ref.field or ()), item.ref.mapKey), []).append(index + 1)
         return [*body, _word("AS"), _ident(alias)]
 
     def _projections(self) -> List[SqlToken]:
@@ -1272,7 +1279,7 @@ class _Expected:
                 target = [_ident(alias)]
                 used.add(alias)
             elif request.mode == "aggregate" and key.ref.mapKey is not None:
-                alias = f"c{self.positions[(key.ref.column, tuple(key.ref.field or ()), key.ref.mapKey)] - 1}"
+                alias = f"c{self.positions[(key.ref.column, tuple(key.ref.field or ()), key.ref.mapKey)][0] - 1}"
                 target = [_ident(alias)]
                 used.add(alias)
             else:
@@ -1306,8 +1313,13 @@ class _Expected:
             for index, ref in enumerate(request.groupBy):
                 if index:
                     out.append(_COMMA)
-                position = self.positions.get((ref.column, tuple(ref.field or ()), ref.mapKey))
-                out += [_number(position)] if position is not None else self._column(ref)
+                if ref.mapKey is None:
+                    out += self._column(ref)
+                    continue
+                for number, position in enumerate(self.positions[(ref.column, tuple(ref.field or ()), ref.mapKey)]):
+                    if number:
+                        out.append(_COMMA)
+                    out.append(_number(position))
         out += self._order()
         out += [_word("LIMIT"), _number(request.limit)]
         return tuple(out)
