@@ -5,7 +5,9 @@
 
 /**
  * Deleting a material that objects still use is refused with the app's error toast, never a native
- * alert(), in both the Three.js and the Needle USD material editors (#2586, web/CLAUDE.md 6.5).
+ * alert(), in both the Three.js and the Needle USD material editors (#2586, web/CLAUDE.md 6.5). The
+ * refusal is also shown inline beside the delete button, because the toast stack is not on screen
+ * while the asset page's viewer is in full-screen mode.
  */
 
 import React from "react";
@@ -43,7 +45,7 @@ describe.each([
     afterEach(() => alertSpy.mockRestore());
 
     const confirmDelete = async (usedBy: string[], onDeleteMaterial: jest.Mock) => {
-        render(
+        const view = render(
             <Editor
                 materialLibraryItem={item(usedBy)}
                 onMaterialChange={jest.fn()}
@@ -55,6 +57,7 @@ describe.each([
         );
         await userEvent.click(screen.getByRole("button", { name: /Delete Material/ }));
         await userEvent.click(screen.getByRole("button", { name: /Confirm/ }));
+        return view;
     };
 
     it("refuses a material in use with an error toast naming it and the object count", async () => {
@@ -68,6 +71,32 @@ describe.each([
         expect(alertSpy).not.toHaveBeenCalled();
         expect(onDeleteMaterial).not.toHaveBeenCalled();
         expect(screen.getByRole("button", { name: /Delete Material/ })).toBeInTheDocument();
+        expect(screen.getByRole("alert")).toHaveTextContent(
+            'Material not deleted: "Brushed Steel" is used by 2 object(s).'
+        );
+    });
+
+    it("clears the inline refusal when the delete is started again or another material is selected", async () => {
+        const view = await confirmDelete(["a"], jest.fn());
+        expect(screen.getByRole("alert")).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole("button", { name: /Delete Material/ }));
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole("button", { name: /Confirm/ }));
+        expect(screen.getByRole("alert")).toBeInTheDocument();
+
+        view.rerender(
+            <Editor
+                materialLibraryItem={{ ...item(["a"]), id: "mat-2", name: "Oak" }}
+                onMaterialChange={jest.fn()}
+                onResetMaterial={jest.fn()}
+                onDuplicateMaterial={jest.fn()}
+                onDeleteMaterial={jest.fn()}
+                scene={null}
+            />
+        );
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 
     it("deletes a material no object uses without a toast", async () => {
@@ -77,6 +106,7 @@ describe.each([
 
         expect(onDeleteMaterial).toHaveBeenCalledWith("mat-1");
         expect(mockToastError).not.toHaveBeenCalled();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
         expect(alertSpy).not.toHaveBeenCalled();
     });
 });
