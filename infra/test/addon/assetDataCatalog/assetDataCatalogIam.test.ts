@@ -187,10 +187,16 @@ describe("the query role", () => {
 describe("table grants follow the section 3.5 rows", () => {
     test("dataCatalogQueryService", () => {
         const st = statementsOf(commercial, "dataCatalogQueryService");
-        // Positive control: the query table is read and written.
-        expect(WRITE.every((a) => dynamoActions(st, (r) => onTable(r, "query")).includes(a))).toBe(
-            true
-        );
+        // The query table is read and written by exact point calls (P7c): records, slots, counters, the reaper's
+        // BatchGetItem and the terminal transaction's UpdateItem. No Query, no Scan, no BatchWriteItem.
+        const queryTable = dynamoActions(st, (r) => onTable(r, "query"));
+        expect(queryTable).toEqual([
+            "dynamodb:BatchGetItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:GetItem",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem",
+        ]);
         const state = dynamoActions(st, (r) => r.includes(TABLES.state));
         expect(state).toEqual(expect.arrayContaining(["dynamodb:GetItem", "dynamodb:Query"]));
         expect(state.filter((a) => WRITE.includes(a))).toEqual([]);

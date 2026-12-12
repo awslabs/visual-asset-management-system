@@ -105,29 +105,34 @@ describe("the query function role", () => {
         }
     });
 
-    test("reads the S3 asset buckets table and the databases table, and writes neither", () => {
+    test("holds exactly Query on the S3 asset buckets table and GetItem on the databases table, on the table ARN only", () => {
         const statements = statementsOf(commercial, queryFunction(commercial));
+        expect(dynamoActionsOn(statements, "S3AssetBucketsStorageTable")).toEqual([
+            "dynamodb:Query",
+        ]);
+        expect(dynamoActionsOn(statements, "DatabaseStorageTable")).toEqual(["dynamodb:GetItem"]);
         for (const table of ["S3AssetBucketsStorageTable", "DatabaseStorageTable"]) {
-            const actions = dynamoActionsOn(statements, table);
-            expect(actions).toEqual(expect.arrayContaining(["dynamodb:GetItem", "dynamodb:Query"]));
-            expect(actions.filter((a) => WRITES.test(a))).toEqual([]);
+            const resources = statements
+                .flatMap((st) => st.resources)
+                .filter((r) => r.includes(table));
+            expect(resources.length).toBeGreaterThan(0);
+            expect(resources.filter((r) => r.includes("/index/") || r.endsWith("*"))).toEqual([]);
         }
     });
 
-    test("reads and writes the query-state table, which holds the records, slots and counters", () => {
-        const actions = dynamoActionsOn(
-            statementsOf(commercial, queryFunction(commercial)),
-            "DatasetQueryStorageTable"
-        );
-        expect(actions).toEqual(
-            expect.arrayContaining([
-                "dynamodb:BatchGetItem",
-                "dynamodb:DeleteItem",
-                "dynamodb:GetItem",
-                "dynamodb:PutItem",
-                "dynamodb:UpdateItem",
-            ])
-        );
+    test("holds exactly the five point calls on the query-state table, with no Query, Scan or BatchWriteItem and no index", () => {
+        const statements = statementsOf(commercial, queryFunction(commercial));
+        expect(dynamoActionsOn(statements, "DatasetQueryStorageTable")).toEqual([
+            "dynamodb:BatchGetItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:GetItem",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem",
+        ]);
+        const resources = statements
+            .flatMap((st) => st.resources)
+            .filter((r) => r.includes("DatasetQueryStorageTable"));
+        expect(resources.filter((r) => r.includes("/index/") || r.endsWith("*"))).toEqual([]);
     });
 
     test("never writes the asset, catalog-state or compliance tables", () => {
@@ -170,6 +175,7 @@ describe("the query function environment", () => {
             DATA_CATALOG_QUERY_RESULTS_RETENTION_DAYS: "7",
             DATA_CATALOG_QUERY_MAX_BYTES_SCANNED_PER_USER_PER_HOUR: "107374182400",
             DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY: "5000",
+            DATA_CATALOG_QUERY_BYTES_SCANNED_CUTOFF_PER_QUERY: "10737418240",
         });
         expect(typeof env.ASSET_DATA_CATALOG_WORKGROUP).toBe("string");
         expect(typeof env.ASSET_DATA_CATALOG_GLUE_DATABASE).toBe("string");

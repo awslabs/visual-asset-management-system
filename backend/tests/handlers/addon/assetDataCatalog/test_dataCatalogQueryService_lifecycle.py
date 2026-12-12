@@ -692,13 +692,6 @@ def test_a_zero_byte_query_writes_no_counter_row(world):
     assert world.rows("USERBYTES#") == []
 
 
-def test_cancelled_queries_count_toward_the_budget(world):
-    _, query_id = world.start()
-    world.athena.executions[next(iter(world.athena.executions))]["scanned"] = 300
-    world.run(a7_delete(query_id))
-    assert slots.read_user_bytes(world.queries, USER, slots.hour_bucket(NOW)) == 300
-
-
 def test_concurrent_observers_count_bytes_once(world):
     _, query_id = world.start()
     world.athena.set_all("SUCCEEDED", scanned=100)
@@ -1138,6 +1131,12 @@ def test_time_budget_exhaustion_is_503_and_leaves_nothing(world, monkeypatch):
         def __init__(self, seconds):
             pass
 
+        def expired(self):
+            return False
+
+        def remaining(self):
+            return 5.0
+
         def check(self):
             raise svc.UpstreamUnavailable("deadline")
 
@@ -1154,11 +1153,19 @@ def test_time_budget_exhaustion_between_chunks_stops_the_started_ones(world, mon
 
     class Budget:
         def __init__(self, seconds):
-            pass
+            self.cleanup = seconds == svc.CLEANUP_BUDGET_SECONDS
+
+        def expired(self):
+            return False
+
+        def remaining(self):
+            return 5.0
 
         def check(self):
+            if self.cleanup:
+                return
             calls["n"] += 1
-            if calls["n"] >= 4:  # after the first chunk began
+            if world.athena.started:  # after the first chunk began
                 raise svc.UpstreamUnavailable("deadline")
 
     monkeypatch.setattr(svc, "_Deadline", Budget)

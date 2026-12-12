@@ -274,6 +274,15 @@ export function grantAssetDataCatalogGlue(
 const dynamoStatement = (actions: string[], resources: string[]) =>
     new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources });
 
+/** What `dataCatalogQueryService` calls on the query-state table (planning/.../iam-derivation.md). */
+const QUERY_FUNCTION_QUERY_TABLE_CALLS = [
+    "dynamodb:GetItem",
+    "dynamodb:PutItem",
+    "dynamodb:UpdateItem",
+    "dynamodb:DeleteItem",
+    "dynamodb:BatchGetItem",
+];
+
 const DYNAMO_STATE_WRITE_CALLS = [
     "dynamodb:GetItem",
     "dynamodb:Query",
@@ -474,14 +483,27 @@ export function grantAssetDataCatalogFunctions(
     );
 
     // DynamoDB.
-    dynamo.datasetQueryStorageTable.grantReadWriteData(fns.dataCatalogQueryService);
+    // The query-state table holds the records, slots and counters: point reads, writes and deletes of known keys,
+    // the reaper's BatchGetItem and the terminal transaction's UpdateItem. No Query, no Scan, no BatchWriteItem,
+    // and the table has no index. Exact statements, so no wildcard needs a justification.
+    fns.dataCatalogQueryService.addToRolePolicy(
+        dynamoStatement(QUERY_FUNCTION_QUERY_TABLE_CALLS, [
+            dynamo.datasetQueryStorageTable.tableArn,
+        ])
+    );
     dynamo.datasetCatalogStateStorageTable.grantReadData(fns.dataCatalogQueryService);
     dynamo.assetStorageTable.grantReadData(fns.dataCatalogQueryService);
     // A4 reads the asset's bucket registration (`asset_bucket_details`, before a slot is taken) and A6 and the
     // stored-scope re-check of A7 read the database record (`DatabaseAccessManager.get_accessible_database`).
     // Reads only: `grantReadData` covers the tables' indexes.
-    dynamo.s3AssetBucketsStorageTable.grantReadData(fns.dataCatalogQueryService);
-    dynamo.databaseStorageTable.grantReadData(fns.dataCatalogQueryService);
+    // Exact calls on the table ARNs, no index: `asset_bucket_details` queries the buckets table by its key, and
+    // `get_accessible_database` gets one database row.
+    fns.dataCatalogQueryService.addToRolePolicy(
+        dynamoStatement(["dynamodb:Query"], [dynamo.s3AssetBucketsStorageTable.tableArn])
+    );
+    fns.dataCatalogQueryService.addToRolePolicy(
+        dynamoStatement(["dynamodb:GetItem"], [dynamo.databaseStorageTable.tableArn])
+    );
 
     dynamo.datasetCatalogStateStorageTable.grantReadData(fns.assetDataCatalogService);
     fns.assetDataCatalogService.addToRolePolicy(

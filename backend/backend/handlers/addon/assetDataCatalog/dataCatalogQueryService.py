@@ -31,6 +31,7 @@ Raw Athena, Glue, S3 and DynamoDB text is never returned. Athena's failure reaso
 echo a literal of the query): only its error category and type are.
 """
 
+import concurrent.futures
 import os
 import random
 import re
@@ -44,7 +45,7 @@ import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from common.addonApiRoutes import (
     API_ADDON_DATA_CATALOG_ASSET_QUERIES,
@@ -161,6 +162,9 @@ RESULT_REUSE_MAX_AGE_MINUTES = _int_env("DATA_CATALOG_QUERY_RESULT_REUSE_MAX_AGE
 RESULTS_RETENTION_DAYS = _int_env("DATA_CATALOG_QUERY_RESULTS_RETENTION_DAYS")
 MAX_BYTES_SCANNED_PER_USER_PER_HOUR = _int_env("DATA_CATALOG_QUERY_MAX_BYTES_SCANNED_PER_USER_PER_HOUR")
 MAX_ASSETS_PER_DATABASE_QUERY = _int_env("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY")
+# The workgroup's bytes-scanned cutoff of one query: the most a single query can have scanned, and the figure charged
+# to the hourly budget for a stopped chunk whose final statistics could not be read.
+BYTES_SCANNED_CUTOFF_PER_QUERY = _int_env("DATA_CATALOG_QUERY_BYTES_SCANNED_CUTOFF_PER_QUERY")
 
 ATHENA_TERMINAL_STATES = frozenset({"SUCCEEDED", "FAILED", "CANCELLED"})
 ATHENA_LIVE_STATES = frozenset({"QUEUED", "RUNNING"})
@@ -186,24 +190,53 @@ QUERY_NOT_FOUND_BODY = {"message": DATA_CATALOG_ERROR_MESSAGES[ERROR_CODE_DATA_C
 ASSET_NOT_FOUND_MESSAGE = "Asset not found"
 CATALOG_BUILDING_WARNING = "catalog:building"
 CONCURRENCY_RETRY_AFTER_SECONDS = 5
-# Every path returns before the API Gateway limit of 29 s: a request that has used this much stops asking
-# dependencies and answers 503, after it has cleaned up what it took.
-# The budget plus one Athena call at its worst (two attempts of 5 s) stays under it.
-REQUEST_BUDGET_SECONDS = 14.0
-# The reaper works through at most this long, then leaves the rest to the next schedule (5 minutes).
-REAPER_BUDGET_SECONDS = 14.0
+# TIMING MODEL (the API Gateway limit and the Lambda timeout are both 29 s). A request stops STARTING dependency
+# calls once REQUEST_BUDGET_SECONDS have passed and then cleans up inside CLEANUP_BUDGET_SECONDS. No single call can
+# run longer than WORST_CALL_SECONDS, because every client has explicit timeouts and a bounded number of attempts
+# (the Athena clients: one attempt of at most connect 2 s + read 4 s; DynamoDB and Glue: two attempts of connect 1 s
+# + read 2 s with at most 1 s of back-off; the schema.json read runs under its own 4 s limit). The worst case is
+# therefore: the budget, plus the call in flight when it ran out, plus the cleanup budget, plus the cleanup call in
+# flight when that ran out. WORST_REQUEST_SECONDS is that sum; a test holds it under 29 s with a margin of 2 s.
+REQUEST_BUDGET_SECONDS = 8.0
+CLEANUP_BUDGET_SECONDS = 5.0
+# The reaper has no API caller but runs in the same 29 s function: its budget plus a call plus the final write.
+REAPER_BUDGET_SECONDS = 12.0
+S3_CALL_SECONDS = 4.0
+ATHENA_CHUNK_START_ATTEMPTS = 2  # one retry of a start whose answer never arrived, with the same client token
+FINAL_STATISTICS_ROUNDS = 4  # re-reads of a stopped chunk's final statistics, 0.4 s apart at most
+FINAL_STATISTICS_PAUSE_SECONDS = 0.4
+RUNTIME_STATISTICS_ATTEMPTS = 3
+LAMBDA_AND_API_LIMIT_SECONDS = 29.0
+REAPER_SLOT_ROWS = 200  # the schema maximum of query.maxConcurrentQueries: rows above a lowered limit are still met
+
 ABSENT_SOURCE = "extract"
 EMPTY_SCOPE_PLACEHOLDER_KEY = "0" * 32
 
-_athena_read_config = Config(retries={"total_max_attempts": 2, "mode": "standard"}, connect_timeout=3, read_timeout=5)
-# The start call is never retried by the SDK: an Athena TooManyRequestsException is the answer (429), not a fault.
-_athena_start_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=3, read_timeout=5)
-_retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})  # Rule 6, as every shared client
+# Rule 6 (adaptive, five attempts, the SDK's 60 s timeouts) cannot hold the 29 s limit, so these clients are recorded
+# departures (DELIBERATE_DEPARTURES in tests/common/test_shared_client_retry_config.py). The start client never lets
+# the SDK retry: an Athena TooManyRequestsException is the answer (429), and a start whose answer is lost is repeated
+# once by the handler under the same ClientRequestToken, which Athena answers with the same execution id.
+_athena_read_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=2, read_timeout=4)
+_athena_start_config = Config(retries={"total_max_attempts": 1, "mode": "standard"}, connect_timeout=2, read_timeout=4)
+_dependency_config = Config(retries={"total_max_attempts": 2, "mode": "standard"}, connect_timeout=1, read_timeout=2)
 
-dynamodb = boto3.resource("dynamodb", config=_retry_config)
-glue_client = boto3.client("glue", config=_retry_config)
+dynamodb = boto3.resource("dynamodb", config=_dependency_config)
+glue_client = boto3.client("glue", config=_dependency_config)
 athena = boto3.client("athena", config=_athena_read_config)
 athena_start = boto3.client("athena", config=_athena_start_config)
+
+_AWS_ERRORS = (ClientError, BotoCoreError)  # a timeout or a connection error is a BotoCoreError, not a ClientError
+_SDK_BACKOFF_SECONDS = 1.0
+
+
+def _worst_call_seconds(config: Config) -> float:
+    attempts = config.retries["total_max_attempts"]
+    return attempts * (config.connect_timeout + config.read_timeout) + (attempts - 1) * _SDK_BACKOFF_SECONDS
+
+
+WORST_CALL_SECONDS = max(_worst_call_seconds(_athena_read_config), _worst_call_seconds(_athena_start_config),
+                         _worst_call_seconds(_dependency_config), S3_CALL_SECONDS)
+WORST_REQUEST_SECONDS = (REQUEST_BUDGET_SECONDS + WORST_CALL_SECONDS + CLEANUP_BUDGET_SECONDS + WORST_CALL_SECONDS)
 
 try:
     asset_table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE))
@@ -229,6 +262,11 @@ class _StartFailed(Exception):
     """Athena failed to start a chunk for any other reason: 500, generic body."""
 
 
+class _StartUncertain(Exception):
+    """A start call timed out twice: Athena may have accepted the chunk and the handler holds no execution id for it.
+    The record and the slots are KEPT (the query is observed, and ended by the runtime cap, like any other)."""
+
+
 class _Deadline:
     def __init__(self, seconds: float, clock: Callable[[], float] = time.monotonic):
         self._clock = clock
@@ -236,6 +274,9 @@ class _Deadline:
 
     def expired(self) -> bool:
         return self._clock() > self._end
+
+    def remaining(self) -> float:
+        return self._end - self._clock()
 
     def check(self) -> None:
         if self.expired():
@@ -254,8 +295,12 @@ def _env(name: str) -> str:
     return value
 
 
-def _code(error: ClientError) -> str:
-    return error.response.get("Error", {}).get("Code", "")
+def _code(error: Exception) -> str:
+    """The AWS error code of a ``ClientError``; a ``BotoCoreError`` has none, so its class name stands in (it names
+    the failure, a timeout or a connection error, and carries no request text)."""
+    if isinstance(error, ClientError):
+        return error.response.get("Error", {}).get("Code", "")
+    return type(error).__name__
 
 
 def _number(value: Any, default: int = 0) -> int:
@@ -276,6 +321,7 @@ class _Chunk:
     state: str
     reason: str
     scanned_bytes: int
+    has_scanned: bool = False
 
 
 def _read_chunk(athena_client: Any, execution_id: str) -> _Chunk:
@@ -283,9 +329,9 @@ def _read_chunk(athena_client: Any, execution_id: str) -> _Chunk:
     outage (503). The state-change reason is kept only for the bytes-cutoff test and is never logged."""
     try:
         execution = athena_client.get_query_execution(QueryExecutionId=execution_id)["QueryExecution"]
-    except ClientError as error:
+    except _AWS_ERRORS as error:
         if _code(error) == "InvalidRequestException":
-            return _Chunk(execution_id, STATUS_FAILED, "", 0)
+            return _Chunk(execution_id, STATUS_FAILED, "", 0, True)
         logger.warning("Athena could not be read", extra={"errorCode": _code(error)})
         raise UpstreamUnavailable("athena") from error
     status = execution.get("Status") or {}
@@ -294,15 +340,17 @@ def _read_chunk(athena_client: Any, execution_id: str) -> _Chunk:
         athena_error = status.get("AthenaError") or {}
         logger.info("A query chunk failed", extra={"errorCategory": athena_error.get("ErrorCategory"),
                                                    "errorType": athena_error.get("ErrorType")})
-    scanned = _number((execution.get("Statistics") or {}).get("DataScannedInBytes"))
-    return _Chunk(execution_id, state, str(status.get("StateChangeReason") or ""), scanned)
+    statistics = execution.get("Statistics") or {}
+    scanned = _number(statistics.get("DataScannedInBytes"))
+    return _Chunk(execution_id, state, str(status.get("StateChangeReason") or ""), scanned,
+                  "DataScannedInBytes" in statistics)
 
 
 def _stop_chunk(athena_client: Any, execution_id: str) -> None:
     """Stop a chunk. A query that already finished answers InvalidRequestException, which is the goal reached."""
     try:
         athena_client.stop_query_execution(QueryExecutionId=execution_id)
-    except ClientError as error:
+    except _AWS_ERRORS as error:
         if _code(error) == "InvalidRequestException":
             return
         logger.warning("Athena could not stop a query", extra={"errorCode": _code(error)})
@@ -314,10 +362,58 @@ def _output_rows(athena_client: Any, execution_id: str) -> Optional[int]:
         stats = athena_client.get_query_runtime_statistics(QueryExecutionId=execution_id)["QueryRuntimeStatistics"]
         rows = (stats.get("Rows") or {}).get("OutputRows")
         return int(rows) if isinstance(rows, (int, Decimal)) and not isinstance(rows, bool) else None
-    except (ClientError, KeyError, TypeError, ValueError) as error:
+    except (*_AWS_ERRORS, KeyError, TypeError, ValueError) as error:
         logger.warning("Athena runtime statistics could not be read",
                        extra={"errorType": type(error).__name__})
         return None
+
+
+def _output_rows_when_ready(athena_client: Any, execution_id: str, deadline: Optional["_Deadline"]) -> Optional[int]:
+    """The row count of a finished chunk. Athena can answer a finished query's runtime statistics without ``Rows``
+    for a moment, so an empty answer is read again a few times (0.3 s apart, inside the request's budget)."""
+    for attempt in range(RUNTIME_STATISTICS_ATTEMPTS):
+        if deadline is not None and deadline.expired():
+            return None
+        rows = _output_rows(athena_client, execution_id)
+        if rows is not None:
+            return rows
+        if attempt + 1 < RUNTIME_STATISTICS_ATTEMPTS and (deadline is None or deadline.remaining() > 0.6):
+            time.sleep(0.3)
+    return None
+
+
+def _settle_stopped_chunks(athena_client: Any, stopped: List[_Chunk], deadline: Optional["_Deadline"]
+                           ) -> Tuple[Dict[str, int], int]:
+    """The final bytes scanned of each chunk this call stopped, and how many are only an estimate.
+
+    Athena fills ``DataScannedInBytes`` when a query reaches a terminal state, so the figure read before the stop
+    says nothing about what the chunk scanned. After the stop has taken effect each chunk is read again (a few
+    rounds, 0.4 s apart, inside the request's budget). A chunk that is terminal and reports a figure gives it; a
+    chunk that was only queued scanned nothing. A chunk whose final figure cannot be had is charged the workgroup's
+    per-query cutoff, the most one query can scan, so a start-then-cancel loop can never run free."""
+    final: Dict[str, int] = {}
+    pending = {chunk.execution_id: chunk for chunk in stopped}
+    for round_index in range(FINAL_STATISTICS_ROUNDS):
+        for execution_id in list(pending):
+            if deadline is not None and deadline.expired():
+                break
+            try:
+                read = _read_chunk(athena_client, execution_id)
+            except UpstreamUnavailable:
+                continue
+            if read.state in ATHENA_TERMINAL_STATES and (read.has_scanned or pending[execution_id].state == STATUS_QUEUED):
+                final[execution_id] = read.scanned_bytes
+                del pending[execution_id]
+        if not pending or (deadline is not None and deadline.remaining() <= FINAL_STATISTICS_PAUSE_SECONDS + 0.1):
+            break
+        if round_index + 1 < FINAL_STATISTICS_ROUNDS:
+            time.sleep(FINAL_STATISTICS_PAUSE_SECONDS)
+    for execution_id in pending:
+        final[execution_id] = BYTES_SCANNED_CUTOFF_PER_QUERY
+    if pending:
+        logger.warning("The final bytes scanned of a stopped query chunk were not available; the per-query cutoff "
+                       "is charged", extra={"estimatedChunks": len(pending)})
+    return final, len(pending)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -327,7 +423,7 @@ def _output_rows(athena_client: Any, execution_id: str) -> Optional[int]:
 def _get_query_record(query_id: str) -> Optional[Dict[str, Any]]:
     try:
         return query_table.get_item(Key={"queryKey": slots.query_key(query_id)}, ConsistentRead=True).get("Item")
-    except ClientError as error:
+    except _AWS_ERRORS as error:
         logger.warning("The query record could not be read", extra={"errorCode": _code(error)})
         raise slots.SlotsUnavailable("queryRead") from error
 
@@ -367,15 +463,17 @@ def _terminal_transaction(table: Any, record: Dict[str, Any], terminal: Dict[str
         try:
             table.meta.client.transact_write_items(TransactItems=items)
             return True
-        except ClientError as error:
-            reasons = error.response.get("CancellationReasons") or []
+        except _AWS_ERRORS as error:
+            reasons = (error.response.get("CancellationReasons") if isinstance(error, ClientError) else None) or []
             codes = [reason.get("Code") for reason in reasons]
             if _code(error) == "TransactionCanceledException" and codes and codes[0] == "ConditionalCheckFailed":
                 return False
             # Two queries of one user that end together both add to the user's hour: DynamoDB cancels one of two
             # overlapping transactions on an item (TransactionConflict). The write is repeated a bounded number of
             # times after a short pause; nothing was written by the cancelled one.
-            retryable = "TransactionConflict" in codes or _code(error) in (
+            # A timeout (BotoCoreError) is repeated as well: if the first attempt landed, the repeat is a lost race and
+            # the record read afterwards is the winner's.
+            retryable = isinstance(error, BotoCoreError) or "TransactionConflict" in codes or _code(error) in (
                 "TransactionInProgressException", "ThrottlingError")
             if retryable and attempt + 1 < TRANSACTION_ATTEMPTS:
                 time.sleep(random.uniform(0.03, 0.12))
@@ -400,6 +498,9 @@ def refresh_status(record: Dict[str, Any], *, athena: Any, table: Any, now: floa
     if record.get("status") in ATHENA_TERMINAL_STATES:
         return record
     execution_ids = [str(item) for item in (record.get("athenaQueryExecutionIds") or [])]
+    # A start that timed out leaves fewer execution ids than chunks: the missing chunk may be running unseen, so the
+    # query is never recorded as finished; only a failure or the runtime cap ends it.
+    incomplete = len(execution_ids) < _number(record.get("chunkCount"))
     over_runtime = now - _number(record.get("createdAtEpoch")) > MAX_QUERY_RUNTIME_SECONDS
     chunks = []
     for execution_id in execution_ids:
@@ -417,10 +518,12 @@ def refresh_status(record: Dict[str, Any], *, athena: Any, table: Any, now: floa
     if failed or cut_off:
         status = STATUS_FAILED
         error_code = ERROR_CODE_DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED if cut_off else None
+    elif incomplete and not over_runtime and cancel_reason is None:
+        return {**record, "status": STATUS_RUNNING if chunks else STATUS_QUEUED}
     elif cancelled:
         status = STATUS_CANCELLED
         reason = cancel_reason or (CANCEL_BY_RUNTIME if over_runtime else None)
-    elif live or not chunks:
+    elif live or not chunks or incomplete:
         if cancel_reason is not None or over_runtime:
             status = STATUS_CANCELLED
             reason = cancel_reason or CANCEL_BY_RUNTIME
@@ -433,23 +536,27 @@ def refresh_status(record: Dict[str, Any], *, athena: Any, table: Any, now: floa
         if deadline is not None:
             deadline.check()
         _stop_chunk(athena, chunk.execution_id)
-    scanned = sum(chunk.scanned_bytes for chunk in chunks)
+    # What a chunk scanned before it was stopped is known only once it has ended: read the stopped ones again.
+    final, estimated = _settle_stopped_chunks(athena, live, deadline) if live else ({}, 0)
+    scanned = sum(final.get(chunk.execution_id, chunk.scanned_bytes) for chunk in chunks)
     completed = _now_epoch()
     terminal: Dict[str, Any] = {"status": status, "completedAt": iso_at(completed),
                                 "completedAtEpoch": int(completed), "dataScannedInBytes": scanned}
+    if estimated:
+        terminal["dataScannedEstimated"] = True
     if error_code:
         terminal["errorCode"] = error_code
     if reason:
         terminal["cancelReason"] = reason
     if status == STATUS_SUCCEEDED and chunks:
-        rows = []
-        for chunk in chunks:
-            if deadline is not None and deadline.expired():
-                rows.append(None)  # the row counts are optional; the terminal state is not worth losing for them
-            else:
-                rows.append(_output_rows(athena, chunk.execution_id))
+        rows = [_output_rows_when_ready(athena, chunk.execution_id, deadline) for chunk in chunks]
         if all(value is not None for value in rows):
             terminal["chunkOutputRows"] = rows
+        else:
+            # Not an error: the terminal state is not held back for the counts, and A8 reads them again.
+            unready_query_id = record["queryId"]
+            logger.warning("The row counts of a finished query were not ready at the terminal write",
+                           extra={"queryId": unready_query_id, "chunks": len(chunks)})
     if _terminal_transaction(table, record, terminal, scanned):
         _release_record_slots(table, record)
         query_id, sql_sha256 = record["queryId"], record.get("sqlSha256")
@@ -459,9 +566,11 @@ def refresh_status(record: Dict[str, Any], *, athena: Any, table: Any, now: floa
     try:
         current = table.get_item(Key={"queryKey": slots.query_key(record["queryId"])},
                                  ConsistentRead=True).get("Item")
-    except ClientError as error:
+    except _AWS_ERRORS as error:
         logger.warning("The query record could not be read", extra={"errorCode": _code(error)})
         raise slots.SlotsUnavailable("queryRead") from error
+    if current is not None and current.get("status") in ATHENA_TERMINAL_STATES:
+        _release_record_slots(table, current)  # the winner may have been cut off before it released (a repeat is free)
     return current if current is not None else {**record, **terminal}
 
 
@@ -479,14 +588,29 @@ def _takeover(previous_owner_query_id: str, deadline: Optional[_Deadline] = None
     _observe(record, CANCEL_BY_RUNTIME, deadline)
 
 
+def _slot_index(key: Any) -> int:
+    try:
+        return int(str(key)[len(slots.SLOT_PREFIX):])
+    except ValueError:
+        return -1
+
+
 def reap_queries(now: float, clock: Callable[[], float] = time.monotonic) -> Dict[str, int]:
     """The scheduled reaper: for every deployment slot, observe the query that holds it. A query over its runtime
     is stopped and recorded; one that finished (its caller stopped polling) is recorded and its slots and bytes
     are accounted; a slot whose query record is gone, or already terminal, is released."""
     deadline = _Deadline(REAPER_BUDGET_SECONDS, clock)
-    keys = [{"queryKey": slots.slot_key(index)} for index in range(MAX_CONCURRENT_QUERIES)]
-    rows, unresolved = batch_get_items(dynamodb, query_table.name, keys)
-    counts = {"slots": len(rows), "observed": 0, "ended": 0, "released": 0, "failed": 0, "unresolved": len(unresolved)}
+    # Rows above a lowered limit are still read: a query that took SLOT#12 while the limit was 20 is observed, and
+    # its slot freed, after the limit became 5.
+    keys = [{"queryKey": slots.slot_key(index)} for index in range(max(MAX_CONCURRENT_QUERIES, REAPER_SLOT_ROWS))]
+    try:
+        rows, unresolved = batch_get_items(dynamodb, query_table.name, keys)
+    except _AWS_ERRORS as error:
+        logger.warning("The reaper could not read the slots", extra={"errorType": type(error).__name__})
+        return {"slots": 0, "observed": 0, "ended": 0, "released": 0, "failed": 1, "unresolved": len(keys)}
+    above = sum(1 for row in rows if _slot_index(row.get("queryKey")) >= MAX_CONCURRENT_QUERIES)
+    counts = {"slots": len(rows), "aboveLimit": above, "observed": 0, "ended": 0, "released": 0, "failed": 0,
+              "unresolved": len(unresolved)}
     for row in rows:
         if deadline.expired():
             counts["deferred"] = counts.get("deferred", 0) + 1
@@ -509,7 +633,7 @@ def reap_queries(now: float, clock: Callable[[], float] = time.monotonic) -> Dic
                     counts["released"] += 1
                 else:
                     counts["ended"] += 1
-        except (slots.SlotsUnavailable, UpstreamUnavailable, ClientError) as error:
+        except Exception as error:  # one query that cannot be observed never stops the pass
             counts["failed"] += 1
             logger.warning("The reaper could not observe a query", extra={"errorType": type(error).__name__})
     logger.info("The query reaper finished", extra=counts)
@@ -539,6 +663,19 @@ def _unknown_table() -> DataCatalogQueryInvalid:
     return DataCatalogQueryInvalid(UNKNOWN_TABLE_MESSAGE)
 
 
+def _bounded(call: Callable[[], Any], seconds: float) -> Any:
+    """Run ``call`` and give up after ``seconds``: the core S3 client carries the SDK's own 60 s timeouts, which no
+    request here may wait for. The abandoned call finishes on its own thread and its result is dropped."""
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        return executor.submit(call).result(timeout=seconds)
+    except concurrent.futures.TimeoutError as error:
+        logger.warning("A call did not answer in time", extra={"seconds": seconds})
+        raise UpstreamUnavailable("timeout") from error
+    finally:
+        executor.shutdown(wait=False)
+
+
 def _live_time_columns(row: Dict[str, Any], details: Dict[str, Any], logical_table: str) -> frozenset:
     """The ``timeColumn`` of the table in the asset's live ``catalog/schema.json``, which a ``timeRange`` predicate
     may use. A missing, oversize or invalid file gives none (the compiler then refuses ``timeRange``); any other
@@ -547,11 +684,15 @@ def _live_time_columns(row: Dict[str, Any], details: Dict[str, Any], logical_tab
         key = catalog_key(row, "schema.json", details, None)
     except CatalogPathError:
         return frozenset()
-    try:
+
+    def read() -> bytes:
         s3 = s3_client_for_bucket(details)
         response = s3.get_object(Bucket=details["bucketName"], Key=key, Range=f"bytes=0-{SCHEMA_READ_LIMIT - 1}")
-        schema = parse_catalog_schema_bytes(response["Body"].read(SCHEMA_READ_LIMIT))
-    except ClientError as error:
+        return response["Body"].read(SCHEMA_READ_LIMIT)
+
+    try:
+        schema = parse_catalog_schema_bytes(_bounded(read, S3_CALL_SECONDS))
+    except _AWS_ERRORS as error:
         if _code(error) in ("NoSuchKey", "404", "NotFound", "InvalidRange"):
             return frozenset()
         logger.warning("schema.json could not be read", extra={"errorCode": _code(error)})
@@ -572,7 +713,7 @@ def _resolve_asset_table(database_id: str, asset_id: str, asset_key_text: str, l
         record = catalog_state_table.get_item(
             Key=catalog_state_key(database_id, asset_id, table_record_key(logical_table)),
             ConsistentRead=True).get("Item")
-    except ClientError as error:
+    except _AWS_ERRORS as error:
         logger.warning("The table record could not be read", extra={"errorCode": _code(error)})
         raise slots.SlotsUnavailable("tableRead") from error
     if not record or not isinstance(record.get("glueTableName"), str):
@@ -589,7 +730,7 @@ def _resolve_glue(logical_table: str, glue_table_name: str, source: str, expecte
     try:
         return resolve_table(glue_client, _env("ASSET_DATA_CATALOG_GLUE_DATABASE"), logical_table, glue_table_name,
                              source, time_columns=time_columns, expected_glue_table=expected)
-    except ClientError as error:
+    except _AWS_ERRORS as error:
         if _code(error) == "EntityNotFoundException":
             raise _unknown_table() from error  # not registered yet, or deregistered since
         logger.warning("Glue could not be read", extra={"errorCode": _code(error)})
@@ -636,40 +777,73 @@ def _query_record(query_id: str, user_id: str, now: float, *, database_id: str, 
 
 
 def _abandon(query_id: str, lease: slots.Lease, started_ids: List[str]) -> None:
-    """Undo a start that did not finish: stop the chunks that began, delete the record, free the slots. Each step
-    is attempted whatever the earlier one did."""
-    for execution_id in started_ids:
+    """Undo a start that did not finish: delete the record, free both slots, then stop the chunks that began. The
+    whole cleanup has ONE budget (CLEANUP_BUDGET_SECONDS), not one per chunk: each step runs only while it has
+    time, the state steps first because a held slot is the harm and a chunk the workgroup's bytes cutoff bounds is
+    the cost. Whatever it skips is ended by the lease expiry and the reaper."""
+    cleanup = _Deadline(CLEANUP_BUDGET_SECONDS)
+    steps: List[Callable[[], None]] = [
+        lambda: query_table.delete_item(Key={"queryKey": slots.query_key(query_id)}),
+        lambda: slots.release_slots(query_table, query_id, [lease.user_slot_key]),
+        lambda: slots.release_slots(query_table, query_id, [lease.slot_key]),
+    ]
+    steps.extend((lambda execution_id=execution_id: _stop_chunk(athena, execution_id)) for execution_id in started_ids)
+    skipped = 0
+    for step in steps:
+        if cleanup.expired():
+            skipped += 1
+            continue
         try:
-            _stop_chunk(athena, execution_id)
-        except UpstreamUnavailable:
-            pass  # the workgroup's bytes cutoff and the reaper bound it; the record is gone, so nothing observes it
-    try:
-        query_table.delete_item(Key={"queryKey": slots.query_key(query_id)})
-    except ClientError as error:
-        logger.warning("The query record could not be removed", extra={"errorCode": _code(error)})
-    try:
-        slots.release_slots(query_table, query_id, [lease.slot_key, lease.user_slot_key])
-    except slots.SlotsUnavailable:
-        pass
+            step()
+        except (*_AWS_ERRORS, slots.SlotsUnavailable, UpstreamUnavailable) as error:
+            logger.warning("A cleanup step failed", extra={"errorType": type(error).__name__})
+    if skipped:
+        logger.warning("The cleanup budget ran out", extra={"skippedSteps": skipped})
 
 
 def _start_chunks(compiled: CompiledQuery, query_id: str, deadline: _Deadline, started: List[str]) -> None:
     """Start one Athena query per chunk, appending each execution id to ``started`` (owned by the caller, so the
-    chunks that did begin can be stopped when a later one fails)."""
+    chunks that did begin can be stopped when a later one fails). A start whose answer never arrived (a timeout or a
+    connection error) is repeated once with the same ``ClientRequestToken``: Athena answers a repeat of an accepted
+    start with the execution it already made, so the repeat cannot start a second query. A second loss raises
+    ``_StartUncertain``."""
     for chunk in compiled.chunks:
         deadline.check()
         kwargs = start_query_execution_kwargs(
             compiled, chunk, query_id=query_id, workgroup=_env("ASSET_DATA_CATALOG_WORKGROUP"),
             glue_database=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"), reuse_max_age_minutes=RESULT_REUSE_MAX_AGE_MINUTES)
-        try:
-            started.append(athena_start.start_query_execution(**kwargs)["QueryExecutionId"])
-        except ClientError as error:
-            logger.warning("A query chunk could not be started", extra={
-                "queryId": query_id, "sqlSha256": compiled.sql_sha256, "errorCode": _code(error),
-                "chunk": chunk.index, "startedChunks": len(started)})
-            if _code(error) == "TooManyRequestsException":
-                raise _StartRefused() from error
-            raise _StartFailed() from error
+        for attempt in range(ATHENA_CHUNK_START_ATTEMPTS):
+            try:
+                started.append(athena_start.start_query_execution(**kwargs)["QueryExecutionId"])
+                break
+            except BotoCoreError as error:
+                logger.warning("A query chunk start did not answer", extra={
+                    "queryId": query_id, "sqlSha256": compiled.sql_sha256, "errorType": type(error).__name__,
+                    "chunk": chunk.index, "attempt": attempt + 1})
+                if attempt + 1 >= ATHENA_CHUNK_START_ATTEMPTS or deadline.expired():
+                    raise _StartUncertain() from error
+            except ClientError as error:
+                logger.warning("A query chunk could not be started", extra={
+                    "queryId": query_id, "sqlSha256": compiled.sql_sha256, "errorCode": _code(error),
+                    "chunk": chunk.index, "startedChunks": len(started)})
+                if _code(error) == "TooManyRequestsException":
+                    raise _StartRefused() from error
+                raise _StartFailed() from error
+
+
+def _keep_uncertain_start(query_id: str, started: List[str]) -> None:
+    """A chunk's start was lost twice, so Athena may be running a query this handler cannot name. The record and the
+    slots stay: the record says it expects more chunks than it holds ids for, so it is never recorded as finished,
+    it is observed by the reaper, and the runtime cap ends it (a query still running is stopped by the ids it has; the
+    unseen one is bounded by the workgroup's bytes cutoff). The ids known so far are stored (best effort)."""
+    logger.warning("A query start is uncertain; its slots are kept until the runtime cap",
+                   extra={"queryId": query_id, "knownChunks": len(started)})
+    try:
+        query_table.update_item(
+            Key={"queryKey": slots.query_key(query_id)}, UpdateExpression="SET athenaQueryExecutionIds = :ids",
+            ExpressionAttributeValues={":ids": list(started)})
+    except _AWS_ERRORS as error:
+        logger.warning("The known execution ids could not be stored", extra={"errorType": type(error).__name__})
 
 
 def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Optional[str],
@@ -688,29 +862,39 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
         lease = slots.acquire_slots(
             query_table, query_id, user_id, max_concurrent=MAX_CONCURRENT_QUERIES,
             max_per_user=MAX_CONCURRENT_QUERIES_PER_USER, max_runtime_seconds=MAX_QUERY_RUNTIME_SECONDS, now=now,
-            on_expired=lambda owner: _takeover(owner, deadline))
+            on_expired=lambda owner: _takeover(owner, deadline), check=deadline.check)
     except slots.NoSlotAvailable:
         return _concurrency_refusal()
-    record = _query_record(query_id, user_id, now, database_id=database_id, asset_id=asset_id, request=request,
-                           compiled=compiled, scope_result=scope_result, lease=lease, warnings=warnings,
-                           generation=generation)
     started: List[str] = []
     try:
+        # Everything after the slots are taken is inside this guard, the record's construction included: an
+        # unexpected raise here frees what was taken (a killed Lambda cannot, and the lease expiry covers that).
+        record = _query_record(query_id, user_id, now, database_id=database_id, asset_id=asset_id, request=request,
+                               compiled=compiled, scope_result=scope_result, lease=lease, warnings=warnings,
+                               generation=generation)
         try:
             query_table.put_item(Item=record, ConditionExpression="attribute_not_exists(queryKey)")
-        except ClientError as error:
+        except _AWS_ERRORS as error:
             logger.warning("The query record could not be written", extra={"errorCode": _code(error)})
             raise slots.SlotsUnavailable("queryPut") from error
-        _start_chunks(compiled, query_id, deadline, started)
+        try:
+            _start_chunks(compiled, query_id, deadline, started)
+        except _StartUncertain:
+            _keep_uncertain_start(query_id, started)
+            raise UpstreamUnavailable("startUncertain")
         try:
             query_table.update_item(
                 Key={"queryKey": slots.query_key(query_id)}, UpdateExpression="SET athenaQueryExecutionIds = :ids",
                 ConditionExpression="attribute_exists(queryKey) AND #s = :q",
                 ExpressionAttributeNames={"#s": "status"},
                 ExpressionAttributeValues={":ids": started, ":q": STATUS_QUEUED})
-        except ClientError as error:
+        except _AWS_ERRORS as error:
             logger.warning("The execution ids could not be stored", extra={"errorCode": _code(error)})
             raise slots.SlotsUnavailable("idsStore") from error
+    except UpstreamUnavailable as error:
+        if str(error) != "startUncertain":
+            _abandon(query_id, lease, started)
+        raise
     except BaseException:
         # Whatever ended the start (a refusal, a fault, the time budget), nothing it took is left held.
         _abandon(query_id, lease, started)
@@ -740,6 +924,10 @@ def _start_asset_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
     if refusal:
         return refusal
     if not has_data_catalog_capability(row):
+        return _not_enabled(event)
+    if "#" in database_id or "#" in asset_id:
+        # A legacy id that holds "#" cannot be keyed (the catalog's keys never carry one) and is never catalogued:
+        # the pipeline gate refuses it the same way.
         return _not_enabled(event)
     now = _now_epoch()
     state_record = get_catalog_asset_record(catalog_state_table, database_id, asset_id)
@@ -788,7 +976,7 @@ def _empty_query(claims_and_roles: Dict[str, Any], database_id: str, request: Da
                    "completedAtEpoch": int(now), "dataScannedInBytes": 0, "chunkOutputRows": []})
     try:
         query_table.put_item(Item=record, ConditionExpression="attribute_not_exists(queryKey)")
-    except ClientError as error:
+    except _AWS_ERRORS as error:
         logger.warning("The query record could not be written", extra={"errorCode": _code(error)})
         raise slots.SlotsUnavailable("queryPut") from error
     audit(query_id)
@@ -966,7 +1154,7 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayP
         return _concurrency_refusal()
     except _StartFailed:
         return internal_error(event=event)
-    except (DataCatalogScopeUnavailable, slots.SlotsUnavailable, UpstreamUnavailable):
+    except (DataCatalogScopeUnavailable, slots.SlotsUnavailable, UpstreamUnavailable, BotoCoreError):
         return service_unavailable(body=dict(SERVICE_UNAVAILABLE_BODY), event=event)
     except DataCatalogCompilerSelfCheckError:
         logger.error("The compiled query did not pass its self-check")

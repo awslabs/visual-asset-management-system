@@ -1392,7 +1392,7 @@ Needs `GET` on the asset and the capability. The body is a query in the [query D
 { "queryId": "<32 hex>", "status": "QUEUED", "catalogStatus": "ready", "warnings": [] }
 ```
 
-Refusals, in the order they are made: `403` (route or asset `GET`), `404 Asset not found`, `400 DATA_CATALOG_NOT_ENABLED_FOR_ASSET` (no capability, or a deregistered catalog), `400` with the message "Asset is quarantined and cannot be queried" and no `code` (while the compliance quarantine block is on, unless an exception was granted), `409` for a disconnected bucket, `400 DATA_CATALOG_QUERY_INVALID` (an invalid body or an unknown table), `429 DATA_CATALOG_BYTES_BUDGET_EXCEEDED`, `429 DATA_CATALOG_CONCURRENCY_LIMIT`. A `429` carries `Retry-After` and `retryAfterSeconds` (5 for the slot limit, the seconds to the next hour for the budget). `503` (`Service unavailable`) means a dependency could not answer in time and nothing is left held. `catalogStatus` is `building` with the warning `catalog:building` while the asset's catalog is being built.
+The body is validated first, so a malformed body, an unknown table and a body that names a column the table lacks answer `400 DATA_CATALOG_QUERY_INVALID` before any permission check beyond the route (the answer depends on the body alone and reveals nothing about the asset). Then, in the order they are made: `403` (route or asset `GET`), `404 Asset not found`, `400 DATA_CATALOG_NOT_ENABLED_FOR_ASSET` (no capability, or a deregistered catalog), `400` with the message "Asset is quarantined and cannot be queried" and no `code` (while the compliance quarantine block is on, unless an exception was granted), `409` for a disconnected bucket, `400 DATA_CATALOG_QUERY_INVALID` (a table the asset has not registered), `429 DATA_CATALOG_BYTES_BUDGET_EXCEEDED`, `429 DATA_CATALOG_CONCURRENCY_LIMIT`. A `429` carries `Retry-After` and `retryAfterSeconds` (5 for the slot limit, the seconds to the next hour for the budget). `503` (`Service unavailable`) means a dependency could not answer in time and nothing is left held. `catalogStatus` is `building` with the warning `catalog:building` while the asset's catalog is being built.
 
 ### POST /addon/data-catalog/database/{databaseId}/queries
 
@@ -1420,7 +1420,7 @@ Only the user who started the query can read it; every other caller, an unknown 
 
 ### DELETE /addon/data-catalog/queries/{queryId}
 
-Same ownership and permission checks as the status route. Stops every running part and returns `{"queryId": "...", "status": "CANCELLED"}`; a query that had already finished keeps its end state and the answer shows it. A cancelled query is still billed for the data it scanned and counts toward the hourly budget.
+Same ownership and permission checks as the status route. Stops every running part and returns `{"queryId": "...", "status": "CANCELLED"}`; a query that had already finished keeps its end state and the answer shows it. A cancelled query is still billed for the data it scanned. It counts toward the hourly budget at the figure Athena reports after the stop, or at the per-query bytes-scanned limit when that figure cannot be read in time (`dataScannedEstimated` on the record).
 
 ### Read-only roles
 

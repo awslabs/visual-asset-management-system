@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Callable, Dict, Iterable, List
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from customLogging.logger import safeLogger
 
@@ -81,26 +81,33 @@ def user_bytes_key(user_id: str, bucket: int) -> str:
     return f"{USER_BYTES_PREFIX}{user_id}#{bucket}"
 
 
-def _code(error: ClientError) -> str:
-    return error.response.get("Error", {}).get("Code", "")
+def _code(error: Exception) -> str:
+    """The AWS error code of a ``ClientError``; a ``BotoCoreError`` (a timeout or a connection error) has none."""
+    return getattr(error, "response", {}).get("Error", {}).get("Code", "") if isinstance(error, ClientError) else \
+        type(error).__name__
 
 
-def _condition_failed(error: ClientError) -> bool:
-    return _code(error) == "ConditionalCheckFailedException"
+def _condition_failed(error: Exception) -> bool:
+    return isinstance(error, ClientError) and _code(error) == "ConditionalCheckFailedException"
 
 
-def _unavailable(error: ClientError, what: str) -> SlotsUnavailable:
+def _unavailable(error: Exception, what: str) -> SlotsUnavailable:
     logger.warning("The query table could not be used", extra={"operation": what, "errorCode": _code(error)})
     return SlotsUnavailable(what)
 
 
+def _no_check() -> None:
+    return None
+
+
 def _try_take(table: Any, key: str, query_id: str, now: int, lease_expires_at: int,
-              on_expired: Callable[[str], None]) -> bool:
+              on_expired: Callable[[str], None], check: Callable[[], None] = _no_check) -> bool:
     """Take one slot row. ``False`` when it is held, or when its expired owner could not be stopped (the slot is
     then left alone: reusing it would count two running queries)."""
+    check()  # the caller's time budget: one read per candidate row is the loop that can run long
     try:
         row = table.get_item(Key={"queryKey": key}, ConsistentRead=True).get("Item")
-    except ClientError as error:
+    except (ClientError, BotoCoreError) as error:
         raise _unavailable(error, "slotRead") from error
     if row is not None:
         if int(row.get("leaseExpiresAt", 0)) >= now:
@@ -122,33 +129,40 @@ def _try_take(table: Any, key: str, query_id: str, now: int, lease_expires_at: i
             ConditionExpression="attribute_not_exists(queryKey) OR leaseExpiresAt < :now",
             ExpressionAttributeValues={":now": now})
         return True
-    except ClientError as error:
+    except (ClientError, BotoCoreError) as error:
         if _condition_failed(error):
             return False
+        if isinstance(error, BotoCoreError):
+            # A timeout: the write may have landed. Free the row if it did, so the lease is not held for nothing.
+            try:
+                release_slots(table, query_id, [key])
+            except SlotsUnavailable:
+                pass
         raise _unavailable(error, "slotPut") from error
 
 
 def _take_first(table: Any, keys: List[str], query_id: str, now: int, lease_expires_at: int,
-                on_expired: Callable[[str], None], rng) -> str:
+                on_expired: Callable[[str], None], rng, check: Callable[[], None] = _no_check) -> str:
     order = list(keys)
     rng.shuffle(order)
     for key in order:
-        if _try_take(table, key, query_id, now, lease_expires_at, on_expired):
+        if _try_take(table, key, query_id, now, lease_expires_at, on_expired, check):
             return key
     raise NoSlotAvailable()
 
 
 def acquire_slots(table: Any, query_id: str, user_id: str, *, max_concurrent: int, max_per_user: int,
-                  max_runtime_seconds: int, now: float, on_expired: Callable[[str], None], rng=random) -> Lease:
+                  max_runtime_seconds: int, now: float, on_expired: Callable[[str], None], rng=random,
+                  check: Callable[[], None] = _no_check) -> Lease:
     """Take one user slot, then one deployment slot, both in random order. A deployment slot that cannot be had
     releases the user slot. Raises ``NoSlotAvailable`` (429) or ``SlotsUnavailable`` (503)."""
     moment = int(now)
     lease_expires_at = moment + int(max_runtime_seconds) + LEASE_GRACE_SECONDS
     user_key = _take_first(table, [user_slot_key(user_id, k) for k in range(max_per_user)], query_id, moment,
-                           lease_expires_at, on_expired, rng)
+                           lease_expires_at, on_expired, rng, check)
     try:
         deployment_key = _take_first(table, [slot_key(k) for k in range(max_concurrent)], query_id, moment,
-                                     lease_expires_at, on_expired, rng)
+                                     lease_expires_at, on_expired, rng, check)
     except BaseException:
         try:
             release_slots(table, query_id, [user_key])
@@ -166,7 +180,7 @@ def release_slots(table: Any, query_id: str, slot_keys: Iterable[str]) -> None:
         try:
             table.delete_item(Key={"queryKey": key}, ConditionExpression="leaseOwnerQueryId = :q",
                               ExpressionAttributeValues={":q": query_id})
-        except ClientError as error:
+        except (ClientError, BotoCoreError) as error:
             if _condition_failed(error):
                 continue
             raise _unavailable(error, "slotRelease") from error
@@ -176,7 +190,7 @@ def read_user_bytes(table: Any, user_id: str, bucket: int) -> int:
     """The bytes the user's queries scanned in the hour, strongly consistent; 0 when no row exists."""
     try:
         item = table.get_item(Key={"queryKey": user_bytes_key(user_id, bucket)}, ConsistentRead=True).get("Item")
-    except ClientError as error:
+    except (ClientError, BotoCoreError) as error:
         raise _unavailable(error, "bytesRead") from error
     value = (item or {}).get("bytes", 0)
     return int(value) if isinstance(value, (int, Decimal)) else 0
@@ -206,7 +220,7 @@ def add_user_bytes(table: Any, user_id: str, bucket: int, n: int) -> None:
         table.update_item(Key=update["Key"], UpdateExpression=update["UpdateExpression"],
                           ExpressionAttributeNames=update["ExpressionAttributeNames"],
                           ExpressionAttributeValues=update["ExpressionAttributeValues"])
-    except ClientError as error:
+    except (ClientError, BotoCoreError) as error:
         raise _unavailable(error, "bytesAdd") from error
 
 

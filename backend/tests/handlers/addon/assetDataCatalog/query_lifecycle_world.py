@@ -115,26 +115,59 @@ class FakeGlue:
 
 
 class FakeAthena:
-    """Athena for both clients. ``start_error`` maps a chunk index to an error code; ``fail_reads`` makes
-    ``get_query_execution`` throttle; every call is recorded."""
+    """Athena for both clients, behaving as the real service does where it matters here: ``DataScannedInBytes`` is
+    reported only once a query is terminal (a running query reports none), a stopped query reports what it scanned
+    (``will_scan``) only after ``stop_lag`` further reads, and runtime statistics can lag (``stats_missing``).
+    ``inject`` maps a method name to a list of exceptions raised by the next calls (``None`` lets a call through);
+    ``start_errors`` maps a start index to an error code; every call is recorded."""
+
+    TERMINAL = ("SUCCEEDED", "FAILED", "CANCELLED")
 
     def __init__(self):
         self.executions = {}
         self.started, self.stopped, self.reads, self.stats_reads = [], [], 0, 0
+        self.start_calls = 0
         self.start_errors = {}
+        self.inject = {}
         self.fail_reads = None
         self.fail_stop = None
         self.fail_stats = False
+        self.stats_missing = 0
+        self.stop_lag = 0
         self.output_rows = 7
 
+    def _maybe_raise(self, name):
+        pending = self.inject.get(name)
+        if pending:
+            error = pending.pop(0)
+            if error is not None:
+                raise error
+
     def start_query_execution(self, **kwargs):
+        self.start_calls += 1
+        self._maybe_raise("start")
         index = len(self.started)
         if index in self.start_errors:
             raise client_error(self.start_errors[index], "StartQueryExecution")
+        token = kwargs["ClientRequestToken"]
+        for execution_id, item in self.executions.items():  # the same token answers the same execution
+            if item.get("token") == token:
+                return {"QueryExecutionId": execution_id}
         self.started.append(kwargs)
-        execution_id = f"ex-{index}-{kwargs['ClientRequestToken'][:8]}"
-        self.executions[execution_id] = {"state": "RUNNING", "reason": "", "scanned": 0}
+        execution_id = f"ex-{index}-{token[:8]}"
+        self.executions[execution_id] = {"state": "RUNNING", "reason": "", "scanned": 0, "will_scan": 0, "token": token}
         return {"QueryExecutionId": execution_id}
+
+    def accept_without_answering(self, error):
+        """The next start is accepted by Athena but its answer is lost: ``error`` is raised to the caller."""
+        real = self.start_query_execution
+
+        def lost(**kwargs):
+            self.start_query_execution = real
+            real(**kwargs)
+            raise error
+
+        self.start_query_execution = lost
 
     def set_state(self, execution_id, state, reason="", scanned=0):
         self.executions[execution_id].update(state=state, reason=reason, scanned=scanned)
@@ -143,30 +176,49 @@ class FakeAthena:
         for execution_id in self.executions:
             self.set_state(execution_id, state, reason, scanned)
 
+    def will_scan(self, execution_id, scanned):
+        """What a still running chunk has scanned so far: it is not reported until the query ends."""
+        self.executions[execution_id]["will_scan"] = scanned
+
     def get_query_execution(self, QueryExecutionId):
         self.reads += 1
+        self._maybe_raise("get")
         if self.fail_reads:
             raise client_error(self.fail_reads, "GetQueryExecution")
         if QueryExecutionId not in self.executions:
             raise client_error("InvalidRequestException", "GetQueryExecution")
         item = self.executions[QueryExecutionId]
-        return {"QueryExecution": {"Status": {"State": item["state"], "StateChangeReason": item["reason"]},
-                                   "Statistics": {"DataScannedInBytes": item["scanned"]}}}
+        if item.get("lag"):
+            item["lag"] -= 1
+            if not item["lag"]:
+                item.update(state="CANCELLED", scanned=item["will_scan"])
+        state = item["state"]
+        statistics = {"DataScannedInBytes": item["scanned"]} if state in self.TERMINAL else {}
+        return {"QueryExecution": {"Status": {"State": state, "StateChangeReason": item["reason"]},
+                                   "Statistics": statistics}}
 
     def stop_query_execution(self, QueryExecutionId):
+        self._maybe_raise("stop")
         if self.fail_stop:
             raise client_error(self.fail_stop, "StopQueryExecution")
         item = self.executions.get(QueryExecutionId)
-        if item is None or item["state"] in ("SUCCEEDED", "FAILED", "CANCELLED"):
+        if item is None or item["state"] in self.TERMINAL:
             raise client_error("InvalidRequestException", "StopQueryExecution")
         self.stopped.append(QueryExecutionId)
-        item["state"] = "CANCELLED"
         item["reason"] = "Query was cancelled by the user"
+        if self.stop_lag:
+            item["lag"] = self.stop_lag  # still reported RUNNING for this many reads
+        else:
+            item.update(state="CANCELLED", scanned=item["will_scan"])
 
     def get_query_runtime_statistics(self, QueryExecutionId):
         self.stats_reads += 1
+        self._maybe_raise("stats")
         if self.fail_stats:
             raise client_error("InvalidRequestException", "GetQueryRuntimeStatistics")
+        if self.stats_missing > 0:
+            self.stats_missing -= 1
+            return {"QueryRuntimeStatistics": {}}
         return {"QueryRuntimeStatistics": {"Rows": {"OutputRows": self.output_rows}}}
 
 
