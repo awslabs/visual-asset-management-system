@@ -60,6 +60,7 @@ const sidebars: SidebarsConfig = {
                 "deployment/external-s3-setup",
                 "deployment/s3-transfer-acceleration",
                 "deployment/precreated-iam-roles",
+                "deployment/precreated-iam-roles-tool",
                 "deployment/update-the-solution",
                 "deployment/uninstall",
             ],

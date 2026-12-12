@@ -510,17 +510,17 @@
       }
     },
     {
-      "compactSize": 3255,
+      "compactSize": 3215,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -610,19 +610,19 @@
           "statement": 6
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 7
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 7
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.assetExports/*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.assetExports/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
@@ -641,8 +641,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
               ]
             },
             {
@@ -728,8 +728,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
               ]
             },
             {
@@ -738,7 +738,7 @@
                 "s3:PutObject"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.assetExports/*"
+              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.assetExports/*"
             },
             {
               "Action": [
@@ -768,8 +768,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
           ]
         },
         {
@@ -855,8 +855,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
           ]
         },
         {
@@ -865,7 +865,7 @@
             "s3:PutObject"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.assetExports/*"
+          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.assetExports/*"
         },
         {
           "Action": [
@@ -894,7 +894,7 @@
       }
     },
     {
-      "compactSize": 3800,
+      "compactSize": 3768,
       "customerPolicies": {},
       "findings": [
         {
@@ -909,13 +909,13 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -1017,13 +1017,13 @@
           "statement": 9
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 10
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 10
@@ -1047,8 +1047,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
               ]
             },
             {
@@ -1158,8 +1158,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
               ]
             },
             {
@@ -1195,8 +1195,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
           ]
         },
         {
@@ -1306,8 +1306,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
           ]
         },
         {
@@ -2011,17 +2011,17 @@
       }
     },
     {
-      "compactSize": 643,
+      "compactSize": 627,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -2040,8 +2040,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
               ]
             },
             {
@@ -2075,8 +2075,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
           ]
         },
         {
@@ -2120,17 +2120,17 @@
       }
     },
     {
-      "compactSize": 1236,
+      "compactSize": 1220,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -2155,8 +2155,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
               ]
             },
             {
@@ -2212,8 +2212,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
           ]
         },
         {
@@ -2279,7 +2279,7 @@
       }
     },
     {
-      "compactSize": 1535,
+      "compactSize": 1511,
       "customerPolicies": {},
       "findings": [
         {
@@ -2301,7 +2301,7 @@
           "statement": 1
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -2325,13 +2325,13 @@
           "statement": 4
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 5
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 5
@@ -2354,7 +2354,7 @@
               "Resource": [
                 "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:*vams*",
                 "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-*",
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*"
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*"
               ]
             },
             {
@@ -2407,8 +2407,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
               ]
             }
           ],
@@ -2434,7 +2434,7 @@
           "Resource": [
             "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:*vams*",
             "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-*",
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*"
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*"
           ]
         },
         {
@@ -2487,8 +2487,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
           ]
         }
       ],
@@ -3382,154 +3382,148 @@
       }
     },
     {
-      "compactSize": 3527,
+      "compactSize": 3411,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "role ARN without a role name (discovery report)",
-          "kind": "nameless-role-arn",
-          "severity": "review",
-          "statement": 0
+          "detail": "1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them",
+          "kind": "needs-mapped-report",
+          "severity": "review"
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 1
+          "statement": 0
         },
         {
           "detail": "arn:aws-eusc:secretsmanager:eusc-de-east-1:111111111111:secret:PagingTokenSecret*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 2
+          "statement": 1
         },
         {
           "detail": "arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/vams-example-eusc-de-east-1/resourceNamesChunks/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 3
+          "statement": 2
         },
         {
           "detail": "arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/index/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 4
+          "statement": 3
         },
         {
           "detail": "Resource * on actions without resource-level permissions",
           "kind": "wildcard-resource-allowed",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
           "kind": "type-wide",
           "severity": "review",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource",
           "kind": "leading-wildcard",
           "severity": "review",
-          "statement": 8
+          "statement": 7
         },
         {
           "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 8
+          "statement": 7
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-5ad6d99cbe:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 9
+          "statement": 8
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-e5849987e3:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 9
+          "statement": 8
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthOther-de819cacde:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 9
+          "statement": 8
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthentication-71b28975e2:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 9
+          "statement": 8
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthorization-0a82e43900:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 9
+          "statement": 8
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditErrors-0992565739:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 9
+          "statement": 8
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownload-4779dbdc2f:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 9
+          "statement": 8
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownloadStreamed-95fb037eaf:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 9
+          "statement": 8
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileUpload-4b0d283dfc:*:*",
           "kind": "pattern",
           "severity": "info",
+          "statement": 8
+        },
+        {
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+          "kind": "pattern",
+          "severity": "info",
           "statement": 9
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 10
-        },
-        {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*",
-          "kind": "pattern",
-          "severity": "info",
-          "statement": 10
+          "statement": 9
         },
         {
           "detail": "arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/vams-example-eusc-de-east-1/resourceNames/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 11
+          "statement": 10
         }
       ],
       "inline": {
         "vams-pcr-inline": {
           "Statement": [
             {
-              "Action": "iam:PassRole",
-              "Effect": "Allow",
-              "Resource": "arn:aws-eusc:iam::111111111111:role"
-            },
-            {
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
-              "Resource": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*"
+              "Resource": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*"
             },
             {
               "Action": "secretsmanager:GetSecretValue",
@@ -3638,8 +3632,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
               ]
             },
             {
@@ -3664,17 +3658,25 @@
       ],
       "name": "vams-pcr-79838fb40c30",
       "path": "vams-core-example-eusc-de-east-1/ApiBuilder2/pipelineService/ServiceRole",
+      "pending": [
+        {
+          "index": 28,
+          "reason": "needs-mapped-report",
+          "statement": {
+            "Action": "iam:PassRole",
+            "Effect": "Allow",
+            "Resource": [
+              "arn:aws-eusc:iam::111111111111:role"
+            ]
+          }
+        }
+      ],
       "stack": "vams-core-example-eusc-de-east-1",
       "statements": [
         {
-          "Action": "iam:PassRole",
-          "Effect": "Allow",
-          "Resource": "arn:aws-eusc:iam::111111111111:role"
-        },
-        {
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
-          "Resource": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*"
+          "Resource": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*"
         },
         {
           "Action": "secretsmanager:GetSecretValue",
@@ -3783,8 +3785,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
           ]
         },
         {
@@ -3814,131 +3816,120 @@
       }
     },
     {
-      "compactSize": 3287,
+      "compactSize": 3119,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "role ARN without a role name (discovery report)",
-          "kind": "nameless-role-arn",
-          "severity": "review",
-          "statement": 0
+          "detail": "1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them",
+          "kind": "needs-mapped-report",
+          "severity": "review"
         },
         {
           "detail": "arn:aws-eusc:secretsmanager:eusc-de-east-1:111111111111:secret:PagingTokenSecret*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 1
+          "statement": 0
         },
         {
           "detail": "arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/vams-example-eusc-de-east-1/resourceNamesChunks/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 2
+          "statement": 1
         },
         {
           "detail": "arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 3
+          "statement": 2
         },
         {
           "detail": "arn:aws-eusc:dynamodb:eusc-de-east-1:111111111111:table/vams-core-example-eusc-de-east-1-*/index/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 3
+          "statement": 2
         },
         {
           "detail": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*",
           "kind": "type-wide",
           "severity": "review",
-          "statement": 5
+          "statement": 4
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-5ad6d99cbe:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-e5849987e3:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthOther-de819cacde:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthentication-71b28975e2:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthorization-0a82e43900:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditErrors-0992565739:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownload-4779dbdc2f:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileDownloadStreamed-95fb037eaf:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:logs:eusc-de-east-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditFileUpload-4b0d283dfc:*:*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 6
+          "statement": 5
         },
         {
           "detail": "arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/vams-example-eusc-de-east-1/resourceNames/*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 7
+          "statement": 6
         },
         {
           "detail": "arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine",
           "kind": "leading-wildcard",
           "severity": "review",
-          "statement": 8
+          "statement": 7
         },
         {
           "detail": "arn:aws-eusc:states:eusc-de-east-1:111111111111:stateMachine:vams-*",
           "kind": "pattern",
           "severity": "info",
-          "statement": 8
+          "statement": 7
         }
       ],
       "inline": {
         "vams-pcr-inline": {
           "Statement": [
-            {
-              "Action": "iam:PassRole",
-              "Condition": {
-                "StringEquals": {
-                  "iam:PassedToService": "states.amazonaws.com"
-                }
-              },
-              "Effect": "Allow",
-              "Resource": "arn:aws-eusc:iam::111111111111:role"
-            },
             {
               "Action": "secretsmanager:GetSecretValue",
               "Effect": "Allow",
@@ -4055,18 +4046,26 @@
       ],
       "name": "vams-pcr-522bcc704ba7",
       "path": "vams-core-example-eusc-de-east-1/ApiBuilder2/workflowService/ServiceRole",
+      "pending": [
+        {
+          "index": 17,
+          "reason": "needs-mapped-report",
+          "statement": {
+            "Action": "iam:PassRole",
+            "Condition": {
+              "StringEquals": {
+                "iam:PassedToService": "states.amazonaws.com"
+              }
+            },
+            "Effect": "Allow",
+            "Resource": [
+              "arn:aws-eusc:iam::111111111111:role"
+            ]
+          }
+        }
+      ],
       "stack": "vams-core-example-eusc-de-east-1",
       "statements": [
-        {
-          "Action": "iam:PassRole",
-          "Condition": {
-            "StringEquals": {
-              "iam:PassedToService": "states.amazonaws.com"
-            }
-          },
-          "Effect": "Allow",
-          "Resource": "arn:aws-eusc:iam::111111111111:role"
-        },
         {
           "Action": "secretsmanager:GetSecretValue",
           "Effect": "Allow",
@@ -4188,7 +4187,7 @@
       }
     },
     {
-      "compactSize": 3891,
+      "compactSize": 3851,
       "customerPolicies": {},
       "findings": [
         {
@@ -4198,7 +4197,7 @@
           "statement": 0
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -4300,25 +4299,25 @@
           "statement": 7
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.preparedDownloads/*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.preparedDownloads/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 9
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 9
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 10
@@ -4341,7 +4340,7 @@
             {
               "Action": "s3:ListBucketMultipartUploads",
               "Effect": "Allow",
-              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*"
+              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*"
             },
             {
               "Action": "ssm:GetParameters",
@@ -4438,7 +4437,7 @@
                 "s3:PutObject"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.preparedDownloads/*"
+              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.preparedDownloads/*"
             },
             {
               "Action": [
@@ -4448,8 +4447,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
               ]
             },
             {
@@ -4465,7 +4464,7 @@
                 }
               },
               "Effect": "Allow",
-              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*"
+              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*"
             },
             {
               "Action": [
@@ -4499,7 +4498,7 @@
         {
           "Action": "s3:ListBucketMultipartUploads",
           "Effect": "Allow",
-          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*"
+          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*"
         },
         {
           "Action": "ssm:GetParameters",
@@ -4596,7 +4595,7 @@
             "s3:PutObject"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/vams.preparedDownloads/*"
+          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/vams.preparedDownloads/*"
         },
         {
           "Action": [
@@ -4606,8 +4605,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
           ]
         },
         {
@@ -4623,7 +4622,7 @@
             }
           },
           "Effect": "Allow",
-          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*"
+          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*"
         },
         {
           "Action": [
@@ -4794,23 +4793,23 @@
       }
     },
     {
-      "compactSize": 708,
+      "compactSize": 684,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 1
@@ -4822,14 +4821,14 @@
             {
               "Action": "lambda:GetFunction",
               "Effect": "Allow",
-              "Resource": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*"
+              "Resource": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*"
             },
             {
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
               ]
             },
             {
@@ -4863,14 +4862,14 @@
         {
           "Action": "lambda:GetFunction",
           "Effect": "Allow",
-          "Resource": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*"
+          "Resource": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*"
         },
         {
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
           ]
         },
         {
@@ -4929,17 +4928,17 @@
       }
     },
     {
-      "compactSize": 293,
+      "compactSize": 277,
       "customerPolicies": {},
       "findings": [
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
         },
         {
-          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*",
+          "detail": "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*",
           "kind": "pattern",
           "severity": "info",
           "statement": 0
@@ -4952,8 +4951,8 @@
               "Action": "lambda:InvokeFunction",
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+                "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
               ]
             }
           ],
@@ -4969,8 +4968,8 @@
           "Action": "lambda:InvokeFunction",
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de-east-1-*:*"
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*",
+            "arn:aws-eusc:lambda:eusc-de-east-1:111111111111:function:vams-core-example-eusc-de*:*"
           ]
         }
       ],
@@ -5653,7 +5652,7 @@
       }
     },
     {
-      "compactSize": 1571,
+      "compactSize": 1563,
       "customerPolicies": {},
       "findings": [
         {
@@ -5693,7 +5692,7 @@
           "statement": 4
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 5
@@ -5769,7 +5768,7 @@
                 "s3:ListBucketVersions"
               ],
               "Effect": "Allow",
-              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*"
+              "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*"
             }
           ],
           "Version": "2012-10-17"
@@ -5850,7 +5849,7 @@
             "s3:ListBucketVersions"
           ],
           "Effect": "Allow",
-          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*"
+          "Resource": "arn:aws-eusc:s3:::vams-core-example-eusc-de*"
         }
       ],
       "trust": {
@@ -6205,7 +6204,7 @@
       }
     },
     {
-      "compactSize": 4029,
+      "compactSize": 4013,
       "customerPolicies": {},
       "findings": [
         {
@@ -6304,13 +6303,13 @@
           "statement": 7
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
         },
         {
-          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*",
+          "detail": "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*",
           "kind": "pattern",
           "severity": "info",
           "statement": 8
@@ -6441,8 +6440,8 @@
               ],
               "Effect": "Allow",
               "Resource": [
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-                "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+                "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
               ]
             },
             {
@@ -6602,8 +6601,8 @@
           ],
           "Effect": "Allow",
           "Resource": [
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*",
-            "arn:aws-eusc:s3:::vams-core-example-eusc-de-east-1-*/*"
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*",
+            "arn:aws-eusc:s3:::vams-core-example-eusc-de*/*"
           ]
         },
         {

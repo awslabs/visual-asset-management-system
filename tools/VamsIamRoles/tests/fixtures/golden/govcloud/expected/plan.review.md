@@ -21,15 +21,15 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 3: arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:*vams*:* on: logs:FilterLogEvents
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-us-gov:states:us-gov-west-1:111111111111:execution:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
-- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 8: arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
-- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 8: arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
+- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 7: arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
+- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 7: arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
 - `vams-core-example-us-gov-west-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 0: arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/*/* on: es:*
 - `vams-core-example-us-gov-west-1/SearchBuilder/assetIndexer/ServiceRole` statement 1: arn:aws-us-gov:ssm:us-gov-west-1:111111111111:parameter/*vams* on: ssm:GetParameter
 
-### Role ARN without a role name (discovery report) (2)
+### Statement that passes a role with no name yet (written by the plan made from the mapped report) (2)
 
-- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 0: role ARN without a role name (discovery report)
-- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 0: role ARN without a role name (discovery report)
+- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
+- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
 
 ### SNS resource scoped by rule to the AssetTopic* topics (2)
 
@@ -52,8 +52,8 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws-us-gov:sagemaker:us-gov-west-1:111111111111:training-job/* on: sagemaker:DescribePipelineExecution, sagemaker:DescribeTrainingJob
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-us-gov:states:us-gov-west-1:111111111111:execution:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-us-gov-west-1/ApiBuilder2/executionDetails/ServiceRole` statement 13: arn:aws-us-gov:states:us-gov-west-1:111111111111:stateMachine:* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
-- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 7: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
-- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 5: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-us-gov-west-1/ApiBuilder2/pipelineService/ServiceRole` statement 6: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
+- `vams-core-example-us-gov-west-1/ApiBuilder2/workflowService/ServiceRole` statement 4: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
 - `vams-core-example-us-gov-west-1/ApiBuilder2/zipDownloadService/ServiceRole` statement 6: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
 - `vams-core-example-us-gov-west-1/ApiBuilder3/auditLogService/ServiceRole` statement 5: arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/* on: kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey*, kms:ListAliases, kms:ListKeys, kms:ReEncrypt*
 - `vams-core-example-us-gov-west-1/SearchBuilder/AOS/OpensearchProvisionedDeploySchema/ServiceRole` statement 0: arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/* on: es:*
@@ -88,8 +88,8 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-us-gov:dynamodb:us-gov-west-1:111111111111:table/vams-core-example-us-gov-west-1-*/index/WorkflowExecutionLocksByHolderGSI`
 - `arn:aws-us-gov:dynamodb:us-gov-west-1:111111111111:table/vams-core-example-us-gov-west-1-*/stream/*`
 - `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-*`
-- `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*`
-- `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-west-1-*:*`
+- `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*`
+- `arn:aws-us-gov:lambda:us-gov-west-1:111111111111:function:vams-core-example-us-gov-*:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-bb1afd15db:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditActions-bb1afd15db:*:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/VAMSAuditAuthChanges-fc74ac1579:*`
@@ -112,10 +112,10 @@ Resources that end in a wildcard because the name is generated at deploy time. `
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/VAMSCloudWatchVPCLogsb4e4f1d37e:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows118768b7b6:*`
 - `arn:aws-us-gov:logs:us-gov-west-1:111111111111:log-group:/aws/vendedlogs/vamsPipelineWorkflows118768b7b6:*:*`
-- `arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*`
-- `arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/*`
-- `arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.assetExports/*`
-- `arn:aws-us-gov:s3:::vams-core-example-us-gov-west-1-*/vams.preparedDownloads/*`
+- `arn:aws-us-gov:s3:::vams-core-example-us-gov-*`
+- `arn:aws-us-gov:s3:::vams-core-example-us-gov-*/*`
+- `arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.assetExports/*`
+- `arn:aws-us-gov:s3:::vams-core-example-us-gov-*/vams.preparedDownloads/*`
 - `arn:aws-us-gov:secretsmanager:us-gov-west-1:111111111111:secret:PagingTokenSecret*`
 - `arn:aws-us-gov:sns:us-gov-west-1:111111111111:AssetTopic*`
 - `arn:aws-us-gov:sns:us-gov-west-1:111111111111:vams-core-example-us-gov-west-1-*`
@@ -142,28 +142,28 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | Role | Characters | Layout |
 | --- | ---: | --- |
 | `vams-pcr-4b7a3ec9f40c` | 4900 | inline |
-| `vams-pcr-5fbfcb04bc4c` | 4041 | inline |
+| `vams-pcr-5fbfcb04bc4c` | 4027 | inline |
 | `vams-pcr-0ec9faede072` | 3991 | inline |
-| `vams-pcr-f662edb5457c` | 3906 | inline |
-| `vams-pcr-15f708b0971f` | 3814 | inline |
-| `vams-pcr-0e9f127f88aa` | 3544 | inline |
-| `vams-pcr-ed710f34863a` | 3302 | inline |
-| `vams-pcr-186fe7dd2567` | 3269 | inline |
+| `vams-pcr-f662edb5457c` | 3871 | inline |
+| `vams-pcr-15f708b0971f` | 3786 | inline |
+| `vams-pcr-0e9f127f88aa` | 3429 | inline |
+| `vams-pcr-186fe7dd2567` | 3234 | inline |
 | `vams-pcr-476fa9f8c31e` | 3217 | inline |
+| `vams-pcr-ed710f34863a` | 3132 | inline |
 | `vams-pcr-70d61d0babf7` | 2934 | inline |
 | `vams-pcr-0c873fa2b177` | 2931 | inline |
 | `vams-pcr-9049f6776333` | 2901 | inline |
 | `vams-pcr-a4e47def4a8a` | 2856 | inline |
 | `vams-pcr-1e6cd35daf1c` | 2600 | inline |
-| `vams-pcr-ab90848dd774` | 1573 | inline |
-| `vams-pcr-6e9a854d5b0c` | 1543 | inline |
-| `vams-pcr-9cb84689c304` | 1237 | inline |
+| `vams-pcr-ab90848dd774` | 1566 | inline |
+| `vams-pcr-6e9a854d5b0c` | 1522 | inline |
+| `vams-pcr-9cb84689c304` | 1223 | inline |
 | `vams-pcr-44b8fdab0271` | 840 | inline |
-| `vams-pcr-984f85264727` | 708 | inline |
+| `vams-pcr-984f85264727` | 687 | inline |
 | `vams-pcr-b32b8da8f851` | 682 | inline |
 | `vams-pcr-55ea62654c36` | 662 | inline |
-| `vams-pcr-e0f34029d1d0` | 643 | inline |
+| `vams-pcr-e0f34029d1d0` | 629 | inline |
 | `vams-pcr-3f2cbc51c226` | 374 | inline |
 | `vams-pcr-7d3d185e1b0b` | 299 | inline |
-| `vams-pcr-7f3a3450434a` | 293 | inline |
+| `vams-pcr-7f3a3450434a` | 279 | inline |
 

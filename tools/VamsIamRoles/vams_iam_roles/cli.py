@@ -1,4 +1,4 @@
-"""Command line: `vams-iam-roles inspect | plan | diff`.
+"""Command line: `vams-iam-roles inspect | plan | diff | export | validate | apply | audit | finalize | narrow`.
 
 Logs go to stderr. With --json every command prints exactly one JSON document on stdout, also when it
 fails. No log line or message carries a CDK token, a credential or a policy body (only --verbose adds
@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .apply import render_apply, render_audit, run_apply, run_audit
+from .aws import Aws, translate
 from .bundle import partition_for_region, read_bundle
 from .diff import diff_plans, render
 from .errors import (
@@ -37,9 +39,18 @@ from .plan import (
     read_plan,
     write_text,
 )
+from .applied import applied_mismatches, applied_path
+from .export import plan_input, refuse_edit_of_export, render_export, run_export
+from .manifest import approve, verify_plan_file
+from .permissions import add_allowed_managed
+from .removal import make_removal_plan
+from .finalize import render_finalize, render_narrow, run_finalize, run_narrow
 from .review import render_review
+from .validate import FAIL_LEVELS, render_validate, run_validate
 
 LOG = logging.getLogger("vams_iam_roles")
+# Tests set this to a callable (service, region) -> client; None means boto3.
+AWS_FACTORY = None
 
 
 class _Parser(argparse.ArgumentParser):
@@ -84,14 +95,58 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--tag", action="append", default=[], metavar="KEY=VALUE", help="tag for every role (repeatable)")
     plan.add_argument("--permissions-boundary", default="", metavar="ARN", help="permissions boundary policy ARN for every role")
     plan.add_argument("--role-path", default="/", help="IAM role path; only '/' is supported")
-    plan.add_argument("--scope-match", default="prefix", choices=("prefix", "contains"), help="how generated names are matched: `<stack>-*` (default) or `*<stack>*`")
+    plan.add_argument("--scope-match", default="prefix", choices=("prefix", "contains"), help="how generated names are matched: the prefix CloudFormation gives each type (default) or `*<stack>*`")
     plan.add_argument("--fail-on-wildcard", action="store_true", help="exit 4 when a Resource * needs review")
 
     diff = sub.add_parser("diff", parents=[common], help="compare two plans (exit 0 none, 10 additions only, 11 removals)")
-    diff.add_argument("old", help="baseline plan")
-    diff.add_argument("new", help="new plan")
+    diff.add_argument("old", help="baseline plan (or an export directory)")
+    diff.add_argument("new", help="new plan (or an export directory)")
+    diff.add_argument("--old", dest="extra_old", action="append", default=[], metavar="PLAN", help="another older plan that was applied since the last removal pass (repeatable); the removal plan then lists the removals of every old plan's statements that the new plan no longer holds")
     diff.add_argument("--check", action="store_true", help="print the summary line only (for CI)")
     diff.add_argument("--out", help="also write the full result as JSON to this file")
+    diff.add_argument("--removal-plan", metavar="FILE", help="write the new plan marked as a removal plan (needed by `apply --allow-removal`)")
+
+    export = sub.add_parser("export", parents=[common], help="write the plan as one plain IAM JSON file per role, with an index, for a team that applies without cdk.out")
+    export.add_argument("plan", help="plan file (or an export directory)")
+    export.add_argument("--out", required=True, help="directory to write; it also gets plan.json, its manifest, mapping and review unchanged, which every plan command accepts")
+
+    aws_common = argparse.ArgumentParser(add_help=False)
+    aws_common.add_argument("--profile", help="AWS profile name (default: the standard boto3 credential chain)")
+    aws_common.add_argument("--region", help="Region for the Region-bound services (default: the Region of the plan)")
+
+    validate = sub.add_parser("validate", parents=[common, aws_common], help="offline checks and IAM Access Analyzer validation of a plan")
+    validate.add_argument("plan", help="plan file, or an export directory")
+    validate.add_argument("--approve", action="store_true", help="when every check passes, record this plan file's hash in its manifest so `apply` accepts it")
+    validate.add_argument(
+        "--allow-managed-policy",
+        action="append",
+        default=[],
+        metavar="ARN",
+        help="with --approve: accept this AWS-managed policy ARN that a role of the plan attaches and the tool does not list; recorded in the plan (covered by its hash) and in the manifest. Administrator-equivalent policies are never accepted",
+    )
+    validate.add_argument("--offline", action="store_true", help="skip Access Analyzer (no AWS call)")
+    validate.add_argument("--require-access-analyzer", action="store_true", help="exit 6 when Access Analyzer cannot be used")
+    validate.add_argument("--fail-on", default="error", choices=sorted(FAIL_LEVELS), help="lowest Access Analyzer finding type that exits 4 (default error)")
+
+    apply_ = sub.add_parser("apply", parents=[common, aws_common], help="create or update the roles of a plan (dry run unless --apply)")
+    apply_.add_argument("plan", help="plan file, or an export directory")
+    apply_.add_argument("--apply", action="store_true", dest="write", help="write to IAM (without it nothing is written)")
+    apply_.add_argument("--plan-sha256", metavar="HEX", help="SHA-256 of the plan file you reviewed (instead of the manifest beside it)")
+    apply_.add_argument("--allow-removal", action="store_true", help="also execute removals; needs a plan written by `diff --removal-plan`")
+
+    audit = sub.add_parser("audit", parents=[common, aws_common], help="compare the live roles with a plan (exit 7 drift, 5 trust problem)")
+    audit.add_argument("plan", help="plan file, or an export directory")
+
+    finalize = sub.add_parser("finalize", parents=[common, aws_common], help="after the first deploy: exact ARNs from CloudFormation, pending narrowings")
+    finalize.add_argument("plan", help="plan file, or an export directory")
+    finalize.add_argument("--out", required=True, help="finalized plan file to write (the review, mapping and manifest files go beside it)")
+    finalize.add_argument("--stack", action="append", default=[], help="a stack of the plan to read (repeatable; default all stacks of the plan)")
+
+    narrow = sub.add_parser("narrow", parents=[common, aws_common], help="write the real identity pool id into the live trust documents (dry run unless --apply)")
+    narrow.add_argument("plan", help="finalized plan file, or an export directory")
+    narrow.add_argument("--apply", action="store_true", dest="write", help="write to IAM")
+    narrow.add_argument("--confirm", action="append", default=[], metavar="POOL_ID", help="identity pool id to confirm (once per pool)")
+    narrow.add_argument("--out", help="with --apply: the narrowed plan file to write")
     return parser
 
 
@@ -212,15 +267,130 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
 
 def cmd_diff(args: argparse.Namespace) -> int:
-    result = diff_plans(read_plan(args.old), read_plan(args.new))
+    old, new = read_plan(plan_input(args.old)[0]), read_plan(plan_input(args.new)[0])
+    result = diff_plans(old, new)
+    extra_old = [read_plan(plan_input(path)[0]) for path in args.extra_old]
     if args.out:
         write_text(Path(args.out), dumps(result))
+    if args.removal_plan:
+        marked = make_removal_plan(old, new, result, hashlib.sha256(dumps(old).encode("utf-8")).hexdigest(), extra_old)
+        check_no_secrets(dumps(marked), "removal plan")
+        _write_plan_files(marked, args.removal_plan, review=False)
     document = dict(result, ok=True, command="diff")
     _emit(args, document, render(result, args.check))
     return result["exitCode"]
 
 
-COMMANDS = {"inspect": cmd_inspect, "plan": cmd_plan, "diff": cmd_diff}
+def _aws(args: argparse.Namespace, plan: dict) -> Aws:
+    return Aws(plan["generatedFrom"]["partition"], args.region or plan["generatedFrom"].get("region"), args.profile, AWS_FACTORY)
+
+
+def _write_plan_files(plan: dict, out: str, review: bool = True) -> dict:
+    plan_text = dumps(plan)
+    review_text = render_review(plan) if review else ""
+    mapping_text = dumps(mapping_document(plan)) if review else ""
+    for label, text in (("plan", plan_text), ("mapping", mapping_text), ("review", review_text)):
+        check_no_secrets(text, label)
+    paths = output_paths(Path(out))
+    if not review:  # a removal plan is a plan and its manifest; the mapping and the review belong to the plan it came from
+        paths = {key: path for key, path in paths.items() if key in ("plan", "manifest")}
+    manifest = {
+        "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "toolVersion": __version__,
+        "planSha256": hashlib.sha256(plan_text.encode("utf-8")).hexdigest(),
+        "files": sorted(p.name for p in paths.values()),
+    }
+    write_text(paths["plan"], plan_text)
+    if review:
+        write_text(paths["mapping"], mapping_text)
+        write_text(paths["review"], review_text)
+    write_text(paths["manifest"], dumps(manifest))
+    return paths
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    args.plan, _exported = plan_input(args.plan)
+    result = run_export(args.plan, args.out)
+    _emit(args, result, render_export(result))
+    return EXIT_OK
+
+
+def cmd_validate(args: argparse.Namespace) -> int:
+    args.plan, exported = plan_input(args.plan)
+    if args.approve:
+        refuse_edit_of_export(exported, "--approve")
+    plan = read_plan(args.plan)
+    if args.allow_managed_policy:
+        if not args.approve:
+            raise UsageError("--allow-managed-policy records an exception, so it needs --approve")
+        add_allowed_managed(plan, args.allow_managed_policy)
+    aws = None if args.offline else _aws(args, plan)
+    result, code = run_validate(plan, aws, offline=args.offline, fail_on=args.fail_on, require_aa=args.require_access_analyzer)
+    if args.approve and code == EXIT_OK:
+        if args.allow_managed_policy:
+            write_text(Path(args.plan), dumps(plan))
+        approve(args.plan, __version__, plan.get("allowedManagedPolicies"))
+        result["approved"] = True
+        if plan.get("allowedManagedPolicies"):
+            result["notes"].append("accepted AWS-managed policies recorded in the plan: " + ", ".join(sorted(plan["allowedManagedPolicies"])))
+    _emit(args, result, render_validate(result))
+    return code
+
+
+def cmd_apply(args: argparse.Namespace) -> int:
+    args.plan, _exported = plan_input(args.plan)
+    plan = read_plan(args.plan)
+    verify_plan_file(args.plan, args.plan_sha256)
+    result, code = run_apply(plan, _aws(args, plan), write=args.write, allow_removal=args.allow_removal)
+    applied = result.pop("rolesApplied", None)
+    if applied is not None:
+        write_text(applied_path(args.plan), dumps(applied))
+        result["files"] = {"rolesApplied": str(applied_path(args.plan))}
+    _emit(args, result, render_apply(result))
+    return code
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    args.plan, _exported = plan_input(args.plan)
+    plan = read_plan(args.plan)
+    result, code = run_audit(plan, _aws(args, plan), applied_mismatches(args.plan))
+    _emit(args, result, render_audit(result))
+    return code
+
+
+def cmd_finalize(args: argparse.Namespace) -> int:
+    args.plan, _exported = plan_input(args.plan)
+    plan = read_plan(args.plan)
+    new_plan, summary = run_finalize(plan, _aws(args, plan), args.stack)
+    paths = _write_plan_files(new_plan, args.out)
+    summary["files"] = {key: str(path) for key, path in sorted(paths.items())}
+    _emit(args, summary, render_finalize(summary) + "".join(f"wrote {p}\n" for _k, p in sorted(summary["files"].items())))
+    return summary["exitCode"]
+
+
+def cmd_narrow(args: argparse.Namespace) -> int:
+    args.plan, _exported = plan_input(args.plan)
+    plan = read_plan(args.plan)
+    if args.write and not args.out:
+        raise UsageError("--apply needs --out: the narrowed plan file to write")
+    new_plan, result, code = run_narrow(plan, _aws(args, plan), write=args.write, confirmed=args.confirm)
+    if new_plan is not None:
+        result["files"] = {key: str(path) for key, path in sorted(_write_plan_files(new_plan, args.out).items())}
+    _emit(args, result, render_narrow(result) + "".join(f"wrote {p}\n" for _k, p in sorted(result.get("files", {}).items())))
+    return code
+
+
+COMMANDS = {
+    "inspect": cmd_inspect,
+    "plan": cmd_plan,
+    "diff": cmd_diff,
+    "validate": cmd_validate,
+    "apply": cmd_apply,
+    "audit": cmd_audit,
+    "export": cmd_export,
+    "finalize": cmd_finalize,
+    "narrow": cmd_narrow,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -241,6 +411,12 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(dumps({"ok": False, "command": args.command, "exitCode": error.exit_code, "error": {"kind": error.kind, "message": error.message}}))
         return error.exit_code
     except Exception as error:  # a defect: name the class, never the data
+        translated = translate(error)
+        if translated is not None:  # an AWS failure: the error code only, never a response body
+            sys.stderr.write(f"error: {translated.message}\n")
+            if args.json_output:
+                sys.stdout.write(dumps({"ok": False, "command": args.command, "exitCode": translated.exit_code, "error": {"kind": translated.kind, "message": translated.message}}))
+            return translated.exit_code
         sys.stderr.write(f"error: internal error ({error.__class__.__name__}); re-run with -v for the location\n")
         if args.verbose:
             LOG.exception("unexpected failure")
