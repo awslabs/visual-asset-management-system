@@ -109,6 +109,17 @@ def test_concurrent_appends_never_pass_the_cap(state):
     module, table = state
     put_asset(table, openRuns=[entry(n) for n in range(18)])
     outcomes = []
+    # DynamoDB applies the condition and the write of one UpdateItem atomically per item; moto does not (its check
+    # and its write can interleave across threads), so the test serialises each UpdateItem the way the service does.
+    # The reads append_open_run makes before its write still race freely.
+    write_lock = threading.Lock()
+    update_item = table.update_item
+
+    def atomic_update_item(**kwargs):
+        with write_lock:
+            return update_item(**kwargs)
+
+    table.update_item = atomic_update_item
 
     def append(n):
         try:
