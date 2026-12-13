@@ -302,3 +302,38 @@ class TestAWalkContinuedAcrossABindingChange:
         assert len(a_rows) == 300 and all(row["schemaName"] == NEW for row in a_rows)
         assert all(_evaluated_after_its_binding_change(row) for row in a_rows)
         assert not [row for row in a_rows if row["complianceState"] != "compliant"]
+
+    def test_a_sweep_started_while_a_binding_change_runs_evaluates_every_record(self, world):
+        """A sweep that starts while a binding change is applied, after it began: the walk's start
+        is later than the change's, yet the change still marks pending the DB_A records it reaches
+        after the walk has passed their place. Each call while it runs goes back to the first
+        page, and the first call after it ends goes back once more, so every DB_A record is
+        evaluated under the new binding."""
+        tables, sqs = world
+        _seed(tables, DB_A, NEW, 300, state="pending_evaluation")
+        _seed(tables, DB_B, NEW, 450, prefix="y", state="pending_evaluation")
+        evaluations = Evaluations(tables)
+
+        _bind(sqs, DB_A, OLD)
+        response = binding_svc.lambda_handler(
+            rest_event("PUT", f"/compliance/bind/{DB_A}", {"databaseId": DB_A},
+                       body={"schemaName": NEW, "complianceAutoEval": False}), MagicMock())
+        assert response["statusCode"] in (200, 202), body_of(response)
+        # One page of the apply's records phase before the sweep's first call.
+        record = binding_apply.get_record(DB_A)
+        binding_apply.run(DB_A, record["applyId"], record["runId"], 0.0, clock=lambda: 1.0,
+                          sqs=sqs, queue_url=QUEUE, page_size=100)
+        assert binding_apply.active_phase(binding_apply.get_record(DB_A)) is not None
+        assert any(row["schemaName"] == OLD for row in _rows(tables, DB_A))
+
+        first = _call(evaluations, _sweep())
+        assert first["NextToken"]
+        second = _call(evaluations, _sweep(first["NextToken"]))
+        assert second["NextToken"]
+        _bindingApply.drain(DB_A, sqs, QUEUE)
+        _finish(evaluations, _sweep, second["NextToken"])
+
+        a_rows = _rows(tables, DB_A)
+        assert len(a_rows) == 300 and all(row["schemaName"] == NEW for row in a_rows)
+        assert all(_evaluated_after_its_binding_change(row) for row in a_rows)
+        assert not [row for row in a_rows if row["complianceState"] != "compliant"]

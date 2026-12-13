@@ -898,27 +898,35 @@ def _restarted_after_binding_change(position, database_ids):
     so the same change sends it back once.
 
     A change still being applied (a schema sweep is not refused while one runs, as Evaluate All is)
-    marks pending the records it reaches after the walk has passed their place too, so it is not
-    counted as seen: the instant the walk has seen changes up to stays just before the start of the
-    earliest such change, so each call while it runs goes back to the first page too (the records
-    evaluated since the change are left out), and the first call after it ends goes back once
-    more."""
+    marks pending the records it reaches after the walk has passed their place too, whenever it
+    began, before or after the walk's start. So the decision rests on the apply's state: each call
+    while one runs goes back to the first page (the records evaluated since the change are left
+    out) without moving the instant the walk has seen changes up to, and the first call after it
+    ended (its `finishedAt`, or `evaluationsFinishedAt` for an apply that went on to queue
+    evaluations, later than that instant) goes back once more and moves the instant to now."""
     now = datetime.now(timezone.utc)
-    seen_at = None
+    restart = False
+    seen_at = position.bindings_seen_at
     for database_id in database_ids:
         record = binding_apply.current_record(database_id)
-        began = _parse_instant((record or {}).get("startedAt"))
-        if began is None or began <= position.bindings_seen_at:
+        if not record:
             continue
-        logger.info(f"The binding of database {database_id} changed at {began.isoformat()}, "
+        if binding_apply.active_phase(record) is not None:
+            logger.info(f"The binding of database {database_id} is being changed: "
+                        f"going back to its first page")
+            restart = True
+            continue
+        ended = max((instant for instant in (_parse_instant(record.get(field)) for field in
+                                             ("startedAt", "finishedAt", "evaluationsFinishedAt"))
+                     if instant is not None), default=None)
+        if ended is None or ended <= position.bindings_seen_at:
+            continue
+        logger.info(f"The binding of database {database_id} changed until {ended.isoformat()}, "
                     f"after the walk saw binding changes up to "
                     f"{position.bindings_seen_at.isoformat()}: going back to its first page")
-        if seen_at is None:
-            seen_at = now
-        if binding_apply.active_phase(record) is not None:
-            # Still running: the walk goes back again once it has ended.
-            seen_at = min(seen_at, began - timedelta(microseconds=1))
-    if seen_at is None:
+        restart = True
+        seen_at = now
+    if not restart:
         return position
     return _SweepPosition(position.started_at, SWEEP_PHASE_REGISTER, bindings_seen_at=seen_at)
 
