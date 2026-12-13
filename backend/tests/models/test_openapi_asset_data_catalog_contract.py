@@ -4,7 +4,7 @@
 """Contract of the Asset Data Catalog asset and database routes (A1, A2, A3, A5) in documentation/VAMS_API.yaml
 with the route lane and the models: every route is documented, the error code enum equals the constants, the
 list bounds equal the model bounds, and the 409 of a disconnected bucket is on A2 and A3 only. The query routes
-(A4, A6 to A9) are documented with their handlers."""
+A4, A6 and A7 are documented too; A8 and A9 are documented with their handler."""
 
 import re
 from pathlib import Path
@@ -14,10 +14,13 @@ import pytest
 yaml = pytest.importorskip("yaml")
 
 from common.addonApiRoutes import (  # noqa: E402
+    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
     API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
     API_ADDON_DATA_CATALOG_ASSET_STATUS,
+    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
+    API_ADDON_DATA_CATALOG_QUERY,
 )
 from models.addon import assetDataCatalog as models  # noqa: E402
 
@@ -25,7 +28,8 @@ pytestmark = pytest.mark.unit
 
 SPEC_PATH = Path(__file__).resolve().parents[3] / "documentation" / "VAMS_API.yaml"
 ROUTES = (API_ADDON_DATA_CATALOG_ASSET_STATUS, API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
-          API_ADDON_DATA_CATALOG_ASSET_REPROCESS, API_ADDON_DATA_CATALOG_DATABASE_SCHEMA)
+          API_ADDON_DATA_CATALOG_ASSET_REPROCESS, API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
+          API_ADDON_DATA_CATALOG_ASSET_QUERIES, API_ADDON_DATA_CATALOG_DATABASE_QUERIES, API_ADDON_DATA_CATALOG_QUERY)
 
 
 @pytest.fixture(scope="module")
@@ -88,6 +92,9 @@ def test_every_operation_has_the_authorizer_and_id_patterns(spec):
         for method in route.methods:
             assert item[method.lower()]["security"] == [{"DefaultCognitoAuthorizer": []}]
         by_name = {parameter["name"]: parameter["schema"] for parameter in item["parameters"]}
+        if "{databaseId}" not in route.path:
+            assert list(by_name) == ["queryId"]
+            continue
         assert by_name["databaseId"] == {"$ref": "#/components/schemas/id_regex"}
         if "{assetId}" in route.path:
             assert by_name["assetId"] == {"$ref": "#/components/schemas/asset_id_regex"}
@@ -114,3 +121,28 @@ def test_every_reference_in_the_spec_resolves(spec):
         target = spec
         for part in reference[2:].split("/"):
             target = target[part]
+
+
+def test_query_lifecycle_responses_match_the_models(spec):
+    schemas = spec["components"]["schemas"]
+    status = schemas["DataCatalogQueryStatusResponse"]
+    assert set(status["properties"]) == set(models.DataCatalogQueryStatusResponseModel.__fields__)
+    assert set(status["properties"]["status"]["enum"]) == set(
+        models.DataCatalogQueryStatusResponseModel.__fields__["status"].type_.__args__)
+    assert set(schemas["DataCatalogQueryStartResponse"]["properties"]) == set(
+        models.DataCatalogQueryStartResponseModel.__fields__)
+    assert set(schemas["DataCatalogQueryCancelResponse"]["properties"]) == set(
+        models.DataCatalogQueryCancelResponseModel.__fields__)
+    assert schemas["DataCatalogQueryStartResponse"]["properties"]["warnings"]["maxItems"] == models.MAX_WARNINGS
+    request = schemas["DataCatalogQueryRequest"]["properties"]
+    assert request["limit"]["maximum"] == models.MAX_QUERY_LIMIT and request["select"]["maxItems"] == 64
+
+
+def test_429_on_both_start_routes_and_409_on_the_asset_start_only(spec):
+    paths = spec["paths"]
+    for route in (API_ADDON_DATA_CATALOG_ASSET_QUERIES, API_ADDON_DATA_CATALOG_DATABASE_QUERIES):
+        assert "Retry-After" in paths[route.path]["post"]["responses"]["429"]["headers"]
+    assert "409" in paths[API_ADDON_DATA_CATALOG_ASSET_QUERIES.path]["post"]["responses"]
+    assert "409" not in paths[API_ADDON_DATA_CATALOG_DATABASE_QUERIES.path]["post"]["responses"]
+    assert "409" not in paths[API_ADDON_DATA_CATALOG_QUERY.path]["get"]["responses"]
+    assert "409" not in paths[API_ADDON_DATA_CATALOG_QUERY.path]["delete"]["responses"]
