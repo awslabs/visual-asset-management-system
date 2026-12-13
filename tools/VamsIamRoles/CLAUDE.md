@@ -91,9 +91,13 @@ tools/VamsIamRoles/
     new branch in `Resolver._token_resource` with a test; an unknown token is never guessed. A pseudo parameter token
     (`${Token[AWS.<name>.n]}`) is resolved only when `<name>` is in `RESOLVED_PSEUDO_TOKENS` (`Resolver._pseudo_resource`;
     `AWS::StackId` is the stack that holds the role, from the template that holds the role's resources and the nested
-    stack nodes of `tree.json`; when they disagree or neither says, it is an error), and
-    `infra/test/security/iamRoleBundleSynth.test.ts` fails when a synth's report prints one in any other form.
-4.  **The trust guard is not optional** and has no switch to turn it off. It accepts only IAM role ARNs of the plan's account and partition as AWS principals, service principal names of the plan's partition as Service principals (`service_principal_ok`: lower-case DNS labels and the partition's suffix from `SERVICE_PRINCIPAL_SUFFIXES`, which follows the principal column of `infra/lib/helper/const.ts`), the partition's own Cognito host as the federated principal with its `aud` under plain `StringEquals`, Effect Allow, and the `sts:AssumeRole` family of actions. Any change to `trust.py` needs a test for the case
+    stack nodes of `tree.json`; when they disagree or neither says, it is an error; it is resolved only in the role's
+    own policy, in a statement with `Action` and no `NotAction` whose actions are all CloudFormation reads named in full,
+    `STACK_ID_READ_ACTION_RE`), and `infra/test/security/iamRoleBundleSynth.test.ts` fails when a synth's report prints
+    one in any other form. That guard checks the token form only and does not run `plan`, so a synth it passes can still
+    be refused by `plan` (exit 3); run `plan` on a real synth after an infra change that adds a role statement. The stack
+    names come from the manifest keys and must be CloudFormation stack names (`bundle.STACK_NAME_RE`, exit 2).
+4.  **The trust guard is not optional** and has no switch to turn it off. It accepts only IAM role ARNs of the plan's account and partition as AWS principals, service principal names of the plan's partition as Service principals (`service_principal_ok`: lower-case DNS labels and the partition's suffix from `SERVICE_PRINCIPAL_SUFFIXES`, which follows the principal column of `infra/lib/helper/const.ts`), the partition's own Cognito host as the federated principal with its `aud` under plain `StringEquals` (IAM reads condition key names without regard to case, so the guard checks the value under every spelling of the `aud` key and the fake's oracle reads them all), Effect Allow, and the `sts:AssumeRole` family of actions. Any change to `trust.py` needs a test for the case
     it adds and keeps every case in `test_trust.py` passing. A failed guard writes no file (exit 5).
 5.  **Wildcards are visible**: an Allow on `Resource: "*"` is no finding only for the actions in
     `NO_RESOURCE_LEVEL_ACTIONS` (each one checked against the AWS Service Authorization Reference; an action that takes
@@ -123,7 +127,8 @@ tools/VamsIamRoles/
     never-matching placeholder, never a wildcard, not even temporarily; `finalize` and `narrow` only ever replace the
     placeholder by a pool of the deployment's core stack (`live.deployment_stack`, the stack the owner tag names) that
     also exists in the account (`finalize.own_pool_verifier`: `ListStackResources` and `DescribeIdentityPool`; `apply`
-    and `audit` use the same check; another stack the plan lists never counts), `narrow` writes only to roles carrying
+    and `audit` use the same check; a plan that lists more than one core stack is refused by `live.deployment_stack`,
+    exit 2, so no other listed stack can become the one whose pools count), `narrow` writes only to roles carrying
     the plan's owner tag, `apply` gives an existing customer-managed policy a new version only while no other
     principal holds it (`apply.shared_customer_policies`, `ListEntitiesForPolicy`), and `finalize` only replaces a pattern by
     ARNs the pattern already matches and only when the pattern carries the logical id it was made for, or the plan

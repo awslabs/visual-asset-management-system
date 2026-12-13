@@ -426,6 +426,146 @@ class StackIdTokenTests(TempDirCase):
                 self.assertIn(message, err)
                 self.assertNotIn("${Token", err)
 
+    def test_the_stack_id_is_resolved_only_for_cloudformation_read_actions(self):
+        stack_id = "${Token[AWS.StackId.3]}"
+        read_only = "resolved only for CloudFormation read actions"
+        cases = {
+            "DeleteStack": ("cloudformation:DeleteStack", read_only),
+            "UpdateStack": ("cloudformation:UpdateStack", read_only),
+            "every CloudFormation action": ("cloudformation:*", read_only),
+            "a wildcard read": ("cloudformation:Describe*", read_only),
+            "a read and a write": (["cloudformation:DescribeStacks", "cloudformation:DeleteStack"], read_only),
+            "a CloudFormation and an S3 action": (["cloudformation:DescribeStacks", "s3:GetObject"], "AWS::StackId pseudo parameter"),
+            "no action name": ("cloudformation:", read_only),
+        }
+        for name, (action, message) in cases.items():
+            with self.subTest(case=name):
+                code, err, _resource = self.plan(f"{self.NESTED}/Fn/ServiceRole", {"Effect": "Allow", "Action": action, "Resource": stack_id}, nested_stacks=(self.NESTED,))
+                self.assertEqual(code, 3, name)
+                self.assertIn(message, err)
+        for action in ("cloudformation:DescribeStacks", "cloudformation:ListStackResources", "cloudformation:GetTemplate", ["cloudformation:DescribeStacks", "cloudformation:DescribeStackResources"]):
+            with self.subTest(read=action):
+                code, err, resource = self.plan(f"{self.NESTED}/Fn/ServiceRole", {"Effect": "Allow", "Action": action, "Resource": stack_id}, nested_stacks=(self.NESTED,))
+                self.assertEqual(code, 0, err)
+                self.assertEqual(resource, "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*")
+
+    def test_a_statement_with_both_action_and_not_action_is_not_resolved(self):
+        stmt = {"Effect": "Allow", "Action": "cloudformation:DescribeStacks", "NotAction": "s3:GetObject", "Resource": "${Token[AWS.StackId.3]}"}
+        code, err, _resource = self.plan(f"{self.NESTED}/Fn/ServiceRole", stmt, nested_stacks=(self.NESTED,))
+        self.assertEqual(code, 3, err)
+        self.assertIn("AWS::StackId pseudo parameter", err)
+
+    def test_the_stack_id_number_takes_ascii_digits_only(self):
+        for digits in ("\uff17", "\u0667", "1\uff12"):
+            with self.subTest(digits=digits):
+                stmt = {"Effect": "Allow", "Action": "cloudformation:DescribeStacks", "Resource": "${Token[AWS.StackId." + digits + "]}"}
+                code, err, _resource = self.plan(f"{self.NESTED}/Fn/ServiceRole", stmt, nested_stacks=(self.NESTED,))
+                self.assertEqual(code, 3, err)
+                self.assertIn("unresolved CDK token", err)
+
+    def test_each_holding_stack_rule_refuses_on_its_own(self):
+        """Each rule of `Bundle.holding_stack` is the only thing that refuses its case."""
+        stack = "vams-core-example-us-east-1"
+        describe = {"Effect": "Allow", "Action": "cloudformation:DescribeStacks", "Resource": "${Token[AWS.StackId.3]}"}
+
+        def run(name, path, *, templates, tree_nodes=None):
+            work = self.tmp / name.replace(" ", "-").replace("'", "")
+            bundle = write_bundle(work / "b", [role(path, [describe])], {}, stack=stack, nested_stacks=(f"{stack}/{self.NESTED}",),
+                                  tree_nodes={f"{stack}/{n}": extra for n, extra in (tree_nodes or {}).items()})
+            for file_name, paths in templates.items():
+                body = {f"R{i}": {"Type": "AWS::IAM::Role" if p.endswith("Role/Resource") else "AWS::IAM::Policy", "Properties": {}, "Metadata": {"aws:cdk:path": p}} for i, p in enumerate(paths)}
+                (bundle / file_name).write_text(json.dumps({"Description": "(version:2.7.0) test", "Resources": body}))
+            code, _out, err = run_cli("plan", str(bundle), "--out", str(work / "p.json"))
+            return code, err
+
+        nested_role = f"{stack}/{self.NESTED}/Fn/ServiceRole"
+        cases = {
+            "the role's resources are in two templates": (nested_role, {
+                f"{stack}AuthBuilderEFGH5678.nested.template.json": [f"{nested_role}/DefaultPolicy/Resource"],
+                f"{stack}StorageResourcesBuilderABCD1234.nested.template.json": [f"{nested_role}/Resource"],
+            }, None),
+            "the role's resources are in the top-level template and a nested one": (f"{stack}/Decision/Fn/ServiceRole", {
+                f"{stack}.template.json": [f"{stack}/Decision/Fn/ServiceRole/Resource"],
+                f"{stack}StorageResourcesBuilderABCD1234.nested.template.json": [f"{stack}/Decision/Fn/ServiceRole/DefaultPolicy/Resource"],
+            }, None),
+            "the role's resources are in another top-level stack's template": (f"{stack}/Decision/Fn/ServiceRole", {
+                "vams-waf-example-us-east-1.template.json": [f"{stack}/Decision/Fn/ServiceRole/Resource"],
+            }, None),
+            "the role path names no stack of the manifest": ("vams-other-example-us-east-1/Fn/ServiceRole", {
+                "vams-other-example-us-east-1.template.json": ["vams-other-example-us-east-1/Fn/ServiceRole/Resource"],
+            }, None),
+            "a nested stack inside a stack defined inside the stack": (f"{stack}/Child/Inner/Fn/ServiceRole", {}, {
+                "Child": {"constructInfo": {"fqn": "aws-cdk-lib.Stack"}},
+                "Child/Inner": {"constructInfo": {"fqn": "aws-cdk-lib.NestedStack"}},
+            }),
+        }
+        for name, (path, templates, tree_nodes) in cases.items():
+            with self.subTest(case=name):
+                code, err = run(name, path, templates=templates, tree_nodes=tree_nodes)
+                self.assertEqual(code, 3, err)
+                self.assertIn("is not certain", err)
+        # The controls: the role in the stack's own template, and a nested stack the tree names, resolve.
+        code, err = run("control top", f"{stack}/Decision/Fn/ServiceRole", templates={f"{stack}.template.json": [f"{stack}/Decision/Fn/ServiceRole/Resource"]})
+        self.assertEqual(code, 0, err)
+        code, err = run("control nested", f"{stack}/{self.NESTED}/Inner/Fn/ServiceRole", templates={}, tree_nodes={f"{self.NESTED}/Inner": {"constructInfo": {"fqn": "aws-cdk-lib.NestedStack"}}})
+        self.assertEqual(code, 0, err)
+
+
+class StackNameTests(TempDirCase):
+    """The manifest key of a stack is its CloudFormation stack name, which the resolver builds name patterns from."""
+
+    def test_a_manifest_stack_key_that_is_not_a_stack_name_is_refused(self):
+        for key in ("*", "vams-*", "vams-?ore-example-us-east-1", "1vams-core", "vams core", "vams_core", "x" * 129, "vams-c\u043ere"):
+            with self.subTest(key=key):
+                bundle = write_bundle(self.tmp / f"b{len(list(self.tmp.iterdir()))}", [role(f"{key}/A/R")], {})
+                manifest = load(bundle / "manifest.json")  # renamed in the manifest only: `*` and `?` are no file names on Windows
+                manifest["artifacts"] = {key: artifact for artifact in manifest["artifacts"].values()}
+                (bundle / "manifest.json").write_text(json.dumps(manifest))
+                code, _out, err = run_cli("inspect", str(bundle))
+                self.assertEqual(code, 2, err)
+                self.assertIn("not a CloudFormation stack name", err)
+                code, _out, err = run_cli(*plan_args(bundle, self.tmp / "p.json"))
+                self.assertEqual(code, 2, err)
+        bundle = write_bundle(self.tmp / "ok", [role(f"{'v' * 128}/A/R")], {})
+        manifest = load(bundle / "manifest.json")
+        manifest["artifacts"] = {"v" * 128: artifact for artifact in manifest["artifacts"].values()}
+        (bundle / "manifest.json").write_text(json.dumps(manifest))
+        code, _out, err = run_cli("inspect", str(bundle))
+        self.assertEqual(code, 0, err)
+
+    def test_a_bundle_with_two_core_stacks_is_refused(self):
+        target = self.copy_golden("commercial")
+        manifest = load(target / "manifest.json")
+        manifest["artifacts"]["vams-core-aaa-us-east-1"] = dict(manifest["artifacts"]["vams-core-example-us-east-1"])
+        (target / "manifest.json").write_text(json.dumps(manifest))
+        out = self.tmp / "p.json"
+        code, _out, err = run_cli(*plan_args(target, out))
+        self.assertEqual(code, 2, err)
+        self.assertIn("more than one core stack", err)
+        self.assertFalse(out.exists())
+
+
+class ReviewFileTests(TempDirCase):
+    def review(self, cell):
+        out = self.tmp / cell / "plan.json"
+        code, _out, err = run_cli(*plan_args(GOLDEN / cell, out))
+        self.assertEqual(code, 0, err)
+        return (out.parent / "plan.review.md").read_text(encoding="utf-8"), load(out)
+
+    def test_the_review_file_lists_the_stacks_of_the_plan(self):
+        for cell in CELLS:
+            with self.subTest(cell=cell):
+                review, plan = self.review(cell)
+                lines = [text for text in review.splitlines() if text.startswith("- Stacks: ")]
+                self.assertEqual(len(lines), 1, review[:400])
+                for stack in plan["generatedFrom"]["stacks"]:
+                    self.assertIn(f"`{stack['name']}` ({stack['region']})", lines[0])
+
+    def test_the_review_file_does_not_say_finalize_narrows_every_pattern(self):
+        review, _plan = self.review("commercial")
+        self.assertNotIn("`finalize` narrows them", review)
+        self.assertIn("every other pattern, such as `<stack name>-*` and the CloudFormation stack patterns, stays as it is", review)
+
 
 if __name__ == "__main__":
     unittest.main()

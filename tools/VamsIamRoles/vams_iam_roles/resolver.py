@@ -25,9 +25,11 @@ from .trust import COGNITO_AUDIENCE_KEYS, placeholder_audience
 TOKEN_RE = re.compile(r"\$\{Token\[[^\]]+\]\}")
 # A pseudo parameter the report leaves as a token: it renders AWS::AccountId, AWS::Partition and AWS::Region as
 # (ACCOUNT), (PARTITION) and (REGION), and any other (AWS::StackId, AWS::StackName, AWS::URLSuffix) as its token.
-PSEUDO_TOKEN_RE = re.compile(r"\$\{Token\[AWS\.([A-Za-z]+)\.\d+\]\}")
+PSEUDO_TOKEN_RE = re.compile(r"\$\{Token\[AWS\.([A-Za-z]+)\.[0-9]+\]\}")
 # The pseudo parameter tokens the resolver turns into ARNs (infra/test/security/iamRoleBundleSynth.test.ts reads it).
 RESOLVED_PSEUDO_TOKENS = ("StackId",)
+# The actions `AWS::StackId` is resolved for: CloudFormation reads, named in full (no wildcard).
+STACK_ID_READ_ACTION_RE = re.compile(r"cloudformation:(?:describe|list|get)[a-z]+", re.ASCII)
 REF_RE = re.compile(r"\(([^()\s\"]+)\.([A-Za-z:]+)\)")
 # (service, ARN resource type) pairs whose name token may be replaced by `*` (see Resolver._token_resource).
 POSITIONAL_TOKEN_TYPES = frozenset({("batch", "job-queue"), ("batch", "job-definition")})
@@ -427,24 +429,29 @@ class Resolver:
     def _pseudo_resource(self, role_path: str, value: str, actions: list, named_actions: bool, managed: bool, where: str) -> str | None:
         """Resolve a Resource value that carries a pseudo parameter token; None drops the value.
 
-        `AWS::StackId` alone, in a statement of the role's own policy whose `Action` names only CloudFormation
-        actions, is the ID of the stack whose template holds the role: the top-level stack itself, or a nested stack
-        of it (`<stack name>-*`). Anything else, or a role whose stack is not certain, is an error.
+        `AWS::StackId` alone, in a statement of the role's own policy whose `Action` (and no `NotAction`) names only
+        CloudFormation read actions (`Describe*`, `List*`, `Get*`, each in full), is the ID of the stack whose template
+        holds the role: the top-level stack itself, or a nested stack of it (`<stack name>-*`). Anything else, or a role
+        whose stack is not certain, is an error.
         """
         name = PSEUDO_TOKEN_RE.search(value).group(1)
-        if (
+        stack_id_form = (
             name in RESOLVED_PSEUDO_TOKENS
-            and PSEUDO_TOKEN_RE.fullmatch(value)
+            and PSEUDO_TOKEN_RE.fullmatch(value) is not None
             and not managed
             and named_actions
-            and actions
-            and all(a.lower().startswith("cloudformation:") for a in actions)
-        ):
+            and bool(actions)
+            and all(isinstance(a, str) and a.lower().startswith("cloudformation:") for a in actions)
+        )
+        if stack_id_form and all(STACK_ID_READ_ACTION_RE.fullmatch(a.lower()) for a in actions):
             holding = self.bundle.holding_stack(role_path)
             if holding is not None:
                 c = self._ctx(role_path)
                 return _arn(c, "cloudformation", f"stack/{c.stack if holding == 'top' else c.anchor}/*")
             self._errors.append(f"{where}: the stack that holds the role is not certain from the templates and the construct tree, so AWS::StackId is not resolved")
+            return None
+        if stack_id_form:
+            self._errors.append(f"{where}: AWS::{name} is resolved only for CloudFormation read actions named in full (Describe*, List*, Get*)")
             return None
         self._errors.append(f"{where}: unresolved AWS::{name} pseudo parameter in a resource of {actions[0] if actions else '?'}")
         return None
@@ -498,7 +505,7 @@ class Resolver:
                     kept.append(f"arn:{self.partition}:cloudformation:{stack.region}:{stack.account}:stack/{anchor}/*")
                     self.notes.append((role_path, index, "object-placeholder", "a nested stack id that the report prints as an object was scoped to the stacks of this deployment"))
                 elif isinstance(value, str) and PSEUDO_TOKEN_RE.search(value):
-                    replaced = self._pseudo_resource(role_path, value, actions, "Action" in stmt, managed, where)
+                    replaced = self._pseudo_resource(role_path, value, actions, "Action" in stmt and "NotAction" not in stmt, managed, where)
                     if replaced is not None:
                         kept.append(replaced)
                 elif isinstance(value, str) and TOKEN_RE.search(value):

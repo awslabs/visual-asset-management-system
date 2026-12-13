@@ -81,6 +81,17 @@ function toolResolvedPseudoTokens(): string[] {
     return [...(tuple as RegExpExecArray)[1].matchAll(/"([A-Za-z]+)"/g)].map((m) => m[1]);
 }
 
+/** STACK_ID_READ_ACTION_RE of the same file: the CloudFormation actions the tool resolves `AWS::StackId` for. */
+function toolStackIdReadActions(): RegExp {
+    const source = fs.readFileSync(
+        path.join(__dirname, "..", "..", "..", "tools/VamsIamRoles/vams_iam_roles/resolver.py"),
+        "utf8"
+    );
+    const pattern = /^STACK_ID_READ_ACTION_RE = re\.compile\(r"([^"]+)"/m.exec(source);
+    expect(pattern).not.toBeNull();
+    return new RegExp(`^(?:${(pattern as RegExpExecArray)[1]})$`);
+}
+
 const precreatedName = (constructPath: string): string =>
     `pc-${crypto.createHash("sha256").update(constructPath).digest("hex").slice(0, 12)}`;
 
@@ -188,8 +199,10 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
     test("every pseudo parameter token in the report is a form vams-iam-roles resolves", () => {
         // The report prints a pseudo parameter other than the account, partition and Region as its token
         // (`${Token[AWS.StackId.n]}`). vams-iam-roles resolves the ones in RESOLVED_PSEUDO_TOKENS only as a
-        // whole Resource value of a CloudFormation statement of the role's own policy; any other stops `plan`.
+        // whole Resource value of a statement of the role's own policy whose actions are all CloudFormation reads
+        // (STACK_ID_READ_ACTION_RE) and that has no NotAction; any other stops `plan`.
         const resolved = toolResolvedPseudoTokens();
+        const readAction = toolStackIdReadActions();
         for (const synth of [discovery, mapped]) {
             const unhandled: string[] = [];
             let tokens = 0;
@@ -209,8 +222,9 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
                         const handled =
                             resolved.includes(m[1]) &&
                             !isManaged &&
+                            stmt.NotAction === undefined &&
                             actions.length > 0 &&
-                            actions.every((a) => a.toLowerCase().startsWith("cloudformation:")) &&
+                            actions.every((a) => readAction.test(a.toLowerCase())) &&
                             resources.includes(m[0]);
                         if (!handled)
                             unhandled.push(

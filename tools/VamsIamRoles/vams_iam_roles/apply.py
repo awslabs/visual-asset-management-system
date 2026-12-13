@@ -21,7 +21,7 @@ from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, comp
 from .iamsyntax import plan_syntax_problems
 from .permissions import allowed_managed, reviewed_allow, role_permission_problems
 from .removal import is_listed, read_removal
-from .live import OWNER_TAG_KEY, Change, Desired, compare, owner_tag_value, desired_roles, execute, read_live, trust_audit, verified_audiences
+from .live import OWNER_TAG_KEY, Change, Desired, compare, deployment_stack, owner_tag_value, desired_roles, execute, read_live, trust_audit, verified_audiences
 from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
 from .trust import trust_problems
 from .typewide import describe, unaccepted_type_wide
@@ -48,6 +48,7 @@ def check_plan(plan: dict, account: str, partition: str, *, require_type_wide_ac
     check_no_secrets(dumps(plan), "plan")
     if not re.fullmatch(r"\d{12}", account or ""):
         raise InputError("the plan holds no valid account id")
+    deployment_stack(plan)  # refuses a plan that lists more than one core stack
     options = plan["options"]
     if options.get("rolePath", "/") != "/":
         raise InputError("only the root role path is supported")

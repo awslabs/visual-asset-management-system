@@ -19,7 +19,8 @@ from helpers import CELLS, GOLDEN, approve_plan, load, run_cli
 import test_aws_commands
 from test_aws_commands import ACCOUNT, PLACEHOLDER_ROLE, POOL, AwsCase
 from vams_iam_roles import plan as plan_module
-from vams_iam_roles.live import OWNER_TAG_KEY, owner_tag_value
+from vams_iam_roles.errors import InputError
+from vams_iam_roles.live import OWNER_TAG_KEY, deployment_stack, owner_tag_value
 from vams_iam_roles.trust import PLACEHOLDER_POOL_ID, trust_problems
 
 FOREIGN = "222222222222"
@@ -46,6 +47,7 @@ REFUSED_SERVICE_VALUES = {
     "a wildcard": "*",
     "a list with another domain": ["lambda.amazonaws.com", "evil.example.org"],
     "an empty list": [],
+    "129 characters of valid labels": "a" * 63 + "." + "b" * 51 + ".amazonaws.com",
 }
 
 
@@ -71,6 +73,22 @@ REFUSED_TRUSTS = {
     "an audience under ForAnyValue": {"Version": "2012-10-17", "Statement": [cognito_statement("cognito-identity.amazonaws.com", PLACEHOLDER, "ForAnyValue:StringEquals")]},
     "another partition's Cognito host": {"Version": "2012-10-17", "Statement": [cognito_statement("cognito-identity-us-gov.amazonaws.com", PLACEHOLDER)]},
     "a role name with a non-ASCII letter": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT}:role/\u0455vc"}}]},
+    # IAM compares condition key names without regard to case: a second spelling of the audience key is the same key.
+    "a second spelling of the audience key with another pool": {"Version": "2012-10-17", "Statement": [dict(
+        cognito_statement("cognito-identity.amazonaws.com", PLACEHOLDER),
+        Condition={"StringEquals": {"cognito-identity.amazonaws.com:aud": PLACEHOLDER, "Cognito-Identity.amazonaws.com:aud": SECOND_POOL}},
+    )]},
+    "an upper-case audience key with another pool": {"Version": "2012-10-17", "Statement": [dict(
+        cognito_statement("cognito-identity.amazonaws.com", PLACEHOLDER),
+        Condition={"StringEquals": {"cognito-identity.amazonaws.com:aud": PLACEHOLDER}, "StringLike": {"COGNITO-IDENTITY.AMAZONAWS.COM:AUD": SECOND_POOL}},
+    )]},
+    "a federated principal that is not the Cognito host, with the Cognito audience": {"Version": "2012-10-17", "Statement": [dict(
+        cognito_statement("cognito-identity.amazonaws.com", PLACEHOLDER), Principal={"Federated": "accounts.example.test"},
+    )]},
+    "the Cognito host with another partition's audience key": {"Version": "2012-10-17", "Statement": [dict(
+        cognito_statement("cognito-identity.amazonaws.com", PLACEHOLDER),
+        Condition={"StringEquals": {"cognito-identity-us-gov.amazonaws.com:aud": PLACEHOLDER}},
+    )]},
 }
 
 
@@ -95,6 +113,18 @@ class ServicePrincipalNameTests(unittest.TestCase):
 
     def test_a_partition_without_a_known_suffix_accepts_no_service_principal(self):
         self.assertTrue(trust_problems(service_trust("lambda.amazonaws.com"), ACCOUNT, "aws-iso"))
+
+    def test_a_service_principal_name_is_at_most_128_characters(self):
+        longest = "a" * 63 + "." + "b" * 50 + ".amazonaws.com"
+        self.assertEqual(len(longest), 128)
+        self.assertEqual(trust_problems(service_trust(longest), ACCOUNT, "aws"), [])
+        self.assertTrue(trust_problems(service_trust("a" * 63 + "." + "b" * 51 + ".amazonaws.com"), ACCOUNT, "aws"))
+
+    def test_the_eu_dns_suffix_is_no_service_principal_suffix(self):
+        # The EU Sovereign Cloud's DNS suffix is amazonaws.eu, but its service principals end in .amazonaws.com.
+        for partition in ("aws", "aws-us-gov", "aws-eusc", "aws-cn"):
+            with self.subTest(partition):
+                self.assertTrue(trust_problems(service_trust("lambda.amazonaws.eu"), ACCOUNT, partition))
 
     def test_every_service_principal_of_the_golden_plans_passes(self):
         for cell in CELLS:
@@ -424,50 +454,55 @@ class OwnPoolTests(WritePathCase):
 
 
 class OtherDeploymentPoolTests(WritePathCase):
-    """A plan that lists another deployment's stack does not make that deployment's identity pool its own."""
+    """A plan that lists another deployment's stack does not make that deployment's identity pool its own: a listed core
+    stack of another deployment refuses the plan (exit 2), and a pool of any other listed stack is not this deployment's."""
 
     CORE = "vams-core-example-us-east-1"
-    OTHER = "vams-core-other-us-east-1"
+    OTHERS = (("vams-core-other-us-east-1", 2), ("vams-waf-other-us-east-1", None))
 
-    def two_deployments(self) -> World:
-        cfn = dict(self.stacks(), **{self.OTHER: [("AWS::Cognito::IdentityPool", "CognitoIdentityPool2E2E339F", SECOND_POOL)]})
+    def two_deployments(self, other: str) -> World:
+        cfn = dict(self.stacks(), **{other: [("AWS::Cognito::IdentityPool", "CognitoIdentityPool2E2E339F", SECOND_POOL)]})
         return World(pools=(POOL, SECOND_POOL), cfn=cfn, own_stacks=set(self.stacks()))
 
-    def with_other_stack(self, plan: dict) -> dict:
+    def with_other_stack(self, plan: dict, other: str) -> dict:
         plan = copy.deepcopy(plan)
-        plan["generatedFrom"]["stacks"].append({"name": self.OTHER, "region": "us-east-1"})
+        plan["generatedFrom"]["stacks"].append({"name": other, "region": "us-east-1"})
         return plan
 
     def test_create_refuses_the_other_deployments_pool(self):
-        _path, plan = self.make_plan()
-        role = next(r for r in plan["roles"] if r["name"] == PLACEHOLDER_ROLE)
-        role["trust"] = json.loads(json.dumps(role["trust"]).replace(f"us-east-1:{PLACEHOLDER_POOL_ID}", SECOND_POOL))
-        plan["knownAudiences"] = [SECOND_POOL]
-        edited = approve_plan(self.write_plan(self.tmp / "edited.json", self.with_other_stack(plan)))
-        world = self.two_deployments()
-        code, out, _err = self.apply_all(world, edited)
-        self.assertEqual(code, 5, out)
-        self.assertEqual(world.iam.written(), [])
-        self.assert_no_trust_violation(world)
+        for other, refused in self.OTHERS:
+            with self.subTest(other=other):
+                _path, plan = self.make_plan()
+                role = next(r for r in plan["roles"] if r["name"] == PLACEHOLDER_ROLE)
+                role["trust"] = json.loads(json.dumps(role["trust"]).replace(f"us-east-1:{PLACEHOLDER_POOL_ID}", SECOND_POOL))
+                plan["knownAudiences"] = [SECOND_POOL]
+                edited = approve_plan(self.write_plan(self.tmp / "edited.json", self.with_other_stack(plan, other)))
+                world = self.two_deployments(other)
+                code, out, _err = self.apply_all(world, edited)
+                self.assertEqual(code, refused or 5, out)
+                self.assertEqual(world.iam.written(), [])
+                self.assert_no_trust_violation(world)
 
     def test_narrow_refuses_the_other_deployments_pool(self):
-        plan_path, _plan = self.make_plan()
-        world = self.two_deployments()
-        final_path = self.tmp / "final.json"
-        self.assertEqual(self.aws(world, "finalize", str(plan_path), "--out", str(final_path), "--stack", self.CORE, "--json")[0], 0)
-        self.assertEqual(self.apply_all(world, final_path)[0], 0)
-        world.iam.calls.clear()
-        final = load(final_path)
-        final["narrowing"][0]["to"] = SECOND_POOL
-        edited = approve_plan(self.write_plan(self.tmp / "edited.json", self.with_other_stack(final)))
-        code, out, _err = self.aws(world, "narrow", str(edited), "--apply", "--confirm", SECOND_POOL, "--out", str(self.tmp / "n.json"), "--json")
-        self.assertEqual(code, 6, out)
-        self.assertEqual(world.iam.written(), [])
-        self.assert_no_trust_violation(world)
+        for other, refused in self.OTHERS:
+            with self.subTest(other=other):
+                plan_path, _plan = self.make_plan()
+                world = self.two_deployments(other)
+                final_path = self.tmp / "final.json"
+                self.assertEqual(self.aws(world, "finalize", str(plan_path), "--out", str(final_path), "--stack", self.CORE, "--json")[0], 0)
+                self.assertEqual(self.apply_all(world, final_path)[0], 0)
+                world.iam.calls.clear()
+                final = load(final_path)
+                final["narrowing"][0]["to"] = SECOND_POOL
+                edited = approve_plan(self.write_plan(self.tmp / "edited.json", self.with_other_stack(final, other)))
+                code, out, _err = self.aws(world, "narrow", str(edited), "--apply", "--confirm", SECOND_POOL, "--out", str(self.tmp / "n.json"), "--json")
+                self.assertEqual(code, refused or 6, out)
+                self.assertEqual(world.iam.written(), [])
+                self.assert_no_trust_violation(world)
 
     def test_narrow_refuses_a_role_without_this_deployments_owner_tag(self):
         plan_path, _plan = self.make_plan()
-        world = self.two_deployments()
+        world = self.two_deployments(self.OTHERS[0][0])
         final_path = self.tmp / "final.json"
         self.assertEqual(self.aws(world, "finalize", str(plan_path), "--out", str(final_path), "--stack", self.CORE, "--json")[0], 0)
         self.assertEqual(self.apply_all(world, final_path)[0], 0)
@@ -500,6 +535,28 @@ class SharedPolicyTests(WritePathCase):
         self.assertEqual(world.iam.written(), [])
         self.assertEqual(world.iam.policies[arn]["default"], "v1")
         self.assertIn("partner-audit", json.loads(out)["error"]["message"])
+
+    def test_a_policy_attached_to_an_iam_user_or_group_is_not_changed(self):
+        for kind, attribute in (("user", "policy_users"), ("group", "policy_groups")):
+            with self.subTest(kind):
+                plan_path, plan = self.make_plan()
+                role = next(r for r in plan["roles"] if r["inline"] and r["name"] != PLACEHOLDER_ROLE)
+                name = f"{role['name']}-p1"
+                role["customerPolicies"] = {name: {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::example-bucket/*"}]}}
+                first = approve_plan(self.write_plan(self.tmp / f"first-{kind}.json", plan))
+                world = World()
+                self.assertEqual(self.apply_all(world, first)[0], 0)
+                arn = f"arn:aws:iam::{ACCOUNT}:policy/{name}"
+                self.assertIn(arn, world.iam.policies)
+                getattr(world.iam, attribute)[arn] = [f"partner-{kind}"]
+                role["customerPolicies"][name]["Statement"].append({"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::example-bucket"})
+                second = approve_plan(self.write_plan(self.tmp / f"second-{kind}.json", plan))
+                world.iam.calls.clear()
+                code, out, _err = self.apply_all(world, second)
+                self.assertEqual(code, 4, out)
+                self.assertEqual(world.iam.written(), [])
+                self.assertIn(f"{kind} partner-{kind}", json.loads(out)["error"]["message"])
+                del plan_path
 
     def test_a_policy_held_by_its_planned_role_only_is_updated(self):
         plan_path, plan = self.make_plan()
@@ -535,6 +592,52 @@ class OwnerTagTests(WritePathCase):
         self.assertEqual(self.aws(world, "finalize", str(plan_path), "--out", str(final_path), "--json")[0], 0)
         values = {owner_tag_value(p) for p in (plan, all_pipelines, fewer, load(final_path))}
         self.assertEqual(len(values), 1)
+
+    @staticmethod
+    def stacks_plan(*names) -> dict:
+        return {"generatedFrom": {"stacks": [{"name": n, "region": "us-east-1"} for n in names]}}
+
+    def test_the_deployment_stack_is_the_core_stack_wherever_it_sorts(self):
+        cases = {
+            ("aaa-tools-example-us-east-1", "vams-core-example-us-east-1"): "vams-core-example-us-east-1",
+            ("vams-core-example-us-east-1", "vams-origin-verify-example-us-east-1", "vams-waf-example-us-east-1", "vams-waf-regional-example-us-east-1"): "vams-core-example-us-east-1",
+            # `-core-` also inside the configured name or the base stack name: the other stacks are named after one core stack
+            ("vams-core-core-us-east-1", "vams-waf-core-us-east-1", "vams-origin-verify-core-us-east-1", "vams-xregion-core-us-east-1-eu-west-1"): "vams-core-core-us-east-1",
+            ("my-core-core-prod-us-east-1", "my-core-waf-prod-us-east-1"): "my-core-core-prod-us-east-1",
+            ("vams-core-x-core-y-us-east-1", "vams-waf-x-core-y-us-east-1", "vams-waf-regional-x-core-y-us-east-1"): "vams-core-x-core-y-us-east-1",
+            ("stack-b", "stack-a"): "stack-a",
+        }
+        for names, expected in cases.items():
+            with self.subTest(names=names):
+                self.assertEqual(deployment_stack(self.stacks_plan(*names)), expected)
+
+    def test_a_plan_that_lists_more_than_one_core_stack_is_refused(self):
+        cases = (
+            ("vams-core-example-us-east-1", "vams-waf-example-us-east-1", "vams-core-aaa-us-east-1"),
+            ("vams-core-example-us-east-1", "vams-core-other-us-east-1"),
+            # a base stack name that ends another deployment's base stack name
+            ("vams-core-team-prod-us-east-1", "vams-waf-team-prod-us-east-1", "vams-core-prod-us-east-1"),
+            # a configured name that starts with another deployment's configured name
+            ("vams-team-core-prod-us-east-1", "vams-team-waf-prod-us-east-1", "vams-core-prod-us-east-1"),
+            ("vams-core-example-us-east-1", "vams-core-x-example-us-east-1"),
+        )
+        for names in cases:
+            with self.subTest(names=names):
+                with self.assertRaises(InputError) as raised:
+                    deployment_stack(self.stacks_plan(*names))
+                self.assertIn("more than one core stack", str(raised.exception))
+
+    def test_validate_and_apply_refuse_a_plan_that_lists_another_core_stack(self):
+        _path, plan = self.make_plan()
+        plan["generatedFrom"]["stacks"].insert(0, {"name": "vams-core-aaa-us-east-1", "region": "us-east-1"})
+        edited = self.write_plan(self.tmp / "edited.json", plan)
+        code, out, _err = run_cli("validate", str(edited), "--offline", "--json")
+        self.assertEqual(code, 2, out)
+        approve_plan(edited)
+        world = World()
+        code, out, _err = self.apply_all(world, edited)
+        self.assertEqual(code, 2, out)
+        self.assertEqual(world.iam.written(), [])
 
     def test_a_role_of_another_deployment_with_the_same_prefix_is_refused(self):
         plan_path, plan = self.make_plan()
