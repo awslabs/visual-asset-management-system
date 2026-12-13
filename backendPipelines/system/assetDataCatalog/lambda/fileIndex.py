@@ -32,9 +32,12 @@ FILE_INDEX_COLUMNS: Tuple[Tuple[str, str], ...] = (
     ("cataloged_at", "timestamp"),
 )
 FILE_INDEX_PART = "part-all-00000.parquet"
-# The most bytes and rows of a previous file_index part the commit reads. The merge runs in Arrow, never one Python
-# object per cell (2 million rows measured at about 1 GB), so four million rows fit the 4,096 MB commit function;
-# above either bound the commit fails with FileIndexTooLarge, named, instead of running out of memory.
+# The most bytes and rows of a previous file_index part the commit reads. The commit merges it as a stream
+# (``merge_file_index_streaming``: one batch of STREAM_BATCH_ROWS rows at a time), so its memory does not grow with
+# the row count; the row bound is the time bound instead. Measured (round 3, realistic row width, see
+# ``tests/test_sysdata_catalog_file_index_scale.py``) with the peak resident memory well under 70 % of the 4,096
+# MB commit function and the merge well inside its 900 s timeout; above either bound the commit fails with
+# ``FileIndexTooLarge``, named, never by running out of memory or time.
 FILE_INDEX_READ_BYTES_LIMIT = 1024 * 1024 * 1024
 FILE_INDEX_ROWS_LIMIT = 4_000_000
 DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024
@@ -149,3 +152,99 @@ def write_file_index_part(s3: Any, bucket: str, location: str, rows: List[Dict[s
                           metadata: Dict[str, str]) -> WriteRecord:
     """Write the one part (zero rows still write it) and return its record."""
     return write_file_index_table(s3, bucket, location, to_table(rows), metadata)
+
+
+# The streaming merge reads the previous part this many rows at a time and writes each slice as its own row group, so
+# the working set is one batch plus the run's new rows, whatever the part holds.
+STREAM_BATCH_ROWS = 65536
+
+
+def _download(s3: Any, bucket: str, key: str, path: str) -> bool:
+    """Stream the object to ``path``; ``False`` when it does not exist. Above ``FILE_INDEX_READ_BYTES_LIMIT`` bytes
+    it raises ``FileIndexTooLarge``."""
+    try:
+        response = s3.get_object(Bucket=bucket, Key=key)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
+            return False
+        raise
+    total = 0
+    with open(path, "wb") as sink:
+        body = response["Body"]
+        while True:
+            chunk = body.read(DOWNLOAD_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > FILE_INDEX_READ_BYTES_LIMIT:
+                raise FileIndexTooLarge(key)
+            sink.write(chunk)
+    return True
+
+
+def merge_file_index_streaming(s3: Any, bucket: str, previous_location: Optional[str], location: str,
+                               removed_keys: Iterable[str], replaced_keys: Iterable[str],
+                               new_rows: Iterable[Dict[str, Any]], metadata: Dict[str, str]
+                               ) -> Tuple[WriteRecord, int]:
+    """The commit's ``file_index`` step without holding the table: the previous part is streamed to a temporary
+    file, read ``STREAM_BATCH_ROWS`` rows at a time, filtered (removed, replaced and newly written keys dropped) and
+    written slice by slice to the new part, with the run's new rows merged in key order (the parts the commit writes
+    are sorted, so each slice takes the new rows that sort before its last key). The row count is read from the
+    footer first: above ``FILE_INDEX_ROWS_LIMIT`` it raises ``FileIndexTooLarge`` before any row is read. Returns
+    the new part's record and its row count."""
+    new_table = to_table(list(new_rows)).sort_by("relative_key")
+    new_keys = new_table.column("relative_key").to_pylist()
+    dropped = pa.array(sorted(set(removed_keys) | set(replaced_keys) | set(new_keys)), pa.string())
+    workdir = tempfile.mkdtemp(prefix="catalog-file-index-")
+    previous_path = os.path.join(workdir, "previous.parquet")
+    out_path = os.path.join(workdir, "merged.parquet")
+    rows = 0
+    try:
+        writer = pq.ParquetWriter(out_path, SCHEMA, compression="snappy")
+        pending, cursor = new_table, 0
+        try:
+            if previous_location and _download(s3, bucket, previous_location + FILE_INDEX_PART, previous_path):
+                parquet_file = pq.ParquetFile(previous_path, thrift_string_size_limit=PARQUET_THRIFT_STRING_LIMIT,
+                                              thrift_container_size_limit=PARQUET_THRIFT_CONTAINER_LIMIT,
+                                              pre_buffer=False)
+                if parquet_file.metadata.num_rows + new_table.num_rows > FILE_INDEX_ROWS_LIMIT:
+                    raise FileIndexTooLarge(previous_location + FILE_INDEX_PART)
+                names = [name for name, _ in FILE_INDEX_COLUMNS]
+                present = [n for n in names if n in parquet_file.schema_arrow.names]
+                for batch in parquet_file.iter_batches(batch_size=STREAM_BATCH_ROWS, columns=present,
+                                                       use_threads=False):
+                    table = pa.Table.from_batches([batch])
+                    for name, field in zip(names, SCHEMA):
+                        if name not in table.column_names:
+                            table = table.append_column(field, pa.nulls(table.num_rows, field.type))
+                    table = table.select(names).cast(SCHEMA)
+                    if len(dropped):
+                        keep = pc.invert(pc.fill_null(pc.is_in(table.column("relative_key"), value_set=dropped),
+                                                      False))
+                        table = table.filter(keep)
+                    if table.num_rows == 0:
+                        continue
+                    last = table.column("relative_key")[-1].as_py() or ""
+                    take = cursor
+                    while take < len(new_keys) and new_keys[take] <= last:
+                        take += 1
+                    if take > cursor:
+                        table = pa.concat_tables([table, pending.slice(cursor, take - cursor)]).sort_by(
+                            "relative_key")
+                        cursor = take
+                    writer.write_table(table)
+                    rows += table.num_rows
+            if cursor < new_table.num_rows:
+                rest = pending.slice(cursor)
+                writer.write_table(rest)
+                rows += rest.num_rows
+        finally:
+            writer.close()
+        with open(out_path, "rb") as body:
+            record = put_stamped_object(s3, bucket, location + FILE_INDEX_PART, body, metadata,
+                                        size=os.path.getsize(out_path))
+        return record, rows
+    finally:
+        for name in os.listdir(workdir):
+            os.unlink(os.path.join(workdir, name))
+        os.rmdir(workdir)

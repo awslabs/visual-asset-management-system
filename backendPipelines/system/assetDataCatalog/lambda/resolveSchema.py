@@ -25,6 +25,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 import catalogClients
+import catalogFailures
 import catalogLayout
 import catalogPlan
 import catalogResolve
@@ -270,22 +271,32 @@ def _list_latest_versions(bucket: str, asset_root: str) -> List[Dict[str, Any]]:
 
 
 def _file_rows(database_id: str, asset_id: str) -> Dict[str, List[Dict[str, Any]]]:
-    """The asset's ``FILE#`` rows and failed-file markers (``FAILED#``) by ``relativeFileKey``, every page."""
+    """The asset's ``FILE#`` rows (every page) and at most ``FAILED_MARKERS_MAX`` failed-file markers
+    (``FAILED#``), by ``relativeFileKey``. The commit never writes more markers than that per asset."""
     rows: Dict[str, List[Dict[str, Any]]] = {}
-    for prefix in (catalogPlan.FILE_RECORD_PREFIX, catalogPlan.FAILED_RECORD_PREFIX):
-        for item in _query_file_rows(database_id, asset_id, prefix):
-            rows.setdefault(item.get("relativeFileKey", ""), []).append(item)
+    for item in _query_file_rows(database_id, asset_id, catalogPlan.FILE_RECORD_PREFIX):
+        rows.setdefault(item.get("relativeFileKey", ""), []).append(item)
+    for item in _query_file_rows(database_id, asset_id, catalogPlan.FAILED_RECORD_PREFIX,
+                                 limit=catalogFailures.FAILED_MARKERS_MAX):
+        rows.setdefault(item.get("relativeFileKey", ""), []).append(item)
     return rows
 
 
-def _query_file_rows(database_id: str, asset_id: str, prefix: str = catalogPlan.FILE_RECORD_PREFIX):
+def _query_file_rows(database_id: str, asset_id: str, prefix: str = catalogPlan.FILE_RECORD_PREFIX,
+                     limit: Optional[int] = None):
     arguments: Dict[str, Any] = {"KeyConditionExpression": Key(catalogState.PARTITION_ATTRIBUTE).eq(
         catalogState.partition_key(database_id, asset_id)) & Key(catalogState.SORT_ATTRIBUTE).begins_with(
         prefix), "ConsistentRead": True}
+    returned = 0
     while True:
+        if limit is not None:
+            arguments["Limit"] = limit - returned
         page = state_table.query(**arguments)
         for item in page.get("Items") or []:
+            returned += 1
             yield item
+        if limit is not None and returned >= limit:
+            return
         if not page.get("LastEvaluatedKey"):
             return
         arguments["ExclusiveStartKey"] = page["LastEvaluatedKey"]
@@ -482,13 +493,16 @@ def lambda_handler(state, context=None):
                                       _now_iso())
         stamp = catalogWrites.catalog_stamp(database_id, asset_id, state.get("changeUserId"),
                                             state.get("workflowExecutionId") or run.get("executionId"))
+        if schema_file is not None and not schema_file.etag:
+            # S3 always returns an ETag; without one the write could not be conditional, so none is made.
+            raise SchemaFileChanged("catalog/schema.json was read without an ETag")
         try:
             # Written only over the version this step read (If-Match on its ETag), or only where no file is
             # (If-None-Match), so a user edit or another run's write in between is never replaced.
             record = catalogWrites.put_stamped_object(
                 s3, bucket, root + catalogResolve.SCHEMA_RELATIVE_KEY, body, stamp,
                 if_none_match=schema_file is None,
-                if_match=(schema_file.etag or None) if schema_file is not None else None)
+                if_match=schema_file.etag if schema_file is not None else None)
         except catalogWrites.ObjectExists:
             raise SchemaFileChanged("catalog/schema.json changed during the run") from None
         schema_write = {"key": record["key"], "versionId": record["versionId"], "bytes": record["bytes"]}

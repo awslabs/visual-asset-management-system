@@ -48,9 +48,11 @@ class MessageDecodeError(Exception):
     """A payload or definition does not decode. The message never holds payload bytes."""
 
 
-def sanitise_name_linear(raw: str, taken: set, position: int) -> str:
+def sanitise_name_linear(raw: str, taken: set, position: int, counters: Optional[Dict[str, int]] = None) -> str:
     """``catalogInference.sanitise_column_name`` without copying ``taken`` per call (that copy made a header of
-    n columns cost n squared). Same result; ``taken`` is not changed."""
+    n columns cost n squared). Same result; ``taken`` is not changed. ``counters`` (one dict per name list) keeps
+    the next suffix to try per base name, so n copies of one name cost n, not n squared: the names a base's suffix
+    loop passed are all taken, so starting there finds the same smallest free suffix."""
     import re as _re
     text = _re.sub(r"[^a-z0-9_]", "_", str(raw).lower())
     if not text:
@@ -60,11 +62,13 @@ def sanitise_name_linear(raw: str, taken: set, position: int) -> str:
     base = text[:NAME_LIMIT]
     if base not in taken:
         return base
-    number = 2
+    number = counters.get(base, 2) if counters is not None else 2
     while True:
         suffix = f"_{number}"
         candidate = base[:NAME_LIMIT - len(suffix)] + suffix
         if candidate not in taken:
+            if counters is not None:
+                counters[base] = number + 1
             return candidate
         number += 1
 
@@ -307,6 +311,7 @@ class ChannelDecoder:
         self.columns: List[Tuple[str, str, bool]] = []
         self._decode: Optional[Callable[[bytes, ElementBudget], Dict[str, Any]]] = None
         taken = set(EXTRACTOR_COLUMNS) | {name for name, _ in ENVELOPE_COLUMNS}
+        self._counters: Dict[str, int] = {}
         if len(data) > SCHEMA_BYTES_LIMIT:
             return  # inference declares such a topic with its envelope only
         try:
@@ -336,7 +341,8 @@ class ChannelDecoder:
             self.columns, self._decode = [], None
 
     def _add(self, raw_name: str, as_length: bool, taken: set, position: int):
-        name = sanitise_name_linear(raw_name + BYTES_SUFFIX if as_length else raw_name, taken, position)
+        name = sanitise_name_linear(raw_name + BYTES_SUFFIX if as_length else raw_name, taken, position,
+                                    self._counters)
         taken.add(name)
         self.columns.append((name, raw_name, as_length))
 

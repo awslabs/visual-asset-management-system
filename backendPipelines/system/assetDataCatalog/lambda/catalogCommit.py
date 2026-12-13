@@ -22,11 +22,12 @@ Inputs:
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from boto3.dynamodb.conditions import Key
 
 import appendTables
+import catalogFailures
 import catalogLayout
 import catalogState
 import compaction
@@ -47,8 +48,10 @@ class CommitPlan:
     write_list: List[WriteRecord] = field(default_factory=list)
     appended_tables: List[str] = field(default_factory=list)
     first_append_done: bool = False
-    # The failed-file markers Task 39 writes (one PutItem each) beside the FILE# rows.
+    # The failed-file markers Task 39 writes (one PutItem each) beside the FILE# rows, and the items over the
+    # per-asset marker cap by reason (Task 39 adds them to the ASSET record's failedFilesUncounted).
     failed_rows: List[Dict[str, Any]] = field(default_factory=list)
+    failed_overflow: Dict[str, int] = field(default_factory=dict)
 
 
 class ForeignObjectInRunFolder(Exception):
@@ -61,24 +64,45 @@ class ForeignObjectInRunFolder(Exception):
 
 
 def failed_markers(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]], schema_hash: str,
-                   now_iso: str) -> List[Dict[str, Any]]:
-    """One ``FAILED#`` marker per failed item: its reason, its attempt count (one more than the marker already at
-    that version), the schema it failed under and the content identity when the item read one."""
-    rows = []
+                   now_iso: str, now: Optional[int] = None) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+    """The ``FAILED#`` markers of the run's failed items and bound-reason skips (``catalogFailures``), and the
+    overflow: the items over ``FAILED_MARKERS_MAX`` markers per asset, counted by reason (no marker is written for
+    them; they are planned normally). An item updates its own marker: one more attempt, one more fresh-retry
+    failure when it failed again on a fresh invocation, the reason, the kind, this image's extractor version, the
+    deployment's limits and a new ``expiresAt``."""
+    import time
+    now = int(time.time()) if now is None else int(now)
+    existing = {r.get("recordKey") for rows in file_rows.values() for r in rows
+                if str(r.get("recordKey", "")).startswith("FAILED#")}
+    rows: List[Dict[str, Any]] = []
+    overflow: Dict[str, int] = {}
+    version, fingerprint = catalogFailures.extractor_version(), catalogFailures.limits_fingerprint()
     for item in items:
-        if item.get("status") != "failed" or not item.get("relativeFileKey") or not item.get("versionId"):
+        if not catalogFailures.needs_marker(item) or not item.get("relativeFileKey") or not item.get("versionId"):
             continue
-        key, version = item["relativeFileKey"], item["versionId"]
+        key, version_id = item["relativeFileKey"], item["versionId"]
         try:
-            record_key = dataCatalogKeys.failed_record_key(key, version)
+            record_key = dataCatalogKeys.failed_record_key(key, version_id)
         except ValueError:
             continue
         previous = [r for r in file_rows.get(key, []) if r.get("recordKey") == record_key]
-        attempts = 1 + max((int(r.get("failedAttempts") or 0) for r in previous), default=0)
-        rows.append({"recordKey": record_key, "relativeFileKey": key, "versionId": version, "state": "failed",
-                     "failureReason": item.get("reason"), "failedAttempts": attempts, "schemaHash": schema_hash,
-                     "contentIdentity": (item.get("fileRow") or {}).get("contentIdentity"), "failedAt": now_iso})
-    return rows
+        if not previous and len(existing) + 1 > catalogFailures.FAILED_MARKERS_MAX:
+            reason = str(item.get("reason") or "unknown")
+            overflow[reason] = overflow.get(reason, 0) + 1
+            continue
+        existing.add(record_key)
+        prior = previous[0] if previous else {}
+        attempts = 1 + int(prior.get("failedAttempts") or 0)
+        fresh_retry = int(prior.get("freshRetryFailures") or 0) + (1 if previous and item.get("freshInvocation")
+                                                                    else 0)
+        rows.append({"recordKey": record_key, "relativeFileKey": key, "versionId": version_id, "state": "failed",
+                     "failureReason": item.get("reason"),
+                     "failureKind": catalogFailures.failure_kind(item.get("reason")),
+                     "failedAttempts": attempts, "freshRetryFailures": fresh_retry, "schemaHash": schema_hash,
+                     "contentIdentity": (item.get("fileRow") or {}).get("contentIdentity"),
+                     "extractorVersion": version, "limitsFingerprint": fingerprint, "failedAt": now_iso,
+                     "expiresAt": now + catalogFailures.FAILED_MARKER_TTL_SECONDS})
+    return rows, overflow
 
 
 def _purge(s3: Any, bucket: str, folder: str, writes: List[WriteRecord], execution_id: str) -> None:
@@ -205,15 +229,15 @@ def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[st
     index_row = table_rows.get(catalogLayout.FILE_INDEX_TABLE) or {}
     index_previous = (root + index_row["location"]) if index_row.get("location") else None
     index_folder = root + catalogLayout.run_folder(catalogLayout.FILE_INDEX_TABLE, run_key)
-    previous_table = fileIndex.read_file_index_table(s3, bucket,
-                                                     index_previous if index_previous != index_folder else None)
     new_rows = [item["fileIndexRow"] for item in items if item.get("fileIndexRow")]
-    merged = fileIndex.merge_file_index_table(previous_table, removed, replaced_files, new_rows)
-    index_write = fileIndex.write_file_index_table(s3, bucket, index_folder, merged, stamp)
+    index_write, index_rows = fileIndex.merge_file_index_streaming(
+        s3, bucket, index_previous if index_previous != index_folder else None, index_folder, removed,
+        replaced_files, new_rows, stamp)
     _purge(s3, bucket, index_folder, [index_write], execution_id)
     plan.file_index = {"location": index_folder, "previousLocation": index_previous, "write": index_write,
-                       "rows": merged.num_rows}
-    plan.failed_rows = failed_markers(items, file_rows, schema.get("schemaHash", ""), _now_iso())
+                       "rows": index_rows}
+    plan.failed_rows, plan.failed_overflow = failed_markers(items, file_rows, schema.get("schemaHash", ""),
+                                                            _now_iso())
     plan.write_list.append(index_write)
     return plan
 

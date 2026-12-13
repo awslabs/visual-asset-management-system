@@ -69,7 +69,7 @@ _COPY_MANIFEST = (
     "schemaEvolution.py", "vamsExecuteAssetDataCatalogPipeline.py", "workflowProvenance.py",
     "catalogWrites.py", "catalogClaims.py", "catalogExtract.py", "catalogMessages.py", "claimAndRoute.py",
     "extractFile.py", "fargateExtract.py", "collectFargateResult.py", "commitLease.py", "mapResults.py",
-    "compaction.py", "fileIndex.py", "appendTables.py", "catalogCommit.py",
+    "compaction.py", "fileIndex.py", "appendTables.py", "catalogCommit.py", "catalogFailures.py",
     os.path.join("customLogging", "logger.py"), os.path.join("schema", "catalog-schema-v1.json"),
     os.path.join("schema", "catalog-template-v1.json"),
 )

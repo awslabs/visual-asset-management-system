@@ -26,10 +26,11 @@ WALL_SECONDS = 60
 MCAP_MAGIC = b"\x89MCAP0\r\n"
 
 
-def run_child(path, relative_key, table, seconds=60.0):
+def run_child(path, relative_key, table, seconds=60.0, mode="extract"):
     def limit():
         resource.setrlimit(resource.RLIMIT_AS, (ADDRESS_SPACE_BYTES, ADDRESS_SPACE_BYTES))
-    completed = subprocess.run([sys.executable, CHILD, str(path), relative_key, json.dumps(table), str(seconds)],
+    completed = subprocess.run([sys.executable, CHILD, str(path), relative_key, json.dumps(table), str(seconds),
+                                mode],
                                capture_output=True, text=True, timeout=WALL_SECONDS, preexec_fn=limit)
     lines = [line for line in completed.stdout.splitlines() if line.startswith("{")]
     assert lines, completed.stderr[-2000:]
@@ -199,3 +200,56 @@ def test_the_item_deadline_is_read_inside_a_message(tmp_path):
     outcome = run_child(path, "/floats.mcap", table("t", "mcap", [("v", "array<double>")], ["*.mcap"],
                                                      topics=["/t"]), seconds=0.0)
     assert (outcome["status"], outcome["reason"]) == ("failed", "extractTimeout")
+
+
+def test_the_in_place_check_reads_a_bounded_header_line(tmp_path):
+    """Review round 2 M2: the in-place CSV check read the whole first line (800 MiB newline-free: 1,682 MB)."""
+    path = tmp_path / "inplace.csv"
+    with open(path, "wb") as handle:
+        block = b"a" * (1 << 20)
+        for _ in range(64):
+            handle.write(block)
+    in_place = dict(table("t", "csv", [("a", "string")], ["*.csv"]), source="inPlace")
+    outcome = run_child(path, "/inplace.csv", in_place, mode="inPlaceCheck")
+    assert (outcome["status"], outcome["reason"]) == ("skipped", "extractLimitExceeded")
+    assert outcome["maxrss_mb"] < 300 and outcome["seconds"] < 5
+
+
+def test_identical_csv_headers_are_named_in_linear_time(tmp_path):
+    """Review round 2 L2: 16,000 copies of one header name took 19.7 s."""
+    path = tmp_path / "same.csv"
+    width = 16000
+    path.write_text(",".join("Same Name" for _ in range(width)) + "\n" + ",".join("1" for _ in range(width)) + "\n")
+    outcome = run_child(path, "/same.csv", table("t", "csv", [("same_name", "int")], ["*.csv"]))
+    assert outcome["status"] == "ok" and outcome["seconds"] < 5
+
+
+def _bag_field(name, value):
+    return struct.pack("<I", len(name) + 1 + len(value)) + name + b"=" + value
+
+
+def _bag_record(fields, data):
+    header = b"".join(_bag_field(k, v) for k, v in fields)
+    return struct.pack("<I", len(header)) + header + struct.pack("<I", len(data)) + data
+
+
+def test_bag_definitions_are_bounded_in_all(tmp_path):
+    """Review round 2 L3: 3,000 distinct 160 KB definitions held 1,557 MB. The definitions of one file are bounded
+    in all, as MCAP schema records are."""
+    count, fields = 200, 11000
+    connections = []
+    for i in range(count):
+        definition = b"".join(b"int32 f%d\n" % (j + i * fields) for j in range(fields))
+        connections.append(_bag_record([(b"op", b"\x07"), (b"conn", struct.pack("<I", i)), (b"topic", b"/t")],
+                                       _bag_field(b"topic", b"/t") + _bag_field(b"type", b"pkg/Msg%d" % i)
+                                       + _bag_field(b"message_definition", definition)))
+    magic = b"#ROSBAG V2.0\n"
+    first = _bag_record([(b"op", b"\x03"), (b"index_pos", struct.pack("<Q", 0)),
+                         (b"conn_count", struct.pack("<I", count)), (b"chunk_count", struct.pack("<I", 0))], b" " * 40)
+    first = _bag_record([(b"op", b"\x03"), (b"index_pos", struct.pack("<Q", len(magic) + len(first))),
+                         (b"conn_count", struct.pack("<I", count)), (b"chunk_count", struct.pack("<I", 0))], b" " * 40)
+    path = tmp_path / "flood.bag"
+    path.write_bytes(magic + first + b"".join(connections))
+    outcome = run_child(path, "/flood.bag", table("t", "bag", [("n", "int")], ["*.bag"], topics=["/t"]))
+    assert (outcome["status"], outcome["reason"]) == ("skipped", "unreadableFile")
+    assert outcome["maxrss_mb"] < 600

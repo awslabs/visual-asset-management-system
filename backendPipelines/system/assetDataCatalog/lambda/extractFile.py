@@ -11,11 +11,14 @@ timeout itself, which the state's Catch records as ``extractTimeout`` too. A tra
 state's retrier and then its Catch (``extractError``) take it.
 """
 
+import gc
 import json
 import os
 import shutil
 import tempfile
 from typing import Any, Dict
+
+import pyarrow
 
 import catalogClients
 import catalogExtract
@@ -31,6 +34,9 @@ AUXILIARY_BUCKET_NAME = os.environ["ASSET_AUXILIARY_BUCKET_NAME"]
 WORK_ROOT = os.environ.get("CATALOG_WORK_ROOT") or tempfile.gettempdir()
 
 s3 = catalogClients.client("s3")
+# True for the first item a Lambda container runs (a cold start): a resource failure there is not the leftover of an
+# earlier item (catalogFailures, the fresh-retry rule).
+_FRESH = True
 
 
 class AuxiliaryKeyInvalid(Exception):
@@ -59,11 +65,18 @@ def run_item(client: Any, event: Dict[str, Any], limits: catalogExtract.Limits) 
                                            document=document, context=context)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+        # A warm container keeps what one item freed in Python's and Arrow's pools; return it, so the next item's
+        # resident-memory ceiling measures that item (P10a review round 2, M1).
+        gc.collect()
+        pyarrow.default_memory_pool().release_unused()
 
 
 def lambda_handler(event, context=None):
+    global _FRESH
     executionLogKeys.bind_execution_ids(logger, event)
+    fresh, _FRESH = _FRESH, False
     result = run_item(s3, event, catalogExtract.LAMBDA_LIMITS)
+    result["freshInvocation"] = fresh
     logger.info("Extracted one file", status=result["status"], reason=result.get("reason", ""),
                 mode=result.get("mode", ""), tables=len(result.get("tables") or []))
     return json.loads(json.dumps(result, default=str))

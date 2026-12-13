@@ -432,9 +432,10 @@ def converter(hive: HiveType) -> Callable[[Any], Any]:
 def _sanitised(value: Dict[Any, Any]) -> Dict[str, Any]:
     """A decoded struct's keys renamed as inference names a struct's fields (in order, collisions suffixed)."""
     taken: set = set()
+    counters: Dict[str, int] = {}
     out: Dict[str, Any] = {}
     for position, (key, item) in enumerate(value.items(), start=1):
-        name = sanitise_name_linear(str(key), taken, position)
+        name = sanitise_name_linear(str(key), taken, position, counters)
         taken.add(name)
         out[name] = item
     return out
@@ -680,12 +681,13 @@ def _csv_header_names(first: List[str], declared: List[str], lookup: Dict[str, s
         raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
     declared_names = set(declared)
     taken: set = set(EXTRACTOR_COLUMNS)
+    counters: Dict[str, int] = {}
     names: List[Optional[str]] = []
     for position, cell in enumerate(first, start=1):
         if position % CHECK_EVERY_ROWS == 0:
             deadline.check()
         exact = lookup.get(cell.strip().lower())
-        name = exact or sanitise_name_linear(cell.strip(), taken, position)
+        name = exact or sanitise_name_linear(cell.strip(), taken, position, counters)
         taken.add(name)
         names.append(name if name in declared_names else None)
     return names
@@ -1105,6 +1107,7 @@ def _read_bag(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Dea
               stats: _ContainerStats) -> Iterator[Tuple[Dict[str, Any], Dict[str, Any]]]:
     tables_for = _tables_by_topic(tables)
     connections: Dict[int, Tuple[str, Optional[ChannelDecoder], List[Dict[str, Any]]]] = {}
+    definition_bytes = [0]
 
     def connect(header: Dict[str, bytes], data: bytes):
         if "conn" not in header or len(header["conn"]) != 4:
@@ -1116,6 +1119,9 @@ def _read_bag(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Dea
             raise _Skip(REASON_UNREADABLE)
         topic = header.get("topic", b"").decode("utf-8", "replace")
         fields = _bag_fields(data)
+        definition_bytes[0] += len(fields.get("message_definition", b""))
+        if definition_bytes[0] > MCAP_SCHEMA_TOTAL_BYTES_LIMIT:
+            raise _Skip(REASON_UNREADABLE)  # the definitions of one file, in all, as for MCAP schema records
         deadline.check()
         decoder = ChannelDecoder(fields.get("type", b"").decode("utf-8", "replace"), "ros1msg",
                                  fields.get("message_definition", b""))
@@ -1288,8 +1294,12 @@ def _in_place_check(path: str, kind: str, table: Dict[str, Any], deadline: _Dead
     if kind == "csv":
         if not (table.get("csv") or {}).get("header", True):
             return True
-        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as handle:
-            header = next(csv.reader(handle, delimiter=(table.get("csv") or {}).get("separatorChar", ",")), [])
+        # The header through the bounded line reader: a newline-free file ends at CSV_LINE_BYTES_LIMIT as
+        # extractLimitExceeded instead of being read whole.
+        header = next(csv.reader(_csv_lines(path, deadline),
+                                 delimiter=(table.get("csv") or {}).get("separatorChar", ",")), [])
+        if len(header) > CSV_HEADER_COLUMNS_LIMIT:
+            raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
         return declared <= {cell.strip().lower() for cell in header}
     if kind == "jsonl":
         for row in _read_jsonl(path, {"columns": [{"name": n} for n in declared]}, deadline):

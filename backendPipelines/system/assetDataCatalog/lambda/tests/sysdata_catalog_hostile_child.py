@@ -3,7 +3,7 @@
 
 """Child process of the hostile-file tests: extract one prepared file against a fake S3 and print one JSON line
 with the outcome, the wall time and the process's peak resident memory. Run as
-``python sysdata_catalog_hostile_child.py <file> <relativeFileKey> <table JSON> [seconds]``."""
+``python sysdata_catalog_hostile_child.py <file> <relativeFileKey> <table JSON> [seconds] [mode]``."""
 
 import json
 import os
@@ -20,6 +20,16 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 import catalogExtract  # noqa: E402
 from catalogWrites import catalog_stamp  # noqa: E402
 
+
+
+def peak_resident_mb() -> int:
+    """The process's peak resident memory since its exec (``VmHWM``; ``ru_maxrss`` would carry the forking
+    parent's peak into the child)."""
+    with open("/proc/self/status", encoding="ascii") as handle:
+        for line in handle:
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1]) // 1024
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
 
 class _Body:
     def __init__(self, path):
@@ -52,8 +62,9 @@ class FakeS3:
 def main():
     path, relative_key, table_json = sys.argv[1], sys.argv[2], sys.argv[3]
     seconds = float(sys.argv[4]) if len(sys.argv) > 4 else 60.0
+    mode = sys.argv[5] if len(sys.argv) > 5 else "extract"
     table = json.loads(table_json)
-    item = {"relativeFileKey": relative_key, "versionId": "v1", "mode": "extract", "tableNames": [table["name"]],
+    item = {"relativeFileKey": relative_key, "versionId": "v1", "mode": mode, "tableNames": [table["name"]],
             "size": os.path.getsize(path)}
     run = {"runId": "r1", "runKey": "k" * 12, "assetRoot": "a1/", "bucketName": "b", "executionId": "e1"}
     workdir = tempfile.mkdtemp(prefix="hostile-")
@@ -70,7 +81,7 @@ def main():
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
     outcome["seconds"] = round(time.monotonic() - start, 2)
-    outcome["maxrss_mb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
+    outcome["maxrss_mb"] = peak_resident_mb()
     print(json.dumps(outcome))
 
 
