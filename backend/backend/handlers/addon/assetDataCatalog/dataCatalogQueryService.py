@@ -256,26 +256,29 @@ class _Deadline:
             raise UpstreamUnavailable("deadline")
 
 
-# The deadline the calls of the current invocation are held to. A Lambda invocation handles one event at a time, so a
-# module variable is enough; ``_deadline_scope`` sets it for a phase and restores it.
-_current_deadline: Optional[_Deadline] = None
+# The deadline the calls of the current invocation are held to, a context variable: each thread has its own, so two
+# threads in the handler at once (the concurrency tests) cannot restore each other's deadline, and ``_capped_call``
+# copies the caller's context into the worker. ``_deadline_scope`` sets it for a phase and resets it.
+_current_deadline: contextvars.ContextVar = contextvars.ContextVar("dataCatalogDeadline", default=None)
+
+
+def current_deadline() -> Optional[_Deadline]:
+    return _current_deadline.get()
 
 
 def _gate() -> None:
-    deadline = _current_deadline
+    deadline = _current_deadline.get()
     if deadline is not None:
         deadline.check()
 
 
 @contextlib.contextmanager
 def _deadline_scope(deadline: Optional[_Deadline]):
-    global _current_deadline
-    previous = _current_deadline
-    _current_deadline = deadline
+    token = _current_deadline.set(deadline)
     try:
         yield
     finally:
-        _current_deadline = previous
+        _current_deadline.reset(token)
 
 
 def _cleanup_scope():
@@ -291,7 +294,18 @@ _call_pool = concurrent.futures.ThreadPoolExecutor(max_workers=CALL_POOL_WORKERS
 
 def _capped_call(function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     """Run one dependency call and stop waiting for it at CALL_CAP_SECONDS (``ReadTimeoutError``: the call may have
-    taken effect). The call's own exceptions, a ``TimeoutError`` among them, are re-raised unchanged."""
+    taken effect). The call's own exceptions, a ``TimeoutError`` among them, are re-raised unchanged.
+
+    At the cap the handler stops WAITING; the worker keeps running the call until botocore ends it (a server that
+    dribbles bytes can hold it for minutes), and a late write it makes is covered by lease expiry and the reaper. A
+    call queued behind CALL_POOL_WORKERS busy workers also ends at the cap, uncertain although it was never sent
+    (for a start: a held slot pair, never a leaked query). ``future.cancel()`` drops such a queued call.
+
+    The DynamoDB ``Table`` resources are shared across the workers. That is safe as they are used: every action the
+    handler calls (``get_item``, ``put_item``, ``update_item``, ``delete_item``, the service resource's
+    ``batch_get_item``, ``meta.client.transact_write_items``) builds its parameters from the table's immutable
+    ``Name`` identifier, never loads resource data, and runs on the thread-safe client; nothing calls ``load``,
+    ``reload``, ``batch_writer`` or a lazily loaded attribute (test_dataCatalogQueryService_round5.py keeps it so)."""
     context = contextvars.copy_context()
     future = _call_pool.submit(context.run, function, *args, **kwargs)
     done, _ = concurrent.futures.wait([future], timeout=CALL_CAP_SECONDS)
@@ -398,7 +412,10 @@ class _StartFailed(Exception):
 # may be running a query this handler cannot name: the record and slots are KEPT and the reaper ends it at the
 # runtime cap. Every exception class botocore defines is listed here, and a test fails on a class that is not (and
 # builds each one to check the outcome), so a class is never classified by accident. A class that is not listed is
-# treated as uncertain, which costs a held slot and never a leaked query.
+# treated as uncertain, which costs a held slot and never a leaked query. Two cases that sent nothing are uncertain
+# too, on the safe side: a TLS handshake that fails (an ``SSLError``, a certificate refused among them) and one
+# slower than the 0.5 s connect timeout (urllib3 raises ``ReadTimeoutError`` for it); and so is a call that waited
+# at the cap behind busy call workers (see ``_capped_call``).
 NOT_SENT = "notSent"
 UNCERTAIN = "uncertain"
 _START_OUTCOMES: Dict[str, str] = {
@@ -748,7 +765,7 @@ def refresh_status(record: Dict[str, Any], *, athena: Any, table: Any, now: floa
 
 def _observe(record: Dict[str, Any], cancel_reason: Optional[str] = None,
              deadline: Optional[_Deadline] = None) -> Dict[str, Any]:
-    deadline = deadline if deadline is not None else _current_deadline
+    deadline = deadline if deadline is not None else _current_deadline.get()
     return refresh_status(record, athena=athena, table=query_table, now=_now_epoch(), cancel_reason=cancel_reason,
                           deadline=deadline)
 

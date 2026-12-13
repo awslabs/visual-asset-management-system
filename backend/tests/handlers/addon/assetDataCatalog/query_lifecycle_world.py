@@ -9,7 +9,7 @@ This is not a test module."""
 import json
 import os
 from contextlib import contextmanager
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import boto3
 from botocore.exceptions import ClientError
@@ -378,21 +378,24 @@ def make_world(monkeypatch):
         monkeypatch.setattr(scope.quarantineGuard, "compliance_asset_state_table_name", "t-compliance")
         monkeypatch.setattr(scope.quarantineGuard, "dynamodb", w.ddb)
         monkeypatch.setattr(scope, "asset_authorization_object", _real_authorization_object())
-        with patch.object(svc, "asset_table", w.gate(w.assets)), \
-                patch.object(svc, "buckets_table", w.gate(w.buckets)), \
-                patch.object(svc, "catalog_state_table", w.gate(w.catalog)), \
-                patch.object(svc, "query_table", w.gate(w.queries)), \
-                patch.object(svc, "dynamodb", w.gate(w.ddb)), patch.object(svc, "_ASSET_TABLE_NAME", w.assets.name), \
-                patch.object(svc, "glue_client", w.gate(w.glue)), patch.object(svc, "athena", w.gate(w.athena)), \
-                patch.object(svc, "athena_start", w.gate(w.athena)), \
-                patch.object(svc, "s3_client_for_bucket", lambda details: w.s3), \
-                patch.object(svc, "request_to_claims", side_effect=lambda event: w.claims), \
-                patch.object(svc, "CasbinEnforcer", side_effect=lambda claims: w.enforcer), \
-                patch.object(scope, "CasbinEnforcer", side_effect=lambda claims: w.enforcer), \
-                patch.object(svc, "_now_epoch", side_effect=lambda: w.now), \
-                patch.object(svc, "log_action") as audit:
-            w.audit = audit
-            yield w
+        # Every patch goes through monkeypatch, which undoes them in reverse order at teardown. With patch.object
+        # here, a test or fixture that monkeypatched the same attribute on top (the timing harness, the round-4
+        # blackhole tests) was undone AFTER this context exited and put the world's fakes back into the module for
+        # every later test in the process (round 5).
+        audit = MagicMock()
+        for target, name, value in (
+                (svc, "asset_table", w.gate(w.assets)), (svc, "buckets_table", w.gate(w.buckets)),
+                (svc, "catalog_state_table", w.gate(w.catalog)), (svc, "query_table", w.gate(w.queries)),
+                (svc, "dynamodb", w.gate(w.ddb)), (svc, "_ASSET_TABLE_NAME", w.assets.name),
+                (svc, "glue_client", w.gate(w.glue)), (svc, "athena", w.gate(w.athena)),
+                (svc, "athena_start", w.gate(w.athena)), (svc, "s3_client_for_bucket", lambda details: w.s3),
+                (svc, "request_to_claims", MagicMock(side_effect=lambda event: w.claims)),
+                (svc, "CasbinEnforcer", MagicMock(side_effect=lambda claims: w.enforcer)),
+                (scope, "CasbinEnforcer", MagicMock(side_effect=lambda claims: w.enforcer)),
+                (svc, "_now_epoch", MagicMock(side_effect=lambda: w.now)), (svc, "log_action", audit)):
+            monkeypatch.setattr(target, name, value)
+        w.audit = audit
+        yield w
 
 
 def _real_authorization_object():
