@@ -56,6 +56,7 @@ class _FakeTable:
             self.rows[(row["userId"], row["roleName"])] = dict(row)
         self.index_enabled = index_enabled
         self.index_queries = 0
+        self.seed_queries = 0
         self.index_rows_returned = 0
         self.scans = 0
         self.full_scans = 0
@@ -98,8 +99,14 @@ class _FakeTable:
         if kw.get("IndexName"):
             if not self.index_enabled:
                 raise _client_error("ValidationException")
-            self.index_queries += 1
             rows = [r for r in self._index_rows() if r["allListPartition"] == values[":p"]]
+            if ":s" in values:
+                # The seeded users' rows (`_seeded_users`), counted apart from the page reads.
+                assert "begins_with(#k, :s)" in kw["KeyConditionExpression"]
+                self.seed_queries += 1
+                rows = [r for r in rows if r["userListKey"].startswith(values[":s"])]
+                return {"Items": [{"userId": {"S": r["userId"]}} for r in rows]}
+            self.index_queries += 1
             if ":c" in values:
                 rows = [r for r in rows if r["userListKey"] > values[":c"]]
             limit = kw.get("Limit", self.index_page_rows)
@@ -118,13 +125,15 @@ class _FakeTable:
     def scan(self, **kw):
         self._check_expression_names(kw, "FilterExpression", "ProjectionExpression")
         self.scans += 1
-        assert kw.get("FilterExpression") == "attribute_not_exists(#k)"
+        assert "FilterExpression" not in kw
+        assert kw.get("ProjectionExpression") == "userId, #k"
         rows = sorted(self.rows.values(), key=lambda r: (r["userId"], r["roleName"]))
         start = kw.get("ExclusiveStartKey")
         start = (start["userId"]["S"], start["roleName"]["S"]) if start else None
         limit = min(kw.get("Limit", self.scan_page_rows), self.scan_page_rows)
         page, last = self._page(rows, lambda r: (r["userId"], r["roleName"]), limit, start)
-        items = [{"userId": {"S": r["userId"]}} for r in page if "userListKey" not in r]
+        items = [{"userId": {"S": r["userId"]},
+                  **({"userListKey": {"S": r["userListKey"]}} if "userListKey" in r else {})} for r in page]
         out = {"Items": items, "ScannedCount": len(page)}
         if last:
             out["LastEvaluatedKey"] = {"userId": {"S": last[0]}, "roleName": {"S": last[1]}}

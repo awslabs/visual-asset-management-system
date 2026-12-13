@@ -1404,7 +1404,7 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
     def format_user_roles_list(data):
         """Format user roles list for CLI display."""
         user_roles = data.get('Items', [])
-        if not user_roles:
+        if not user_roles and not data.get('incomplete'):
             return "No user role assignments found."
         
         lines = []
@@ -1414,7 +1414,13 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             lines.append(f"\nAuto-paginated: Retrieved {data.get('totalItems', 0)} items in {data.get('pageCount', 0)} page(s)")
             if data.get('note'):
                 lines.append(f"⚠️  {data['note']}")
+            if data.get('incomplete') and data.get('NextToken'):
+                lines.append(f"NextToken: {data['NextToken']}")
             lines.append("")
+        
+        if not user_roles:
+            lines.append("No user role assignments were found in the pages read.")
+            return '\n'.join(lines)
         
         lines.append(f"Found {len(user_roles)} user role assignment(s):")
         lines.append("-" * 80)

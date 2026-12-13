@@ -196,7 +196,7 @@ class ApiClient {
                 throw tokenError;
             }
             if (!retried) {
-                return this.request(method, path, options, true);
+                return this.request(method, path, options, true, unavailableRetries);
             }
             throw tokenError;
         }
@@ -219,7 +219,7 @@ class ApiClient {
                 if (!retried) {
                     const retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"));
                     await delay(retryAfterMs);
-                    return this.request(method, path, options, true);
+                    return this.request(method, path, options, true, unavailableRetries);
                 }
                 throw await parseErrorResponse(response);
             }
@@ -245,7 +245,7 @@ class ApiClient {
                     // Re-issue once through request() so the Authorization header is rebuilt
                     // from the refreshed token rather than replaying the rejected one. Safe to
                     // repeat any verb: a 401 means the handler never ran.
-                    return this.request(method, path, options, true);
+                    return this.request(method, path, options, true, unavailableRetries);
                 }
                 // Alive: a denial or a block, not an expired session — surface it.
             }

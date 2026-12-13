@@ -8032,7 +8032,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /user-roles:
         get:
             summary: "List all user roles."
-            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies. Users are ordered by `createdOn`, then `userId`. A page holds up to `maxItems` users (default 30000); `pageSize` does not apply to this listing. While more users follow, the response carries `NextToken`; a call with it as `startingToken` returns the users after the last one returned, so each user appears once in a walk. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued."
+            description: "Retrieve a paginated list of all user-role assignments grouped by user. Returns users with their assigned roles. Only returns user roles the requesting user is authorized to view based on Casbin policies. Users come back in a fixed order, and a user's `createdOn` is that of the first role in its `roleName`. A page holds up to `maxItems` users (default 30000); `pageSize` does not apply to this listing. While more users follow, the response carries `NextToken`; a call with it as `startingToken` returns the users after the last one returned, so each user appears once in a walk. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued."
             responses:
                 "200":
                     description: User roles retrieved successfully.
