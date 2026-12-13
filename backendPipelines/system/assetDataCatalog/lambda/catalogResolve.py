@@ -38,11 +38,13 @@ REASON_REPROCESS = "reprocess"
 
 @dataclass(frozen=True)
 class SchemaFile:
-    """The current version of ``catalog/schema.json``: its bytes, S3 version id and user metadata."""
+    """The current version of ``catalog/schema.json``: its bytes, S3 version id, user metadata and ETag (the
+    schema step writes over this version only with ``If-Match`` on it)."""
 
     raw: bytes
     version_id: str
     metadata: Dict[str, str]
+    etag: str = ""
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,8 @@ def read_schema_file(s3, bucket: str, asset_root: str) -> Optional[SchemaFile]:
         raise
     body = response["Body"].read()
     return SchemaFile(raw=body, version_id=response.get("VersionId") or "",
-                      metadata={str(k).lower(): str(v) for k, v in (response.get("Metadata") or {}).items()})
+                      metadata={str(k).lower(): str(v) for k, v in (response.get("Metadata") or {}).items()},
+                      etag=str(response.get("ETag") or ""))
 
 
 def is_catalog_provenanced(metadata: Optional[Dict[str, str]]) -> bool:

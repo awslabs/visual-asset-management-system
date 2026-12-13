@@ -15,8 +15,11 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import * as Config from "../../../../../config/config";
 import { LAMBDA_PYTHON_RUNTIME } from "../../../../../config/config";
+import { SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID } from "../../../../../common/addonSystemPipelines";
 import {
     addIamNagSuppressions,
+    CATALOG_OBJECT_ACL,
+    catalogBasePrefix,
     catalogEligibleAssetBucketRecords,
     grantCatalogAccessToAllAssetBuckets,
     suppressCdkNagErrorsByGrantReadWrite,
@@ -249,6 +252,53 @@ function grantEligibleBuckets(
     }
 }
 
+/**
+ * The stamped `catalog/schema.json` write of ResolveSchemaTask (spec 5.4 step 4, 7.4): `s3:PutObject` and
+ * `s3:PutObjectAcl` (the write sets `bucket-owner-full-control`) on `*\/catalog/schema.json` of every eligible
+ * bucket, nothing else, and `kms:GenerateDataKey` through S3 on each key the deployment holds for them (a put of a
+ * KMS object needs it; `kms:Decrypt` is already granted for the reads).
+ */
+function grantSchemaFileWrite(fn: lambda.Function, region: string): void {
+    const records = catalogEligibleAssetBucketRecords(region);
+    if (records.length === 0) return;
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["s3:PutObject", "s3:PutObjectAcl"],
+            resources: records.map((record) =>
+                record.bucket.arnForObjects(
+                    `${catalogBasePrefix(record.prefix)}${CATALOG_SCHEMA_OBJECT_PATTERN}`
+                )
+            ),
+            conditions: { StringEquals: { "s3:x-amz-acl": CATALOG_OBJECT_ACL } },
+        })
+    );
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: "The schema step writes the stamped catalog/schema.json of the asset it catalogs. An asset's root is any folder of an asset bucket, so the object ARN names every asset's catalog/schema.json and no other key.",
+            appliesTo: [
+                { regex: "/^Resource::<.*Bucket.*\\.Arn>/\\*/catalog/schema\\.json$/g" },
+                { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/\\*/catalog/schema\\.json$/g" },
+            ],
+        },
+    ]);
+    const keys = eligibleBucketKeyArns(region);
+    if (keys.length > 0) {
+        fn.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["kms:GenerateDataKey"],
+                resources: keys,
+                conditions: { StringLike: { "kms:ViaService": "s3.*" } },
+            })
+        );
+    }
+}
+
+/** The object pattern of every asset's `catalog/schema.json`. */
+export const CATALOG_SCHEMA_OBJECT_PATTERN = "*/catalog/schema.json";
+
 /** Whether the default bucket is one of the eligible buckets (its objects are then already readable). */
 function runIoBucketIsEligible(region: string): boolean {
     const area = catalogRunIoArea();
@@ -281,6 +331,49 @@ function grantRunIo(fn: lambda.Function, write: boolean): void {
             id: "AwsSolutions-IAM5",
             reason: DATA_CATALOG_RUN_IO_NAG_REASON,
             appliesTo: RUN_IO_APPLIES_TO,
+        },
+    ]);
+}
+
+/**
+ * The objects of every catalog run in the auxiliary bucket: `pipelines/{pipelineId}/{executionId}/` (the
+ * workflow builder's per-pipeline, per-execution prefix). A run's own execution id is not known to IAM, so the
+ * narrowest static scope is the catalog pipeline's prefix plus the object's name inside the run.
+ */
+export const CATALOG_AUX_RUN_PREFIX = `pipelines/${SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID}/*/`;
+/** What the Map child steps and the Fargate job touch under a run prefix. */
+export const CATALOG_AUX_OBJECTS = {
+    planningDocument: "catalog-plan/schema.json",
+    fargateItem: "catalog-fargate/*/item.json",
+    fargateResult: "catalog-fargate/*/result.json",
+};
+
+/**
+ * `actions` on named objects of the catalog runs (`CATALOG_AUX_RUN_PREFIX` + each of `names`): the roles that
+ * parse untrusted files read or write only these, never the plan, the Map results or another pipeline's prefix.
+ */
+export function grantAuxiliaryRunObjects(
+    grantee: iam.IGrantable & Construct,
+    aux: s3.IBucket,
+    actions: string[],
+    names: string[]
+): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions,
+            resources: names.map((name) => aux.arnForObjects(CATALOG_AUX_RUN_PREFIX + name)),
+        })
+    );
+    addIamNagSuppressions(grantee, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: "A catalog run's own objects in the auxiliary bucket: the execution id is a path segment IAM cannot name in advance.",
+            appliesTo: [
+                {
+                    regex: "/^Resource::.*\\/pipelines\\/system-asset-data-catalog\\/\\*\\/catalog-(plan|fargate)\\/.*$/g",
+                },
+            ],
         },
     ]);
 }
@@ -529,6 +622,7 @@ export function buildCatalogStepFunctions(
         ["s3:GetObject", "s3:GetObjectVersion"]
     );
     grantAuxiliaryPipelines(resolve, aux, ["s3:PutObject"]);
+    grantSchemaFileWrite(resolve, region);
     resolve.addToRolePolicy(
         dynamoStatement(["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"], [state])
     );
@@ -563,22 +657,40 @@ export function buildCatalogStepFunctions(
         region,
         DATA_CATALOG_CATALOG_WRITE_NAG_REASON
     );
-    for (const fn of [claim, extract, collect, commit, report]) {
+    // The steps that parse no user file keep the catalog-state and run-prefix grants Tasks 39 and 40 need.
+    for (const fn of [commit, report]) {
         fn.addToRolePolicy(dynamoStatement(CATALOG_STATE_READ_WRITE, [state]));
         fn.addToRolePolicy(dynamoStatement(["dynamodb:GetItem"], [asset]));
         fn.addToRolePolicy(dynamoStatement(["dynamodb:Query"], [buckets]));
         grantAuxiliaryPipelines(fn, aux, ["s3:GetObject", "s3:PutObject"]);
     }
-    // A claim takeover reads the holder's execution status (spec 7.3).
+    // claimAndRoute (catalogClaims.take_claim): the conditional claim put and the holder reads, and the Fargate
+    // item object. No Query, UpdateItem or delete: releasing a run's claims is pipelineEnd's and the sweep's.
+    // dynamodb:LeadingKeys cannot narrow it further: the partition key is the asset's databaseId:assetId, a
+    // value of the run, not of the role.
+    claim.addToRolePolicy(dynamoStatement(["dynamodb:GetItem", "dynamodb:PutItem"], [state]));
     claim.addToRolePolicy(
         dynamoStatement(["dynamodb:GetItem"], [dynamo.workflowExecutionsStorageTableV2.tableArn])
     );
+    grantAuxiliaryRunObjects(claim, aux, ["s3:PutObject"], [CATALOG_AUX_OBJECTS.fargateItem]);
+    // extractFile and collectFargateResult parse untrusted bytes: no DynamoDB at all, and only the objects
+    // they read (the planning document; the Fargate result). Their results travel in the Map payload.
+    grantAuxiliaryRunObjects(
+        extract,
+        aux,
+        ["s3:GetObject"],
+        [CATALOG_AUX_OBJECTS.planningDocument]
+    );
+    grantAuxiliaryRunObjects(collect, aux, ["s3:GetObject"], [CATALOG_AUX_OBJECTS.fargateResult]);
     // The report and execution.outputs.json go to the run's results path.
     grantRunIo(report, true);
     grantAssetDataCatalogGlue(commit, config, grants.glueDatabaseName, CATALOG_COMMIT_GLUE_ACTIONS);
     grants.grantAssetSyncSend(commit);
-    for (const fn of [claim, extract, collect, report]) {
+    for (const fn of [claim, report]) {
         grantCatalogKms(fn, props.kmsKey, ["dynamodb", "s3"]);
+    }
+    for (const fn of [extract, collect]) {
+        grantCatalogKms(fn, props.kmsKey, ["s3"]);
     }
     grantCatalogKms(commit, props.kmsKey, ["dynamodb", "s3", "sqs"]);
 

@@ -1,0 +1,229 @@
+#  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#  SPDX-License-Identifier: Apache-2.0
+
+"""The commit's S3 half (spec 7.5 steps 2 to 6): ``prepare_commit`` decides rebuild or append per touched table,
+carries kept parts over, purges what the run did not write, compacts per source file, rebuilds ``file_index`` and
+appends. It never calls Glue and writes no catalog-state row except ``appendPendingRunIds``; Task 39 takes the
+commit lease first, passes the step 1 re-reads (``record``, ``file_rows``, ``table_rows``), registers the tables and
+makes the guarded commit, and writes the run's write list under its auxiliary prefix.
+
+Inputs:
+
+* ``clients``: ``{"s3": client, "state": catalog-state table}``.
+* ``run``: the gate's run (``assetRoot``, ``bucketName``, ``runKey``, ``runId``, ``executionId``) plus ``databaseId``,
+  ``assetId`` and ``changeUserId`` for the stamp.
+* ``schema``: ``state.schema`` (``columnChanges``, ``tablesToDeregister``).
+* ``items``: the ``ItemResult`` list (``mapResults.read_map_results``).
+* ``record``: the ``ASSET`` record. ``file_rows``: ``{relativeFileKey: [FILE# rows]}``. ``table_rows``:
+  ``{table: TABLE# row}`` with ``location`` (asset-relative folder), ``source`` and ``partCount``.
+* ``removed_keys``: files the run found removed (none for a run that only adds; the coverage diff and prune pass
+  them).
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Dict, Iterable, List, Optional, Set
+
+from boto3.dynamodb.conditions import Key
+
+import appendTables
+import catalogLayout
+import catalogState
+import compaction
+import dataCatalogKeys
+import fileIndex
+from catalogConstants import ITEM_STATUS_OK
+from catalogWrites import WriteRecord, catalog_stamp
+
+FILE_RECORD_PREFIX = "FILE#"
+STATE_CURRENT = "current"
+ROW_PAGES_LIMIT = 100000
+
+
+@dataclass
+class CommitPlan:
+    tables: List[Dict[str, Any]] = field(default_factory=list)
+    file_index: Dict[str, Any] = field(default_factory=dict)
+    write_list: List[WriteRecord] = field(default_factory=list)
+    appended_tables: List[str] = field(default_factory=list)
+    first_append_done: bool = False
+    # The failed-file markers Task 39 writes (one PutItem each) beside the FILE# rows.
+    failed_rows: List[Dict[str, Any]] = field(default_factory=list)
+
+
+class ForeignObjectInRunFolder(Exception):
+    """An object this execution did not write is in one of its unregistered run folders. Nothing is deleted;
+    Task 39 records the run as ``DataCatalogCommitConflict``. ``keys`` names at most ten of them."""
+
+    def __init__(self, keys: List[str]):
+        super().__init__("objects this run did not write are in its run folder")
+        self.keys = keys[:10]
+
+
+def failed_markers(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]], schema_hash: str,
+                   now_iso: str) -> List[Dict[str, Any]]:
+    """One ``FAILED#`` marker per failed item: its reason, its attempt count (one more than the marker already at
+    that version), the schema it failed under and the content identity when the item read one."""
+    rows = []
+    for item in items:
+        if item.get("status") != "failed" or not item.get("relativeFileKey") or not item.get("versionId"):
+            continue
+        key, version = item["relativeFileKey"], item["versionId"]
+        try:
+            record_key = dataCatalogKeys.failed_record_key(key, version)
+        except ValueError:
+            continue
+        previous = [r for r in file_rows.get(key, []) if r.get("recordKey") == record_key]
+        attempts = 1 + max((int(r.get("failedAttempts") or 0) for r in previous), default=0)
+        rows.append({"recordKey": record_key, "relativeFileKey": key, "versionId": version, "state": "failed",
+                     "failureReason": item.get("reason"), "failedAttempts": attempts, "schemaHash": schema_hash,
+                     "contentIdentity": (item.get("fileRow") or {}).get("contentIdentity"), "failedAt": now_iso})
+    return rows
+
+
+def _purge(s3: Any, bucket: str, folder: str, writes: List[WriteRecord], execution_id: str) -> None:
+    result = compaction.purge_unwritten_versions(s3, bucket, folder, writes, execution_id)
+    if result.foreign:
+        raise ForeignObjectInRunFolder(result.foreign)
+
+
+def current_source_keys(state_table: Any, database_id: str, asset_id: str) -> Set[str]:
+    """The source keys with a ``current`` ``FILE#`` row, read with ``ConsistentRead``. A row's key is
+    ``FILE#{sha1(path)}#{version}``, so its source key (the first 12 hex) is what ``begins_with(recordKey, "FILE#" +
+    sourceKey)`` matches; ``REPROCESS#`` and ``CLAIM#`` records are outside the prefix."""
+    keys: Set[str] = set()
+    arguments: Dict[str, Any] = {
+        "KeyConditionExpression": Key(catalogState.PARTITION_ATTRIBUTE).eq(
+            catalogState.partition_key(database_id, asset_id)) & Key(catalogState.SORT_ATTRIBUTE).begins_with(
+            FILE_RECORD_PREFIX),
+        "ConsistentRead": True}
+    for _ in range(ROW_PAGES_LIMIT):
+        page = state_table.query(**arguments)
+        for row in page.get("Items") or []:
+            if row.get("state", STATE_CURRENT) == STATE_CURRENT:
+                keys.add(row[catalogState.SORT_ATTRIBUTE][len(FILE_RECORD_PREFIX):len(FILE_RECORD_PREFIX) + 12])
+        if not page.get("LastEvaluatedKey"):
+            return keys
+        arguments["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    raise RuntimeError("the partition holds more file rows than the read bound")
+
+
+def _replaced_keys(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]]) -> Set[str]:
+    """Files this run writes that already have a current row (another version, or the same one re-extracted)."""
+    replaced = set()
+    for item in items:
+        if any(row.get("state", STATE_CURRENT) == STATE_CURRENT for row in file_rows.get(item["relativeFileKey"], [])):
+            replaced.add(item["relativeFileKey"])
+    return replaced
+
+
+def _count_parts(s3: Any, bucket: str, folder: Optional[str]) -> int:
+    if not folder:
+        return 0
+    return sum(1 for v in compaction.list_versions(s3, bucket, folder)
+               if v.get("IsLatest") and not v["IsDeleteMarker"] and compaction.part_source_key(v["Key"]))
+
+
+def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[str, Any],
+                   items: List[Dict[str, Any]], record: Dict[str, Any], file_rows: Dict[str, List[Dict[str, Any]]],
+                   table_rows: Dict[str, Dict[str, Any]], repeat: bool = False,
+                   conditional_copy_supported: bool = False, removed_keys: Iterable[str] = (),
+                   max_workers: int = compaction.COPY_CONCURRENCY) -> CommitPlan:
+    s3, state = clients["s3"], clients["state"]
+    bucket, root, run_key = run["bucketName"], run["assetRoot"], run["runKey"]
+    database_id = run.get("databaseId") or record.get("databaseId")
+    asset_id = run.get("assetId") or record.get("assetId")
+    execution_id = run["executionId"]
+    stamp = catalog_stamp(database_id, asset_id, run.get("changeUserId"), execution_id)
+    deregistered = {entry["table"] for entry in schema.get("tablesToDeregister") or []}
+    column_changes = schema.get("columnChanges") or {}
+    removed = set(removed_keys)
+
+    ok_items = [item for item in items if item.get("status") == ITEM_STATUS_OK]
+    replaced_files = _replaced_keys(ok_items, file_rows)
+    # Parts each table received from this run, and the source keys they came from.
+    parts_by_table: Dict[str, List[WriteRecord]] = {}
+    sources_by_table: Dict[str, Set[str]] = {}
+    replaced_by_table: Dict[str, int] = {}
+    for item in ok_items:
+        source_key = dataCatalogKeys.source_key(item["relativeFileKey"])
+        for entry in item.get("tables") or []:
+            name = entry["table"]
+            if name in deregistered:
+                continue
+            parts_by_table.setdefault(name, []).extend(entry.get("parts") or [])
+            sources_by_table.setdefault(name, set()).add(source_key)
+            if item["relativeFileKey"] in replaced_files:
+                replaced_by_table[name] = replaced_by_table.get(name, 0) + 1
+    removed_sources = {dataCatalogKeys.source_key(key) for key in removed}
+    touched = sorted((set(parts_by_table) | set(column_changes)) - deregistered - {catalogLayout.FILE_INDEX_TABLE})
+
+    plan = CommitPlan()
+    current_keys: Optional[Set[str]] = None
+    for name in touched:
+        table_row = table_rows.get(name)
+        if name not in parts_by_table and table_row is None:
+            continue  # a column change on a table this run never built
+        previous = (root + table_row["location"]) if table_row and table_row.get("location") else None
+        run_folder = root + catalogLayout.run_folder(name, run_key)
+        staged = parts_by_table.get(name, [])
+        existing = _count_parts(s3, bucket, previous) if previous else 0
+        removed_here = len(removed_sources & _sources_in(s3, bucket, previous)) if previous and removed else 0
+        change = {"replaced": replaced_by_table.get(name, 0), "removed": removed_here,
+                  "new": len(staged),
+                  "existing": existing, "column_change": column_changes.get(name)}
+        path = appendTables.decide_table_path(table_row, change, conditional_copy_supported)
+        staged = compaction.compact_source_parts(s3, bucket, run_folder, staged, stamp)
+        if path == appendTables.APPEND:
+            if staged and not plan.first_append_done:
+                appendTables.add_append_pending(state, database_id, asset_id, run["runId"])
+                plan.first_append_done = True
+            result = appendTables.append_table(s3, bucket, staged, previous, stamp, execution_id, repeat,
+                                               conditional_copy_supported, max_workers=max_workers)
+            if not result.switched_to_rebuild:
+                plan.tables.append({"table": name, "path": appendTables.APPEND, "newLocation": previous,
+                                    "previousLocation": previous, "writes": result.copied})
+                plan.appended_tables.append(name)
+                plan.write_list.extend(result.copied)
+                # Earlier versions a retried merge left in the staging folder go too (never registered).
+                _purge(s3, bucket, run_folder, [], execution_id)
+                continue
+            path = appendTables.REBUILD
+        # Rebuild: carry over parts with a current row this run neither writes, replaces nor removes (step 2),
+        # then remove every version in the new folder the run did not write (step 3).
+        if current_keys is None:
+            current_keys = current_source_keys(state, database_id, asset_id)
+        keep = current_keys - sources_by_table.get(name, set()) - removed_sources
+        carried = compaction.rebuild_table(s3, bucket, previous, run_folder, keep, stamp, max_workers=max_workers)
+        writes = staged + carried
+        _purge(s3, bucket, run_folder, writes, execution_id)
+        plan.tables.append({"table": name, "path": appendTables.REBUILD, "newLocation": run_folder,
+                            "previousLocation": previous, "writes": writes})
+        plan.write_list.extend(writes)
+
+    # Step 5: file_index, one part in this run's folder.
+    index_row = table_rows.get(catalogLayout.FILE_INDEX_TABLE) or {}
+    index_previous = (root + index_row["location"]) if index_row.get("location") else None
+    index_folder = root + catalogLayout.run_folder(catalogLayout.FILE_INDEX_TABLE, run_key)
+    previous_table = fileIndex.read_file_index_table(s3, bucket,
+                                                     index_previous if index_previous != index_folder else None)
+    new_rows = [item["fileIndexRow"] for item in items if item.get("fileIndexRow")]
+    merged = fileIndex.merge_file_index_table(previous_table, removed, replaced_files, new_rows)
+    index_write = fileIndex.write_file_index_table(s3, bucket, index_folder, merged, stamp)
+    _purge(s3, bucket, index_folder, [index_write], execution_id)
+    plan.file_index = {"location": index_folder, "previousLocation": index_previous, "write": index_write,
+                       "rows": merged.num_rows}
+    plan.failed_rows = failed_markers(items, file_rows, schema.get("schemaHash", ""), _now_iso())
+    plan.write_list.append(index_write)
+    return plan
+
+
+def _sources_in(s3: Any, bucket: str, folder: Optional[str]) -> Set[str]:
+    if not folder:
+        return set()
+    return {compaction.part_source_key(v["Key"]) for v in compaction.list_versions(s3, bucket, folder)
+            if v.get("IsLatest") and not v["IsDeleteMarker"] and compaction.part_source_key(v["Key"])}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

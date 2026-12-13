@@ -117,6 +117,28 @@ def claim_record_key(relative_file_key: str, version_id: str, schema_hash: str) 
             f"#{schema_hash}")
 
 
+def failed_record_key(relative_file_key: str, version_id: str) -> str:
+    """The marker the commit writes for a file version whose extraction failed (``FAILED#{sha1(path)}#{version}``).
+    It is a record of its own, never a ``FILE#`` row, so a current row of the same version is not replaced and no
+    ``FILE#`` lister reads a failure as a catalogued file."""
+    return f"FAILED#{_sha1_hex(_require_canonical(relative_file_key))}#{_require_version_id(version_id)}"
+
+
+# A content identity is ``ALGORITHM:value``: the algorithm in upper case, then the checksum as S3 returns it. That
+# canonical form is what ``FILE#.contentIdentity`` stores and what every comparison uses.
+_CANONICAL_IDENTITY = re.compile(r"^[A-Z0-9]{1,16}:[^\s]{1,256}$")
+
+
+def display_content_identity(canonical: str) -> str:
+    """The ``file_index.content_identity`` form (spec 4.4) of a canonical identity: the algorithm lower-cased, the
+    value unchanged (``CRC64NVME:AbC=`` gives ``crc64nvme:AbC=``). The display form is never compared; raises
+    ``ValueError`` for text that is not a canonical identity."""
+    if not isinstance(canonical, str) or not _CANONICAL_IDENTITY.fullmatch(canonical):
+        raise ValueError("not a canonical content identity")
+    algorithm, value = canonical.split(":", 1)
+    return f"{algorithm.lower()}:{value}"
+
+
 def single_file_run_id(database_id: str, asset_id: str, relative_file_key: str, version_id: str) -> str:
     _require_canonical(relative_file_key)
     _require_version_id(version_id)

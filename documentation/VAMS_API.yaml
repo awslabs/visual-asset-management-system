@@ -18179,8 +18179,13 @@ components:
                         the expanded records with no metadata or attributes), and the asset group
                         gains a fileExpansion block {selections,
                         expandedFileCount, omittedFileCount, omittedFileCountExact}. Archived files,
-                        folder markers and generated preview files (*.previewFile.*) are not
-                        expanded. At most 500 files are expanded per selection, in key order, and
+                        folder markers, generated preview files (*.previewFile.*) and the files
+                        the workflow's systemConfig.inputFileFilters.exclude names are not
+                        expanded; they use no part of the file or scan limits. The exclude list is
+                        matched against the file's path inside the asset in any letter case, and a
+                        nested asset's files are listed under the containing asset, so its own
+                        root-level paths are not matched. A workflow with an exclude list
+                        therefore gets fewer expanded records than before the list was honored. At most 500 files are expanded per selection, in key order, and
                         explicit and expanded file records together stay within the 1000-file input
                         limit of one execution; a cut is returned as an execute warning naming how
                         many files were left out. Each file's metadata is read with the identity the

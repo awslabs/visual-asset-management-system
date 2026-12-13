@@ -104,3 +104,38 @@ REASON_IN_PLACE_NOT_EXCLUSIVE = "inPlaceLocationNotExclusive"
 
 # The empty-segment paths a run records (the report's skipped cap).
 LISTING_SKIPS_MAX = 1000
+
+# Item results of the Map child (spec 7.3; Tasks 37 and 38). The record passes of the state machine spell the codes
+# its Catch and route branches produce (extractTimeout, extractError, fileTooLargeForLambda, skippedClaimed,
+# extractRouteUnknown, fargateJobFailed); the handlers spell the rest.
+ITEM_STATUS_OK = "ok"
+ITEM_STATUS_SKIPPED = "skipped"
+ITEM_STATUS_FAILED = "failed"
+ITEM_STATUSES = (ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, ITEM_STATUS_FAILED)
+ROUTE_LAMBDA = "lambda"
+ROUTE_FARGATE = "fargate"
+ROUTE_TOO_LARGE = "tooLarge"
+ROUTE_SKIPPED_CLAIMED = "skippedClaimed"
+REASON_EXTRACT_TIMEOUT = "extractTimeout"
+REASON_EXTRACT_ERROR = "extractError"
+REASON_FILE_TOO_LARGE_FOR_LAMBDA = "fileTooLargeForLambda"
+REASON_SKIPPED_CLAIMED = "skippedClaimed"
+REASON_EXTRACT_ROUTE_UNKNOWN = "extractRouteUnknown"
+REASON_FARGATE_JOB_FAILED = "fargateJobFailed"
+REASON_FARGATE_RESULT_MISSING = "fargateResultMissing"
+REASON_MAP_RESULT_UNREADABLE = "mapResultUnreadable"
+REASON_SCHEMA_INCOMPATIBLE = "schemaIncompatible"
+# A file whose source version vanished between the plan and the extraction (deleted or replaced by a later write):
+# skipped, the coverage diff catalogs the new version.
+REASON_SOURCE_VERSION_MISSING = "sourceVersionMissing"
+# A bound of a reader (a line, a header, a Parquet page or row group), the item's decoded-bytes budget or its memory
+# ceiling: the file is skipped, never retried by a later run until it changes (the commit's failed-file marker).
+REASON_EXTRACT_LIMIT_EXCEEDED = "extractLimitExceeded"
+# A file above the Fargate extractor's own download bound (fileTooLargeForLambda is the Lambda size limit).
+REASON_FILE_TOO_LARGE_FOR_EXTRACTOR = "fileTooLargeForExtractor"
+# Two files of one asset whose source keys (12 hex of the path hash) are equal: the second is left out.
+REASON_PART_NAME_COLLISION = "partNameCollision"
+# A file whose last extraction at this version (or this content) failed for a reason a retry cannot change.
+REASON_PREVIOUSLY_FAILED = "previouslyFailed"
+# The workflow execution table's sort key value of every catalog execution (backend executionRecords.py).
+CATALOG_EXECUTION_SORT_VALUE = WORKFLOW_DATABASE_ID + ":" + CATALOG_WORKFLOW_ID

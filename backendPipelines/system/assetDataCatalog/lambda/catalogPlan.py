@@ -42,6 +42,16 @@ STATE_CURRENT = "current"
 # A file row the commit records for a file version whose extraction failed (Tasks 37 and 39 write it). The plan keeps
 # planning such a file, but after every file not yet attempted, so failing files cannot hold the head of every run.
 STATE_FAILED = "failed"
+# The failed-file markers (``FAILED#{sha1(path)}#{version}``, Task 37 round 2) the commit writes, read into the plan
+# beside the ``FILE#`` rows. A file whose failure a retry cannot change (DETERMINISTIC_FAILURES), or that failed
+# FAILED_ATTEMPTS_MAX times at the same version, schema and content, is not planned again until it changes, the
+# schema changes, or a reprocess forces it; any other failure is planned again, after every file not yet tried.
+FAILED_RECORD_PREFIX = "FAILED#"
+FAILED_ATTEMPTS_MAX = 3
+DETERMINISTIC_FAILURES = ("extractTimeout", "extractLimitExceeded", "schemaIncompatible", "fargateJobFailed")
+REASON_PREVIOUSLY_FAILED = "previouslyFailed"
+REASON_PART_NAME_COLLISION = "partNameCollision"
+WRITING_MODES = ("extract", "reuse")
 ROUTE_LAMBDA = "lambda"
 ROUTE_FARGATE = "fargate"
 CONTAINER_FORMATS = ("mcap", "bag")
@@ -288,13 +298,36 @@ def _printable(text: Any) -> str:
         return ""
 
 
+def is_final_failure(row: Dict[str, Any]) -> bool:
+    """Whether a failed-file marker means the file is not planned again while it is unchanged."""
+    return (row.get("failureReason") in DETERMINISTIC_FAILURES
+            or int(row.get("failedAttempts") or 0) >= FAILED_ATTEMPTS_MAX)
+
+
+def _previously_failed(file: PlanFile, rows: List[Dict[str, Any]], schema_hash: str, reuse_lookup: Any) -> bool:
+    """A final failure at this version, or at another version with the same content identity, under this schema."""
+    failed = [r for r in rows if r.get("state") == STATE_FAILED and r.get("schemaHash") == schema_hash
+              and is_final_failure(r)]
+    if any(r.get("versionId") == file.version_id for r in failed):
+        return True
+    others = [r for r in failed if r.get("contentIdentity")]
+    if not others:
+        return False
+    identity = reuse_lookup.content_identity(file.relative_key, file.version_id)
+    return bool(identity) and any(r.get("contentIdentity") == identity for r in others)
+
+
 def _plan_file(file: PlanFile, document: Dict[str, Any], schema_hash: str, file_rows: Dict[str, List[Dict[str, Any]]],
                reason: str, repair_key: Optional[str], reuse_lookup: Any, additive_carry_from: Optional[str],
                context: Dict[str, str]) -> Tuple[str, Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-    """``("skip", None, hint_refresh_or_None)`` or ``("item", item, None)`` for one file."""
+    """``("skip", None, hint_refresh_or_None)``, ``("failed", None, None)`` (a final failure, unchanged) or
+    ``("item", item, None)`` for one file."""
     key = file.relative_key
     rows = file_rows.get(key, [])
     forced = reason == REASON_REPROCESS or (reason == REASON_CATALOG_EDIT and key == repair_key)
+    if not forced and match_table(document, key) is not None and \
+            _previously_failed(file, rows, schema_hash, reuse_lookup):
+        return "failed", None, None
     if not forced:
         same = [r for r in rows if _is_current(r) and r.get("versionId") == file.version_id]
         if any(r.get("schemaHash") == schema_hash for r in same):
@@ -374,6 +407,32 @@ def bounded_skips(entries: List[Dict[str, str]]) -> List[Dict[str, Any]]:
     return kept
 
 
+def _without_source_key_collisions(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]],
+                                   plan_skips: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+    """Leave out every writing item whose source key (12 hex of its path hash, the part-name stem) is already the
+    source key of another file of the asset: a catalogued file (a ``current`` row) or an earlier item of this plan.
+    Two such files would write the same part names, and the second would replace the first."""
+    owner: Dict[str, str] = {}
+    for relative_key, rows in sorted(file_rows.items()):
+        if relative_key and any(_is_current(r) for r in rows if str(r.get("recordKey", "")).startswith(FILE_RECORD_PREFIX)
+                                or "recordKey" not in r):
+            try:
+                owner.setdefault(dataCatalogKeys.source_key(relative_key), relative_key)
+            except ValueError:
+                continue
+    kept = []
+    for item in items:
+        if item.get("mode") not in WRITING_MODES:
+            kept.append(item)
+            continue
+        holder = owner.setdefault(item["sourceKey"], item["relativeFileKey"])
+        if holder != item["relativeFileKey"]:
+            plan_skips.append({"relativeFileKey": item["relativeFileKey"], "reason": REASON_PART_NAME_COLLISION})
+            continue
+        kept.append(item)
+    return kept
+
+
 def build_plan(files: Sequence[PlanFile], document: Dict[str, Any], schema_hash: str,
                file_rows: Dict[str, List[Dict[str, Any]]], reason: str, repair_key: Optional[str],
                reuse_lookup: Any, additive_carry_from: Optional[str] = None,
@@ -394,6 +453,7 @@ def build_plan(files: Sequence[PlanFile], document: Dict[str, Any], schema_hash:
     items: List[Dict[str, Any]] = []
     hint_refresh: Dict[str, Dict[str, Any]] = {}
     skipped = 0
+    previously_failed = 0
     plan_skips: List[Dict[str, str]] = []
     for file in sorted(files, key=lambda f: f.relative_key):
         try:
@@ -405,12 +465,17 @@ def build_plan(files: Sequence[PlanFile], document: Dict[str, Any], schema_hash:
             plan_skips.append({"relativeFileKey": _printable(file.relative_key), "reason": REASON_UNREADABLE})
             continue
         kind, payload, refresh = outcome
+        if kind == "failed":
+            previously_failed += 1
+            plan_skips.append({"relativeFileKey": file.relative_key, "reason": REASON_PREVIOUSLY_FAILED})
+            continue
         if kind == "skip":
             skipped += 1
             if refresh:
                 hint_refresh[file.relative_key] = refresh
         else:
             items.append(payload)
-    counts = {"considered": len(files), "skippedAlreadyCatalogued": skipped}
+    items = _without_source_key_collisions(items, file_rows, plan_skips)
+    counts = {"considered": len(files), "skippedAlreadyCatalogued": skipped, "skippedPreviouslyFailed": previously_failed}
     return Plan(items, counts, hint_refresh, list(tables_to_deregister or []), dict(column_changes or {}),
                 bounded_skips(plan_skips))

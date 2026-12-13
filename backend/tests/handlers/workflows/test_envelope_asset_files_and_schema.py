@@ -83,6 +83,18 @@ LISTINGS = {
 }
 
 
+CATALOG_EXCLUDE = ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]
+
+# LISTINGS with a dataset catalog's own objects under a2.
+CATALOG_LISTINGS = {
+    **LISTINGS,
+    "assets/a2/": LISTINGS["assets/a2/"] + [
+        "assets/a2/catalog/", "assets/a2/catalog/schema.json",
+        "assets/a2/catalog/tables/t/r/part-00000.parquet",
+    ],
+}
+
+
 def _entries(**pairs):
     return [{"metadataKey": k, "metadataValue": v} for k, v in pairs.items()]
 
@@ -126,7 +138,8 @@ def _list_objects(listings):
 
 
 def _build(gate, inputs=GOLDEN_INPUTS, sources=GOLDEN_SOURCES, databases=GOLDEN_DATABASES,
-           reads=None, listings=None, notices=None, s3=None, extra_patches=()):
+           reads=None, listings=None, notices=None, s3=None, extra_patches=(),
+           exclude_patterns=None):
     """Build an envelope through the real assembly path with stubbed metadata reads and S3 listing."""
     reads = _reads() if reads is None else reads
     s3_mock = s3 or MagicMock()
@@ -146,7 +159,7 @@ def _build(gate, inputs=GOLDEN_INPUTS, sources=GOLDEN_SOURCES, databases=GOLDEN_
         return ew._build_grouped_metadata(
             list(inputs), _asset_records(inputs, sources), gate, {},
             metadata_source_assets=list(sources), metadata_source_databases=list(databases),
-            notices=notices)
+            notices=notices, exclude_patterns=exclude_patterns)
     finally:
         for p in reversed(patches):
             p.stop()
@@ -257,6 +270,42 @@ class TestWholeAssetAndFolderExpansion:
         assert "/b.glb" in keys
         assert not any(".previewFile." in key for key in keys)
 
+    def test_keys_the_workflow_excludes_are_not_expanded(self):
+        envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(),
+                          listings=CATALOG_LISTINGS, exclude_patterns=CATALOG_EXCLUDE)
+        group = _group(envelope, "db1", "a2")
+        assert _keys(group) == ["/", "/b.glb", "/sub/c.usd", "/z.txt"]
+        assert group["fileExpansion"]["expandedFileCount"] == 3
+
+    def test_control_without_an_exclude_list_the_catalog_keys_are_expanded(self):
+        envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(),
+                          listings=CATALOG_LISTINGS)
+        keys = _keys(_group(envelope, "db1", "a2"))
+        assert "/catalog/schema.json" in keys
+        assert "/catalog/tables/t/r/part-00000.parquet" in keys
+
+    def test_a_folder_named_catalog_below_the_asset_root_is_still_expanded(self):
+        listings = {**LISTINGS, "assets/a2/": LISTINGS["assets/a2/"] + [
+            "assets/a2/data/catalog/schema.json", "assets/a2/data/catalog/tables/x.parquet"]}
+        envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(),
+                          listings=listings, exclude_patterns=CATALOG_EXCLUDE)
+        keys = _keys(_group(envelope, "db1", "a2"))
+        assert "/data/catalog/schema.json" in keys
+        assert "/data/catalog/tables/x.parquet" in keys
+
+    def test_the_exclude_list_applies_in_the_location_branch(self, monkeypatch):
+        monkeypatch.setattr(ew, "in_folder", lambda *args: True)
+        monkeypatch.setattr(ew, "relative_path_in",
+                            lambda location, key: {"k1": "/catalog/schema.json", "k2": "/b.glb"}[key])
+        s3 = MagicMock()
+        s3.list_objects_v2.return_value = {"Contents": [{"Key": "k1"}, {"Key": "k2"}], "IsTruncated": False}
+        monkeypatch.setattr(ew, "s3c", s3)
+        assert ew._list_selection_files("bkt", "p/", "p/", 10, location="p/f", folder="/f/",
+                                        exclude_patterns=["/catalog/schema.json"]) == (["/b.glb"], 0, True)
+        files, _omitted, _exact = ew._list_selection_files("bkt", "p/", "p/", 10, location="p/f",
+                                                           folder="/f/")
+        assert files == ["/catalog/schema.json", "/b.glb"]
+
     def test_an_explicitly_selected_file_keeps_its_own_record_once(self):
         inputs = [{"databaseId": "db1", "assetId": "a2", "relativeFileKey": "/", "versionId": ""},
                   {"databaseId": "db1", "assetId": "a2", "relativeFileKey": "/b.glb", "versionId": ""}]
@@ -321,6 +370,101 @@ class TestExpansionBounds:
     @staticmethod
     def _many(count, root="assets/a2/"):
         return {root: [f"{root}f{i:05d}.glb" for i in range(count)]}
+
+    def test_an_excluded_key_uses_no_budget(self):
+        cap = ew.MAX_ASSET_FILE_EXPANSION_PER_SELECTION
+        listings = {"assets/a2/": [f"assets/a2/catalog/tables/t/r/p{i:05d}.parquet" for i in range(10)]
+                    + [f"assets/a2/f{i:05d}.glb" for i in range(cap)]}
+        envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), listings=listings,
+                          exclude_patterns=CATALOG_EXCLUDE)
+        expansion = _group(envelope, "db1", "a2")["fileExpansion"]
+        assert expansion["expandedFileCount"] == cap
+        assert expansion["omittedFileCount"] == 0 and expansion["omittedFileCountExact"] is True
+        control = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), listings=listings)
+        assert _group(control, "db1", "a2")["fileExpansion"]["omittedFileCount"] == 10
+
+    @staticmethod
+    def _paged_s3(keys, page=1000):
+        """A ListObjectsV2 stub that honours Prefix, StartAfter, ContinuationToken and a page size, like S3."""
+        ordered = sorted(keys)
+        s3 = MagicMock()
+
+        def _call(**kwargs):
+            prefix = kwargs["Prefix"]
+            start = kwargs.get("StartAfter", "")
+            token = kwargs.get("ContinuationToken")
+            if token:
+                start = token
+            eligible = [k for k in ordered if k.startswith(prefix) and k > start]
+            chunk = eligible[:page]
+            truncated = len(eligible) > page
+            response = {"Contents": [{"Key": k} for k in chunk], "IsTruncated": truncated}
+            if truncated:
+                response["NextContinuationToken"] = chunk[-1]
+            return response
+        s3.list_objects_v2.side_effect = _call
+        return s3
+
+    SOURCE_KEYS = ["assets/a2/data/x.csv", "assets/a2/y.glb", "assets/a2/z.txt"]
+
+    @pytest.mark.parametrize("count", [5000, 12000, 30000])
+    def test_excluded_keys_do_not_use_the_scan_cap(self, count):
+        keys = [f"assets/a2/catalog/tables/t/r/part-{i:06d}.parquet" for i in range(count)] + self.SOURCE_KEYS
+        s3 = self._paged_s3(keys)
+        envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), s3=s3,
+                          exclude_patterns=CATALOG_EXCLUDE)
+        group = _group(envelope, "db1", "a2")
+        assert _keys(group) == ["/", "/data/x.csv", "/y.glb", "/z.txt"]
+        assert group["fileExpansion"]["omittedFileCount"] == 0
+        assert group["fileExpansion"]["omittedFileCountExact"] is True
+        # The prefix is skipped with StartAfter, so the listing does not page every part.
+        assert s3.list_objects_v2.call_count <= 4
+
+    def test_control_without_the_exclude_list_the_catalog_parts_fill_the_listing(self):
+        keys = [f"assets/a2/catalog/tables/t/r/part-{i:06d}.parquet" for i in range(12000)] + self.SOURCE_KEYS
+        envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), s3=self._paged_s3(keys))
+        expansion = _group(envelope, "db1", "a2")["fileExpansion"]
+        assert expansion["expandedFileCount"] == ew.MAX_ASSET_FILE_EXPANSION_PER_SELECTION
+        assert expansion["omittedFileCountExact"] is False
+
+    def test_an_exclude_that_is_not_a_prefix_is_applied_key_by_key_without_the_scan_cap(self):
+        keys = [f"assets/a2/tmp/p{i:06d}.tmp" for i in range(30000)] + self.SOURCE_KEYS
+        s3 = self._paged_s3(keys)
+        envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), s3=s3,
+                          exclude_patterns=["*.tmp"])
+        group = _group(envelope, "db1", "a2")
+        assert _keys(group) == ["/", "/data/x.csv", "/y.glb", "/z.txt"]
+        assert group["fileExpansion"]["omittedFileCountExact"] is True
+        assert s3.list_objects_v2.call_count == 31
+
+    def test_excluded_keys_in_another_letter_case_are_excluded_without_the_scan_cap(self):
+        keys = [f"assets/a2/Catalog/Tables/t/r/part-{i:06d}.parquet" for i in range(12000)] + self.SOURCE_KEYS
+        envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(), s3=self._paged_s3(keys),
+                          exclude_patterns=CATALOG_EXCLUDE)
+        group = _group(envelope, "db1", "a2")
+        assert _keys(group) == ["/", "/data/x.csv", "/y.glb", "/z.txt"]
+        assert group["fileExpansion"]["omittedFileCountExact"] is True
+
+    def test_a_prefix_skip_resumes_at_the_keys_after_the_prefix(self):
+        keys = (["assets/a2/a.txt", "assets/a2/catalog/schema.json"]
+                + [f"assets/a2/catalog/tables/t/r/part-{i:05d}.parquet" for i in range(2500)]
+                + ["assets/a2/catalog/tables0/x.csv", "assets/a2/catalog/zz.md", "assets/a2/d.txt"])
+        envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(),
+                          s3=self._paged_s3(keys, page=1000), exclude_patterns=CATALOG_EXCLUDE)
+        assert _keys(_group(envelope, "db1", "a2")) == [
+            "/", "/a.txt", "/catalog/tables0/x.csv", "/catalog/zz.md", "/d.txt"]
+
+    def test_an_endless_run_of_unskippable_excluded_keys_stops_at_its_own_bound_with_an_accurate_warning(self):
+        keys = [f"assets/a2/tmp/p{i:06d}.tmp" for i in range(5000)] + self.SOURCE_KEYS
+        notices = []
+        with patch(f"{MOD}.MAX_ASSET_FILE_EXPANSION_EXCLUDED_KEYS", 2000):
+            envelope = _build(EXPAND, inputs=[GOLDEN_INPUTS[1]], sources=(), databases=(),
+                              s3=self._paged_s3(keys), exclude_patterns=["*.tmp"], notices=notices)
+        expansion = _group(envelope, "db1", "a2")["fileExpansion"]
+        assert expansion["omittedFileCountExact"] is False
+        assert len(notices) == 1
+        assert "at least 0" not in notices[0]
+        assert "listing stopped at its key limit" in notices[0]
 
     def test_an_asset_over_the_cap_launches_with_the_capped_files_and_a_warning(self):
         over = ew.MAX_ASSET_FILE_EXPANSION_PER_SELECTION + 37

@@ -34,8 +34,11 @@ TEMPLATE_JSON = os.path.join(TEMPLATES_DIR, "system-genai-metadata-default.json"
 # on an allow list "*" means "any file", which is this pipeline's contract.
 MATCH_EVERYTHING_PATTERNS = ("*", "**", "*.*", "/*", "/**")
 ANY_FILE_ALLOW = ["*"]
-# The one exclusion: the preview thumbnails the preview pipelines write beside a file.
+# The preview thumbnails the preview pipelines write beside a file.
 PREVIEW_EXCLUDE = ["*.previewFile.*"]
+# A dataset catalog's own files at the asset root (reserved catalog paths).
+CATALOG_EXCLUDE = ["/catalog/schema.json", "/catalog/tables/*"]
+BUNDLE_EXCLUDE = PREVIEW_EXCLUDE + CATALOG_EXCLUDE
 EXTENSION_RE = re.compile(r"^\.[a-z0-9_]+$")
 ID_RE = re.compile(r"^[-_a-zA-Z0-9]{3,63}$")
 TAG_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -112,10 +115,10 @@ def _allow_lists():
 
 @pytest.mark.unit
 class TestAllowLists:
-    def test_every_surface_admits_any_file_and_excludes_only_previews(self):
+    def test_every_surface_admits_any_file_and_excludes_previews_and_catalog_paths(self):
         for name, filters in _allow_lists().items():
             assert filters["allow"] == ANY_FILE_ALLOW, name
-            assert filters["exclude"] == PREVIEW_EXCLUDE, name
+            assert filters["exclude"] == BUNDLE_EXCLUDE, name
 
     def test_the_exclusion_is_not_a_match_everything_pattern(self):
         # The importer rejects these in an exclude list; the bundle would fail to register.

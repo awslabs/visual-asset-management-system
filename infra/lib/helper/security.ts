@@ -1345,7 +1345,10 @@ export function catalogEligibleAssetBucketRecords(
 }
 
 /** A registration's base prefix as an object-key prefix: no leading slash, a trailing slash, `""` for the root. */
-function catalogBasePrefix(prefix: string | undefined): string {
+/** The one ACL a catalog write sends (core's asset writes send it too). */
+export const CATALOG_OBJECT_ACL = "bucket-owner-full-control";
+
+export function catalogBasePrefix(prefix: string | undefined): string {
     const trimmed = (prefix ?? "").replace(/^\/+|\/+$/g, "");
     return trimmed ? `${trimmed}/` : "";
 }
@@ -1401,21 +1404,30 @@ export function grantCatalogAccessToAllAssetBuckets(
         })
     );
     if (write) {
+        const catalogObjects = records.map((record) =>
+            record.bucket.arnForObjects(`${catalogBasePrefix(record.prefix)}*/catalog/*`)
+        );
         principal.addToPrincipalPolicy(
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,
-                // PutObjectAcl: VAMS sets the bucket-owner-full-control ACL on every asset bucket write.
-                // AbortMultipartUpload: a failed multipart write must be able to remove its own parts.
+                // PutObjectAcl: VAMS sets the bucket-owner-full-control ACL on every asset bucket write, and S3
+                // requires PutObjectAcl for a request that carries x-amz-acl. The condition allows that one ACL
+                // only, so the role can never make a catalog object public or readable by another account.
                 // Scoped to the registration's base prefix (the bucket root when it has none).
+                actions: ["s3:PutObject", "s3:PutObjectAcl"],
+                resources: catalogObjects,
+                conditions: { StringEquals: { "s3:x-amz-acl": CATALOG_OBJECT_ACL } },
+            })
+        );
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                // AbortMultipartUpload: a failed multipart write must be able to remove its own parts.
                 actions: [
-                    "s3:PutObject",
-                    "s3:PutObjectAcl",
                     ...(deletesVersions ? ["s3:DeleteObjectVersion"] : []),
                     "s3:AbortMultipartUpload",
                 ],
-                resources: records.map((record) =>
-                    record.bucket.arnForObjects(`${catalogBasePrefix(record.prefix)}*/catalog/*`)
-                ),
+                resources: catalogObjects,
             })
         );
     }
