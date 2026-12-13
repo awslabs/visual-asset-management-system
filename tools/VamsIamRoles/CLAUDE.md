@@ -96,8 +96,9 @@ tools/VamsIamRoles/
     `STACK_ID_READ_ACTION_RE`), and `infra/test/security/iamRoleBundleSynth.test.ts` fails when a synth's report prints
     one in any other form. The same test runs `plan` on the discovery and the mapped synth of each of its cells and fails
     on a non-zero exit (Python 3.12 or later: `VAMS_IAM_ROLES_PYTHON`, else python3.13, python3.12 or python3; skipped
-    locally when none is found, a failure on CI). A cell's `planGaps` lists the references `plan` has no rule for yet;
-    closing one means removing it there. The `[object Object]` form of older reports is scoped the same way as
+    locally when none is found, a failure on CI). A cell's `planGaps` names the roles whose statements hold a reference
+    `plan` has no rule for yet: `plan` must name exactly those roles, then exit 0 on both synths with their statements
+    removed (their trust and every other role still checked). Closing a gap means removing its role there. The `[object Object]` form of older reports is scoped the same way as
     `AWS::StackId`, for CloudFormation reads named in full only. The stack names come from the manifest keys and must be
     CloudFormation stack names (`bundle.STACK_NAME_RE`, exit 2).
 4.  **The trust guard is not optional** and has no switch to turn it off. It accepts only IAM role ARNs of the plan's account and partition as AWS principals, service principal names of the plan's partition as Service principals (`service_principal_ok`: lower-case DNS labels and the partition's suffix from `SERVICE_PRINCIPAL_SUFFIXES`, which follows the principal column of `infra/lib/helper/const.ts`), the partition's own Cognito host as the federated principal with its `aud` under plain `StringEquals` (IAM reads condition key names without regard to case, so the guard checks the value under every spelling of the `aud` key and the fake's oracle reads them all), Effect Allow, and the `sts:AssumeRole` family of actions. Any change to `trust.py` needs a test for the case
