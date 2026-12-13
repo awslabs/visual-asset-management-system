@@ -33,6 +33,11 @@
  * fresh deploy into subnets that are too small fails about 25 minutes in. Below the low-end figure fails;
  * below the high-end figure warns.
  *
+ * It also compares the account's IAM role headroom (`iam:GetAccountSummary`, Roles against RolesQuota,
+ * an account-wide figure) with the number of roles a fresh stack creates: a deploy that runs into the
+ * quota fails late and rolls back. The check warns and does not block when the caller may not read the
+ * summary.
+ *
  * Usage: `npm run check.quotas [-- --config-file <name>]` (or `--config-file=<name>`), with the same value
  * the deploy passes as CDK context `configFile` (default `config.json`).
  *
@@ -42,6 +47,7 @@
 
 import { execFileSync } from "child_process";
 import * as fs from "fs";
+import * as path from "path";
 import { configFileFromArgs, resolveConfigFilePath } from "../config/configFile";
 import { estimateSubnetAddresses, SubnetGroup } from "./subnetAddressEstimate";
 
@@ -466,6 +472,178 @@ export function checkImportedSubnetAddresses(
     return { status: "OK", message: `imported subnets: ${ok.join("; ")}` };
 }
 
+/**
+ * Roles a fresh stack creates when no synthesized output is available. A measured fresh deployment
+ * created about 143; the count varies with the enabled features, so this is an estimate.
+ */
+export const ESTIMATED_ROLES_PER_STACK = 150;
+
+export interface RoleCheckResult {
+    status: "OK" | "FAIL" | "WARN";
+    message: string;
+}
+
+export interface SynthRoleCount {
+    roles: number;
+    /** true when the count covers only this configuration's core stack and its nested stacks */
+    confident: boolean;
+}
+
+/**
+ * Counts `AWS::IAM::Role` resources of the core stack `coreStackName` and the nested stacks its template
+ * references (`aws:asset:path` metadata), so templates of another configuration in the same `cdkOutDir`
+ * are not counted. When no core stack name is given, or a nested stack cannot be resolved to a template
+ * file, the count covers every template in the directory and `confident` is false. Returns undefined when
+ * the directory holds no template, a counted template is older than the configuration file (a stale
+ * synth), or the core stack's template is absent (a synth of another configuration).
+ */
+export function countSynthesizedRoles(
+    cdkOutDir: string,
+    configMtimeMs: number,
+    coreStackName?: string
+): SynthRoleCount | undefined {
+    try {
+        const files = fs.readdirSync(cdkOutDir).filter((f) => f.endsWith(".template.json"));
+        if (files.length === 0) return undefined;
+        if (coreStackName && !files.includes(`${coreStackName}.template.json`)) return undefined;
+        const countRoles = (resources: any): number =>
+            Object.values(resources ?? {}).filter((r: any) => r?.Type === "AWS::IAM::Role").length;
+        const load = (f: string): any => {
+            const full = path.join(cdkOutDir, f);
+            if (fs.statSync(full).mtimeMs < configMtimeMs) throw new Error("stale");
+            return JSON.parse(fs.readFileSync(full, "utf8"));
+        };
+        let roles = 0;
+        let confident = false;
+        if (coreStackName) {
+            confident = true;
+            const seen = new Set<string>();
+            const queue = [`${coreStackName}.template.json`];
+            while (queue.length > 0) {
+                const f = queue.pop() as string;
+                if (seen.has(f)) continue;
+                seen.add(f);
+                const resources = load(f).Resources ?? {};
+                roles += countRoles(resources);
+                for (const r of Object.values<any>(resources)) {
+                    if (r?.Type !== "AWS::CloudFormation::Stack") continue;
+                    const nested = r?.Metadata?.["aws:asset:path"];
+                    if (typeof nested === "string" && files.includes(nested)) queue.push(nested);
+                    else confident = false;
+                }
+            }
+        }
+        if (!confident) {
+            roles = 0;
+            for (const f of files) roles += countRoles(load(f).Resources);
+        }
+        return roles > 0 ? { roles, confident } : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * An account allows a fixed number of IAM roles (default 1000, adjustable), shared by every stack in it.
+ * A fresh deployment needs about ESTIMATED_ROLES_PER_STACK, or the count in the synthesized templates
+ * when they are current; one that does not fit fails late and rolls back. An existing core stack already
+ * holds its roles, so only the headroom is reported then. IAM is global, so the check is the same in
+ * every partition. A caller without `iam:GetAccountSummary` gets a warning, not a failure. Only a count from
+ * a current synthesized output of this configuration can fail the check: the estimate, or any count while
+ * `app.iamRoleConfig.useCustomVamsStackRoles` supplies the roles, is reported as a warning.
+ */
+export function checkIamRoleHeadroom(
+    config: any,
+    region: string,
+    exec: ExecFn = runAws,
+    env: NodeJS.ProcessEnv = process.env,
+    synthesizedRoles?: number,
+    synthesisConfident = true
+): RoleCheckResult {
+    let summary: { Roles?: number; RolesQuota?: number };
+    try {
+        summary = JSON.parse(
+            exec("aws", [
+                "iam",
+                "get-account-summary",
+                "--region",
+                region,
+                "--query",
+                "SummaryMap",
+                "--output",
+                "json",
+            ])
+        );
+    } catch {
+        return {
+            status: "WARN",
+            message:
+                "could not read the account's IAM role count (iam:GetAccountSummary), so the role quota " +
+                `was not checked. A fresh deployment needs roughly ${ESTIMATED_ROLES_PER_STACK} IAM roles.`,
+        };
+    }
+    const used = summary?.Roles;
+    const quota = summary?.RolesQuota;
+    if (typeof used !== "number" || typeof quota !== "number") {
+        return {
+            status: "WARN",
+            message: "the IAM account summary has no Roles or RolesQuota value; not checked.",
+        };
+    }
+    const headroom = quota - used;
+    const baseStackName = config?.app?.baseStackName || env.STACK_NAME;
+    const exists =
+        config?.name && baseStackName
+            ? coreStackExists(region, `${config.name}-core-${baseStackName}-${region}`, exec)
+            : undefined;
+    if (exists === true) {
+        return {
+            status: "OK",
+            message: `IAM roles in the account: ${used} of ${quota} (${headroom} free); the core stack exists, so an update adds few roles`,
+        };
+    }
+    const needed = synthesizedRoles ?? ESTIMATED_ROLES_PER_STACK;
+    const source = synthesizedRoles !== undefined ? "from the synthesized templates" : "estimated";
+    if (needed <= headroom) {
+        return {
+            status: "OK",
+            message: `IAM roles in the account: ${used} of ${quota} (${headroom} free), a fresh stack needs about ${needed} (${source})`,
+        };
+    }
+    if (
+        synthesizedRoles === undefined ||
+        !synthesisConfident ||
+        config?.app?.iamRoleConfig?.useCustomVamsStackRoles
+    ) {
+        return {
+            status: "WARN",
+            message:
+                `the account has ${used} of ${quota} IAM roles (${headroom} free) and a fresh stack needs ` +
+                `about ${needed} (${source}). The count is not confirmed: run the synth for this configuration ` +
+                (synthesisConfident
+                    ? ""
+                    : "(the synthesized figure counts every template in cdk.out because this configuration's stack tree could not be identified, so it may include other configurations) ") +
+                "for an exact figure; with app.iamRoleConfig.useCustomVamsStackRoles the stack creates few roles.",
+        };
+    }
+    return {
+        status: "FAIL",
+        message:
+            `the account has ${used} of ${quota} IAM roles (${headroom} free) and a fresh stack needs ` +
+            `about ${needed} (${source}), so the deploy would fail on the role quota. Delete unused ` +
+            "roles or request an increase of the IAM 'Roles per account' quota.",
+    };
+}
+
+function configMtimeMs(): number {
+    try {
+        return fs.statSync(resolveConfigFilePath(configFileFromArgs(process.argv.slice(2))))
+            .mtimeMs;
+    } catch {
+        return Infinity;
+    }
+}
+
 function main(): void {
     const config = readConfig();
     const region: string | undefined =
@@ -541,6 +719,27 @@ function main(): void {
     if (subnetsResult.status === "OK") checked++;
     if (subnetsResult.status === "UNKNOWN") process.exitCode = 2;
     if (subnetsResult.status === "FAIL") failures.push(subnetsResult.message);
+
+    const synthCount = countSynthesizedRoles(
+        path.join(__dirname, "..", "cdk.out"),
+        configMtimeMs(),
+        config?.name && (config?.app?.baseStackName || process.env.STACK_NAME)
+            ? `${config.name}-core-${
+                  config?.app?.baseStackName || process.env.STACK_NAME
+              }-${region}`
+            : undefined
+    );
+    const roles = checkIamRoleHeadroom(
+        config,
+        region,
+        runAws,
+        process.env,
+        synthCount?.roles,
+        synthCount?.confident
+    );
+    console.log(`  ${roles.status === "OK" ? "OK  " : roles.status} ${roles.message}`);
+    if (roles.status === "OK") checked++;
+    if (roles.status === "FAIL") failures.push(roles.message);
 
     if (failures.length > 0) {
         console.log("\nassertDeployQuotas: FAILED — the deploy would be rejected:");

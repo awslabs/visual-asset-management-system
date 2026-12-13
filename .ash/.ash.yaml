@@ -2326,8 +2326,8 @@ global_settings:
           reason: username:password placeholder in a proxy URL example, not a credential
         - rule_id: SECRET-BASE64-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/deployment/configuration-reference.md
-          line_start: 2001
-          line_end: 2002
+          line_start: 2005
+          line_end: 2006
           value_sha1_prefix: "9e1748db c3d346ce"
           reason: CDK construct paths and example role names in a configuration example
         - rule_id: SECRET-SECRET-KEYWORD
@@ -2338,7 +2338,7 @@ global_settings:
           reason: credentialsSecretArn key holding a placeholder Secrets Manager ARN in a configuration example
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/pipelines/custom-pipelines.md
-          line_start: 1893
-          line_end: 1893
+          line_start: 1904
+          line_end: 1904
           value_sha1_prefix: "52e4bc46"
           reason: example workflow execution identifier in a payload example, not a secret

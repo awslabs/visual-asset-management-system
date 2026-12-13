@@ -87,7 +87,17 @@ In this mode:
 
 ### VPC-Isolated Deployment (GovCloud)
 
-For restricted environments, GovCloud and AWS European Sovereign Cloud deployments can use full VPC isolation with all AWS service access routed through VPC endpoints and no internet egress. This full-isolation topology applies when `useGlobalVpc.useForAllLambdas` is `true`, which places every VAMS Lambda function inside the VPC. The GovCloud and European Sovereign Cloud templates set `useForAllLambdas` to `false` by default — only the Lambda functions that require the VPC run inside it — and you set it to `true` when stricter network isolation is needed or the Lambda functions must reach specific VPC network components.
+For restricted environments, GovCloud and AWS European Sovereign Cloud deployments can use full VPC isolation with all AWS service access routed through VPC endpoints and no internet egress. This full-isolation topology applies when `useGlobalVpc.useForAllLambdas` is `true`, which places the VAMS Lambda functions that serve requests and run pipelines inside the VPC (the functions that stay outside are listed after this paragraph). The GovCloud and European Sovereign Cloud templates set `useForAllLambdas` to `false` by default — only the Lambda functions that require the VPC run inside it — and you set it to `true` when stricter network isolation is needed or the Lambda functions must reach specific VPC network components.
+
+With `useForAllLambdas` set to `true`, these functions stay outside the VPC:
+
+-   The Amazon Cognito pre-token-generation Lambda function, which Amazon Cognito invokes.
+-   The two anonymous API Lambda functions, `amplify-config` and `version`.
+-   The origin-verify secret rotation Lambda function (CloudFront topology).
+-   The `WebAppGetVpcEndpointIps` lookup function (Application Load Balancer topology).
+-   The deploy-time functions that seed the asset bucket table, decide whether to reuse the API Gateway account CloudWatch role, and populate the Physna add-on and NVIDIA Hugging Face token secrets; and the AWS CDK-managed helper functions that run only while AWS CloudFormation creates or updates the stack (custom resource and provider framework handlers, bucket deployment, bucket notification, and auto-delete handlers).
+-   For each pipeline built with AWS CodeBuild (`useCodeBuild`), the functions that start the build and wait for it to finish.
+-   The OpenSearch Serverless schema-deploy function, unless the collection is private and the function reaches it through a VPC endpoint (see [OpenSearch Serverless Interface Endpoint](#opensearch-serverless-interface-endpoint)).
 
 ```mermaid
 graph TD

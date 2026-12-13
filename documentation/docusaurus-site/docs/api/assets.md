@@ -665,7 +665,7 @@ A key that names a folder (ending in `/`, `/` for the asset's own folder, or no 
 Version resolution is applied per file: `assetVersionId`/`assetVersionIdAlias` pins **all** files to that asset version snapshot; otherwise a per-file `versionId` (or the single `versionId` for a single `key`) selects that S3 version; with no version specified the **latest** file version is returned. Only one of `versionId`, `assetVersionId`, or `assetVersionIdAlias` can be specified at the request level. Per-file `versionId`s in `keys` cannot be combined with `assetVersionId`/`assetVersionIdAlias`. Version parameters are not allowed for asset preview downloads, and `key`/`keys` are mutually exclusive.
 :::
 
-A `key` or `keys` entry with a `..` path segment (`a/../x`, `..`, or the same with `\` or percent-encoded separators) is refused with `400` (`key is invalid. Cannot contain a '..' path segment.`). Two dots inside a name (`a..b.txt`, `..hidden`, `dir..x/file.txt`) are part of the name and accepted.
+A `key` or `keys` entry with a `..` path segment (`a/../x`, `..`, or the same with `\` or percent-encoded separators) is refused with `400` (`key is invalid. Cannot contain a '..' path segment.`, or `key is invalid. Cannot contain a percent-encoded '..' path segment.` when the segment is percent-encoded). An entry percent-encoded more than three levels deep is refused with `400` too (`key is invalid. Cannot contain percent-encoding nested more than three levels deep.`). Two dots inside a name (`a..b.txt`, `..hidden`, `dir..x/file.txt`) are part of the name and accepted.
 
 **Response (single file):**
 

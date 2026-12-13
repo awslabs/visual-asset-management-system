@@ -237,6 +237,7 @@ export const BEDROCK_INFERENCE_PROFILE_PREFIXES: Readonly<
     au: { partitions: ["aws"] },
     jp: { partitions: ["aws"] },
     in: { partitions: ["aws"] },
+    ca: { partitions: ["aws"] },
 };
 
 /** Matches the leading cross-Region inference-profile prefix of a model id, and only a leading one. */

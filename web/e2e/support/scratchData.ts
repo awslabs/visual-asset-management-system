@@ -144,16 +144,24 @@ async function uploadSmallFile(
 }
 
 /**
- * Removes a scratch database and everything in it, then reads it back: whatever is still there is
- * returned, never hidden. A step that throws or is refused is recorded and the next step still runs.
- * Deleting is retried for a while because the API answers 400 or 409 until the assets' deletion has
- * been applied.
+ * Removes a scratch database and everything in it, archived assets included, then reads it back:
+ * whatever is still there is returned, never hidden. A step that throws or is refused is recorded and
+ * the next step still runs. Deleting is retried for a while because the API answers 400 or 409 until
+ * the assets' deletion has been applied.
  */
 export async function removeScratchDatabase(api: Api, databaseId: string): Promise<string[]> {
     const left: string[] = [];
     const record = (what: string, e: unknown) => left.push(`${what}: ${String(e).slice(0, 200)}`);
     try {
-        for (const asset of itemsOf((await api.get(`/database/${databaseId}/assets`)).body)) {
+        // showArchived lists the archived assets too: a spec that archives its asset would
+        // otherwise leave it behind, and the database delete checks only live assets.
+        const assets = itemsOf(
+            (await api.get(`/database/${databaseId}/assets?showArchived=true`)).body
+        );
+        const seen = new Set<string>();
+        for (const asset of assets) {
+            if (!asset?.assetId || seen.has(asset.assetId)) continue;
+            seen.add(asset.assetId);
             try {
                 const res = await api.del(
                     `/database/${databaseId}/assets/${asset.assetId}/deleteAsset`,
