@@ -111,7 +111,7 @@ review when synthesis succeeds but the permissions changed.
 ## Safety rules
 
 -   The trust guard runs on every role of every plan. It refuses a `*` principal, `NotPrincipal`, a wildcard in a
-    principal or condition value, a principal or ARN outside the target account, a foreign `aws:SourceAccount`, a
+    principal or condition value, an AWS principal that is not an IAM role ARN of the target account and partition (the account root, a bare account id, an IAM user, an assumed-role session and another partition are refused), a statement without Effect Allow or with an action other than `sts:AssumeRole`, `sts:AssumeRoleWithWebIdentity`, `sts:TagSession` and `sts:SetSourceIdentity`, an ARN outside the target account, a foreign `aws:SourceAccount`, a
     federated principal other than Cognito identity, a Cognito role without an exact audience condition, and a value
     that is not a literal. One wildcard is accepted: the resource part of an `aws:SourceArn` under an `ArnLike`
     operator, as CDK writes it for Step Functions (`arn:<partition>:states:<Region>:<account>:stateMachine:*`). The
@@ -145,11 +145,11 @@ review when synthesis succeeds but the permissions changed.
     document. A removal needs both `--allow-removal` and a plan written by `diff OLD NEW --removal-plan FILE`. That
     file lists each removal (role, kind, name) and carries a hash of the plan body; `apply` runs only the listed
     removals, refuses a body edited after `diff`, and keeps every other removal (for example a policy a person
-    attached to a planned role) blocked. A removed role must carry the plan's name prefix followed by `-`. Keep every plan applied since the last removal pass and pass the others as `--old PLAN`; the live policies hold the union of their statements, and a diff from one plan leaves the rest blocked (`audit` then exits 7 and says so). Tags that
+    attached to a planned role) blocked. A removed role must carry the plan's name prefix followed by `-` and the tool's owner tag (`vams-iam-roles-owner`; a role without it is only touched with `--adopt`, one tagged for another deployment never). `diff --removal-plan` refuses an old plan of another deployment. Keep every plan applied since the last removal pass and pass the others as `--old PLAN`; the live policies hold the union of their statements, and a diff from one plan leaves the rest blocked (`audit` then exits 7 and says so). Tags that
     are not in the plan are left alone.
 -   **The plan file is checked before any write.** `plan`, `finalize`, `narrow` and `diff --removal-plan` write the
-    SHA-256 of the plan file into `<plan>.manifest.json`. `apply` refuses a plan whose bytes differ from it (exit 4), or
-    from `--plan-sha256`. After a deliberate edit run `validate <plan> --approve`: it repeats the checks and, when they
+    SHA-256 of the plan file into `<plan>.manifest.json`. `apply` reads the plan once and refuses a plan whose bytes differ from it (exit 4), or
+    from `--plan-sha256`. The manifest sits beside the plan and is not tamper-proof; for production pass the SHA-256 that `validate --approve` prints as `--plan-sha256`. After a deliberate edit run `validate <plan> --approve`: it repeats the checks and, when they
     pass, records the new hash. `apply` also refuses the permissions it will not write. An AWS-managed policy is accepted
     when it is under `service-role/` or on the tool's allow list (`ALLOWED_AWS_MANAGED` in `permissions.py`: the eight
     policies outside `service-role/` that VAMS constructs attach, such as `AWSXrayWriteOnlyAccess`, and a test keeps
@@ -158,7 +158,7 @@ review when synthesis succeeds but the permissions changed.
     (`allowedManagedPolicies`, covered by the plan hash) and in the manifest. `AdministratorAccess` (and its variants),
     `PowerUserAccess`, `IAMFullAccess` and every policy named `...FullAccess` (which includes the IAM, Organizations
     and STS-wide ones) are always refused, with or without the flag. Also refused: an Allow with Action `*`, `*:*`, `iam:*`, `sts:*` or NotAction, and an Allow of the IAM actions that
-    change who can do what (attach or put a policy, set a policy version, update a trust, create credentials). An
+    change who can do what (attach or put a policy, set a policy version, update a trust, create credentials, create a role, user or policy, put or delete a permissions boundary, and a wildcard action that covers one of them such as `iam:Attach*`; `sts:AssumeRole` and `iam:PassRole` on every role of an account). An
     action wildcard (`s3:*`, `s3:Get*`) on `Resource: "*"` is a review finding: `apply` and `validate` refuse it until
     the plan lists the statement's SHA-256 under `reviewedAllow` (the message prints it), and `iam:PassRole` on
     `Resource: "*"` is always refused. A wildcard action on a scoped resource (`aoss:*` on the account's collections)

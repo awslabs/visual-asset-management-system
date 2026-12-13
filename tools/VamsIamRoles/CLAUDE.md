@@ -91,7 +91,7 @@ tools/VamsIamRoles/
     (`${Token[AWS.<name>.n]}`) is resolved only when `<name>` is in `RESOLVED_PSEUDO_TOKENS` (`Resolver._pseudo_resource`;
     `AWS::StackId` is the stack that holds the role, read from the stack and nested stack nodes of `tree.json`), and
     `infra/test/security/iamRoleBundleSynth.test.ts` fails when a synth's report prints one in any other form.
-4.  **The trust guard is not optional** and has no bypass flag. Any change to `trust.py` needs a test for the case
+4.  **The trust guard is not optional** and has no switch to turn it off. It accepts only IAM role ARNs of the plan's account and partition as AWS principals, Effect Allow, and the `sts:AssumeRole` family of actions. Any change to `trust.py` needs a test for the case
     it adds and keeps every case in `test_trust.py` passing. A failed guard writes no file (exit 5).
 5.  **Wildcards are visible**: an Allow on `Resource: "*"` is no finding only for the actions in
     `NO_RESOURCE_LEVEL_ACTIONS` (each one checked against the AWS Service Authorization Reference; an action that takes
@@ -132,7 +132,7 @@ tools/VamsIamRoles/
     refused; a wildcard action on `Resource: "*"` needs its hash in the plan's `reviewedAllow`, `iam:PassRole` on `*` is
     always refused; documents are syntax-checked offline by `iamsyntax.py`, so IAM never rejects a document midway). A nameless
     passed-role ARN of a discovery report is completed from the `vams-iam-role-bundle.json` sidecar or set aside in the role's
-    `pending` (`needs-mapped-report`), never written. `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`). `diff OLD NEW --old PLAN ...` lists the union over every old plan applied since the last removal pass (the live policies hold all their statements); `audit` hints at this when removals stay.
+    `pending` (`needs-mapped-report`), never written. Every role the tool creates carries the `vams-iam-roles-owner` tag (`live.owner_tag_value`); `apply` refuses an existing role without it unless `--adopt`, never one tagged for another deployment, and `apply` reads the plan file once (`manifest.read_verified_plan`). `diff --removal-plan` refuses an old plan of another deployment (`removal.refuse_other_deployment`). `apply --allow-removal` runs only the removals a `diff --removal-plan` file lists (`removal.py`). `diff OLD NEW --old PLAN ...` lists the union over every old plan applied since the last removal pass (the live policies hold all their statements); `audit` hints at this when removals stay.
     The additive union of a gain-and-loss policy is sized before the first write (`apply.check_unions`).
 13. **Quotas come from the account.** `apply.quota_check` reads `GetAccountSummary`; the documented limits in
     `DEFAULT_QUOTAS` are only the fallback for a missing key. Every document is checked before the first write.
