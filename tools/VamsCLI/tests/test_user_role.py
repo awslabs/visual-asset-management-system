@@ -208,6 +208,56 @@ class TestUserRoleListCommand:
             assert body['NextToken'] == 'token-page-2'
             assert 'without --auto-paginate' in body['note']
 
+    def test_list_auto_paginate_text_output_shows_the_resume_token(self, cli_runner, user_role_command_mocks):
+        """The text output of an incomplete listing prints the note and the token it says to resume from."""
+        from vamscli.utils.exceptions import UserRolesListingNotReadyError
+        with user_role_command_mocks as mocks:
+            mocks['api_client'].list_user_roles.side_effect = [
+                {
+                    'Items': [
+                        {'userId': 'user1@example.com', 'roleName': ['admin'], 'createdOn': '2024-01-01T00:00:00Z'}
+                    ],
+                    'NextToken': 'token-page-2'
+                },
+                UserRolesListingNotReadyError("still being prepared"),
+            ]
+
+            result = cli_runner.invoke(cli, ['role', 'user', 'list', '--auto-paginate'])
+
+            assert result.exit_code == 1
+            assert 'without --auto-paginate' in result.output
+            assert 'NextToken: token-page-2' in result.output
+            assert 'user1@example.com' in result.output
+
+    def test_list_auto_paginate_text_output_of_empty_pages_is_marked_incomplete(self, cli_runner,
+                                                                                 user_role_command_mocks):
+        """Pages that held no readable user, then a 503: the output says the list is incomplete and how to
+        resume, rather than that no assignment exists."""
+        from vamscli.utils.exceptions import UserRolesListingNotReadyError
+        with user_role_command_mocks as mocks:
+            mocks['api_client'].list_user_roles.side_effect = [
+                {'Items': [], 'NextToken': 'token-page-2'},
+                UserRolesListingNotReadyError("still being prepared"),
+            ]
+
+            result = cli_runner.invoke(cli, ['role', 'user', 'list', '--auto-paginate'])
+
+            assert result.exit_code == 1
+            assert 'No user role assignments found.' not in result.output
+            assert 'incomplete' in result.output
+            assert 'NextToken: token-page-2' in result.output
+
+    def test_list_auto_paginate_text_output_of_a_complete_empty_listing(self, cli_runner, user_role_command_mocks):
+        """[control] a complete listing with no assignment ends normally."""
+        with user_role_command_mocks as mocks:
+            mocks['api_client'].list_user_roles.return_value = {'Items': []}
+
+            result = cli_runner.invoke(cli, ['role', 'user', 'list', '--auto-paginate'])
+
+            assert result.exit_code == 0
+            assert 'No user role assignments found.' in result.output
+            assert 'NextToken' not in result.output
+
     def test_list_auto_paginate_first_page_not_ready_is_an_error(self, cli_runner, user_role_command_mocks):
         from vamscli.utils.exceptions import UserRolesListingNotReadyError
         with user_role_command_mocks as mocks:

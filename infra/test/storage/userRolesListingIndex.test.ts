@@ -16,6 +16,7 @@
  * partition template and with the KMS CMK on or off, so the Query needs no extra statement.
  */
 
+import { SEED_USER_LIST_KEY_TIME } from "../../lib/helper/seedCustomResource";
 import {
     SynthResult,
     TemplateName,
@@ -96,9 +97,8 @@ describe.each(TEMPLATES)("UserRolesStorageTable listing index (%s)", (name) => {
         for (const seed of seeds) {
             expect(seed).toContain('"allListPartition":{"S":"userRole"}');
             const userId = /"userId":\{"S":"([^"]+)"\}/.exec(seed)?.[1];
-            const createdOn = /"createdOn":\{"S":"([^"]+)"\}/.exec(seed)?.[1];
             expect(userId).toBeDefined();
-            expect(seed).toContain(`"userListKey":{"S":"${createdOn}#${userId}"}`);
+            expect(seed).toContain(`"userListKey":{"S":"${SEED_USER_LIST_KEY_TIME}#${userId}"}`);
         }
     });
 

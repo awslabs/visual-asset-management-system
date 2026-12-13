@@ -618,7 +618,7 @@ GET /user-roles
 
 #### Response
 
-`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. A page is read from an index, so its cost follows `maxItems` and not the number of users; a page can hold fewer than `maxItems` users, or none, while `NextToken` is present when the caller may not read many of the rows that were checked, so keep following `NextToken`. A user's `createdOn` is the one on the user's listing key, the earliest role assignment's, whichever of the user's roles the caller may read. Right after an upgrade from a release without the index, a large table answers `503` (try again shortly) for a few requests while rows are prepared; a listing is never returned with users missing. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
+`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. A page is read from an index, so its cost follows `maxItems` and not the number of users; a page can hold fewer than `maxItems` users, or none, while `NextToken` is present when the caller may not read many of the rows that were checked, so keep following `NextToken`. Users come back in a fixed order, and a user's `createdOn` is that of the first role in its `roleName`. Right after an upgrade from a release without the index, a large table answers `503` (try again shortly) for a few requests while rows are prepared, and no page is returned with users missing. A role assignment written to the table outside VAMS (for example by a table copy during a migration) is listed within an hour. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
 
 ```json
 {
@@ -637,12 +637,12 @@ GET /user-roles
 
 #### Error responses
 
-| Status | Description                                                                                                                                                                                                   |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours                      |
-| `403`  | Not authorized                                                                                                                                                                                                |
-| `500`  | Internal server error                                                                                                                                                                                         |
-| `503`  | The listing is still being prepared after an upgrade. The answer carries `Retry-After: 10`; ask again, each request prepares more of it. The web application, VamsCLI and the MCP server ask again themselves |
+| Status | Description                                                                                                                                                                                   |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours      |
+| `403`  | Not authorized                                                                                                                                                                                |
+| `500`  | Internal server error                                                                                                                                                                         |
+| `503`  | The listing is still being prepared after an upgrade. The answer carries `Retry-After: 10`; ask again, each request prepares more of it. The web application and VamsCLI ask again themselves |
 
 ---
 

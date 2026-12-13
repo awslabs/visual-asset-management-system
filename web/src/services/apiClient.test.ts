@@ -248,6 +248,26 @@ describe("apiClient backstop", () => {
         expect(mockLogout).not.toHaveBeenCalled();
     });
 
+    it("on 503 with retryUnavailable: a 429 retry in between does not restart the count", async () => {
+        const fetchMock = jest
+            .fn()
+            .mockResolvedValueOnce(
+                jsonResponse(503, { message: "Being prepared" }, { "Retry-After": "0" })
+            )
+            .mockResolvedValueOnce(
+                jsonResponse(429, { message: "Rate limit exceeded" }, { "Retry-After": "0" })
+            )
+            .mockResolvedValue(
+                jsonResponse(503, { message: "Being prepared" }, { "Retry-After": "0" })
+            );
+        (global.fetch as any) = fetchMock;
+        await expect(apiClient.get("thing", { retryUnavailable: 2 })).rejects.toMatchObject({
+            status: 503,
+        });
+        // 503 (first retry), 429 (its one retry), 503 (second retry), 503 (surfaced)
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
     it("on 503 with retryUnavailable: adds up to 10 percent jitter to the Retry-After wait", async () => {
         const waits: number[] = [];
         const timeoutSpy = jest.spyOn(global, "setTimeout").mockImplementation(((
