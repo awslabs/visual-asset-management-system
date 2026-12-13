@@ -406,7 +406,9 @@ class TestBulkResponseOverTheBudgetIsRefused:
         assert len(envelope.encode()) <= LAMBDA_RESPONSE_LIMIT
 
     def test_with_a_longer_session_token_fewer_of_the_longest_ascii_keys_fit(self, bulk_download):
-        """The 1,500 that fit above depend on the token length (#2736): a deployment's was longer."""
+        """The 1,500 that fit above depend on the token length (#2736): a deployment's was longer.
+
+        The keys carry no version id here (1,475 fit); with a 32-character one per key, 1,449 fit."""
         from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES, MAX_KEYS_PER_DOWNLOAD_REQUEST
         from models.common import VAMSGeneralErrorResponse
         token = base64.b64encode(random.Random(2026).randbytes(1275)).decode()
