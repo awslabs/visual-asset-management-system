@@ -397,6 +397,38 @@ def test_the_check_joins_a_user_whose_rows_sit_on_two_scan_pages(ddb):
     assert _keys(ddb, "two") == {"2026-02-01T00:00:00+00:00#two"}
 
 
+@pytest.mark.parametrize("partition", [None, "UserRole"])
+def test_a_row_with_a_key_but_not_the_index_partition_is_listed(ddb, partition):
+    """A write outside VAMS gave a row the user's key but no (or another) index partition value, so the
+    index does not hold it; the check gives it the partition value."""
+    _post("ops", "viewer")
+    [key] = _keys(ddb, "ops")
+    item = {"userId": {"S": "ops"}, "roleName": {"S": "editor"}, "createdOn": {"S": "2026-06-01T00:00:00+00:00"},
+            "userListKey": {"S": key}}
+    if partition is not None:
+        item["allListPartition"] = {"S": partition}
+    ddb.put_item(TableName=TABLE, Item=item)
+    _outside_put(ddb, "ghost", "viewer", "2026-06-01T00:00:00+00:00")
+    ddb.update_item(TableName=TABLE, Key={"userId": {"S": "ghost"}, "roleName": {"S": "viewer"}},
+                    UpdateExpression="SET userListKey = :k", ExpressionAttributeValues={
+                        ":k": {"S": "2026-06-01T00:00:00+00:00#ghost"}})
+    entries = _assert_listed_once_with_every_role(ddb)
+    assert entries["ops"]["roleName"] == ["editor", "viewer"]
+    assert entries["ghost"]["roleName"] == ["viewer"]
+
+
+def test_a_converge_that_fails_during_the_check_lists_by_scan(ddb):
+    """A user the check must join, whose rows cannot be read: the request lists by scan (one entry per
+    user) rather than trust the index."""
+    _outside_put(ddb, "two", "viewer", "2026-02-01T00:00:00+00:00", key="2026-02-01T00:00:00+00:00#two")
+    _outside_put(ddb, "two", "zz", "2026-03-01T00:00:00+00:00", key="2026-03-01T00:00:00+00:00#two")
+    with patch.object(userRolesService, "_converge_list_key", return_value=(None, None)):
+        status, body = _call("GET", max_items=100)
+    assert status == 200, body
+    assert [e["userId"] for e in body["message"]["Items"]] == ["two"]
+    assert userRolesService._index_check["verified_at"] is None
+
+
 def test_the_check_trusts_a_table_without_splits(ddb):
     """[control] a table whose users each carry one key is verified without a write."""
     _outside_put(ddb, "aaa", "viewer", "2026-01-01T00:00:00+00:00", key="2026-01-01T00:00:00+00:00#aaa")

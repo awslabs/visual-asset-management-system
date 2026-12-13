@@ -143,6 +143,12 @@ def _plain_rows(items):
     return [{k: deserializer.deserialize(v) for k, v in item.items()} for item in items]
 
 
+def _in_list_index(row):
+    """Whether a plain row carries both listing index attributes, so the index holds it."""
+    return (row.get(USER_ROLE_LIST_PARTITION_ATTRIBUTE) == USER_ROLE_LIST_PARTITION
+            and bool(row.get(USER_ROLE_LIST_KEY_ATTRIBUTE)))
+
+
 def _converge_list_key(user_id):
     """Give every row of `user_id` the user's one listing key (the smallest its rows carry).
 
@@ -150,8 +156,8 @@ def _converge_list_key(user_id):
     from their own clock, and the deploy-time seed writes its row with its own key whatever key the
     user's other rows carry. Each writer runs this after its write, and the listing runs it for the
     seeded users, with a strongly consistent read, so the read that comes last sees every row and moves
-    each one to the same key; the others agree on the same smallest key. A row without a key gets it
-    too. Failure is logged, not raised: the roles are written.
+    each one to the same key; the others agree on the same smallest key. A row without a key, or without
+    the index partition value, gets both too. Failure is logged, not raised: the roles are written.
 
     Returns (key, rows): the key the user's rows now carry and the rows as read (with that key), or
     (None, None) when the user could not be read or converged.
@@ -161,7 +167,7 @@ def _converge_list_key(user_id):
         target = key_for_user_rows(rows, user_id, "")
         kept = []
         for row in rows:
-            if row.get(USER_ROLE_LIST_KEY_ATTRIBUTE) == target:
+            if _in_list_index(row) and row[USER_ROLE_LIST_KEY_ATTRIBUTE] == target:
                 kept.append(row)
                 continue
             try:
@@ -688,13 +694,17 @@ def _heal_user(user_id):
 
     The write is conditional on the row still existing without the attribute, so a row deleted since
     it was read is not recreated and a row written meanwhile is not overwritten. A user whose rows carry
-    more than one key is instead moved onto one (`_converge_list_key`). Returns whether it changed a row.
+    more than one key, or a key without the index partition value, is instead moved onto one key
+    (`_converge_list_key`). Returns whether it changed a row.
     """
     rows = get_all_roles_for_user(user_id)
     plain = _plain_rows(rows)
     list_key = key_for_user_rows(plain, user_id, "")
-    if len({row[USER_ROLE_LIST_KEY_ATTRIBUTE] for row in plain if row.get(USER_ROLE_LIST_KEY_ATTRIBUTE)}) > 1:
-        _converge_list_key(user_id)
+    keys = {row[USER_ROLE_LIST_KEY_ATTRIBUTE] for row in plain if row.get(USER_ROLE_LIST_KEY_ATTRIBUTE)}
+    keyed_out_of_index = any(row.get(USER_ROLE_LIST_KEY_ATTRIBUTE) and not _in_list_index(row) for row in plain)
+    if len(keys) > 1 or keyed_out_of_index:
+        if _converge_list_key(user_id)[0] is None:
+            raise VAMSGeneralErrorResponse("Error preparing the user role listing.")
         return True
     changed = False
     for row in rows:
@@ -751,8 +761,9 @@ def _check_index_coverage():
         while True:
             scan_kwargs = {
                 "TableName": user_roles_table_name,
-                "ExpressionAttributeNames": {"#k": USER_ROLE_LIST_KEY_ATTRIBUTE},
-                "ProjectionExpression": "userId, #k",
+                "ExpressionAttributeNames": {"#k": USER_ROLE_LIST_KEY_ATTRIBUTE,
+                                             "#p": USER_ROLE_LIST_PARTITION_ATTRIBUTE},
+                "ProjectionExpression": "userId, #k, #p",
                 "Limit": USER_LIST_VERIFY_PAGE_ROWS,
             }
             resumed = bool(_index_check["scan_position"])
@@ -762,10 +773,12 @@ def _check_index_coverage():
             rows_scanned += response.get("ScannedCount", 0)
             keys_by_user = {}
             for item in response.get("Items", []):
+                in_index = (item.get(USER_ROLE_LIST_PARTITION_ATTRIBUTE, {}).get("S") == USER_ROLE_LIST_PARTITION
+                            and item.get(USER_ROLE_LIST_KEY_ATTRIBUTE, {}).get("S"))
                 keys_by_user.setdefault(item["userId"]["S"], set()).add(
-                    item.get(USER_ROLE_LIST_KEY_ATTRIBUTE, {}).get("S"))
-            # A user with a row without a key, or with rows on two keys; and the users at the page's
-            # edges, whose other rows may sit on the next or the previous page (the heal reads them all).
+                    item[USER_ROLE_LIST_KEY_ATTRIBUTE]["S"] if in_index else None)
+            # A user with a row the index does not hold, or with rows on two keys; and the users at the
+            # page's edges, whose other rows may sit on the next or the previous page (the heal reads them all).
             to_heal = [user for user, keys in keys_by_user.items() if None in keys or len(keys) > 1]
             edges = list(keys_by_user)
             if edges and resumed:
@@ -891,7 +904,11 @@ def _list_users_from_index(cursor, max_items, casbin_enforcer):
             if key is None:
                 continue
             if row["userId"] in seeded and key != seeded[row["userId"]][0]:
-                continue    # a seeded user's row on a key it has been moved off
+                # A seeded user's row on a key it has been moved off.
+                # shortcut: a seeded user moved onto a key behind the cursor of a walk already in
+                # progress (a seed run between two pages) is missing from the rest of that walk, and the
+                # next walk lists it; a cursor that named the users already returned would close that.
+                continue
             if group is not None and group["key"] != key:
                 close_group()
                 if len(users) > max_items or rows_read >= USER_LIST_MAX_ROWS_PER_REQUEST:

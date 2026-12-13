@@ -126,14 +126,14 @@ class _FakeTable:
         self._check_expression_names(kw, "FilterExpression", "ProjectionExpression")
         self.scans += 1
         assert "FilterExpression" not in kw
-        assert kw.get("ProjectionExpression") == "userId, #k"
+        assert kw.get("ProjectionExpression") == "userId, #k, #p"
         rows = sorted(self.rows.values(), key=lambda r: (r["userId"], r["roleName"]))
         start = kw.get("ExclusiveStartKey")
         start = (start["userId"]["S"], start["roleName"]["S"]) if start else None
         limit = min(kw.get("Limit", self.scan_page_rows), self.scan_page_rows)
         page, last = self._page(rows, lambda r: (r["userId"], r["roleName"]), limit, start)
         items = [{"userId": {"S": r["userId"]},
-                  **({"userListKey": {"S": r["userListKey"]}} if "userListKey" in r else {})} for r in page]
+                  **{a: {"S": r[a]} for a in ("userListKey", "allListPartition") if a in r}} for r in page]
         out = {"Items": items, "ScannedCount": len(page)}
         if last:
             out["LastEvaluatedKey"] = {"userId": {"S": last[0]}, "roleName": {"S": last[1]}}
