@@ -12,12 +12,15 @@
  * - Partition comes from the synthesized ARNs in all three shipped templates.
  * - The roles passed to other services are named in discovery and in mapped mode.
  * - No token text, no `[object Object]`, and no `*` the report did not have.
+ * - Every pseudo parameter token the report prints is a form `vams-iam-roles` resolves.
  * - The same input gives the same bytes.
  * - Writing the bundle changes no template: discovery and mapped templates equal a synth of the same
  *   configuration with the capture skipped.
  */
 
 import * as crypto from "crypto";
+import * as fs from "fs";
+import * as path from "path";
 import * as iamRoleBundle from "../../lib/helper/iamRoleBundle";
 import { IamRoleBundle } from "../../lib/helper/iamRoleBundle";
 import {
@@ -66,6 +69,17 @@ const CELLS: Cell[] = [
         mutate: everyPipeline,
     },
 ];
+
+/** RESOLVED_PSEUDO_TOKENS of tools/VamsIamRoles/vams_iam_roles/resolver.py: the pseudo parameter tokens the tool resolves. */
+function toolResolvedPseudoTokens(): string[] {
+    const source = fs.readFileSync(
+        path.join(__dirname, "..", "..", "..", "tools/VamsIamRoles/vams_iam_roles/resolver.py"),
+        "utf8"
+    );
+    const tuple = /^RESOLVED_PSEUDO_TOKENS = \(([^)]*)\)/m.exec(source);
+    expect(tuple).not.toBeNull();
+    return [...(tuple as RegExpExecArray)[1].matchAll(/"([A-Za-z]+)"/g)].map((m) => m[1]);
+}
 
 const precreatedName = (constructPath: string): string =>
     `pc-${crypto.createHash("sha256").update(constructPath).digest("hex").slice(0, 12)}`;
@@ -168,6 +182,45 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
             expect(text).not.toMatch(/\$\{Token\[/);
             expect(text).not.toContain("[object Object]");
             expect(JSON.stringify(synth.policyReport)).not.toContain("[object Object]");
+        }
+    });
+
+    test("every pseudo parameter token in the report is a form vams-iam-roles resolves", () => {
+        // The report prints a pseudo parameter other than the account, partition and Region as its token
+        // (`${Token[AWS.StackId.n]}`). vams-iam-roles resolves the ones in RESOLVED_PSEUDO_TOKENS only as a
+        // whole Resource value of a CloudFormation statement of the role's own policy; any other stops `plan`.
+        const resolved = toolResolvedPseudoTokens();
+        for (const synth of [discovery, mapped]) {
+            const unhandled: string[] = [];
+            let tokens = 0;
+            for (const role of synth.policyReport!.roles) {
+                const own = (role.identityPolicyStatements as any[]).map(
+                    (s) => [s, false] as const
+                );
+                const managed = (role.managedPolicyStatements as any[]).map(
+                    (s) => [s, true] as const
+                );
+                [...own, ...managed].forEach(([stmt, isManaged], index) => {
+                    const text = JSON.stringify(stmt);
+                    tokens += (text.match(/\$\{Token\[/g) ?? []).length;
+                    const actions = [stmt.Action ?? []].flat() as string[];
+                    const resources = [stmt.Resource ?? []].flat() as unknown[];
+                    for (const m of text.matchAll(/\$\{Token\[AWS\.([A-Za-z]+)\.\d+\]\}/g)) {
+                        const handled =
+                            resolved.includes(m[1]) &&
+                            !isManaged &&
+                            actions.length > 0 &&
+                            actions.every((a) => a.toLowerCase().startsWith("cloudformation:")) &&
+                            resources.includes(m[0]);
+                        if (!handled)
+                            unhandled.push(
+                                `${role.roleConstructPath} statement ${index}: AWS::${m[1]}`
+                            );
+                    }
+                });
+            }
+            expect(tokens).toBeGreaterThan(0); // the scan reads the report's token text
+            expect(unhandled).toEqual([]);
         }
     });
 

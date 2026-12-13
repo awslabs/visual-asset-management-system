@@ -68,16 +68,26 @@ def write_bundle(
     assembly: str = "55.0.0",
     cdk_lib: str = "2.278.0",
     description: str = "(version:2.7.0) test",
+    nested_stacks: tuple | None = None,
+    tree_nodes: dict | None = None,
 ) -> Path:
-    """Write a minimal cdk.out. `resources` maps a construct path to {"Type", "Properties"?, "id"?}."""
+    """Write a minimal cdk.out. `resources` maps a construct path to {"Type", "Properties"?, "id"?}.
+
+    The tree lists only the aws-cdk-lib version, unless `nested_stacks` is given: then it lists the stack and those
+    nested stack construct paths, the way a real synth's tree does, plus `tree_nodes` (construct path -> extra keys of
+    that node, e.g. another type name or a subtree `fileName`)."""
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "iam-policy-report.json").write_text(json.dumps({"roles": roles}))
     (directory / "manifest.json").write_text(
         json.dumps({"version": assembly, "artifacts": {stack: {"type": "aws:cloudformation:stack", "environment": f"aws://{account}/{region}"}}})
     )
-    (directory / "tree.json").write_text(
-        json.dumps({"version": "tree-0.1", "tree": {"id": "App", "path": "", "constructInfo": {"fqn": "aws-cdk-lib.App", "version": cdk_lib}}})
-    )
+    tree = {"id": "App", "path": "", "constructInfo": {"fqn": "aws-cdk-lib.App", "version": cdk_lib}}
+    if nested_stacks is not None:
+        children = {path: {"id": path.rsplit("/", 1)[-1], "path": path, "constructInfo": {"fqn": "aws-cdk-lib.NestedStack", "version": cdk_lib}} for path in nested_stacks}
+        for path, extra in (tree_nodes or {}).items():
+            children[path] = {"id": path.rsplit("/", 1)[-1], "path": path, **extra}
+        tree["children"] = {stack: {"id": stack, "path": stack, "constructInfo": {"fqn": "aws-cdk-lib.Stack", "version": cdk_lib}, "children": children}}
+    (directory / "tree.json").write_text(json.dumps({"version": "tree-0.1", "tree": tree}))
     body = {}
     for index, (path, spec) in enumerate(sorted((resources or {}).items())):
         body[spec.get("id", f"R{index}")] = {
