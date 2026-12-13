@@ -496,7 +496,7 @@ export function synthTemplate(
  *
  * None of these can be asserted on without a test being flaky already.
  */
-function comparableSynth(text: string): string {
+export function comparableSynth(text: string): string {
     const normalized = text
         .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, "<iso-timestamp>")
         .replace(/\b1\d{12}\b/g, "<epoch-ms>")
