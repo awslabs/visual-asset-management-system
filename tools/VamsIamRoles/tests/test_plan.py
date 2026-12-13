@@ -368,14 +368,16 @@ class StackIdTokenTests(TempDirCase):
 
     NESTED = "StorageResourcesBuilder"
 
-    def plan(self, path, stmt, *, region="us-east-1", nested_stacks=(), managed=False):
+    def plan(self, path, stmt, *, region="us-east-1", nested_stacks=(), managed=False, role_in_template=False, tree_nodes=None):
         stack = f"vams-core-example-{region}"
         entry = role(f"{stack}/{path}", [] if managed else [stmt])
         if managed:
             entry["managedPolicyStatements"] = [stmt]
         work = self.tmp / f"run{len(list(self.tmp.iterdir()))}"
-        bundle = write_bundle(work / "b", [entry], {}, region=region, stack=stack,
-                              nested_stacks=None if nested_stacks is None else tuple(f"{stack}/{n}" for n in nested_stacks))
+        resources = {f"{stack}/{path}/Resource": {"Type": "AWS::IAM::Role"}} if role_in_template else {}  # in the top-level template
+        bundle = write_bundle(work / "b", [entry], resources, region=region, stack=stack,
+                              nested_stacks=None if nested_stacks is None else tuple(f"{stack}/{n}" for n in nested_stacks),
+                              tree_nodes={f"{stack}/{n}": extra for n, extra in (tree_nodes or {}).items()})
         out = work / "p.json"
         code, _out, err = run_cli("plan", str(bundle), "--out", str(out))
         return code, err, (load(out)["roles"][0]["statements"][0]["Resource"] if code == 0 else None)
@@ -392,15 +394,24 @@ class StackIdTokenTests(TempDirCase):
 
     def test_a_top_level_stack_role_gets_that_stack_only(self):
         stmt = {"Effect": "Allow", "Action": ["cloudformation:DescribeStacks"], "Resource": "${Token[AWS.StackId.3]}"}
-        code, err, resource = self.plan("Decision/Handler/ServiceRole", stmt, nested_stacks=(self.NESTED,))
+        code, err, resource = self.plan("Decision/Handler/ServiceRole", stmt, nested_stacks=(self.NESTED,), role_in_template=True)
         self.assertEqual(code, 0, err)
         self.assertEqual(resource, "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*")
 
     def test_every_other_pseudo_parameter_token_is_refused(self):
         describe = {"Effect": "Allow", "Action": "cloudformation:DescribeStacks"}
+        stack_id = dict(describe, Resource="${Token[AWS.StackId.3]}")
+        uncertain = "is not certain"
         cases = {
-            "tree lists no stack": (dict(describe, Resource="${Token[AWS.StackId.3]}"), {"nested_stacks": None}, "construct tree does not list"),
-            "managed policy": (dict(describe, Resource="${Token[AWS.StackId.3]}"), {"managed": True}, "AWS::StackId pseudo parameter"),
+            # The stack that holds the role is not certain:
+            "no template and no tree": (stack_id, {"nested_stacks": None}, uncertain),
+            "a NestedStack subclass the tree types otherwise": (stack_id, {"tree_nodes": {"Sub": {"constructInfo": {"fqn": "aws-cdk-lib.aws_eks.KubectlProvider"}}}, "path": "Sub/Fn/ServiceRole"}, uncertain),
+            "a tree split into subtree files": (stack_id, {"tree_nodes": {"Other": {"fileName": "trees-1.json", "treeId": "x"}}}, uncertain),
+            "a stack defined inside the stack": (stack_id, {"tree_nodes": {"Child": {"constructInfo": {"fqn": "aws-cdk-lib.Stack"}}}, "path": "Child/Fn/ServiceRole"}, uncertain),
+            "templates and tree disagree": (stack_id, {"role_in_template": True}, uncertain),
+            # The form is not resolved:
+            "NotAction": ({"Effect": "Allow", "NotAction": "cloudformation:DescribeStacks", "Resource": "${Token[AWS.StackId.3]}"}, {}, "AWS::StackId pseudo parameter"),
+            "managed policy": (stack_id, {"managed": True}, "AWS::StackId pseudo parameter"),
             "not CloudFormation": ({"Effect": "Allow", "Action": "sns:Publish", "Resource": "${Token[AWS.StackId.3]}"}, {}, "AWS::StackId pseudo parameter"),
             "inside a longer value": (dict(describe, Resource="${Token[AWS.StackId.3]}*"), {}, "AWS::StackId pseudo parameter"),
             "stack name": (dict(describe, Resource="arn:aws:cloudformation:us-east-1:111111111111:stack/${Token[AWS.StackName.4]}/*"), {}, "AWS::StackName pseudo parameter"),
@@ -408,7 +419,9 @@ class StackIdTokenTests(TempDirCase):
         }
         for name, (stmt, options, message) in cases.items():
             with self.subTest(case=name):
-                code, err, _resource = self.plan(f"{self.NESTED}/Fn/ServiceRole", stmt, **{"nested_stacks": (self.NESTED,), **options})
+                options = dict(options)
+                path = options.pop("path", f"{self.NESTED}/Fn/ServiceRole")
+                code, err, _resource = self.plan(path, stmt, **{"nested_stacks": (self.NESTED,), **options})
                 self.assertEqual(code, 3, name)
                 self.assertIn(message, err)
                 self.assertNotIn("${Token", err)

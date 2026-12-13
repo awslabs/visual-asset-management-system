@@ -89,7 +89,8 @@ tools/VamsIamRoles/
     CloudFormation type or attribute is one table entry plus a golden or synthetic test. A new CDK token kind is a
     new branch in `Resolver._token_resource` with a test; an unknown token is never guessed. A pseudo parameter token
     (`${Token[AWS.<name>.n]}`) is resolved only when `<name>` is in `RESOLVED_PSEUDO_TOKENS` (`Resolver._pseudo_resource`;
-    `AWS::StackId` is the stack that holds the role, read from the stack and nested stack nodes of `tree.json`), and
+    `AWS::StackId` is the stack that holds the role, from the template that holds the role's resources and the nested
+    stack nodes of `tree.json`; when they disagree or neither says, it is an error), and
     `infra/test/security/iamRoleBundleSynth.test.ts` fails when a synth's report prints one in any other form.
 4.  **The trust guard is not optional** and has no switch to turn it off. It accepts only IAM role ARNs of the plan's account and partition as AWS principals, Effect Allow, and the `sts:AssumeRole` family of actions. Any change to `trust.py` needs a test for the case
     it adds and keeps every case in `test_trust.py` passing. A failed guard writes no file (exit 5).

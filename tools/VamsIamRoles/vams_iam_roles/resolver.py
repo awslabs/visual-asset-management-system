@@ -424,24 +424,27 @@ class Resolver:
         self._errors.append(f"{where}: unresolved CDK token in a resource of {actions[0] if actions else '?'}")
         return None
 
-    def _pseudo_resource(self, role_path: str, value: str, actions: list, managed: bool, where: str) -> str | None:
+    def _pseudo_resource(self, role_path: str, value: str, actions: list, named_actions: bool, managed: bool, where: str) -> str | None:
         """Resolve a Resource value that carries a pseudo parameter token; None drops the value.
 
-        `AWS::StackId` alone, in a CloudFormation-only statement of the role's own policy, is the ID of the stack
-        whose template holds the role: the stack ARN pattern `resolve_ref` gives that stack. Anything else is an error.
+        `AWS::StackId` alone, in a statement of the role's own policy whose `Action` names only CloudFormation
+        actions, is the ID of the stack whose template holds the role: the top-level stack itself, or a nested stack
+        of it (`<stack name>-*`). Anything else, or a role whose stack is not certain, is an error.
         """
         name = PSEUDO_TOKEN_RE.search(value).group(1)
         if (
             name in RESOLVED_PSEUDO_TOKENS
             and PSEUDO_TOKEN_RE.fullmatch(value)
             and not managed
+            and named_actions
             and actions
             and all(a.lower().startswith("cloudformation:") for a in actions)
         ):
             holding = self.bundle.holding_stack(role_path)
             if holding is not None:
-                return self.resolve_ref(holding, "AWS::StackId", where)
-            self._errors.append(f"{where}: the construct tree does not list the stack that holds the role, so AWS::StackId is not resolved")
+                c = self._ctx(role_path)
+                return _arn(c, "cloudformation", f"stack/{c.stack if holding == 'top' else c.anchor}/*")
+            self._errors.append(f"{where}: the stack that holds the role is not certain from the templates and the construct tree, so AWS::StackId is not resolved")
             return None
         self._errors.append(f"{where}: unresolved AWS::{name} pseudo parameter in a resource of {actions[0] if actions else '?'}")
         return None
@@ -495,7 +498,7 @@ class Resolver:
                     kept.append(f"arn:{self.partition}:cloudformation:{stack.region}:{stack.account}:stack/{anchor}/*")
                     self.notes.append((role_path, index, "object-placeholder", "a nested stack id that the report prints as an object was scoped to the stacks of this deployment"))
                 elif isinstance(value, str) and PSEUDO_TOKEN_RE.search(value):
-                    replaced = self._pseudo_resource(role_path, value, actions, managed, where)
+                    replaced = self._pseudo_resource(role_path, value, actions, "Action" in stmt, managed, where)
                     if replaced is not None:
                         kept.append(replaced)
                 elif isinstance(value, str) and TOKEN_RE.search(value):
