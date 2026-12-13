@@ -217,7 +217,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2590,
@@ -507,7 +517,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3215,
@@ -891,7 +911,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3768,
@@ -1334,7 +1364,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2846,
@@ -1648,7 +1688,25 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/AuthBuilder/Cognito/UserPool/Resource",
+          "fragment": "arn:aws-eusc:cognito-idp:eusc-de-east-1:111111111111:userpool/eusc-de-east-1_*",
+          "logicalId": "CognitoUserPool279BBD48",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::Cognito::UserPool"
+        },
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3206,
@@ -2008,7 +2066,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 627,
@@ -2503,7 +2571,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2923,
@@ -2837,7 +2915,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 4878,
@@ -3379,7 +3467,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3411,
@@ -3813,7 +3911,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3119,
@@ -4184,7 +4292,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3851,
@@ -4648,7 +4766,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 0,
@@ -5111,7 +5239,25 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/SearchBuilder/AOS/OpenSearchDomain/Resource",
+          "fragment": "arn:aws-eusc:es:eusc-de-east-1:111111111111:domain/*",
+          "logicalId": "AOSOpenSearchDomainCFB4AC01",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::OpenSearchService::Domain"
+        },
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 660,
@@ -5239,7 +5385,25 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/SearchBuilder/AOS/OpenSearchDomain/Resource",
+          "fragment": "arn:aws-eusc:es:eusc-de-east-1:111111111111:domain/*",
+          "logicalId": "AOSOpenSearchDomainCFB4AC01",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::OpenSearchService::Domain"
+        },
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2890,
@@ -5567,7 +5731,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 374,
@@ -5863,7 +6037,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2921,
@@ -6201,7 +6385,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 4013,
@@ -6652,7 +6846,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-eusc-de-east-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-eusc:kms:eusc-de-east-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-eusc-de-east-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 256,

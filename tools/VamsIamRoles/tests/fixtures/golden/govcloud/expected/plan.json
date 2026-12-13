@@ -217,7 +217,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2600,
@@ -507,7 +517,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3234,
@@ -891,7 +911,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3786,
@@ -1334,7 +1364,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2856,
@@ -1648,7 +1688,25 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/AuthBuilder/Cognito/UserPool/Resource",
+          "fragment": "arn:aws-us-gov:cognito-idp:us-gov-west-1:111111111111:userpool/us-gov-west-1_*",
+          "logicalId": "CognitoUserPool279BBD48",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::Cognito::UserPool"
+        },
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3217,
@@ -2008,7 +2066,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 629,
@@ -2503,7 +2571,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2934,
@@ -2837,7 +2915,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 4900,
@@ -3379,7 +3467,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3429,
@@ -3813,7 +3911,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3132,
@@ -4184,7 +4292,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3871,
@@ -4648,7 +4766,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 3991,
@@ -5076,7 +5204,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 0,
@@ -5539,7 +5677,25 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/SearchBuilder/AOS/OpenSearchDomain/Resource",
+          "fragment": "arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/*",
+          "logicalId": "AOSOpenSearchDomainCFB4AC01",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::OpenSearchService::Domain"
+        },
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 662,
@@ -5667,7 +5823,25 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/SearchBuilder/AOS/OpenSearchDomain/Resource",
+          "fragment": "arn:aws-us-gov:es:us-gov-west-1:111111111111:domain/*",
+          "logicalId": "AOSOpenSearchDomainCFB4AC01",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::OpenSearchService::Domain"
+        },
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2901,
@@ -5995,7 +6169,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 374,
@@ -6291,7 +6475,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 2931,
@@ -6629,7 +6823,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 4027,
@@ -7080,7 +7284,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-gov-west-1/StorageResourcesBuilder/VAMSEncryptionKMSKey/Resource",
+          "fragment": "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/*",
+          "logicalId": "VAMSEncryptionKMSKey04E4F494",
+          "stack": "vams-core-example-us-gov-west-1",
+          "type": "AWS::KMS::Key"
+        }
+      ]
     },
     {
       "compactSize": 257,

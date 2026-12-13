@@ -214,6 +214,26 @@ WHOLE_VALUE_REF: dict[tuple[str, str], Callable[[_Ctx], str]] = {
 }
 
 
+# References whose ARN or id is unknown before the deploy. The resolver writes a pattern for each and records which
+# construct it stands for (`Resolver.type_wide`), so `finalize` can put the exact ARN in its place after the deploy.
+TYPE_WIDE_REFS = frozenset(
+    {
+        ("AWS::KMS::Key", "Arn"),
+        ("AWS::Cognito::UserPool", "Arn"),
+        ("AWS::OpenSearchService::Domain", "Arn"),
+        ("AWS::OpenSearchServerless::Collection", "Arn"),
+        ("AWS::ECR::Repository", "Arn"),
+        ("AWS::Bedrock::Guardrail", "GuardrailArn"),
+        ("AWS::CloudFront::Distribution", "Ref"),
+        ("AWS::WAFv2::WebACL", "Arn"),
+        ("AWS::CodeBuild::Project", "Arn"),
+        ("AWS::Batch::JobQueue", "Ref"),
+        ("AWS::Batch::JobQueue", "JobQueueArn"),
+        ("AWS::EC2::Subnet", "Ref"),
+    }
+)
+
+
 class Resolver:
     def __init__(self, bundle: Bundle, partition: str, scope_match: str = "prefix"):
         self.bundle = bundle
@@ -221,6 +241,7 @@ class Resolver:
         self.scope_match = scope_match
         self._errors: list[str] = []
         self.notes: list[tuple] = []  # (role path, statement index, kind, detail) resolved with a rule worth a reviewer's eye
+        self.type_wide: dict[str, dict] = {}  # role path -> {(fragment, construct path): record}: the construct behind each type-wide fragment
 
     # ---- helpers -------------------------------------------------------------------------------------
 
@@ -258,6 +279,16 @@ class Resolver:
             anchor_bucket=short(GENERATED_NAME_FLOOR["s3"], True),
         )
 
+    def _record_type_wide(self, role_path: str, path: str, attribute: str, fragment: str) -> None:
+        found = self._resource(path)
+        if found is None or (found.type, attribute) not in TYPE_WIDE_REFS:
+            return
+        record = {"fragment": fragment, "type": found.type, "attribute": attribute, "constructPath": path, "logicalId": found.logical_id, "stack": self.bundle.stack_for(path).name}
+        self.type_wide.setdefault(role_path, {})[(fragment, path)] = record
+
+    def type_wide_refs(self, role_path: str) -> list[dict]:
+        return [record for _key, record in sorted(self.type_wide.get(role_path, {}).items())]
+
     def resolve_ref(self, path: str, attribute: str, where: str) -> str | None:
         if attribute == "AWS::StackId":
             stack = self.bundle.stacks.get(path)
@@ -285,16 +316,31 @@ class Resolver:
             .replace("(REGION)", stack.region)
         )
 
+        short: list = []  # a reference that stands for a bare `*` (an id inside a larger string)
+
         def sub(match: re.Match) -> str:
             if match.group(0) == value:
                 found = self._resource(match.group(1))
                 whole = WHOLE_VALUE_REF.get((found.type, match.group(2))) if found else None
                 if whole is not None:
-                    return whole(self._ctx(match.group(1)))
+                    fragment = whole(self._ctx(match.group(1)))
+                    self._record_type_wide(role_path, match.group(1), match.group(2), fragment)
+                    return fragment
             resolved = self.resolve_ref(match.group(1), match.group(2), where)
+            if resolved is not None:
+                if len(resolved) < 8:
+                    short.append((match.group(1), match.group(2)))
+                else:
+                    self._record_type_wide(role_path, match.group(1), match.group(2), resolved)
             return resolved if resolved is not None else match.group(0)
 
-        return REF_RE.sub(sub, value)
+        result = REF_RE.sub(sub, value)
+        if len(short) == 1 and result.count("*") == 1:
+            # the id is the `*`: the fragment is the whole value, and `finalize` puts the id in place of the `*`
+            self._record_type_wide(role_path, short[0][0], short[0][1], result)
+            record = self.type_wide[role_path][(result, short[0][0])]
+            record["idInFragment"] = True
+        return result
 
     def _intrinsic(self, value: Any, role_path: str) -> Any:
         if isinstance(value, dict) and len(value) == 1:

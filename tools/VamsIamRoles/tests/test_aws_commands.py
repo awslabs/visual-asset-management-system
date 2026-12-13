@@ -30,6 +30,9 @@ class AwsCase(TempDirCase):
         plan_path = self.tmp / f"plan-{cell}.json"
         code, _out, err = run_cli("plan", str(GOLDEN / cell), "--out", str(plan_path), *extra)
         self.assertEqual(code, 0, err)
+        # the type-wide scopes of a first plan are accepted here; `typewide` tests start from the plan as `plan` wrote it
+        code, _out, err = run_cli("validate", str(plan_path), "--offline", "--approve", "--accept-type-wide")
+        self.assertEqual(code, 0, err)
         return plan_path, load(plan_path)
 
     def write_plan(self, path, plan: dict):

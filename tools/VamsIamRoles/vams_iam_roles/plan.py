@@ -217,6 +217,9 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
             "compactSize": layout.size,
             "findings": [f.as_dict() for f in sorted(findings, key=lambda f: (f.statement if f.statement is not None else -1, f.kind, f.detail))],
         }
+        refs = [r for r in resolver.type_wide_refs(report_role.path) if any(r["fragment"] in v for st in statements for v in _resource_strings(st))]
+        if refs:
+            entry["typeWideRefs"] = refs
         if pending:
             entry["pending"] = pending
             findings_note = Finding(NEEDS_MAPPED_REPORT, "review", f"{len(pending)} statement(s) pass a role that has no name yet; the plan made from the mapped report writes them")
@@ -266,6 +269,11 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         exit_code = EXIT_POLICY
         messages.append(f"{len(reviews)} finding(s) of severity review: broad scope, token by position or placeholder (--fail-on-wildcard)")
     return PlanResult(plan, exit_code, messages)
+
+
+def _resource_strings(statement: dict) -> list[str]:
+    value = statement.get("Resource", [])
+    return [v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str)]
 
 
 def mapping_document(plan: dict) -> dict:

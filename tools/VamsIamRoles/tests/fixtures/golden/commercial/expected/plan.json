@@ -1281,7 +1281,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/AuthBuilder/Cognito/UserPool/Resource",
+          "fragment": "arn:aws:cognito-idp:us-east-1:111111111111:userpool/us-east-1_*",
+          "logicalId": "CognitoUserPool279BBD48",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::Cognito::UserPool"
+        }
+      ]
     },
     {
       "compactSize": 2560,
@@ -4614,7 +4624,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "GuardrailArn",
+          "constructPath": "vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiMetadataPipeline/SystemGenAiMetadataGuardrail/Guardrail",
+          "fragment": "arn:aws:bedrock:us-east-1:111111111111:guardrail/*",
+          "logicalId": "SystemGenAiMetadataGuardrail7D8C1755",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::Bedrock::Guardrail"
+        }
+      ]
     },
     {
       "compactSize": 778,
@@ -4913,7 +4933,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/SearchBuilder/AOSS/OSCollection",
+          "fragment": "arn:aws:aoss:us-east-1:111111111111:collection/*",
+          "logicalId": "AOSSOSCollectionF7745F2C",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::OpenSearchServerless::Collection"
+        }
+      ]
     },
     {
       "compactSize": 2553,
@@ -5222,7 +5252,17 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-core-example-us-east-1/SearchBuilder/AOSS/OSCollection",
+          "fragment": "arn:aws:aoss:us-east-1:111111111111:collection/*",
+          "logicalId": "AOSSOSCollectionF7745F2C",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::OpenSearchServerless::Collection"
+        }
+      ]
     },
     {
       "compactSize": 667,
@@ -5676,7 +5716,34 @@
           }
         ],
         "Version": "2012-10-17"
-      }
+      },
+      "typeWideRefs": [
+        {
+          "attribute": "Ref",
+          "constructPath": "vams-core-example-us-east-1/StaticWeb/WebApp/WebAppDistribution/Resource",
+          "fragment": "arn:aws:cloudfront::111111111111:distribution/*",
+          "idInFragment": true,
+          "logicalId": "WebAppWebAppDistributionCF60F683",
+          "stack": "vams-core-example-us-east-1",
+          "type": "AWS::CloudFront::Distribution"
+        },
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-waf-example-us-east-1/Wafv2CF/webacl",
+          "fragment": "arn:aws:wafv2:us-east-1:111111111111:*/webacl/*",
+          "logicalId": "Wafv2CFwebaclBBD2C715",
+          "stack": "vams-waf-example-us-east-1",
+          "type": "AWS::WAFv2::WebACL"
+        },
+        {
+          "attribute": "Arn",
+          "constructPath": "vams-waf-regional-example-us-east-1/Wafv2CF/webacl",
+          "fragment": "arn:aws:wafv2:us-east-1:111111111111:*/webacl/*",
+          "logicalId": "Wafv2CFwebaclBBD2C715",
+          "stack": "vams-waf-regional-example-us-east-1",
+          "type": "AWS::WAFv2::WebACL"
+        }
+      ]
     },
     {
       "compactSize": 1042,

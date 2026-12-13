@@ -23,6 +23,7 @@ from .removal import is_listed, read_removal
 from .live import Change, Desired, compare, desired_roles, execute, read_live, trust_audit, verified_audiences
 from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
 from .trust import trust_problems
+from .typewide import describe, unaccepted_type_wide
 
 # Documented IAM limits, used only when the account summary does not report one (IAM GetAccountSummary does for each key):
 # https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html
@@ -39,7 +40,7 @@ DEFAULT_QUOTAS = {
 }
 
 
-def check_plan(plan: dict, account: str, partition: str) -> None:
+def check_plan(plan: dict, account: str, partition: str, *, require_type_wide_accepted: bool = True) -> None:
     """Structural and policy checks of a plan that is about to be written to IAM (no AWS call)."""
     if plan.get("status") == "error":
         raise PolicyError("the plan has status error: fix its findings of severity error and plan again")
@@ -81,6 +82,13 @@ def check_plan(plan: dict, account: str, partition: str) -> None:
     problems = [p for role in plan["roles"] for p in role_permission_problems(role, account, partition, reviewed_allow(plan), allowed_managed(plan))]
     if problems:
         raise PolicyError(f"{len(problems)} permission problem(s) in the plan; nothing was changed: " + "; ".join(problems[:20]))
+    unaccepted = unaccepted_type_wide(plan) if require_type_wide_accepted else []
+    if unaccepted:
+        raise PolicyError(
+            f"{len(unaccepted)} statement(s) give a sensitive action a scope for every resource of a type, and nobody accepted them; nothing was changed: "
+            + "; ".join(describe(i) for i in unaccepted[:20])
+            + ". After the first deploy `finalize` replaces most of them by exact ARNs. To apply them as they are, read them and run `validate <plan> --approve --accept-type-wide`"
+        )
 
 
 def guard_plan(plan: dict, account: str, partition: str, known: tuple) -> None:
