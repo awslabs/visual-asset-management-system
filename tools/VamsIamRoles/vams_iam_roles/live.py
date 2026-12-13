@@ -23,10 +23,23 @@ MAX_POLICY_VERSIONS = 5
 OWNER_TAG_KEY = "vams-iam-roles-owner"
 
 
+def deployment_stack(plan: dict) -> str:
+    """The stack that names the deployment: the core stack (the one `inspect` reports first), else the first stack name.
+
+    Every plan of one deployment holds it (the unmapped, mapped, finalized and narrowed plans, and a plan made after a
+    switch that adds or removes another stack), and two deployments in one account never share it.
+    """
+    names = sorted(str(s.get("name", "")) for s in plan["generatedFrom"].get("stacks", []) if isinstance(s, dict))
+    for name in names:
+        if "-core-" in name or name.startswith("vams-core"):
+            return name
+    return names[0] if names else ""
+
+
 def owner_tag_value(plan: dict) -> str:
-    """Names the deployment a role belongs to: account, partition and name prefix, hashed (no new information in IAM)."""
+    """Names the deployment a role belongs to: account, partition, name prefix and core stack name, hashed (no new information in IAM)."""
     generated = plan["generatedFrom"]
-    text = f"{generated['account']}:{generated['partition']}:{plan['options'].get('namePrefix', '')}"
+    text = f"{generated['account']}:{generated['partition']}:{plan['options'].get('namePrefix', '')}:{deployment_stack(plan)}"
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 

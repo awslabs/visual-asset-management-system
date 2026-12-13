@@ -110,9 +110,9 @@ review when synthesis succeeds but the permissions changed.
 
 ## Safety rules
 
--   The trust guard runs on every role of every plan. It refuses a `*` principal, `NotPrincipal`, a wildcard in a
-    principal or condition value, an AWS principal that is not an IAM role ARN of the target account and partition (the account root, a bare account id, an IAM user, an assumed-role session and another partition are refused), a statement without Effect Allow or with an action other than `sts:AssumeRole`, `sts:AssumeRoleWithWebIdentity`, `sts:TagSession` and `sts:SetSourceIdentity`, an ARN outside the target account, a foreign `aws:SourceAccount`, a
-    federated principal other than Cognito identity, a Cognito role without an exact audience condition, and a value
+-   The trust guard runs on every role of every plan. It refuses a `*` principal, `NotPrincipal`, an empty principal, a wildcard in a
+    principal or condition value, a `Service` value that is not a service principal name of the target partition (lower-case DNS labels and `.amazonaws.com`, in `aws-cn` also `.amazonaws.com.cn`; an ARN, an account id, another domain or another partition's suffix is refused), an AWS principal that is not an IAM role ARN of the target account and partition (the account root, a bare account id, an IAM user, an assumed-role session and another partition are refused), a statement without Effect Allow or with an action other than `sts:AssumeRole`, `sts:AssumeRoleWithWebIdentity`, `sts:TagSession` and `sts:SetSourceIdentity`, an ARN outside the target account, a foreign `aws:SourceAccount`, a
+    federated principal other than the target partition's Cognito identity host, a Cognito role without an exact audience condition under plain `StringEquals`, a Cognito audience that is neither the placeholder nor an identity pool of the deployment's core stack, and a value
     that is not a literal. One wildcard is accepted: the resource part of an `aws:SourceArn` under an `ArnLike`
     operator, as CDK writes it for Step Functions (`arn:<partition>:states:<Region>:<account>:stateMachine:*`). The
     account in that ARN must be the plan's account and the same statement must also hold `aws:SourceAccount` equal
@@ -148,8 +148,8 @@ review when synthesis succeeds but the permissions changed.
     attached to a planned role) blocked. A removed role must carry the plan's name prefix followed by `-` and the tool's owner tag (`vams-iam-roles-owner`; a role without it is only touched with `--adopt`, one tagged for another deployment never). `diff --removal-plan` refuses an old plan of another deployment. Keep every plan applied since the last removal pass and pass the others as `--old PLAN`; the live policies hold the union of their statements, and a diff from one plan leaves the rest blocked (`audit` then exits 7 and says so). Tags that
     are not in the plan are left alone.
 -   **The plan file is checked before any write.** `plan`, `finalize`, `narrow` and `diff --removal-plan` write the
-    SHA-256 of the plan file into `<plan>.manifest.json`. `apply` reads the plan once and refuses a plan whose bytes differ from it (exit 4), or
-    from `--plan-sha256`. The manifest sits beside the plan and is not tamper-proof; for production pass the SHA-256 that `validate --approve` prints as `--plan-sha256`. After a deliberate edit run `validate <plan> --approve`: it repeats the checks and, when they
+    SHA-256 of the plan file into `<plan>.manifest.json`. `apply`, `finalize` and `narrow` read the plan once and refuse a plan whose bytes differ from it (exit 4), or
+    from `--plan-sha256`; `diff --removal-plan` checks every plan it reads against its own manifest. A command that writes a new plan also runs the trust guard on the plan it reads and on the plan it writes (exit 5). The manifest sits beside the plan and is not tamper-proof; for production pass the SHA-256 that `validate --approve` prints as `--plan-sha256`. After a deliberate edit run `validate <plan> --approve`: it repeats the checks and, when they
     pass, records the new hash. `apply` also refuses the permissions it will not write. An AWS-managed policy is accepted
     when it is under `service-role/` or on the tool's allow list (`ALLOWED_AWS_MANAGED` in `permissions.py`: the eight
     policies outside `service-role/` that VAMS constructs attach, such as `AWSXrayWriteOnlyAccess`, and a test keeps
@@ -163,8 +163,11 @@ review when synthesis succeeds but the permissions changed.
     the plan lists the statement's SHA-256 under `reviewedAllow` (the message prints it), and `iam:PassRole` on
     `Resource: "*"` is always refused. A wildcard action on a scoped resource (`aoss:*` on the account's collections)
     is not a finding. The rules are a floor; the file hash is the control that the reviewed plan is the one applied.
--   **Trust guard on three levels.** Before the first call, on every trust document of the plan. On the exact document
-    of each trust write. And after the last write, on the live trust document of every role (exit 5). A role is never
+-   **Trust guard on four levels.** Before the first call, on every trust document of the plan. Before the first
+    write, on the live trust document of every existing role: a role whose live trust fails gets no write at all (no
+    tag, policy, attachment or boundary; exit 5) unless the first change to it in the run replaces that trust with the
+    planned one, and a replacement that removes a statement counts only in a removal plan that lists it. On the exact
+    document of each trust write. And after the last write, on the live trust document of every role (exit 5). A role is never
     created or updated with a wildcard or foreign trust, not even for a moment. A value that is not known before the
     first deploy, such as the Cognito identity pool id, is a never-matching placeholder until `narrow` replaces it.
 -   **Idempotent.** The trust document, tags, boundary, attached policies and each policy document (compared by
@@ -181,8 +184,18 @@ review when synthesis succeeds but the permissions changed.
     sizes. Split the plan's policies, or run the removal step first (`diff --removal-plan`, `apply --allow-removal`),
     which writes the planned document and skips the union. `validate --offline` refuses a trust document over 4,096
     characters, the most any account can raise the limit to; the account's own limit stays an `apply` check.
--   **Identity pools are looked up.** A pool id that a plan lists under `knownAudiences` or a live trust document holds is
-    accepted only when `cognito-identity:DescribeIdentityPool` finds it in the account.
+-   **Identity pools are looked up.** A pool id that a plan lists under `knownAudiences`, a narrowing names or a live
+    trust document holds is accepted only when it is an `AWS::Cognito::IdentityPool` resource of the deployment's core
+    stack, the one the owner tag names (`cloudformation:ListStackResources`, nested stacks included, read once and only
+    when a real pool id appears), and `cognito-identity:DescribeIdentityPool` finds it in the account. Another pool of
+    the same account is refused, also when the plan lists the stack that holds it. `narrow` writes only to roles that
+    carry this deployment's owner tag (exit 7 otherwise).
+-   **A shared customer-managed policy is not changed.** `apply` gives an existing customer-managed policy a new
+    version only while no IAM user, group or role other than its planned role has it attached
+    (`iam:ListEntitiesForPolicy`); otherwise it exits 4 and writes nothing.
+-   **The owner tag names the deployment.** `vams-iam-roles-owner` is a hash of the account, partition, name prefix and
+    core stack name, so two deployments with the same prefix in one account do not take over each other's roles. It
+    tells deployments apart and does not prove who created a role; the live trust check above holds for tagged roles too.
 -   **Access Analyzer may be missing.** `validate` says so when IAM Access Analyzer is not available in a partition or
     Region and still runs the offline checks; `--require-access-analyzer` makes that exit 6. A call that Access Analyzer
     refuses (`AccessDeniedException`) is exit 6, not a notice. `validate` runs the permission rules above too.
@@ -210,7 +223,7 @@ A scope for every resource of a type needs a person until `finalize` has run. `f
 
 The IAM actions the AWS commands use: `sts:GetCallerIdentity`, `iam:GetAccountSummary`, `iam:GetRole`, `iam:ListRoleTags`,
 `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListRoles`, `iam:GetPolicy`,
-`iam:GetPolicyVersion`, `iam:ListPolicyVersions` (read); `iam:CreateRole`, `iam:UpdateAssumeRolePolicy`, `iam:TagRole`,
+`iam:GetPolicyVersion`, `iam:ListPolicyVersions`, `iam:ListEntitiesForPolicy` (read); `iam:CreateRole`, `iam:UpdateAssumeRolePolicy`, `iam:TagRole`,
 `iam:PutRolePermissionsBoundary`, `iam:CreatePolicy`, `iam:CreatePolicyVersion`, `iam:AttachRolePolicy`,
 `iam:PutRolePolicy` (write); `iam:DeleteRole`, `iam:DeleteRolePolicy`, `iam:DetachRolePolicy`,
 `iam:DeletePolicy`, `iam:DeletePolicyVersion`, `iam:DeleteRolePermissionsBoundary` (removal plans only);
