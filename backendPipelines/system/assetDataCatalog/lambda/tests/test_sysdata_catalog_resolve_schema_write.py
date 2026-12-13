@@ -86,3 +86,33 @@ def test_a_retried_step_reports_its_own_write_without_writing_again(world):
     again = world.run()
     assert [p for p in schema_puts(world) if p["Key"] == SCHEMA_KEY] == []
     assert again["schema"]["schemaWrite"]["versionId"] == first["versionId"]
+
+
+
+def test_the_first_write_is_if_none_match_and_a_rewrite_is_if_match(world):
+    world.put("a1/data/x.csv", CSV)
+    world.run()
+    first = schema_puts(world)[0]
+    assert first["IfNoneMatch"] == "*" and "IfMatch" not in first
+    world.events.clear()
+    world.put("a1/data/y.csv", b"other,cols\n1,2\n")
+    etag = world.raw.head_object(Bucket=BUCKET, Key=SCHEMA_KEY)["ETag"]
+    world.run(world.state(workflowExecutionId="exec-2", run={"executionId": "exec-2"}))
+    second = [p for p in schema_puts(world) if p["Key"] == SCHEMA_KEY]
+    assert second and second[0]["IfMatch"] == etag and "IfNoneMatch" not in second[0]
+
+
+def test_a_file_written_during_the_run_is_not_replaced(world, monkeypatch):
+    world.put("a1/data/x.csv", CSV)
+    resolve = world.module.catalogResolve
+    real = resolve.read_schema_file
+
+    def read_then_someone_writes(*args, **kwargs):
+        value = real(*args, **kwargs)
+        world.raw.put_object(Bucket=BUCKET, Key=SCHEMA_KEY, Body=b'{"schemaVersion": 1, "tables": []}')
+        return value
+    monkeypatch.setattr(resolve, "read_schema_file", read_then_someone_writes)
+    with pytest.raises(world.module.SchemaFileChanged):
+        world.run()
+    assert world.raw.get_object(Bucket=BUCKET, Key=SCHEMA_KEY)["Body"].read() == \
+        b'{"schemaVersion": 1, "tables": []}'

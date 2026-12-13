@@ -221,7 +221,10 @@ def test_file_index_row_keys_follow_the_infra_list(world):
     columns = _file_index_columns()
     assert columns and "relative_key" in columns
     assert list(result["fileIndexRow"]) == columns
-    assert result["fileIndexRow"]["content_identity"].startswith(("crc64nvme:", "sha256:"))
+    identity = result["fileIndexRow"]["content_identity"]
+    canonical = result["fileRow"]["contentIdentity"]
+    # Both forms come from the same checksum field (L5): the index shows the display form of the row's value.
+    assert canonical and identity == world.keys.display_content_identity(canonical)
     assert result["fileIndexRow"]["schema_hash"] == SH and result["fileIndexRow"]["cataloged_at"]
 
 
@@ -241,7 +244,8 @@ def test_index_only_without_a_checksum_has_no_identity(world):
     assert result["status"] == "ok" and world.s3.named("get_object") == []
     assert row["format"] == "other" and row["table_names"] == [] and row["extension"] == ".glb"
     assert row["start_time_ns"] is None and row["topics"] is None and row["message_count"] is None
-    assert row["content_identity"] is None or row["content_identity"].startswith("crc64nvme:")
+    canonical = result["fileRow"]["contentIdentity"]
+    assert row["content_identity"] == (world.keys.display_content_identity(canonical) if canonical else None)
 
 
 def test_review_focus_1_keys_are_never_encoded(world):
@@ -391,3 +395,54 @@ def test_the_file_row_identity_is_the_plan_form():
     head = {"ChecksumCRC64NVME": "AbC=", "ChecksumType": "FULL_OBJECT"}
     assert module.plan_identity(head) == "CRC64NVME:AbC="
     assert module.plan_identity({"ChecksumType": "COMPOSITE", "ChecksumSHA256": "x"}) is None
+
+
+
+def _part_key(world, key, table_name="runs"):
+    return f"a1/catalog/tables/{table_name}/{'k' * 12}/part-{world.keys.source_key(key)}-00000.parquet"
+
+
+def test_parts_are_written_only_where_no_object_is(world):
+    version = world.put("/data/a.csv", csv_bytes(["id"], [["1"]]))
+    doc = document(table("runs", "csv", [("id", "bigint")], ["data/*.csv"]))
+    world.extract_one(world.item("/data/a.csv", version, tables=["runs"]), doc)
+    assert world.s3.named("put_object")[0]["IfNoneMatch"] == "*"
+
+
+def test_a_retried_item_rewrites_its_own_part(world):
+    version = world.put("/data/a.csv", csv_bytes(["id"], [["1"]]))
+    doc = document(table("runs", "csv", [("id", "bigint")], ["data/*.csv"]))
+    first = world.extract_one(world.item("/data/a.csv", version, tables=["runs"]), doc)
+    again = world.extract_one(world.item("/data/a.csv", version, tables=["runs"]), doc)
+    assert again["status"] == "ok"
+    assert again["tables"][0]["parts"][0]["versionId"] != first["tables"][0]["parts"][0]["versionId"]
+
+
+def test_an_object_of_another_writer_at_the_part_name_is_a_collision(world):
+    version = world.put("/data/a.csv", csv_bytes(["id"], [["1"]]))
+    world.raw.put_object(Bucket=BUCKET, Key=_part_key(world, "/data/a.csv"), Body=b"someone else's")
+    doc = document(table("runs", "csv", [("id", "bigint")], ["data/*.csv"]))
+    result = world.extract_one(world.item("/data/a.csv", version, tables=["runs"]), doc)
+    assert (result["status"], result["reason"]) == ("skipped", "partNameCollision")
+    body = world.raw.get_object(Bucket=BUCKET, Key=_part_key(world, "/data/a.csv"))["Body"].read()
+    assert body == b"someone else's"
+
+
+def test_a_delete_marker_version_is_a_missing_source(world):
+    from botocore.exceptions import ClientError
+    version = world.put("/data/a.csv", csv_bytes(["id"], [["1"]]))
+
+    def marker(**kwargs):
+        raise ClientError({"Error": {"Code": "MethodNotAllowed", "Message": "x"}}, "HeadObject")
+    world.s3.client.head_object = marker
+    doc = document(table("runs", "csv", [("id", "bigint")], ["data/*.csv"]))
+    result = world.extract_one(world.item("/data/a.csv", version, tables=["runs"]), doc)
+    assert (result["status"], result["reason"]) == ("skipped", "sourceVersionMissing")
+
+
+def test_a_fargate_item_above_its_bound_names_the_extractor(world):
+    version = world.put("/data/a.csv", csv_bytes(["id"], [["1"]] * 50))
+    doc = document(table("runs", "csv", [("id", "bigint")], ["data/*.csv"]))
+    limits = world.extract.Limits(max_file_bytes=10, too_large_reason="fileTooLargeForExtractor")
+    result = world.extract_one(world.item("/data/a.csv", version, tables=["runs"]), doc, limits=limits)
+    assert result["reason"] == "fileTooLargeForExtractor"

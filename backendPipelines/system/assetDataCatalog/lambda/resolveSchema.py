@@ -85,6 +85,12 @@ class AuxiliaryPrefixInvalid(Exception):
     """The run's auxiliary prefix does not name the deployment's auxiliary bucket."""
 
 
+class SchemaFileChanged(Exception):
+    """``catalog/schema.json`` changed (or appeared) between this step's read and its write: the conditional put
+    answered 412 and nothing was written. The run fails through the error handler; the change that caused it (an
+    upload or a concurrent run) starts the next run, which resolves the new file."""
+
+
 def _error_code(error: ClientError) -> str:
     return error.response.get("Error", {}).get("Code", "")
 
@@ -264,17 +270,18 @@ def _list_latest_versions(bucket: str, asset_root: str) -> List[Dict[str, Any]]:
 
 
 def _file_rows(database_id: str, asset_id: str) -> Dict[str, List[Dict[str, Any]]]:
-    """The asset's ``FILE#`` rows by ``relativeFileKey``, every page."""
+    """The asset's ``FILE#`` rows and failed-file markers (``FAILED#``) by ``relativeFileKey``, every page."""
     rows: Dict[str, List[Dict[str, Any]]] = {}
-    for item in _query_file_rows(database_id, asset_id):
-        rows.setdefault(item.get("relativeFileKey", ""), []).append(item)
+    for prefix in (catalogPlan.FILE_RECORD_PREFIX, catalogPlan.FAILED_RECORD_PREFIX):
+        for item in _query_file_rows(database_id, asset_id, prefix):
+            rows.setdefault(item.get("relativeFileKey", ""), []).append(item)
     return rows
 
 
-def _query_file_rows(database_id: str, asset_id: str):
+def _query_file_rows(database_id: str, asset_id: str, prefix: str = catalogPlan.FILE_RECORD_PREFIX):
     arguments: Dict[str, Any] = {"KeyConditionExpression": Key(catalogState.PARTITION_ATTRIBUTE).eq(
         catalogState.partition_key(database_id, asset_id)) & Key(catalogState.SORT_ATTRIBUTE).begins_with(
-        catalogPlan.FILE_RECORD_PREFIX), "ConsistentRead": True}
+        prefix), "ConsistentRead": True}
     while True:
         page = state_table.query(**arguments)
         for item in page.get("Items") or []:
@@ -475,7 +482,15 @@ def lambda_handler(state, context=None):
                                       _now_iso())
         stamp = catalogWrites.catalog_stamp(database_id, asset_id, state.get("changeUserId"),
                                             state.get("workflowExecutionId") or run.get("executionId"))
-        record = catalogWrites.put_stamped_object(s3, bucket, root + catalogResolve.SCHEMA_RELATIVE_KEY, body, stamp)
+        try:
+            # Written only over the version this step read (If-Match on its ETag), or only where no file is
+            # (If-None-Match), so a user edit or another run's write in between is never replaced.
+            record = catalogWrites.put_stamped_object(
+                s3, bucket, root + catalogResolve.SCHEMA_RELATIVE_KEY, body, stamp,
+                if_none_match=schema_file is None,
+                if_match=(schema_file.etag or None) if schema_file is not None else None)
+        except catalogWrites.ObjectExists:
+            raise SchemaFileChanged("catalog/schema.json changed during the run") from None
         schema_write = {"key": record["key"], "versionId": record["versionId"], "bytes": record["bytes"]}
         schema_version_id = record["versionId"]
     elif _written_by_this_run(schema_file, state):
@@ -486,6 +501,7 @@ def lambda_handler(state, context=None):
         itemCount=len(items), leftForLaterRun=len(later), laterRunS3Key=plan_prefix + LATER_RUN_NAME,
         counts={"considered": plan.counts["considered"], "leftForLaterRun": len(later),
                 "skippedAlreadyCatalogued": plan.counts["skippedAlreadyCatalogued"],
+                "skippedPreviouslyFailed": plan.counts.get("skippedPreviouslyFailed", 0),
                 "emptySegment": len(empty_segment),
                 "inferenceSkipped": resolution.skipped_total + len(plan.skipped), "unmatched": len(unmatched)},
         schema={"schemaHash": planning_hash, "schemaSource": resolution.schema_source,

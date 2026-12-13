@@ -19,7 +19,9 @@ Outcomes:
 
 * ``ok``: the parts of every table the file feeds were written (none for a file with no rows).
 * ``skipped`` with a reason: a condition of the data (``emptyFile``, ``csvRaggedRows``, ``csvNoHeader``,
-  ``truncatedContainer``, ``unreadableFile``, ``fileTooLargeForLambda``, ``sourceVersionMissing``). The file still
+  ``truncatedContainer``, ``unreadableFile``, ``extractLimitExceeded`` (a bound of a reader, the decoded-bytes
+  budget or the memory ceiling), ``fileTooLargeForLambda`` or, on the Fargate extractor,
+  ``fileTooLargeForExtractor``, ``sourceVersionMissing``, ``partNameCollision``). The file still
   gets its ``fileRow`` and ``fileIndexRow``, so it is catalogued with no rows and listed in the report.
 * ``failed`` with a reason: ``schemaIncompatible`` (an ``inPlaceCheck`` mismatch) or ``extractTimeout`` (the item
   reached ``limits.seconds``).
@@ -44,22 +46,26 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from botocore.exceptions import ClientError
 
 import catalogLayout
 import dataCatalogKeys
-from catalogConstants import (ITEM_STATUS_FAILED, ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_EXTRACT_TIMEOUT,
-                              REASON_FILE_TOO_LARGE_FOR_LAMBDA, REASON_SCHEMA_INCOMPATIBLE,
-                              REASON_SOURCE_VERSION_MISSING)
+from catalogConstants import (ITEM_STATUS_FAILED, ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_EXTRACT_LIMIT_EXCEEDED,
+                              REASON_EXTRACT_TIMEOUT, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
+                              REASON_FILE_TOO_LARGE_FOR_LAMBDA, REASON_PART_NAME_COLLISION,
+                              REASON_SCHEMA_INCOMPATIBLE, REASON_SOURCE_VERSION_MISSING)
 from catalogInference import (MCAP_CHANNEL_LIMIT, MCAP_CHUNK_BYTES_LIMIT, MCAP_MAGIC, MCAP_RECORD_LIMIT,
                               BAG_MAGIC, PARQUET_THRIFT_CONTAINER_LIMIT, PARQUET_THRIFT_STRING_LIMIT,
                               REASON_CSV_NO_HEADER, REASON_CSV_RAGGED, REASON_EMPTY_FILE, REASON_TRUNCATED,
-                              REASON_UNREADABLE, sanitise_column_name)
-from catalogMessages import ChannelDecoder, MessageDecodeError
+                              REASON_UNREADABLE, MAX_COLUMNS)
+from catalogMessages import ChannelDecoder, ElementBudget, MessageDecodeError, sanitise_name_linear
 from catalogSchema import EXTRACTOR_COLUMNS
-from catalogWrites import WriteRecord, copy_stamped_object, put_stamped_object  # noqa: F401 - copy for reuse
+from catalogWrites import WriteRecord, put_stamped_object
+from catalogWrites import ObjectExists
 from dataCatalogGlueTypes import HiveType, parse_hive_type
+from dataCatalogKeys import display_content_identity
 
 # ---------------------------------------------------------------------------------------------------------------
 # Bounds. Every one is a named constant with a boundary test.
@@ -83,8 +89,34 @@ STRING_VALUE_BYTES_LIMIT = 16 * 1024 * 1024    # one string cell; a longer value
 REUSE_PART_ROWS = ROWS_PER_BATCH
 CHECK_EVERY_ROWS = 1024                 # the deadline is checked this often
 NESTED_BYTES_LIMIT = 65536              # a nested byte sequence stored as numbers (OI-A05's 64 KiB)
-# Buffered source bytes (message payloads) that flush a batch, so large messages cannot fill memory.
+# Buffered decoded bytes (the weight each reader charges per row) that flush a batch.
 BUFFER_BYTES_LIMIT = ROW_GROUP_MAX_BYTES
+# CSV: one physical line read at a time (a newline-free file never fills memory), and the header width.
+CSV_LINE_BYTES_LIMIT = 16 * 1024 * 1024
+CSV_HEADER_COLUMNS_LIMIT = MAX_COLUMNS * 32
+# Parquet: a column chunk (the most one page can decompress to) and a row group's selected columns are refused
+# above these before any page is read; a batch holds at most PARQUET_BATCH_BYTES of decoded values, sized from the
+# chunk sizes (a dictionary-encoded value can be as large as its chunk, so such a column costs its chunk per row).
+PARQUET_CHUNK_BYTES_LIMIT = 256 * 1024 * 1024
+PARQUET_ROW_GROUP_READ_BYTES_LIMIT = 1024 * 1024 * 1024
+PARQUET_BATCH_BYTES = 64 * 1024 * 1024
+PARQUET_BATCH_ROWS = 8192
+# MCAP: schema records kept, and their bytes, per file (inference reads the same bounds).
+MCAP_SCHEMA_COUNT_LIMIT = MCAP_CHANNEL_LIMIT
+MCAP_SCHEMA_TOTAL_BYTES_LIMIT = 8 * 1024 * 1024
+# A decoded element of a message costs about this much memory once it is a Python value.
+ELEMENT_WEIGHT_BYTES = 48
+# Resident memory the extractor may reach before an item is ended with REASON_EXTRACT_LIMIT_EXCEEDED (Lambda 4,096
+# MB, Fargate 16 GiB; the rest is the runtime, pyarrow's pools and the part writers).
+LAMBDA_MEMORY_BYTES = 3 * 1024 * 1024 * 1024
+FARGATE_MEMORY_BYTES = 12 * 1024 * 1024 * 1024
+# Decoded bytes one item may produce: DECODED_EXPANSION times the file's size, at least DECODED_FLOOR_BYTES and at
+# most the Limits value. A small file can expand without bound (a dictionary entry repeated by every row, a
+# compressed page), so the budget follows the file, not the deployment.
+DECODED_EXPANSION = 32
+DECODED_FLOOR_BYTES = 1024 * 1024 * 1024
+LAMBDA_DECODED_BYTES = 256 * 1024 * 1024 * 1024
+FARGATE_DECODED_BYTES = 2048 * 1024 * 1024 * 1024
 
 FILE_FORMATS = {".parquet": "parquet", ".csv": "csv", ".jsonl": "jsonl", ".ndjson": "jsonl", ".mcap": "mcap",
                 ".bag": "bag"}
@@ -121,21 +153,60 @@ class Limits:
     part_bytes: int = PART_MAX_BYTES
     seconds: float = LAMBDA_ITEM_SECONDS
     rows_per_batch: int = ROWS_PER_BATCH
+    memory_bytes: int = LAMBDA_MEMORY_BYTES
+    decoded_bytes: int = LAMBDA_DECODED_BYTES
+    too_large_reason: str = REASON_FILE_TOO_LARGE_FOR_LAMBDA
 
 
 LAMBDA_LIMITS = Limits()
-FARGATE_LIMITS = Limits(max_file_bytes=FARGATE_MAX_FILE_BYTES, seconds=FARGATE_ITEM_SECONDS)
+FARGATE_LIMITS = Limits(max_file_bytes=FARGATE_MAX_FILE_BYTES, seconds=FARGATE_ITEM_SECONDS,
+                        memory_bytes=FARGATE_MEMORY_BYTES, decoded_bytes=FARGATE_DECODED_BYTES,
+                        too_large_reason=REASON_FILE_TOO_LARGE_FOR_EXTRACTOR)
 
 _clock: Callable[[], float] = time.monotonic
+_PAGE_BYTES = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+
+
+def resident_bytes() -> int:
+    """The process's resident memory now (``/proc/self/statm``), or 0 where it cannot be read."""
+    try:
+        with open("/proc/self/statm", "rb") as handle:
+            return int(handle.read().split()[1]) * _PAGE_BYTES
+    except (OSError, ValueError, IndexError):
+        return 0
 
 
 class _Deadline:
-    def __init__(self, seconds: float):
+    """The item's guard: its deadline, its resident-memory ceiling and its decoded-bytes budget. ``check`` runs in
+    every read loop; ``charge`` takes the decoded bytes each row adds. Every allocation a reader can size from the
+    file (a page, a batch, an array) is checked against its own bound before it happens; this guard is the backstop
+    that ends the item as a skip before the runtime runs out of memory."""
+
+    def __init__(self, seconds: float, memory_bytes: int = 0, decoded_bytes: int = 0):
         self.end = _clock() + seconds
+        self.memory_bytes = memory_bytes
+        self.decoded_left = decoded_bytes
 
     def check(self):
         if _clock() > self.end:
             raise _Timeout()
+        if self.memory_bytes and resident_bytes() > self.memory_bytes:
+            raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+
+    def charge(self, weight: int):
+        if self.decoded_left:
+            self.decoded_left -= weight
+            if self.decoded_left <= 0:
+                raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+
+
+def _guard(limits: Limits) -> _Deadline:
+    return _Deadline(limits.seconds, limits.memory_bytes, limits.decoded_bytes)
+
+
+def decoded_budget(limits: Limits, size: int) -> int:
+    """The decoded bytes one file of ``size`` bytes may produce."""
+    return min(limits.decoded_bytes, max(DECODED_FLOOR_BYTES, DECODED_EXPANSION * max(0, size)))
 
 
 def _code(error: ClientError) -> str:
@@ -143,6 +214,8 @@ def _code(error: ClientError) -> str:
 
 
 _MISSING = ("NoSuchKey", "NoSuchVersion", "404", "NotFound")
+# A pinned version that is a delete marker answers 405 to a HEAD or GET by version: the version is gone too.
+_GONE = _MISSING + ("MethodNotAllowed", "405")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -217,7 +290,14 @@ def _to_string(value: Any) -> Optional[str]:
             return None
     else:
         text = str(value)
-    return text if len(text) <= STRING_VALUE_BYTES_LIMIT else None
+    if len(text) > STRING_VALUE_BYTES_LIMIT:
+        return None
+    if not text.isascii():
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            return None  # a lone surrogate (JSON "\\ud800") is not text Parquet can store
+    return text
 
 
 def _json_default(value: Any):
@@ -354,7 +434,7 @@ def _sanitised(value: Dict[Any, Any]) -> Dict[str, Any]:
     taken: set = set()
     out: Dict[str, Any] = {}
     for position, (key, item) in enumerate(value.items(), start=1):
-        name = sanitise_column_name(str(key), taken, position)
+        name = sanitise_name_linear(str(key), taken, position)
         taken.add(name)
         out[name] = item
     return out
@@ -396,8 +476,8 @@ class PartWriter:
         self.time_max: Optional[int] = None
 
     def add(self, row: Dict[str, Any], weight: int = 0):
-        """Buffer one row; ``weight`` is the source bytes behind it (a message payload), so a batch of large
-        messages flushes at ``BUFFER_BYTES_LIMIT`` (or the row-group bound, when smaller) rather than at the row
+        """Buffer one row; ``weight`` is the decoded bytes behind it (each reader's estimate), so a batch of large
+        rows flushes at ``BUFFER_BYTES_LIMIT`` (or the row-group bound, when smaller) rather than at the row
         count."""
         self.rows.append(row)
         self.row_count += 1
@@ -420,7 +500,10 @@ class PartWriter:
             if name == self.time_column:
                 for value in values:
                     self._observe_time(value)
-            arrays.append(pa.array(values, type=field.type))
+            try:
+                arrays.append(pa.array(values, type=field.type))
+            except (pa.ArrowException, UnicodeError, OverflowError) as exc:
+                raise _Skip(REASON_UNREADABLE) from exc
         return pa.Table.from_arrays(arrays, schema=self.schema)
 
     def _open(self):
@@ -493,18 +576,18 @@ def _head(s3: Any, bucket: str, key: str, version_id: str) -> Dict[str, Any]:
     try:
         return s3.head_object(Bucket=bucket, Key=key, VersionId=version_id, ChecksumMode="ENABLED")
     except ClientError as error:
-        if _code(error) in _MISSING:
+        if _code(error) in _GONE:
             raise _Skip(REASON_SOURCE_VERSION_MISSING) from None
         raise ExtractReadError("the source head failed") from error
 
 
 def _download(s3: Any, bucket: str, key: str, version_id: str, path: str, limit: int,
-              deadline: _Deadline) -> Tuple[int, str]:
+              deadline: _Deadline, too_large_reason: str = REASON_FILE_TOO_LARGE_FOR_LAMBDA) -> Tuple[int, str]:
     """Stream the pinned version to ``path``: ``(bytes, sha256 hex)``. Above ``limit`` the file is skipped."""
     try:
         response = s3.get_object(Bucket=bucket, Key=key, VersionId=version_id)
     except ClientError as error:
-        if _code(error) in _MISSING:
+        if _code(error) in _GONE:
             raise _Skip(REASON_SOURCE_VERSION_MISSING) from None
         raise ExtractReadError("the source read failed") from error
     digest, total = hashlib.sha256(), 0
@@ -518,7 +601,7 @@ def _download(s3: Any, bucket: str, key: str, version_id: str, path: str, limit:
                     break
                 total += len(chunk)
                 if total > limit:
-                    raise _Skip(REASON_FILE_TOO_LARGE_FOR_LAMBDA)
+                    raise _Skip(too_large_reason)
                 digest.update(chunk)
                 handle.write(chunk)
     except (_Skip, _Timeout):
@@ -550,11 +633,12 @@ def plan_identity(head: Dict[str, Any]) -> Optional[str]:
 
 
 def content_identity(head: Dict[str, Any], sha256_hex: Optional[str]) -> Optional[str]:
-    """``crc64nvme:<base64>`` for a full-object CRC64NVME checksum, else ``sha256:<hex>`` of the bytes read, else
-    ``None`` (spec 4.4)."""
-    value = head.get("ChecksumCRC64NVME")
-    if value and head.get("ChecksumType", "FULL_OBJECT") == "FULL_OBJECT":
-        return f"crc64nvme:{value}"
+    """The ``file_index.content_identity`` display value (spec 4.4): the display form of the same checksum the
+    ``FILE#`` row carries (``dataCatalogKeys.display_content_identity`` of ``plan_identity``), else
+    ``sha256:<hex>`` of the bytes read, else ``None``. It is never compared; the canonical form is."""
+    canonical = plan_identity(head)
+    if canonical:
+        return display_content_identity(canonical)
     return f"sha256:{sha256_hex}" if sha256_hex else None
 
 
@@ -567,6 +651,46 @@ def _column_lookup(table: Dict[str, Any]) -> Dict[str, str]:
     return {column["name"].lower(): column["name"] for column in table.get("columns") or []}
 
 
+def _csv_lines(path: str, deadline: _Deadline) -> Iterator[str]:
+    """The file's physical lines, each at most ``CSV_LINE_BYTES_LIMIT`` bytes (a longer one ends the file as
+    ``extractLimitExceeded``), decoded as UTF-8 with the BOM of the first line dropped."""
+    with open(path, "rb") as handle:
+        first = True
+        number = 0
+        while True:
+            line = handle.readline(CSV_LINE_BYTES_LIMIT + 1)
+            if not line:
+                return
+            if len(line) > CSV_LINE_BYTES_LIMIT:
+                raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+            number += 1
+            if number % CHECK_EVERY_ROWS == 0:
+                deadline.check()
+            deadline.charge(len(line))
+            if first:
+                first = False
+                if line.startswith(b"\xef\xbb\xbf"):
+                    line = line[3:]
+            yield line.decode("utf-8")
+
+
+def _csv_header_names(first: List[str], declared: List[str], lookup: Dict[str, str], deadline: _Deadline
+                      ) -> List[Optional[str]]:
+    if len(first) > CSV_HEADER_COLUMNS_LIMIT:
+        raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+    declared_names = set(declared)
+    taken: set = set(EXTRACTOR_COLUMNS)
+    names: List[Optional[str]] = []
+    for position, cell in enumerate(first, start=1):
+        if position % CHECK_EVERY_ROWS == 0:
+            deadline.check()
+        exact = lookup.get(cell.strip().lower())
+        name = exact or sanitise_name_linear(cell.strip(), taken, position)
+        taken.add(name)
+        names.append(name if name in declared_names else None)
+    return names
+
+
 def _read_csv(path: str, table: Dict[str, Any], deadline: _Deadline) -> Iterator[Dict[str, Any]]:
     options = table.get("csv") or {}
     header = options.get("header", True)
@@ -575,40 +699,33 @@ def _read_csv(path: str, table: Dict[str, Any], deadline: _Deadline) -> Iterator
     previous_limit = csv.field_size_limit()
     csv.field_size_limit(CSV_FIELD_BYTES_LIMIT)
     try:
-        with open(path, "r", encoding="utf-8-sig", errors="strict", newline="") as handle:
-            reader = csv.reader(handle, delimiter=options.get("separatorChar", ","),
-                                quotechar=options.get("quoteChar", '"'), escapechar=options.get("escapeChar"),
-                                strict=False)
-            try:
-                first = next(reader, None)
-                if first is None:
-                    return
-                if header:
-                    taken: set = set(EXTRACTOR_COLUMNS)
-                    names: List[Optional[str]] = []
-                    for position, cell in enumerate(first, start=1):
-                        exact = lookup.get(cell.strip().lower())
-                        name = exact or sanitise_column_name(cell.strip(), taken, position)
-                        taken.add(name)
-                        names.append(name if name in declared else None)
-                    if not any(names):
-                        raise _Skip(REASON_CSV_NO_HEADER)
-                    width = len(first)
-                    pending: List[List[str]] = []
-                else:
-                    names = list(declared)
-                    width = len(first)
-                    pending = [first]
-                for number, row in enumerate(_chain(pending, reader)):
-                    if number % CHECK_EVERY_ROWS == 0:
-                        deadline.check()
-                    if not row:
-                        continue
-                    if len(row) != width:
-                        raise _Skip(REASON_CSV_RAGGED)
-                    yield {name: (cell if cell != "" else None) for name, cell in zip(names, row) if name}
-            except csv.Error as exc:
-                raise _Skip(REASON_UNREADABLE) from exc
+        reader = csv.reader(_csv_lines(path, deadline), delimiter=options.get("separatorChar", ","),
+                            quotechar=options.get("quoteChar", '"'), escapechar=options.get("escapeChar"),
+                            strict=False)
+        try:
+            first = next(reader, None)
+            if first is None:
+                return
+            if header:
+                names = _csv_header_names(first, declared, lookup, deadline)
+                if not any(names):
+                    raise _Skip(REASON_CSV_NO_HEADER)
+                width = len(first)
+                pending: List[List[str]] = []
+            else:
+                names = list(declared)
+                width = len(first)
+                pending = [first]
+            for number, row in enumerate(_chain(pending, reader)):
+                if number % CHECK_EVERY_ROWS == 0:
+                    deadline.check()
+                if not row:
+                    continue
+                if len(row) != width:
+                    raise _Skip(REASON_CSV_RAGGED)
+                yield {name: (cell if cell != "" else None) for name, cell in zip(names, row) if name}
+        except csv.Error as exc:
+            raise _Skip(REASON_UNREADABLE) from exc
     except UnicodeDecodeError as exc:
         raise _Skip(REASON_UNREADABLE) from exc
     finally:
@@ -637,6 +754,7 @@ def _read_jsonl(path: str, table: Dict[str, Any], deadline: _Deadline) -> Iterat
             number += 1
             if number % CHECK_EVERY_ROWS == 0:
                 deadline.check()
+            deadline.charge(len(line))
             if number == 1 and line.startswith(b"\xef\xbb\xbf"):
                 line = line[3:]
             if not line.strip():
@@ -655,18 +773,79 @@ def _read_jsonl(path: str, table: Dict[str, Any], deadline: _Deadline) -> Iterat
             yield row
 
 
-def _read_parquet(path: str, table: Dict[str, Any], deadline: _Deadline, limits: Limits
-                  ) -> Iterator[Dict[str, Any]]:
-    lookup = _column_lookup(table)
-    try:
-        parquet_file = pq.ParquetFile(path, thrift_string_size_limit=PARQUET_THRIFT_STRING_LIMIT,
-                                      thrift_container_size_limit=PARQUET_THRIFT_CONTAINER_LIMIT)
-        selected = [name for name in parquet_file.schema_arrow.names if name.lower() in lookup]
-        for batch in parquet_file.iter_batches(batch_size=max(1, min(limits.rows_per_batch, 8192)),
+def _decoded_bytes(column: Any) -> int:
+    """The bytes a column of a batch holds once its values are plain: a dictionary-encoded string or binary column
+    is measured as the sum of its entries' lengths over the rows (in Arrow, nothing materialised), any other
+    column by its buffers."""
+    if pa.types.is_dictionary(column.type):
+        value_type = column.type.value_type
+        if pa.types.is_string(value_type) or pa.types.is_binary(value_type) or \
+                pa.types.is_large_string(value_type) or pa.types.is_large_binary(value_type):
+            lengths = pc.binary_length(column.dictionary).fill_null(0)
+            total = pc.sum(pc.take(lengths, column.indices.fill_null(0))).as_py()
+            return int(total or 0) + column.nbytes
+    return column.nbytes
+
+
+def parquet_batches(path: str, deadline: _Deadline, selected_lower: Optional[set] = None
+                    ) -> Iterator[Tuple[pa.RecordBatch, int]]:
+    """``(batch, decoded bytes per row)`` over a Parquet file, one row group at a time, each allocation bounded
+    before it happens: a row group whose selected column chunks pass ``PARQUET_CHUNK_BYTES_LIMIT`` (one chunk, the
+    most one page can decompress to) or ``PARQUET_ROW_GROUP_READ_BYTES_LIMIT`` (all of them) ends the file as
+    ``extractLimitExceeded`` before a page is read. Dictionary-encoded string columns are read as dictionaries,
+    so a batch costs its entries once; the decoded size of each batch is measured in Arrow and the batch is cut
+    into slices of about ``PARQUET_BATCH_BYTES`` before any value becomes a Python object. The guard is charged
+    with every slice's decoded bytes, so a dictionary entry repeated by every row ends the file at the item's
+    decoded budget."""
+    probe = pq.ParquetFile(path, thrift_string_size_limit=PARQUET_THRIFT_STRING_LIMIT,
+                           thrift_container_size_limit=PARQUET_THRIFT_CONTAINER_LIMIT)
+    names = probe.schema_arrow.names
+    selected = [n for n in names if selected_lower is None or n.lower() in selected_lower]
+    metadata = probe.metadata
+    roots = [metadata.schema.column(i).path.split(".", 1)[0] for i in range(metadata.num_columns)]
+    selected_set = set(selected)
+    wanted = [i for i, root in enumerate(roots) if root in selected_set]
+    dictionary_columns = sorted({roots[i] for i in wanted
+                                 if metadata.schema.column(i).physical_type == "BYTE_ARRAY"
+                                 and "." not in metadata.schema.column(i).path})
+    parquet_file = pq.ParquetFile(path, thrift_string_size_limit=PARQUET_THRIFT_STRING_LIMIT,
+                                  thrift_container_size_limit=PARQUET_THRIFT_CONTAINER_LIMIT,
+                                  read_dictionary=dictionary_columns or None, pre_buffer=False,
+                                  buffer_size=1 << 20)
+    for group in range(metadata.num_row_groups):
+        deadline.check()
+        row_group = metadata.row_group(group)
+        total = 0
+        for index in wanted:
+            size = int(row_group.column(index).total_uncompressed_size or 0)
+            if size > PARQUET_CHUNK_BYTES_LIMIT:
+                raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+            total += size
+        if total > PARQUET_ROW_GROUP_READ_BYTES_LIMIT:
+            raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+        for batch in parquet_file.iter_batches(batch_size=PARQUET_BATCH_ROWS, row_groups=[group],
                                                columns=selected or None, use_threads=False):
             deadline.check()
+            if batch.num_rows == 0:
+                continue
+            decoded = sum(_decoded_bytes(column) for column in batch.columns)
+            per_row = max(1, -(-decoded // batch.num_rows))
+            step = max(1, min(batch.num_rows, PARQUET_BATCH_BYTES // per_row))
+            for start in range(0, batch.num_rows, step):
+                piece = batch.slice(start, step)
+                deadline.charge(per_row * piece.num_rows)
+                deadline.check()
+                yield piece, per_row
+
+
+def _read_parquet(path: str, table: Dict[str, Any], deadline: _Deadline, limits: Limits
+                  ) -> Iterator[Tuple[Dict[str, Any], int]]:
+    lookup = _column_lookup(table)
+    try:
+        for batch, per_row in parquet_batches(path, deadline, set(lookup)):
             for record in batch.to_pylist():
-                yield {lookup[name.lower()]: value for name, value in record.items() if name.lower() in lookup}
+                yield ({lookup[name.lower()]: value for name, value in record.items() if name.lower() in lookup},
+                       per_row)
     except (_Timeout, _Skip):
         raise
     except (pa.ArrowException, OSError, ValueError, TypeError, MemoryError, OverflowError, KeyError,
@@ -699,16 +878,21 @@ def _tables_by_topic(tables: List[Dict[str, Any]]) -> Callable[[str], List[Dict[
 
 
 def _message_row(decoder: Optional[ChannelDecoder], data: bytes, log_time: int, publish_time: int,
-                 sequence: int, stats: _ContainerStats) -> Dict[str, Any]:
+                 sequence: int, stats: _ContainerStats, deadline: _Deadline) -> Tuple[Dict[str, Any], int]:
+    """The message's row and its decoded weight. The decode runs under one element budget whose guard is the
+    item's deadline and memory check."""
     row: Dict[str, Any] = {}
+    budget = ElementBudget(check=deadline.check)
     if decoder is not None:
         try:
-            row = decoder.decode(data)
+            row = decoder.decode(data, budget)
         except MessageDecodeError:
             stats.undecoded += 1
             row = {}
     row.update(payload_bytes=len(data), log_time_ns=log_time, publish_time_ns=publish_time, sequence=sequence)
-    return row
+    weight = len(data) + budget.used * ELEMENT_WEIGHT_BYTES
+    deadline.charge(weight)
+    return row, weight
 
 
 def _decompress(compression: str, data: bytes, uncompressed: int) -> bytes:
@@ -822,6 +1006,8 @@ def _read_mcap(path: str, size: int, tables: List[Dict[str, Any]], deadline: _De
         raise _Skip(REASON_TRUNCATED)
     tables_for = _tables_by_topic(tables)
     schemas: Dict[int, Tuple[str, str, bytes]] = {}
+    schema_bytes = 0
+    decoders: Dict[int, Optional[ChannelDecoder]] = {}
     channels: Dict[int, Tuple[str, Optional[ChannelDecoder], List[Dict[str, Any]]]] = {}
     try:
         for count, (opcode, body) in enumerate(_McapFile(path, size).records(deadline)):
@@ -836,6 +1022,11 @@ def _read_mcap(path: str, size: int, tables: List[Dict[str, Any]], deadline: _De
                 if position + 4 > len(body):
                     raise _Skip(REASON_TRUNCATED)
                 (data_length,) = struct.unpack_from("<I", body, position)
+                if schema_id in schemas:
+                    continue  # the summary repeats a schema record; the first one stands
+                schema_bytes += data_length
+                if len(schemas) >= MCAP_SCHEMA_COUNT_LIMIT or schema_bytes > MCAP_SCHEMA_TOTAL_BYTES_LIMIT:
+                    raise _Skip(REASON_UNREADABLE)
                 schemas[schema_id] = (name, encoding, body[position + 4:position + 4 + data_length])
             elif opcode == _MCAP_CHANNEL:
                 if len(body) < 4:
@@ -845,9 +1036,10 @@ def _read_mcap(path: str, size: int, tables: List[Dict[str, Any]], deadline: _De
                 if channel_id not in channels:
                     if len(channels) >= MCAP_CHANNEL_LIMIT:
                         raise _Skip(REASON_UNREADABLE)
-                    schema = schemas.get(schema_id)
-                    decoder = ChannelDecoder(*schema) if schema else None
-                    channels[channel_id] = (topic, decoder, tables_for(topic))
+                    if schema_id not in decoders:
+                        schema = schemas.get(schema_id)
+                        decoders[schema_id] = ChannelDecoder(*schema) if schema else None
+                    channels[channel_id] = (topic, decoders[schema_id], tables_for(topic))
             elif opcode == _MCAP_MESSAGE:
                 if len(body) < 22:
                     raise _Skip(REASON_TRUNCATED)
@@ -859,9 +1051,9 @@ def _read_mcap(path: str, size: int, tables: List[Dict[str, Any]], deadline: _De
                 stats.observe(topic, log_time)
                 if not targets:
                     continue
-                row = _message_row(decoder, body[22:], log_time, publish_time, sequence, stats)
+                row, weight = _message_row(decoder, body[22:], log_time, publish_time, sequence, stats, deadline)
                 for table in targets:
-                    yield table, row
+                    yield table, row, weight
     except (_Skip, _Timeout):
         raise
     except (struct.error, ValueError, MemoryError, OverflowError) as exc:
@@ -924,6 +1116,7 @@ def _read_bag(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Dea
             raise _Skip(REASON_UNREADABLE)
         topic = header.get("topic", b"").decode("utf-8", "replace")
         fields = _bag_fields(data)
+        deadline.check()
         decoder = ChannelDecoder(fields.get("type", b"").decode("utf-8", "replace"), "ros1msg",
                                  fields.get("message_definition", b""))
         connections[conn] = (topic, decoder, tables_for(topic))
@@ -941,8 +1134,8 @@ def _read_bag(path: str, size: int, tables: List[Dict[str, Any]], deadline: _Dea
         stats.observe(topic, log_time)
         if not targets:
             return []
-        row = _message_row(decoder, data, log_time, log_time, stats.topics[topic] - 1, stats)
-        return [(table, row) for table in targets]
+        row, weight = _message_row(decoder, data, log_time, log_time, stats.topics[topic] - 1, stats, deadline)
+        return [(table, row, weight) for table in targets]
 
     try:
         with open(path, "rb") as handle:
@@ -1053,12 +1246,36 @@ def _result(status: str, item: Dict[str, Any], reason: Optional[str] = None, **v
 
 def _upload(s3: Any, bucket: str, run: Dict[str, Any], table_name: str, parts: List[Tuple[str, str]],
             stamp: Dict[str, str]) -> List[WriteRecord]:
+    """Each part is put with ``If-None-Match: *``. A part already there is this execution's own (a retried step):
+    it is put again and the earlier version is purged by the commit; any other object at the name is a
+    collision and ends the item as ``partNameCollision``."""
     folder = run["assetRoot"] + catalogLayout.run_folder(table_name, run["runKey"])
     records = []
     for name, path in parts:
+        key = folder + name
         with open(path, "rb") as handle:
-            records.append(put_stamped_object(s3, bucket, folder + name, handle, stamp, size=os.path.getsize(path)))
+            try:
+                records.append(put_stamped_object(s3, bucket, key, handle, stamp, size=os.path.getsize(path),
+                                                  if_none_match=True))
+                continue
+            except ObjectExists:
+                pass
+        if _stamp_execution(s3, bucket, key) != stamp.get("vams-changeworkflowexecutionid"):
+            raise _Skip(REASON_PART_NAME_COLLISION)
+        with open(path, "rb") as handle:
+            records.append(put_stamped_object(s3, bucket, key, handle, stamp, size=os.path.getsize(path)))
     return records
+
+
+def _stamp_execution(s3: Any, bucket: str, key: str) -> Optional[str]:
+    try:
+        head = s3.head_object(Bucket=bucket, Key=key)
+    except ClientError as error:
+        if _code(error) in _MISSING:
+            return None
+        raise ExtractReadError("a part head failed") from error
+    metadata = {str(k).lower(): v for k, v in (head.get("Metadata") or {}).items()}
+    return metadata.get("vams-changeworkflowexecutionid")
 
 
 def _in_place_check(path: str, kind: str, table: Dict[str, Any], deadline: _Deadline) -> bool:
@@ -1089,7 +1306,7 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
     document = document or {"tables": []}
     context = context or {"databaseId": stamp.get("databaseid", ""), "assetId": stamp.get("assetid", ""),
                           "schemaHash": ""}
-    deadline = _Deadline(limits.seconds)
+    deadline = _guard(limits)
     bucket = run["bucketName"]
     key = source_object_key(run, item)
     mode = item.get("mode")
@@ -1110,6 +1327,7 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
     try:
         head = _head(s3, bucket, key, item["versionId"])
         size = int(head.get("ContentLength", item.get("size") or 0))
+        deadline.decoded_left = decoded_budget(limits, size)
         if mode == "indexOnly":
             identity = content_identity(head, None)
             return finished(ITEM_STATUS_OK)
@@ -1124,9 +1342,10 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
             return finished(ITEM_STATUS_SKIPPED, REASON_EMPTY_FILE)
         if size > limits.max_file_bytes:
             identity = content_identity(head, None)
-            return finished(ITEM_STATUS_SKIPPED, REASON_FILE_TOO_LARGE_FOR_LAMBDA)
+            return finished(ITEM_STATUS_SKIPPED, limits.too_large_reason)
         path = os.path.join(workdir, "source")
-        _, sha256_hex = _download(s3, bucket, key, item["versionId"], path, limits.max_file_bytes, deadline)
+        _, sha256_hex = _download(s3, bucket, key, item["versionId"], path, limits.max_file_bytes, deadline,
+                                  limits.too_large_reason)
         identity = content_identity(head, sha256_hex)
         if mode == "inPlaceCheck":
             try:
@@ -1145,23 +1364,24 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
         record_count = 0
         if kind in CONTAINER_FORMATS:
             reader = (_read_mcap if kind == "mcap" else _read_bag)(path, size, tables, deadline, stats)
-            for table, row in reader:
-                writers[table["name"]].add(dict(row, **base), weight=int(row.get("payload_bytes") or 0))
+            for table, row, weight in reader:
+                writers[table["name"]].add(dict(row, **base), weight=weight)
             record_count = stats.messages
         else:
             for table in tables:
                 writer = writers[table["name"]]
                 if kind == "csv":
-                    rows = _read_csv(path, table, deadline)
+                    rows = _weighted(_read_csv(path, table, deadline))
                 elif kind == "jsonl":
-                    rows = _read_jsonl(path, table, deadline)
+                    rows = _weighted(_read_jsonl(path, table, deadline))
                 elif kind == "parquet":
                     rows = _read_parquet(path, table, deadline, limits)
                 else:
                     raise _Skip(REASON_UNREADABLE)
-                for row in rows:
+                for entry in rows:
+                    row, weight = entry if isinstance(entry, tuple) else (entry, 0)
                     row.update(base)
-                    writer.add(row)
+                    writer.add(row, weight=weight)
             record_count = max((w.row_count for w in writers.values()), default=0)
         finished_parts = {name: writer.finish() for name, writer in writers.items()}
         written = [{"table": name, "rows": writers[name].row_count,
@@ -1182,6 +1402,9 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
         return finished(ITEM_STATUS_SKIPPED, skip.reason)
     except _Timeout:
         return finished(ITEM_STATUS_FAILED, REASON_EXTRACT_TIMEOUT)
+    except MemoryError:
+        # The guard's checks run between allocations; one that still fails ends the item as a skip, not the run.
+        return finished(ITEM_STATUS_SKIPPED, REASON_EXTRACT_LIMIT_EXCEEDED)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1212,7 +1435,7 @@ def _reuse(s3: Any, bucket: str, item: Dict[str, Any], run: Dict[str, Any], stam
             try:
                 response = s3.get_object(Bucket=bucket, Key=key)
             except ClientError as error:
-                if _code(error) in _MISSING:
+                if _code(error) in _GONE:
                     return None
                 raise ExtractReadError("a reuse part read failed") from error
             with open(path, "wb") as handle:
@@ -1222,16 +1445,12 @@ def _reuse(s3: Any, bucket: str, item: Dict[str, Any], run: Dict[str, Any], stam
                         break
                     handle.write(chunk)
             try:
-                parquet_file = pq.ParquetFile(path, thrift_string_size_limit=PARQUET_THRIFT_STRING_LIMIT,
-                                              thrift_container_size_limit=PARQUET_THRIFT_CONTAINER_LIMIT)
-                batches = parquet_file.iter_batches(batch_size=min(limits.rows_per_batch, 8192), use_threads=False)
-                for batch in batches:
-                    deadline.check()
+                for batch, per_row in parquet_batches(path, deadline):
                     for row in batch.to_pylist():
                         row["relative_key"] = item["relativeFileKey"]
                         row["version_id"] = item["versionId"]
-                        writer.add(row)
-            except _Timeout:
+                        writer.add(row, weight=per_row)
+            except (_Timeout, _Skip):
                 raise
             except (pa.ArrowException, OSError, ValueError):
                 return None  # a part that cannot be read is re-extracted from the pinned source
@@ -1253,3 +1472,9 @@ def _list_parts(s3: Any, bucket: str, prefix: str) -> List[str]:
         if not page.get("IsTruncated"):
             return sorted(keys)
         arguments["ContinuationToken"] = page["NextContinuationToken"]
+
+
+def _weighted(rows: Iterator[Dict[str, Any]]) -> Iterator[Tuple[Dict[str, Any], int]]:
+    """Rows of a text reader with an estimated decoded weight (the reader charged the guard per line already)."""
+    for row in rows:
+        yield row, sum(len(v) for v in row.values() if isinstance(v, str)) + ELEMENT_WEIGHT_BYTES * len(row)

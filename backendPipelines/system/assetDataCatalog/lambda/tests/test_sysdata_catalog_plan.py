@@ -145,7 +145,8 @@ def test_skip_by_current_row(plan, keys):
     files = [pf(plan, "/bag/a.mcap"), pf(plan, "/bag/b.mcap")]
     result = build(plan, files, doc, {"/bag/a.mcap": [row(keys, "/bag/a.mcap")]})
     assert [i["relativeFileKey"] for i in result.items] == ["/bag/b.mcap"]
-    assert result.counts == {"considered": 2, "skippedAlreadyCatalogued": 1}
+    assert result.counts == {"considered": 2, "skippedAlreadyCatalogued": 1,
+                             "skippedPreviouslyFailed": 0}
 
 
 def test_a_row_under_another_hash_or_another_version_is_not_a_skip(plan, keys):

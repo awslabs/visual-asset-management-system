@@ -14,6 +14,7 @@ import os
 import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import pyarrow.parquet as pq
@@ -90,16 +91,49 @@ def rebuild_table(s3: Any, bucket: str, current_location: Optional[str], new_loc
     return _run_all(tasks, max_workers)
 
 
-def purge_unwritten_versions(s3: Any, bucket: str, folder: str, written: Iterable[WriteRecord]) -> int:
-    """Delete, by ``VersionId``, every version and delete marker under ``folder`` that is not in ``written``."""
+EXECUTION_STAMP_KEY = "vams-changeworkflowexecutionid"
+WORKFLOW_STAMP_KEY = "vams-changeworkflowid"
+
+
+@dataclass
+class PurgeResult:
+    deleted: int = 0
+    foreign: List[str] = field(default_factory=list)
+
+
+def _own_version(s3: Any, bucket: str, key: str, version_id: str, execution_id: str) -> bool:
+    try:
+        head = s3.head_object(Bucket=bucket, Key=key, VersionId=version_id)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NoSuchVersion", "NotFound"):
+            return False
+        raise
+    metadata = {str(k).lower(): v for k, v in (head.get("Metadata") or {}).items()}
+    return (metadata.get(EXECUTION_STAMP_KEY) == execution_id
+            and metadata.get(WORKFLOW_STAMP_KEY) == "system-asset-data-catalog")
+
+
+def purge_unwritten_versions(s3: Any, bucket: str, folder: str, written: Iterable[WriteRecord],
+                             execution_id: str) -> PurgeResult:
+    """Delete, by ``VersionId``, the versions under this run's ``folder`` that this execution wrote and the write
+    list does not hold (an earlier version of a retried part, a merged-away input, the parts of a skipped item),
+    and the delete markers on part names. Any other object (a name that is not a catalog part, or a version another
+    writer stamped) is never deleted: it is returned in ``foreign`` for the caller to refuse the commit."""
+    if not execution_id:
+        raise ValueError("a purge names the execution whose objects it may delete")
     keep: Set[Tuple[str, str]] = {(record["key"], record["versionId"]) for record in written}
-    deleted = 0
+    result = PurgeResult()
     for version in list_versions(s3, bucket, folder):
-        if (version["Key"], version.get("VersionId")) in keep:
+        key, version_id = version["Key"], version.get("VersionId")
+        if (key, version_id) in keep:
             continue
-        delete_version(s3, bucket, version["Key"], version.get("VersionId"))
-        deleted += 1
-    return deleted
+        part = "/" not in key[len(folder):] and part_source_key(key) is not None
+        if part and (version["IsDeleteMarker"] or _own_version(s3, bucket, key, version_id, execution_id)):
+            delete_version(s3, bucket, key, version_id)
+            result.deleted += 1
+        else:
+            result.foreign.append(key)
+    return result
 
 
 def _exists(s3: Any, bucket: str, key: str, version_id: str) -> bool:

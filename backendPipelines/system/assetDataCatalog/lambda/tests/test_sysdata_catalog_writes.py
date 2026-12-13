@@ -13,6 +13,9 @@ from sysdata_catalog_harness import REPO_ROOT, load_local
 
 pytestmark = pytest.mark.unit
 
+K = "a1/catalog/tables/t/kkkkkkkkkkkk/part-0123456789ab-00000.parquet"
+DST = "a1/catalog/tables/t/kkkkkkkkkkkk/part-0123456789ab-00001.parquet"
+
 
 class Spy:
     def __init__(self):
@@ -78,26 +81,26 @@ def test_put_carries_the_acl_and_the_stamp_and_reports_the_response_version():
 def test_put_of_a_file_body_needs_its_size():
     spy, module = Spy(), writes()
     with pytest.raises(ValueError):
-        module.put_stamped_object(spy, "b", "k", io.BytesIO(b"x"), stamp())
+        module.put_stamped_object(spy, "b", K, io.BytesIO(b"x"), stamp())
     assert spy.calls == []
-    record = module.put_stamped_object(spy, "b", "k", io.BytesIO(b"xyz"), stamp(), size=3)
+    record = module.put_stamped_object(spy, "b", K, io.BytesIO(b"xyz"), stamp(), size=3)
     assert record["bytes"] == 3
 
 
 def test_copy_replaces_metadata_and_tags_and_pins_the_source_version():
     spy, module = Spy(), writes()
-    record = module.copy_stamped_object(spy, "b", "src", "v1", "dst", stamp(), source_size=42, unchanged_copy=True)
+    record = module.copy_stamped_object(spy, "b", "src", "v1", DST, stamp(), source_size=42, unchanged_copy=True)
     _, call = spy.calls[0]
     assert call["CopySource"] == {"Bucket": "b", "Key": "src", "VersionId": "v1"}
     assert call["MetadataDirective"] == "REPLACE" and call["TaggingDirective"] == "REPLACE"
     assert call["ACL"] == "bucket-owner-full-control" and call["Metadata"] == stamp()
     assert "IfNoneMatch" not in call
-    assert record == {"key": "dst", "versionId": "v-copy", "bytes": 42, "unchangedCopy": True}
+    assert record == {"key": DST, "versionId": "v-copy", "bytes": 42, "unchangedCopy": True}
 
 
 def test_if_none_match_is_star():
     spy, module = Spy(), writes()
-    module.copy_stamped_object(spy, "b", "src", "v1", "dst", stamp(), if_none_match=True)
+    module.copy_stamped_object(spy, "b", "src", "v1", DST, stamp(), if_none_match=True)
     assert spy.calls[0][1]["IfNoneMatch"] == "*"
 
 
@@ -111,5 +114,35 @@ def test_delete_without_a_version_raises_and_calls_nothing(version):
 
 def test_delete_names_the_version():
     spy, module = Spy(), writes()
-    module.delete_version(spy, "b", "k", "v9")
-    assert spy.calls == [("delete_object", {"Bucket": "b", "Key": "k", "VersionId": "v9"})]
+    module.delete_version(spy, "b", K, "v9")
+    assert spy.calls == [("delete_object", {"Bucket": "b", "Key": K, "VersionId": "v9"})]
+
+
+@pytest.mark.parametrize("key", ["a1/data/x.csv", "a1/catalog", "a1/catalog/../x", "a1//catalog/x", "catalog/",
+                                 "a1/catalog/./x", "a1/Catalog/x"])
+def test_writes_and_deletes_outside_catalog_are_refused(key):
+    spy, module = Spy(), writes()
+    for call in (lambda: module.put_stamped_object(spy, "b", key, b"x", stamp()),
+                 lambda: module.copy_stamped_object(spy, "b", "src", "v", key, stamp()),
+                 lambda: module.delete_version(spy, "b", key, "v1")):
+        with pytest.raises(module.NotACatalogKey):
+            call()
+    assert spy.calls == []
+
+
+def test_conditional_puts_and_their_412():
+    from botocore.exceptions import ClientError
+    module = writes()
+
+    class Refusing(Spy):
+        def put_object(self, **kwargs):
+            self.calls.append(("put_object", kwargs))
+            raise ClientError({"Error": {"Code": "PreconditionFailed", "Message": "x"}}, "PutObject")
+
+    spy = Spy()
+    module.put_stamped_object(spy, "b", K, b"x", stamp(), if_none_match=True)
+    module.put_stamped_object(spy, "b", K, b"x", stamp(), if_match='"etag"')
+    assert spy.calls[0][1]["IfNoneMatch"] == "*" and "IfMatch" not in spy.calls[0][1]
+    assert spy.calls[1][1]["IfMatch"] == '"etag"' and "IfNoneMatch" not in spy.calls[1][1]
+    with pytest.raises(module.ObjectExists):
+        module.put_stamped_object(Refusing(), "b", K, b"x", stamp(), if_none_match=True)

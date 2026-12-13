@@ -21,6 +21,7 @@ Inputs:
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from boto3.dynamodb.conditions import Key
@@ -46,6 +47,44 @@ class CommitPlan:
     write_list: List[WriteRecord] = field(default_factory=list)
     appended_tables: List[str] = field(default_factory=list)
     first_append_done: bool = False
+    # The failed-file markers Task 39 writes (one PutItem each) beside the FILE# rows.
+    failed_rows: List[Dict[str, Any]] = field(default_factory=list)
+
+
+class ForeignObjectInRunFolder(Exception):
+    """An object this execution did not write is in one of its unregistered run folders. Nothing is deleted;
+    Task 39 records the run as ``DataCatalogCommitConflict``. ``keys`` names at most ten of them."""
+
+    def __init__(self, keys: List[str]):
+        super().__init__("objects this run did not write are in its run folder")
+        self.keys = keys[:10]
+
+
+def failed_markers(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]], schema_hash: str,
+                   now_iso: str) -> List[Dict[str, Any]]:
+    """One ``FAILED#`` marker per failed item: its reason, its attempt count (one more than the marker already at
+    that version), the schema it failed under and the content identity when the item read one."""
+    rows = []
+    for item in items:
+        if item.get("status") != "failed" or not item.get("relativeFileKey") or not item.get("versionId"):
+            continue
+        key, version = item["relativeFileKey"], item["versionId"]
+        try:
+            record_key = dataCatalogKeys.failed_record_key(key, version)
+        except ValueError:
+            continue
+        previous = [r for r in file_rows.get(key, []) if r.get("recordKey") == record_key]
+        attempts = 1 + max((int(r.get("failedAttempts") or 0) for r in previous), default=0)
+        rows.append({"recordKey": record_key, "relativeFileKey": key, "versionId": version, "state": "failed",
+                     "failureReason": item.get("reason"), "failedAttempts": attempts, "schemaHash": schema_hash,
+                     "contentIdentity": (item.get("fileRow") or {}).get("contentIdentity"), "failedAt": now_iso})
+    return rows
+
+
+def _purge(s3: Any, bucket: str, folder: str, writes: List[WriteRecord], execution_id: str) -> None:
+    result = compaction.purge_unwritten_versions(s3, bucket, folder, writes, execution_id)
+    if result.foreign:
+        raise ForeignObjectInRunFolder(result.foreign)
 
 
 def current_source_keys(state_table: Any, database_id: str, asset_id: str) -> Set[str]:
@@ -146,6 +185,8 @@ def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[st
                                     "previousLocation": previous, "writes": result.copied})
                 plan.appended_tables.append(name)
                 plan.write_list.extend(result.copied)
+                # Earlier versions a retried merge left in the staging folder go too (never registered).
+                _purge(s3, bucket, run_folder, [], execution_id)
                 continue
             path = appendTables.REBUILD
         # Rebuild: carry over parts with a current row this run neither writes, replaces nor removes (step 2),
@@ -155,7 +196,7 @@ def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[st
         keep = current_keys - sources_by_table.get(name, set()) - removed_sources
         carried = compaction.rebuild_table(s3, bucket, previous, run_folder, keep, stamp, max_workers=max_workers)
         writes = staged + carried
-        compaction.purge_unwritten_versions(s3, bucket, run_folder, writes)
+        _purge(s3, bucket, run_folder, writes, execution_id)
         plan.tables.append({"table": name, "path": appendTables.REBUILD, "newLocation": run_folder,
                             "previousLocation": previous, "writes": writes})
         plan.write_list.extend(writes)
@@ -164,14 +205,15 @@ def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[st
     index_row = table_rows.get(catalogLayout.FILE_INDEX_TABLE) or {}
     index_previous = (root + index_row["location"]) if index_row.get("location") else None
     index_folder = root + catalogLayout.run_folder(catalogLayout.FILE_INDEX_TABLE, run_key)
-    previous_rows = fileIndex.read_file_index_rows(s3, bucket,
-                                                   index_previous if index_previous != index_folder else None)
+    previous_table = fileIndex.read_file_index_table(s3, bucket,
+                                                     index_previous if index_previous != index_folder else None)
     new_rows = [item["fileIndexRow"] for item in items if item.get("fileIndexRow")]
-    rows = fileIndex.merge_file_index_rows(previous_rows, removed, replaced_files, new_rows)
-    index_write = fileIndex.write_file_index_part(s3, bucket, index_folder, rows, stamp)
-    compaction.purge_unwritten_versions(s3, bucket, index_folder, [index_write])
+    merged = fileIndex.merge_file_index_table(previous_table, removed, replaced_files, new_rows)
+    index_write = fileIndex.write_file_index_table(s3, bucket, index_folder, merged, stamp)
+    _purge(s3, bucket, index_folder, [index_write], execution_id)
     plan.file_index = {"location": index_folder, "previousLocation": index_previous, "write": index_write,
-                       "rows": len(rows)}
+                       "rows": merged.num_rows}
+    plan.failed_rows = failed_markers(items, file_rows, schema.get("schemaHash", ""), _now_iso())
     plan.write_list.append(index_write)
     return plan
 
@@ -181,3 +223,7 @@ def _sources_in(s3: Any, bucket: str, folder: Optional[str]) -> Set[str]:
         return set()
     return {compaction.part_source_key(v["Key"]) for v in compaction.list_versions(s3, bucket, folder)
             if v.get("IsLatest") and not v["IsDeleteMarker"] and compaction.part_source_key(v["Key"])}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

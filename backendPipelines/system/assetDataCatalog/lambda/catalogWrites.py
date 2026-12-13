@@ -14,10 +14,36 @@ The ``s3`` argument is a boto3 S3 client from ``catalogClients.client("s3")``.
 
 from typing import Any, Dict, Optional, TypedDict
 
+from botocore.exceptions import ClientError
+
 from catalogConstants import CATALOG_WORKFLOW_ID
 from workflowProvenance import build_workflow_provenance_metadata
 
 CATALOG_ACL = "bucket-owner-full-control"
+CATALOG_SEGMENT = "catalog"
+
+
+class ObjectExists(Exception):
+    """A conditional write found an object at the key (S3 answered 412 to ``If-None-Match: *``)."""
+
+
+class NotACatalogKey(ValueError):
+    """A write or delete named a key outside an asset's ``catalog/`` folder, or one with an empty, ``.`` or ``..``
+    segment."""
+
+
+def require_catalog_key(key: str) -> str:
+    """``key`` when one of its folder segments is ``catalog`` and no segment is empty, ``.`` or ``..``. Every write
+    and delete of this module checks its key first; a key built by mistake fails before any call."""
+    segments = key.split("/") if isinstance(key, str) else []
+    if (not segments or CATALOG_SEGMENT not in segments[:-1] or any(s in ("", ".", "..") for s in segments)):
+        raise NotACatalogKey("not a key under an asset's catalog/ folder")
+    return key
+
+
+def _precondition_failed(error: ClientError) -> bool:
+    return error.response.get("Error", {}).get("Code") in ("PreconditionFailed", "412") or \
+        error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 412
 
 
 class WriteRecord(TypedDict):
@@ -38,13 +64,28 @@ def catalog_stamp(database_id: str, asset_id: str, change_user_id: Optional[str]
 
 
 def put_stamped_object(s3: Any, bucket: str, key: str, body: Any, stamp: Dict[str, str],
-                       size: Optional[int] = None) -> WriteRecord:
-    """Put ``body`` (bytes, or a binary file object whose length is ``size``) stamped and with the ACL."""
+                       size: Optional[int] = None, if_none_match: bool = False,
+                       if_match: Optional[str] = None) -> WriteRecord:
+    """Put ``body`` (bytes, or a binary file object whose length is ``size``) stamped and with the ACL.
+    ``if_none_match`` writes only when no object is at the key and ``if_match`` only when the current object's ETag
+    is the one given; either raises ``ObjectExists`` on S3's 412."""
+    require_catalog_key(key)
     if isinstance(body, (bytes, bytearray)):
         size = len(body)
     elif size is None:
         raise ValueError("a file body needs its size")
-    response = s3.put_object(Bucket=bucket, Key=key, Body=body, Metadata=dict(stamp), ACL=CATALOG_ACL)
+    arguments: Dict[str, Any] = {"Bucket": bucket, "Key": key, "Body": body, "Metadata": dict(stamp),
+                                 "ACL": CATALOG_ACL}
+    if if_none_match:
+        arguments["IfNoneMatch"] = "*"
+    if if_match:
+        arguments["IfMatch"] = if_match
+    try:
+        response = s3.put_object(**arguments)
+    except ClientError as error:
+        if _precondition_failed(error):
+            raise ObjectExists(key) from None
+        raise
     return {"key": key, "versionId": response.get("VersionId") or "", "bytes": int(size), "unchangedCopy": False}
 
 
@@ -53,6 +94,7 @@ def copy_stamped_object(s3: Any, bucket: str, source_key: str, source_version_id
                         unchanged_copy: bool = False) -> WriteRecord:
     """A server-side copy that replaces the metadata with ``stamp``. ``if_none_match`` makes the copy fail with a
     412 when ``dest_key`` exists (it never overwrites a current object)."""
+    require_catalog_key(dest_key)
     copy_source: Dict[str, str] = {"Bucket": bucket, "Key": source_key}
     if source_version_id:
         copy_source["VersionId"] = source_version_id
@@ -72,4 +114,5 @@ def delete_version(s3: Any, bucket: str, key: str, version_id: Optional[str]) ->
     """Delete one version. A missing ``version_id`` raises before any call (a plain delete adds a delete marker)."""
     if not version_id:
         raise ValueError("a catalog delete must name a VersionId")
+    require_catalog_key(key)
     s3.delete_object(Bucket=bucket, Key=key, VersionId=version_id)

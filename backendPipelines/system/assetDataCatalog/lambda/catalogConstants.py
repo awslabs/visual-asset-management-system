@@ -128,5 +128,14 @@ REASON_SCHEMA_INCOMPATIBLE = "schemaIncompatible"
 # A file whose source version vanished between the plan and the extraction (deleted or replaced by a later write):
 # skipped, the coverage diff catalogs the new version.
 REASON_SOURCE_VERSION_MISSING = "sourceVersionMissing"
+# A bound of a reader (a line, a header, a Parquet page or row group), the item's decoded-bytes budget or its memory
+# ceiling: the file is skipped, never retried by a later run until it changes (the commit's failed-file marker).
+REASON_EXTRACT_LIMIT_EXCEEDED = "extractLimitExceeded"
+# A file above the Fargate extractor's own download bound (fileTooLargeForLambda is the Lambda size limit).
+REASON_FILE_TOO_LARGE_FOR_EXTRACTOR = "fileTooLargeForExtractor"
+# Two files of one asset whose source keys (12 hex of the path hash) are equal: the second is left out.
+REASON_PART_NAME_COLLISION = "partNameCollision"
+# A file whose last extraction at this version (or this content) failed for a reason a retry cannot change.
+REASON_PREVIOUSLY_FAILED = "previouslyFailed"
 # The workflow execution table's sort key value of every catalog execution (backend executionRecords.py).
 CATALOG_EXECUTION_SORT_VALUE = WORKFLOW_DATABASE_ID + ":" + CATALOG_WORKFLOW_ID

@@ -54,22 +54,48 @@ def test_only_parts_with_a_current_row_are_carried(world):
     assert records[0]["unchangedCopy"] is True and records[0]["bytes"] == listed["ContentLength"]
 
 
-def test_step3_deletes_unwritten_versions(world):
+def test_step3_deletes_only_this_runs_unwritten_versions(world):
     new = world.folder("t", NEW)
-    earlier = world.put_part(new, "/a.csv")
-    mine = world.put_part(new, "/a.csv")          # the same key again: the earlier version is not written
-    foreign = world.put_part(new, "/zz.csv")     # a foreign object written into the unregistered folder
-    other = world.put_part(new, "/b.csv")
-    world.raw.delete_object(Bucket=BUCKET, Key=other["key"])  # a delete marker
-    deleted = load_local("compaction").purge_unwritten_versions(world.s3, BUCKET, new, [mine])
-    assert deleted == 4
+    earlier = world.put_part(new, "/a.csv", metadata=world.stamp)
+    mine = world.put_part(new, "/a.csv", metadata=world.stamp)   # a retry: the earlier version is not written
+    skipped = world.put_part(new, "/s.csv", metadata=world.stamp)  # a part of an item that ended skipped
+    other = world.put_part(new, "/b.csv", metadata=world.stamp)
+    world.raw.delete_object(Bucket=BUCKET, Key=other["key"])     # a delete marker on a part name
+    foreign = world.put_part(new, "/zz.csv")                      # not stamped by this execution
+    other_run = world.put_part(new, "/yy.csv", metadata=dict(world.stamp,
+                                                             **{"vams-changeworkflowexecutionid": "exec-9"}))
+    user_file = world.raw.put_object(Bucket=BUCKET, Key=new + "notes.txt", Body=b"mine")
+    result = load_local("compaction").purge_unwritten_versions(world.s3, BUCKET, new, [mine], "exec-1")
+    assert result.deleted == 4
+    assert sorted(result.foreign) == sorted([foreign["key"], other_run["key"], new + "notes.txt"])
     versions, markers = world.versions(new)
-    assert [(v["Key"], v["VersionId"]) for v in versions] == [(mine["key"], mine["versionId"])]
+    left = {(v["Key"], v["VersionId"]) for v in versions}
+    assert left == {(mine["key"], mine["versionId"]), (foreign["key"], foreign["versionId"]),
+                    (other_run["key"], other_run["versionId"]), (new + "notes.txt", user_file["VersionId"])}
     assert markers == []
     deletes = world.s3.named("delete_object")
     assert all(d.get("VersionId") for d in deletes)
     assert {(d["Key"], d["VersionId"]) for d in deletes} >= {(earlier["key"], earlier["versionId"]),
-                                                             (foreign["key"], foreign["versionId"])}
+                                                             (skipped["key"], skipped["versionId"])}
+
+
+def test_a_purge_names_its_execution(world):
+    with pytest.raises(ValueError):
+        load_local("compaction").purge_unwritten_versions(world.s3, BUCKET, world.folder("t", NEW), [], "")
+
+
+def test_prepare_commit_refuses_a_foreign_object_in_its_run_folder(world):
+    commit = load_local("catalogCommit")
+    new = world.folder("t", NEW)
+    part = world.put_part(new, "/d.csv", metadata=world.stamp)
+    world.raw.put_object(Bucket=BUCKET, Key=new + "planted.parquet", Body=b"x")
+    item = {"status": "ok", "relativeFileKey": "/d.csv", "versionId": "v9", "tables": [{"table": "t", "rows": 1,
+                                                                                       "parts": [part]}]}
+    with pytest.raises(commit.ForeignObjectInRunFolder) as raised:
+        commit.prepare_commit({"s3": world.s3, "state": world.states}, world.run(), {}, [item],
+                              {"databaseId": "db1", "assetId": "a1"}, {}, {}, max_workers=1)
+    assert raised.value.keys == [new + "planted.parquet"]
+    assert world.raw.head_object(Bucket=BUCKET, Key=new + "planted.parquet")
 
 
 def test_part_names_parse_only_the_catalog_form():
