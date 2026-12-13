@@ -218,8 +218,9 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
                     tokens += (text.match(/\$\{Token\[/g) ?? []).length;
                     const actions = [stmt.Action ?? []].flat() as string[];
                     const resources = [stmt.Resource ?? []].flat() as unknown[];
-                    for (const m of text.matchAll(/\$\{Token\[AWS\.([A-Za-z]+)\.\d+\]\}/g)) {
+                    for (const m of text.matchAll(/\$\{Token\[AWS\.([A-Za-z0-9]*)[^\]]*\]\}/g)) {
                         const handled =
+                            /^\$\{Token\[AWS\.[A-Za-z]+\.[0-9]+\]\}$/.test(m[0]) &&
                             resolved.includes(m[1]) &&
                             !isManaged &&
                             stmt.NotAction === undefined &&

@@ -461,7 +461,22 @@ class StackIdTokenTests(TempDirCase):
                 stmt = {"Effect": "Allow", "Action": "cloudformation:DescribeStacks", "Resource": "${Token[AWS.StackId." + digits + "]}"}
                 code, err, _resource = self.plan(f"{self.NESTED}/Fn/ServiceRole", stmt, nested_stacks=(self.NESTED,))
                 self.assertEqual(code, 3, err)
-                self.assertIn("unresolved CDK token", err)
+                self.assertIn("AWS::StackId pseudo parameter", err)
+
+    def test_a_pseudo_parameter_token_of_any_form_is_never_resolved_by_another_token_rule(self):
+        """The rules for other CDK tokens (SNS asset topics, Batch names, DynamoDB indexes) scope by service; a token in
+        the `AWS.` namespace never reaches them, whatever its number looks like."""
+        cases = {
+            "sns": {"Effect": "Allow", "Action": "sns:Publish", "Resource": "${Token[AWS.StackId.\u0667]}"},
+            "batch": {"Effect": "Allow", "Action": "batch:SubmitJob", "Resource": "arn:aws:batch:us-east-1:111111111111:job-queue/${Token[AWS.StackName.\u0667]}"},
+            "no number": {"Effect": "Allow", "Action": "sns:Publish", "Resource": "${Token[AWS.StackId]}"},
+            "dynamodb": {"Effect": "Allow", "Action": "dynamodb:GetItem", "Resource": "${Token[AWS.StackId.\uff17]}"},
+        }
+        for name, stmt in cases.items():
+            with self.subTest(case=name):
+                code, err, _resource = self.plan(f"{self.NESTED}/Fn/ServiceRole", stmt, nested_stacks=(self.NESTED,))
+                self.assertEqual(code, 3, err)
+                self.assertIn("pseudo parameter", err)
 
     def test_each_holding_stack_rule_refuses_on_its_own(self):
         """Each rule of `Bundle.holding_stack` is the only thing that refuses its case."""

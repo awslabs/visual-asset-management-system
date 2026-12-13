@@ -26,6 +26,9 @@ TOKEN_RE = re.compile(r"\$\{Token\[[^\]]+\]\}")
 # A pseudo parameter the report leaves as a token: it renders AWS::AccountId, AWS::Partition and AWS::Region as
 # (ACCOUNT), (PARTITION) and (REGION), and any other (AWS::StackId, AWS::StackName, AWS::URLSuffix) as its token.
 PSEUDO_TOKEN_RE = re.compile(r"\$\{Token\[AWS\.([A-Za-z]+)\.[0-9]+\]\}")
+# Every token in the `AWS.` namespace, whatever follows the name: each one goes to `_pseudo_resource`, so a pseudo
+# parameter is never resolved by the rules for other CDK tokens; only the exact form above can resolve there.
+PSEUDO_TOKEN_ANY_RE = re.compile(r"\$\{Token\[AWS\.([A-Za-z0-9]*)[^\]]*\]\}")
 # The pseudo parameter tokens the resolver turns into ARNs (infra/test/security/iamRoleBundleSynth.test.ts reads it).
 RESOLVED_PSEUDO_TOKENS = ("StackId",)
 # The actions `AWS::StackId` is resolved for: CloudFormation reads, named in full (no wildcard).
@@ -434,7 +437,7 @@ class Resolver:
         holds the role: the top-level stack itself, or a nested stack of it (`<stack name>-*`). Anything else, or a role
         whose stack is not certain, is an error.
         """
-        name = PSEUDO_TOKEN_RE.search(value).group(1)
+        name = PSEUDO_TOKEN_ANY_RE.search(value).group(1)
         stack_id_form = (
             name in RESOLVED_PSEUDO_TOKENS
             and PSEUDO_TOKEN_RE.fullmatch(value) is not None
@@ -504,7 +507,7 @@ class Resolver:
                     anchor, _lower = self._anchor(stack.name)
                     kept.append(f"arn:{self.partition}:cloudformation:{stack.region}:{stack.account}:stack/{anchor}/*")
                     self.notes.append((role_path, index, "object-placeholder", "a nested stack id that the report prints as an object was scoped to the stacks of this deployment"))
-                elif isinstance(value, str) and PSEUDO_TOKEN_RE.search(value):
+                elif isinstance(value, str) and PSEUDO_TOKEN_ANY_RE.search(value):
                     replaced = self._pseudo_resource(role_path, value, actions, "Action" in stmt and "NotAction" not in stmt, managed, where)
                     if replaced is not None:
                         kept.append(replaced)
