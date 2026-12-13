@@ -359,3 +359,23 @@ def test_string_values_above_the_limit_are_null(monkeypatch):
     module = load_local("catalogExtract")
     monkeypatch.setattr(module, "STRING_VALUE_BYTES_LIMIT", 4)
     assert module._to_string("abcd") == "abcd" and module._to_string("abcde") is None
+
+
+def test_large_nested_byte_sequences_are_null():
+    module = load_local("catalogExtract")
+    types = load_local("dataCatalogGlueTypes")
+    convert = module.converter(types.parse_hive_type("array<smallint>"))
+    assert convert(b"\x01" * module.NESTED_BYTES_LIMIT) == [1] * module.NESTED_BYTES_LIMIT
+    assert convert(b"\x01" * (module.NESTED_BYTES_LIMIT + 1)) is None
+
+
+def test_large_messages_flush_by_bytes(world, monkeypatch):
+    module = world.extract
+    writer = module.PartWriter(table("t", "mcap", [], ["x/*.mcap"]), "0" * 12, str(world.tmp),
+                               module.Limits(row_group_bytes=100, rows_per_batch=10 ** 6))
+    flushes = []
+    real = writer.flush
+    monkeypatch.setattr(writer, "flush", lambda: (flushes.append(len(writer.rows)), real())[1])
+    for _ in range(5):
+        writer.add({"log_time_ns": 1}, weight=60)
+    assert flushes and flushes[0] == 2

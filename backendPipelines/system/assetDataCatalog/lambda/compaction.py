@@ -187,7 +187,15 @@ def compact_source_parts(s3: Any, bucket: str, folder: str, written: List[WriteR
                 for record in group:
                     delete_version(s3, bucket, record["key"], record["versionId"])
             else:
-                head = s3.head_object(Bucket=bucket, Key=dest_key)
+                # A repeat: an earlier attempt merged the group (and, for an appended table, may have copied the
+                # merged part and deleted it from the staging folder; the append's HEAD-first repeat then finds
+                # the copy by this name and never reads the staging key).
+                try:
+                    head = s3.head_object(Bucket=bucket, Key=dest_key)
+                except ClientError as error:
+                    if error.response.get("Error", {}).get("Code") not in ("404", "NoSuchKey", "NotFound"):
+                        raise
+                    head = {"VersionId": "", "ContentLength": sum(int(r["bytes"]) for r in group)}
                 merged = {"key": dest_key, "versionId": head.get("VersionId") or "",
                           "bytes": int(head.get("ContentLength", 0)), "unchangedCopy": False}
             replaced.update((r["key"], r["versionId"]) for r in group)

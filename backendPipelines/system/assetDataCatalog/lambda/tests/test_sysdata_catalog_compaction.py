@@ -82,3 +82,12 @@ def test_the_compaction_bounds_are_the_spec_values():
     module = load_local("compaction")
     assert module.COMPACT_BELOW_BYTES == 16777216 and module.COPY_CONCURRENCY == 32
     assert load_local("catalogExtract").PART_MAX_BYTES == 134217728
+
+
+def test_a_repeat_after_the_staging_folder_was_deleted_names_the_merged_part(world):
+    folder = world.folder("t", NEW)
+    parts = [world.put_part(folder, "/a.csv", n) for n in range(2)]
+    first = compact(world, folder, parts)
+    world.raw.delete_object(Bucket=BUCKET, Key=first[0]["key"], VersionId=first[0]["versionId"])
+    again = compact(world, folder, parts)
+    assert [r["key"] for r in again] == [first[0]["key"]] and again[0]["versionId"] == ""

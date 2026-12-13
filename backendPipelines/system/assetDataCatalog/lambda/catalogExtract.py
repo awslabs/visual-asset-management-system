@@ -82,6 +82,9 @@ BAG_CHUNK_BYTES_LIMIT = MCAP_CHUNK_BYTES_LIMIT
 STRING_VALUE_BYTES_LIMIT = 16 * 1024 * 1024    # one string cell; a longer value is stored null
 REUSE_PART_ROWS = ROWS_PER_BATCH
 CHECK_EVERY_ROWS = 1024                 # the deadline is checked this often
+NESTED_BYTES_LIMIT = 65536              # a nested byte sequence stored as numbers (OI-A05's 64 KiB)
+# Buffered source bytes (message payloads) that flush a batch, so large messages cannot fill memory.
+BUFFER_BYTES_LIMIT = ROW_GROUP_MAX_BYTES
 
 FILE_FORMATS = {".parquet": "parquet", ".csv": "csv", ".jsonl": "jsonl", ".ndjson": "jsonl", ".mcap": "mcap",
                 ".bag": "bag"}
@@ -315,6 +318,10 @@ def converter(hive: HiveType) -> Callable[[Any], Any]:
 
         def to_list(value):
             if isinstance(value, (bytes, bytearray)):
+                # A byte sequence nested in a message is stored as numbers only up to the bytes-field bound;
+                # a longer one (an image, a point cloud) is null, as a top-level one is stored as its length.
+                if len(value) > NESTED_BYTES_LIMIT:
+                    return None
                 value = list(value)
             if not isinstance(value, (list, tuple)):
                 return None
@@ -379,6 +386,7 @@ class PartWriter:
         self.number = first_number
         self.rows: List[Dict[str, Any]] = []
         self.row_count = 0
+        self.buffered_bytes = 0
         self.parts: List[Tuple[str, str]] = []   # (part name, local path)
         self._writer: Optional[pq.ParquetWriter] = None
         self._sink = None
@@ -387,10 +395,15 @@ class PartWriter:
         self.time_min: Optional[int] = None
         self.time_max: Optional[int] = None
 
-    def add(self, row: Dict[str, Any]):
+    def add(self, row: Dict[str, Any], weight: int = 0):
+        """Buffer one row; ``weight`` is the source bytes behind it (a message payload), so a batch of large
+        messages flushes at ``BUFFER_BYTES_LIMIT`` (or the row-group bound, when smaller) rather than at the row
+        count."""
         self.rows.append(row)
         self.row_count += 1
-        if len(self.rows) >= self.limits.rows_per_batch:
+        self.buffered_bytes += weight
+        if (len(self.rows) >= self.limits.rows_per_batch
+                or self.buffered_bytes >= min(BUFFER_BYTES_LIMIT, self.limits.row_group_bytes)):
             self.flush()
 
     def _observe_time(self, value: Any):
@@ -437,6 +450,7 @@ class PartWriter:
             return
         table = self._batch(self.rows)
         self.rows = []
+        self.buffered_bytes = 0
         # Split the batch so each row group stays within the row-group bound (Arrow bytes; Parquet's encoded size
         # is at most that for the column types used here before Snappy compresses it).
         start = 0
@@ -1115,7 +1129,7 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
         if kind in CONTAINER_FORMATS:
             reader = (_read_mcap if kind == "mcap" else _read_bag)(path, size, tables, deadline, stats)
             for table, row in reader:
-                writers[table["name"]].add(dict(row, **base))
+                writers[table["name"]].add(dict(row, **base), weight=int(row.get("payload_bytes") or 0))
             record_count = stats.messages
         else:
             for table in tables:
