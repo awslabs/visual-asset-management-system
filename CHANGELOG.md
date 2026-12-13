@@ -56,6 +56,8 @@ All notable changes to this project will be documented in this file. See [standa
 -   **CDK** The pipeline service Lambda's `iam:PassRole` grant on the pipeline-Lambda role names Lambda as the only service the role may be passed to (`iam:PassedToService`). The pipeline-Lambda role is passed to `lambda:CreateFunction` only; running, aborting and reading status and logs of workflows and pipelines are unchanged.
 -   **Backend** The refusal that tells a caller how to reach a pipeline target VAMS did not create says the name must contain the deployment name (default `vams`) for a function, queue or event bus, and that a function name may also start with `vams-`, which is what the workflow role allows. The network architecture page also lists the deploy-time functions that stay outside the VPC under `useForAllLambdas` completely.
 
+-   **CDK** Every `kms:ViaService` condition names the service as `<service>.<region>.amazonaws.com` in every partition (`Service(...).ViaServiceName`), as AWS KMS requires. With a customer managed KMS key in the China Regions, the AWS European Sovereign Cloud and the ISO partitions, Image to 3D jobs can read the Hugging Face token and start; the `aws` and `aws-us-gov` templates are unchanged. ([#2724](https://github.com/awslabs/visual-asset-management-system/issues/2724))
+
 ### Chores
 
 -   **Security** Dependency update: `dompurify` 3.5.1 (`web/`, the Cesium 3D Tileset viewer install in `web/customInstalls/cesium`, and the documentation site) and `ws` 8.23.1 (`web/` test tooling and the documentation site's dev server). Lockfiles only.
