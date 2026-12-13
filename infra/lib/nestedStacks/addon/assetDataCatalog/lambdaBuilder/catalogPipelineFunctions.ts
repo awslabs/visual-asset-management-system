@@ -262,9 +262,21 @@ function grantSchemaFileWrite(fn: lambda.Function, region: string): void {
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions: ["s3:PutObject", "s3:PutObjectAcl"],
-            resources: records.map((record) => record.bucket.arnForObjects(CATALOG_SCHEMA_OBJECT_PATTERN)),
+            resources: records.map((record) =>
+                record.bucket.arnForObjects(CATALOG_SCHEMA_OBJECT_PATTERN)
+            ),
         })
     );
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: "The schema step writes the stamped catalog/schema.json of the asset it catalogs. An asset's root is any folder of an asset bucket, so the object ARN names every asset's catalog/schema.json and no other key.",
+            appliesTo: [
+                { regex: "/^Resource::<.*Bucket.*\\.Arn>/\\*/catalog/schema\\.json$/g" },
+                { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/\\*/catalog/schema\\.json$/g" },
+            ],
+        },
+    ]);
     const keys = eligibleBucketKeyArns(region);
     if (keys.length > 0) {
         fn.addToRolePolicy(
