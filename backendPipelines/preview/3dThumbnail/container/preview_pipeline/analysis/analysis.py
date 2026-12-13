@@ -8,7 +8,10 @@ Extensions fall into three groups. Renderable ones load to a PolyData and are re
 caller asks for attributes only. Attributes-only ones (2D DXF, IFC, Gaussian-splat containers) have
 no renderable geometry here and report ``renderSkipped: "unsupported"``. Mesh containers no library
 in this image reads yield file attributes only, also ``unsupported``. A render fault after a successful
-load degrades to attributes-only with ``renderSkipped: "error"``; a load fault propagates.
+load degrades to attributes-only with ``renderSkipped: "error"``. So does an input the loader cannot read
+(a text file named ``.las``, a STEP file with no geometry): the result carries no attributes and a
+warning naming the format. Any other load fault propagates: a missing library, a full disk, or a COLLADA
+file whose DTD or entity the hardened parser refuses.
 """
 
 import dataclasses
@@ -101,7 +104,17 @@ def analyze_local_file(
         warnings.append(f"No loader for {ext} in the 3D render image; file attributes only")
         return _attributes_only({}, None, warnings)
 
-    pv_data, attrs, loader = _load_and_extract(local_path, ext, max_points, ply_header)
+    try:
+        pv_data, attrs, loader = _load_and_extract(local_path, ext, max_points, ply_header)
+    except xml_mesh_handler.UnsafeXmlError:
+        raise  # a refused DTD or entity is a hostile input, not an unreadable one: it still fails the task
+    except _unreadable_input_errors() as exc:
+        # The file itself is the fault, not the environment: a skipped render with the reason, no traceback.
+        reason = f"The input could not be read as a {ext} file: {exc or type(exc).__name__}"
+        logger.warning(f"{reason} ({os.path.basename(local_path)})")
+        warnings.append(reason)
+        return AnalysisResult(attributes={}, facts={}, frames=[], render_skipped=RENDER_SKIPPED_ERROR,
+                              warnings=warnings, loader=None, render_error=reason)
 
     frames: list = []
     render_skipped = None
@@ -125,6 +138,20 @@ def analyze_local_file(
     return AnalysisResult(attributes=attrs, facts=attributes.facts_for(attrs), frames=frames,
                           render_skipped=render_skipped, warnings=warnings, loader=loader,
                           render_error=render_error)
+
+
+def _unreadable_input_errors() -> tuple:
+    """The exceptions a loader raises for an input it cannot read. The format handlers raise ValueError
+    for a file they cannot parse or that holds no geometry; laspy raises its own LaspyException."""
+    errors = [ValueError]
+    try:
+        from laspy.errors import LaspyException
+    except ImportError:
+        pass
+    else:
+        if isinstance(LaspyException, type) and issubclass(LaspyException, BaseException):
+            errors.append(LaspyException)
+    return tuple(errors)
 
 
 def _attributes_only(attrs: dict, loader: Optional[str], warnings: List[str]) -> AnalysisResult:

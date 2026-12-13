@@ -17,6 +17,7 @@ import pytest
 np = pytest.importorskip("numpy", reason="the dispatcher moves numpy point arrays")
 
 from preview_pipeline.analysis import analysis, attributes  # noqa: E402
+from conftest import requires_real  # noqa: E402
 from test_3dthumbnail_header_parsers import spz_v3_bytes, spz_v4_bytes  # noqa: E402
 
 PLY_MESH = (b"ply\nformat ascii 1.0\nelement vertex 8\nproperty float x\nproperty float y\n"
@@ -247,10 +248,42 @@ class TestRenderableRoutes:
         assert result.render_error == "Xvfb exited with code 1 before opening :99"
         assert result.warnings == ["Render failed: Xvfb exited with code 1 before opening :99"]
 
-    def test_a_loader_fault_propagates(self, tmp_path, render_stack):
+    def test_an_input_the_loader_cannot_read_is_a_skipped_render_with_its_reason(self, tmp_path, render_stack):
         with patch.object(analysis.mesh_handler, "load", side_effect=ValueError("No valid mesh geometry found")):
-            with pytest.raises(ValueError, match="No valid mesh geometry"):
+            result = analysis.analyze_local_file(_write(tmp_path, "a.obj"), ".obj")
+        render_stack.ensure.assert_not_called()
+        render_stack.stills.assert_not_called()
+        reason = "The input could not be read as a .obj file: No valid mesh geometry found"
+        assert (result.attributes, result.facts, result.frames, result.loader) == ({}, {}, [], None)
+        assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
+        assert result.warnings == [reason] and result.render_error == reason
+
+    def test_a_cad_file_with_no_geometry_is_a_skipped_render(self, tmp_path, render_stack):
+        with patch.object(analysis.cad_handler, "load_shape", return_value=object()), \
+                patch.object(analysis.cad_handler, "tessellate_shape",
+                             side_effect=ValueError("No geometry found in STEP file after tessellation")):
+            result = analysis.analyze_local_file(_write(tmp_path, "a.step"), ".step")
+        assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
+        assert result.warnings == ["The input could not be read as a .step file: "
+                                   "No geometry found in STEP file after tessellation"]
+
+    @pytest.mark.parametrize("fault", [ImportError("No module named 'laspy'"),
+                                       OSError(28, "No space left on device"), MemoryError()],
+                             ids=["missing-library", "full-disk", "out-of-memory"])
+    def test_any_other_loader_fault_propagates(self, tmp_path, render_stack, fault):
+        with patch.object(analysis.mesh_handler, "load", side_effect=fault):
+            with pytest.raises(type(fault)):
                 analysis.analyze_local_file(_write(tmp_path, "a.obj"), ".obj")
+
+    @requires_real("laspy")
+    def test_a_text_file_named_las_is_a_skipped_render(self, tmp_path, render_stack):
+        path = _write(tmp_path, "bad.las", b"x y z: a text file, not a LAS file")
+        result = analysis.analyze_local_file(path, ".las")
+        render_stack.ensure.assert_not_called()
+        assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
+        assert result.attributes == {} and result.frames == []
+        assert len(result.warnings) == 1
+        assert result.warnings[0].startswith("The input could not be read as a .las file: Invalid file signature")
 
     def test_render_false_skips_display_and_renderer(self, tmp_path, render_stack):
         with patch.object(analysis.mesh_handler, "load", return_value=_polydata()):
