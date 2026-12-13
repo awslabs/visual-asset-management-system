@@ -379,3 +379,15 @@ def test_large_messages_flush_by_bytes(world, monkeypatch):
     for _ in range(5):
         writer.add({"log_time_ns": 1}, weight=60)
     assert flushes and flushes[0] == 2
+
+
+def test_the_file_row_identity_is_the_plan_form():
+    import re as _re
+    module = load_local("catalogExtract")
+    text = open(os.path.join(LAMBDA_DIR, "resolveSchema.py"), encoding="utf-8").read()
+    block = text.split("CHECKSUM_FIELDS = ")[1].split("\n\n")[0]
+    pairs = tuple(_re.findall(r'\("(Checksum[A-Z0-9]+)", "([A-Z0-9]+)"\)', block))
+    assert pairs and pairs == module.PLAN_CHECKSUM_FIELDS
+    head = {"ChecksumCRC64NVME": "AbC=", "ChecksumType": "FULL_OBJECT"}
+    assert module.plan_identity(head) == "CRC64NVME:AbC="
+    assert module.plan_identity({"ChecksumType": "COMPOSITE", "ChecksumSHA256": "x"}) is None

@@ -532,6 +532,23 @@ def _download(s3: Any, bucket: str, key: str, version_id: str, path: str, limit:
     return total, digest.hexdigest()
 
 
+# The checksum fields the plan step reads, in its order (resolveSchema.CHECKSUM_FIELDS; a test compares them).
+PLAN_CHECKSUM_FIELDS = (("ChecksumSHA256", "SHA256"), ("ChecksumSHA1", "SHA1"), ("ChecksumCRC32C", "CRC32C"),
+                        ("ChecksumCRC64NVME", "CRC64NVME"), ("ChecksumCRC32", "CRC32"))
+
+
+def plan_identity(head: Dict[str, Any]) -> Optional[str]:
+    """The ``FILE#`` row's ``contentIdentity``: the same full-object ``ALGORITHM:value`` the plan step computes
+    (``resolveSchema.content_identity``), so its skip and reuse checks match the rows the commit writes."""
+    if head.get("ChecksumType") == "COMPOSITE":
+        return None
+    for field_name, algorithm in PLAN_CHECKSUM_FIELDS:
+        value = head.get(field_name)
+        if value and "-" not in value:
+            return f"{algorithm}:{value}"
+    return None
+
+
 def content_identity(head: Dict[str, Any], sha256_hex: Optional[str]) -> Optional[str]:
     """``crc64nvme:<base64>`` for a full-object CRC64NVME checksum, else ``sha256:<hex>`` of the bytes read, else
     ``None`` (spec 4.4)."""
@@ -1018,7 +1035,7 @@ def _file_row(item: Dict[str, Any], context: Dict[str, Any], identity: Optional[
     return {"recordKey": dataCatalogKeys.file_record_key(item["relativeFileKey"], item["versionId"]),
             "relativeFileKey": item["relativeFileKey"], "versionId": item["versionId"],
             "sourceKey": dataCatalogKeys.source_key(item["relativeFileKey"]), "schemaHash": context["schemaHash"],
-            "contentIdentity": identity, "tableNames": list(table_names),
+            "contentIdentity": plan_identity(head), "tableNames": list(table_names),
             "rowCounts": {entry["table"]: entry["rows"] for entry in tables},
             "sourceSize": int(head.get("ContentLength", item.get("size") or 0)),
             "sourceLastModified": _iso(head.get("LastModified")) or item.get("lastModified"),
