@@ -245,12 +245,12 @@ def test_schema_missing_plans_nothing(world):
     assert reprocess["itemCount"] == 1 and reprocess["schema"]["writeRequired"] is True
 
 
-def test_write_required_is_reported_not_written(world):
+def test_write_required_is_written_once(world):
     world.put("a1/data/x.csv", CSV)
     result = world.run()
     assert result["schema"]["writeRequired"] is True
-    assert not [c for c in world.events if c[1] == "put_object" and c[2].get("Bucket") == BUCKET]
-    assert world.raw.list_objects_v2(Bucket=BUCKET, Prefix="a1/catalog/").get("KeyCount", 0) == 0
+    puts = [c for c in world.events if c[1] == "put_object" and c[2].get("Bucket") == BUCKET]
+    assert [c[2]["Key"] for c in puts] == ["a1/catalog/schema.json"]
 
 
 def test_a_user_schema_is_used_and_not_rewritten(world):

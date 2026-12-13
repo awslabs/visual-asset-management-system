@@ -615,11 +615,15 @@ describe("least privilege of the five functions whose handlers exist", () => {
         ]) {
             expect(actions(sts).has(a)).toBe(true);
         }
-        // The plan files go to the auxiliary bucket's pipelines/ prefix only; no write on an asset bucket.
+        // The plan files go to the auxiliary bucket's pipelines/ prefix; the only asset-bucket write is the
+        // stamped catalog/schema.json (Task 37).
         const puts = sts.filter((st) => st.actions.includes("s3:PutObject"));
-        expect(puts).toHaveLength(1);
-        expect(puts[0].resources.every((r) => r.endsWith("/pipelines/*"))).toBe(true);
-        expect(JSON.stringify(puts[0].raw)).toContain("AssetAuxiliary");
+        expect(puts).toHaveLength(2);
+        const aux = puts.filter((st) => JSON.stringify(st.raw).includes("AssetAuxiliary"));
+        expect(aux).toHaveLength(1);
+        expect(aux[0].resources.every((r) => r.endsWith("/pipelines/*"))).toBe(true);
+        const schemaWrite = puts.filter((st) => st !== aux[0]);
+        expect(schemaWrite[0].resources.every((r) => r.endsWith("/*/catalog/schema.json"))).toBe(true);
         expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
         for (const a of ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]) {
             expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
@@ -814,7 +818,12 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                 if (!st.actions.some((a) => ["s3:PutObject", "s3:DeleteObjectVersion"].includes(a)))
                     continue;
                 for (const r of st.resources) {
-                    expect(r.endsWith("/catalog/*") || r.endsWith("/pipelines/*")).toBe(true);
+                    const schemaFile =
+                        handler === "resolveSchema.lambda_handler" &&
+                        r.endsWith("/*/catalog/schema.json");
+                    expect(
+                        r.endsWith("/catalog/*") || r.endsWith("/pipelines/*") || schemaFile
+                    ).toBe(true);
                 }
             }
         }
@@ -893,11 +902,24 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                 for (const r of st.resources.filter((x) => ASSET_BUCKET.test(x))) {
                     // catalog/ parts, or the results path of the run-I/O area (WriteReportTask only).
                     const runIo = r.endsWith("pipelines/*");
-                    expect(r.endsWith("/catalog/*") || runIo).toBe(true);
+                    const schemaFile = r.endsWith("/*/catalog/schema.json");
+                    expect(r.endsWith("/catalog/*") || runIo || schemaFile).toBe(true);
                     if (runIo) expect(handler).toBe("writeReport.lambda_handler");
+                    if (schemaFile) expect(handler).toBe("resolveSchema.lambda_handler");
                 }
             }
         }
+    });
+
+    test("resolveSchema writes only catalog/schema.json of an asset bucket, with its ACL", () => {
+        const sts = fnStatements(commercial, "resolveSchema.lambda_handler");
+        const writes = sts.filter(
+            (st) => st.actions.includes("s3:PutObject") && st.resources.some((r) => ASSET_BUCKET.test(r))
+        );
+        expect(writes.length).toBe(1);
+        expect([...writes[0].actions].sort()).toEqual(["s3:PutObject", "s3:PutObjectAcl"]);
+        for (const r of writes[0].resources) expect(r.endsWith("/*/catalog/schema.json")).toBe(true);
+        expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
     });
 });
 

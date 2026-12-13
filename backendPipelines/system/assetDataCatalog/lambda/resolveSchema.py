@@ -9,8 +9,10 @@ segment, ``catalog/``, previews, reserved folders and folder markers are not fil
 
 The step writes four objects under the run's auxiliary prefix, ``catalog-plan/``: the plan items, the hint
 refreshes, the empty-segment skips and the planning schema document. The returned state is small whatever the asset
-holds. The asset's ``catalog/schema.json`` is not written here: the step reports ``writeRequired`` and a later task
-writes the stamped bytes.
+holds. When the schema is inferred and its hash changed (spec 5.4 step 4) the step writes the asset's
+``catalog/schema.json`` as a direct stamped write (spec 7.4): ``catalogInference.validated_schema_bytes`` of the
+planning document with its ``writtenBy`` stamp, and reports the write as ``schema.schemaWrite``. A retry of the step
+finds its own write (the current version names this execution) and reports it without writing again.
 """
 
 import json
@@ -27,13 +29,14 @@ import catalogLayout
 import catalogPlan
 import catalogResolve
 import catalogState
+import catalogWrites
 import dataCatalogKeys
 import executionLogKeys
 import manifestHelper
 from catalogConstants import (ERROR_CATALOG_FOLDER_CONFLICT, LISTING_SKIPS_MAX, RUN_ITEMS_MAX_DEFAULT,
                               SKIP_EMPTY_SEGMENT, SKIP_LEFT_FOR_LATER_RUN,
                               TASK_FAILURE_ERROR)
-from catalogInference import infer_schema, match_table
+from catalogInference import infer_schema, match_table, validated_schema_bytes
 from catalogOutcome import recorded_failure
 from catalogSchema import CatalogSchemaInvalid, parse_catalog_schema
 from customLogging.logger import safeLogger
@@ -338,6 +341,14 @@ def _whole_asset(run: Dict[str, Any], state: Dict[str, Any], bucket: str, root: 
     return files, listed.empty_segment, catalogPlan.exclusivity_keys(listed.relative_keys), listed.nested
 
 
+def _written_by_this_run(schema_file: Optional[Any], state: Dict[str, Any]) -> bool:
+    """True when the current ``catalog/schema.json`` is this execution's own catalog write (a retried step)."""
+    execution_id = state.get("workflowExecutionId") or (state.get("run") or {}).get("executionId")
+    if schema_file is None or not execution_id or not catalogResolve.is_catalog_provenanced(schema_file.metadata):
+        return False
+    return schema_file.metadata.get("vams-changeworkflowexecutionid") == execution_id
+
+
 def lambda_handler(state, context=None):
     executionLogKeys.bind_execution_ids(logger, state)
     logger.info("Resolve schema", assetId=state.get("assetId", ""), databaseId=state.get("databaseId", ""),
@@ -458,6 +469,19 @@ def lambda_handler(state, context=None):
     _put_json(aux_bucket, plan_key + ITEMS_NAME, items)
     _put_json(aux_bucket, plan_key + HINT_REFRESH_NAME, plan.hint_refresh)
 
+    schema_write, schema_version_id = None, resolution.schema_version_id or ""
+    if write_required:
+        body = validated_schema_bytes(planning, state.get("workflowExecutionId") or run.get("executionId"),
+                                      _now_iso())
+        stamp = catalogWrites.catalog_stamp(database_id, asset_id, state.get("changeUserId"),
+                                            state.get("workflowExecutionId") or run.get("executionId"))
+        record = catalogWrites.put_stamped_object(s3, bucket, root + catalogResolve.SCHEMA_RELATIVE_KEY, body, stamp)
+        schema_write = {"key": record["key"], "versionId": record["versionId"], "bytes": record["bytes"]}
+        schema_version_id = record["versionId"]
+    elif _written_by_this_run(schema_file, state):
+        schema_write = {"key": root + catalogResolve.SCHEMA_RELATIVE_KEY, "versionId": schema_file.version_id,
+                        "bytes": len(schema_file.raw)}
+
     result.update(
         itemCount=len(items), leftForLaterRun=len(later), laterRunS3Key=plan_prefix + LATER_RUN_NAME,
         counts={"considered": plan.counts["considered"], "leftForLaterRun": len(later),
@@ -465,7 +489,8 @@ def lambda_handler(state, context=None):
                 "emptySegment": len(empty_segment),
                 "inferenceSkipped": resolution.skipped_total + len(plan.skipped), "unmatched": len(unmatched)},
         schema={"schemaHash": planning_hash, "schemaSource": resolution.schema_source,
-                "schemaVersionId": resolution.schema_version_id or "", "writeRequired": write_required,
-                "documentS3Key": plan_prefix + SCHEMA_NAME, "tablesToDeregister": plan.tables_to_deregister,
+                "schemaVersionId": schema_version_id, "writeRequired": write_required,
+                "schemaWrite": schema_write, "documentS3Key": plan_prefix + SCHEMA_NAME,
+                "tablesToDeregister": plan.tables_to_deregister,
                 "columnChanges": plan.column_changes, "status": resolution.status})
     return result

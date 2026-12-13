@@ -249,6 +249,38 @@ function grantEligibleBuckets(
     }
 }
 
+/**
+ * The stamped `catalog/schema.json` write of ResolveSchemaTask (spec 5.4 step 4, 7.4): `s3:PutObject` and
+ * `s3:PutObjectAcl` (the write sets `bucket-owner-full-control`) on `*\/catalog/schema.json` of every eligible
+ * bucket, nothing else, and `kms:GenerateDataKey` through S3 on each key the deployment holds for them (a put of a
+ * KMS object needs it; `kms:Decrypt` is already granted for the reads).
+ */
+function grantSchemaFileWrite(fn: lambda.Function, region: string): void {
+    const records = catalogEligibleAssetBucketRecords(region);
+    if (records.length === 0) return;
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["s3:PutObject", "s3:PutObjectAcl"],
+            resources: records.map((record) => record.bucket.arnForObjects(CATALOG_SCHEMA_OBJECT_PATTERN)),
+        })
+    );
+    const keys = eligibleBucketKeyArns(region);
+    if (keys.length > 0) {
+        fn.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["kms:GenerateDataKey"],
+                resources: keys,
+                conditions: { StringLike: { "kms:ViaService": "s3.*" } },
+            })
+        );
+    }
+}
+
+/** The object pattern of every asset's `catalog/schema.json`. */
+export const CATALOG_SCHEMA_OBJECT_PATTERN = "*/catalog/schema.json";
+
 /** Whether the default bucket is one of the eligible buckets (its objects are then already readable). */
 function runIoBucketIsEligible(region: string): boolean {
     const area = catalogRunIoArea();
@@ -529,6 +561,7 @@ export function buildCatalogStepFunctions(
         ["s3:GetObject", "s3:GetObjectVersion"]
     );
     grantAuxiliaryPipelines(resolve, aux, ["s3:PutObject"]);
+    grantSchemaFileWrite(resolve, region);
     resolve.addToRolePolicy(
         dynamoStatement(["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"], [state])
     );
