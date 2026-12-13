@@ -23,7 +23,7 @@ from .trust import trust_problems
 SCHEMA_VERSION = 1
 MAX_ROLE_NAME = 64
 MAX_POLICY_NAME = 128
-ROLE_NAME_RE = re.compile(r"^[\w+=,.@-]+$")
+ROLE_NAME_RE = re.compile(r"^[\w+=,.@-]+$", re.ASCII)
 TAG_KEY_RE = re.compile(r"^[\w.:/=+@ -]{1,128}$")
 TAG_VALUE_RE = re.compile(r"^[\w.:/=+@ -]{0,256}$")
 SECRET_PATTERNS = (

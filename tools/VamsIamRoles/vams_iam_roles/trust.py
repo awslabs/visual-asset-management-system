@@ -4,14 +4,18 @@ The guard runs at plan time on every role and (in the AWS commands) before and a
 returns a list of problems; an empty list means the document passes. A problem names the rule and
 the offending value, never more of the document than that.
 
-Refused: a `*` principal, `NotPrincipal`, any `*` or `?` in a principal or condition value, an AWS
-principal that is not an IAM role ARN of the target account and partition (the account root, a bare account id, an IAM user and an assumed-role session are refused), a trust action other than sts:AssumeRole, sts:AssumeRoleWithWebIdentity, sts:TagSession and sts:SetSourceIdentity, an Effect other than Allow, a federated principal other than
-the Cognito identity host, a Cognito federated principal without an exact audience condition,
-a Cognito audience that is neither the placeholder nor a known pool of this account, a foreign
-`aws:SourceAccount` or `aws:PrincipalAccount`, any organisation condition, a principal kind other
-than Service, AWS and Federated, an empty trust document, an ARN outside the target account or
-partition, and a condition value that is not a literal (no `${`, no CDK token). The one allowed wildcard is the resource part
-of an own-account `aws:SourceArn` under a `StringLike` or `ArnLike` operator.
+Refused: a `*` principal, `NotPrincipal`, an empty principal, any `*` or `?` in a principal or condition value, a
+Service principal that is not a service principal name of the target partition (`<service>.amazonaws.com`, and in
+`aws-cn` also `<service>.amazonaws.com.cn`; an ARN, an account id, another domain or another partition's suffix is
+refused), an AWS principal that is not an IAM role ARN of the target account and partition (the account root, a bare
+account id, an IAM user and an assumed-role session are refused), a trust action other than sts:AssumeRole,
+sts:AssumeRoleWithWebIdentity, sts:TagSession and sts:SetSourceIdentity, an Effect other than Allow, a federated
+principal other than the target partition's Cognito identity host, a Cognito federated principal without an exact
+audience condition under plain `StringEquals`, a Cognito audience that is neither the placeholder nor a known pool
+of this deployment, a foreign `aws:SourceAccount` or `aws:PrincipalAccount`, any organisation condition, a principal
+kind other than Service, AWS and Federated, an empty trust document, an ARN outside the target account or partition,
+and a condition value that is not a literal (no `${`, no CDK token). The one allowed wildcard is the resource part of
+an own-account `aws:SourceArn` under a `StringLike` or `ArnLike` operator.
 """
 
 from __future__ import annotations
@@ -19,9 +23,27 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# CDK writes the web identity host per partition: the GovCloud one has its own host name.
-COGNITO_FEDERATED_HOSTS = ("cognito-identity.amazonaws.com", "cognito-identity-us-gov.amazonaws.com")
+# CDK writes the web identity host per partition (the service principal of Cognito identity in that partition).
+COGNITO_HOST_BY_PARTITION = {
+    "aws": "cognito-identity.amazonaws.com",
+    "aws-us-gov": "cognito-identity-us-gov.amazonaws.com",
+    "aws-eusc": "cognito-identity.amazonaws.com",
+    "aws-cn": "cognito-identity.amazonaws.com.cn",
+}
+COGNITO_FEDERATED_HOSTS = tuple(sorted(set(COGNITO_HOST_BY_PARTITION.values())))
 COGNITO_AUDIENCE_KEYS = tuple(f"{host}:aud" for host in COGNITO_FEDERATED_HOSTS)
+# The suffix of a service principal name per partition (the `principal` column of infra/lib/helper/const.ts). A partition
+# that is not listed has no service principal the guard accepts.
+SERVICE_PRINCIPAL_SUFFIXES = {
+    "aws": (".amazonaws.com",),
+    "aws-us-gov": (".amazonaws.com",),
+    "aws-eusc": (".amazonaws.com",),
+    "aws-cn": (".amazonaws.com", ".amazonaws.com.cn"),
+}
+# One to four lower-case DNS labels before the suffix: `lambda`, `states.us-east-1`, `streams.dynamodb`.
+_SERVICE_LABEL = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_SERVICE_NAME = re.compile(rf"{_SERVICE_LABEL}(?:\.{_SERVICE_LABEL}){{0,3}}")
+MAX_SERVICE_PRINCIPAL = 128
 # Never matches a real identity pool (an all-zero UUID is not a valid pool id): the pool does not exist
 # before the first deploy, and `finalize` replaces the placeholder with the real id.
 PLACEHOLDER_POOL_ID = "00000000-0000-0000-0000-000000000000"
@@ -52,7 +74,24 @@ def _is_like(operator: str) -> bool:
 
 
 def _is_string_equals(operator: str) -> bool:
-    return operator.split(":")[-1] == "StringEquals"
+    """Plain `StringEquals` only: with a `ForAllValues:` or `ForAnyValue:` set prefix the operator is true for a request
+    that has no value for the key, so it pins nothing."""
+    return operator == "StringEquals"
+
+
+def service_principal_ok(value: str, partition: str) -> bool:
+    """True for a service principal name of the partition: lower-case DNS labels and the partition's suffix, nothing else."""
+    if len(value) > MAX_SERVICE_PRINCIPAL:
+        return False
+    for suffix in SERVICE_PRINCIPAL_SUFFIXES.get(partition, ()):
+        if value.endswith(suffix) and _SERVICE_NAME.fullmatch(value[: -len(suffix)]):
+            return True
+    return False
+
+
+def cognito_host(partition: str) -> str | None:
+    """The Cognito identity host of the partition (the federated principal and the prefix of its `aud` key)."""
+    return COGNITO_HOST_BY_PARTITION.get(partition)
 
 
 def trust_problems(doc: Any, account: str, partition: str, known_audiences: tuple = ()) -> list[str]:
@@ -92,21 +131,28 @@ def _statement_problems(index: int, statement: dict, account: str, partition: st
     if "NotPrincipal" in statement:
         out.append(f"{tag}: NotPrincipal is refused")
     federated: list[str] = []
+    host = cognito_host(partition)
     if isinstance(principal, dict):
+        if not principal:
+            out.append(f"{tag}: principal has no entry")
         for kind, raw in sorted(principal.items()):
             if kind not in PRINCIPAL_KINDS:
                 out.append(f"{tag}: principal kind {kind} is refused")
                 continue
+            if _values(raw) == []:
+                out.append(f"{tag}: {kind} principal has no value")
             for value in _values(raw):
                 if not isinstance(value, str) or "${" in value:
                     out.append(f"{tag}: non-literal {kind} principal")
                 elif "*" in value or "?" in value:
                     out.append(f"{tag}: wildcard {kind} principal {value!r}")
+                elif kind == "Service" and not service_principal_ok(value, partition):
+                    out.append(f"{tag}: Service principal is not a service principal name of partition {partition}: {value!r}")
                 elif kind == "AWS" and not _aws_principal_in_account(value, account, partition):
                     out.append(f"{tag}: AWS principal is not an IAM role of account {account} in partition {partition}: {value!r}")
                 elif kind == "Federated":
-                    if value not in COGNITO_FEDERATED_HOSTS:
-                        out.append(f"{tag}: unexpected federated principal {value!r}")
+                    if value != host:
+                        out.append(f"{tag}: unexpected federated principal {value!r} for partition {partition}")
                     else:
                         federated.append(value)
     elif principal is not None and principal != "*":
@@ -130,7 +176,7 @@ def _statement_problems(index: int, statement: dict, account: str, partition: st
                     if not (PLACEHOLDER_RE.match(value) or value in known_audiences):
                         found = [f"{tag}: Cognito audience {value!r} is neither the placeholder nor a known identity pool of this account"]
                 out.extend(found)
-                if key in COGNITO_AUDIENCE_KEYS and not found and _is_string_equals(operator):
+                if host is not None and key == f"{host}:aud" and not found and _is_string_equals(operator):
                     audience_ok = True
     if _has_wildcard_source_arn(condition) and not _pins_source_account(condition, account):
         out.append(f"{tag}: aws:SourceArn with a wildcard needs aws:SourceAccount equal to {account} under StringEquals in the same statement")
@@ -163,7 +209,7 @@ def _aws_principal_in_account(value: str, account: str, partition: str) -> bool:
     The account root, a bare account id, an IAM user, an assumed-role session and an ARN of another partition are
     all refused: the first two let any principal of the account that holds sts permission assume the role.
     """
-    return re.fullmatch(rf"arn:{re.escape(partition)}:iam::{re.escape(account)}:role/[\w+=,.@/-]+", value) is not None
+    return re.fullmatch(rf"arn:{re.escape(partition)}:iam::{re.escape(account)}:role/[\w+=,.@/-]+", value, re.ASCII) is not None
 
 
 def _condition_value_problems(tag: str, operator: str, key: str, value: Any, account: str, partition: str) -> list[str]:

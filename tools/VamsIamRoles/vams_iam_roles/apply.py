@@ -12,7 +12,8 @@ import json
 import re
 from typing import Any
 
-from .aws import Aws, AwsError, identity_pool_verifier, is_missing, paged, translate
+from .aws import Aws, AwsError, is_missing, paged, translate
+from .finalize import own_pool_verifier
 from .canon import compact_json
 from .applied import roles_applied_document
 from .errors import EXIT_DRIFT, EXIT_OK, InputError, PolicyError, ToolError, TrustGuardError, UsageError
@@ -190,6 +191,49 @@ def _delete_role(iam: Any, name: str, account: str, partition: str) -> None:
     iam.delete_role(RoleName=name)
 
 
+def live_trust_refusals(desired: list[Desired], lives: dict, planned: list, account: str, partition: str, verify, info: dict | None) -> list[str]:
+    """Existing roles whose live trust fails the guard and whose first change in this run is not a trust write that replaces it.
+
+    Such a role gets no write at all: not a tag, not a policy, not an attachment. When the first change is the trust
+    update (guarded before it is sent), every later change of the role lands on a role whose trust passes.
+    """
+    out: list[str] = []
+    for d in desired:
+        live = lives.get(d.name)
+        if live is None:
+            continue
+        problems = trust_audit(live.trust, account, partition, verify)
+        if not problems:
+            continue
+        first = next((change for owner, change in planned if owner is d), None)
+        replaced = first is not None and first.kind == "update-trust" and (not first.removal or (info is not None and is_listed(info, d.name, "update-trust", "")))
+        if not replaced:
+            out.append(f"{d.name}: {problems[0]}")
+    return out
+
+
+def shared_customer_policies(iam: Any, planned: list) -> list[str]:
+    """Existing customer-managed policies this run would give a new version while another principal holds them.
+
+    A new default version changes the permissions of every user, group and role the policy is attached to, so a policy
+    is changed only while no principal but its planned role has it attached (IAM ListEntitiesForPolicy).
+    """
+    out: list[str] = []
+    for owner, change in planned:
+        if owner is None or change.kind != "update-policy":
+            continue
+        policy_name, arn = change.data
+        others: list[str] = []
+        for page in iam.get_paginator("list_entities_for_policy").paginate(PolicyArn=arn):
+            others += [f"user {u.get('UserName')}" for u in page.get("PolicyUsers", [])]
+            others += [f"group {g.get('GroupName')}" for g in page.get("PolicyGroups", [])]
+            others += [f"role {r.get('RoleName')}" for r in page.get("PolicyRoles", []) if r.get("RoleName") != owner.name]
+        entry = f"{policy_name} (also attached to {', '.join(sorted(set(others))[:5])})"
+        if others and entry not in out:
+            out.append(entry)
+    return out
+
+
 def _caller_check(aws: Aws, account: str, partition: str) -> None:
     caller, caller_partition = aws.identity()
     if caller != account or caller_partition != partition:
@@ -220,7 +264,7 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool, adopt: 
     if not known_pools:
         guard_plan(plan, account, partition, ())  # before any AWS call
     _caller_check(aws, account, partition)
-    verify = identity_pool_verifier(aws, account)
+    verify = own_pool_verifier(aws, plan)
     known = tuple(p for p in known_pools if verify(p))
     if known_pools:
         guard_plan(plan, account, partition, known)
@@ -251,6 +295,20 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool, adopt: 
     planned, union_problems = check_unions(planned, lives, summary, info, allow_removal)
     if union_problems:
         raise AwsError("quota shortfall, nothing was changed: " + "; ".join(union_problems))
+    unsafe = live_trust_refusals(desired, lives, planned, account, partition, verify, info if allow_removal else None)
+    if unsafe:
+        raise TrustGuardError(
+            f"{len(unsafe)} existing role(s) have a live trust that fails the guard, and this run would not replace it before writing to the role: "
+            + "; ".join(unsafe[:20])
+            + ". Nothing was changed. Replace the role's trust with the one in the plan, or remove the role, then run again"
+        )
+    shared = shared_customer_policies(iam, planned)
+    if shared:
+        raise PolicyError(
+            f"{len(shared)} customer-managed policy(ies) that this run would change are also attached to another principal: "
+            + "; ".join(shared[:20])
+            + ". Nothing was changed. A new policy version changes every principal that holds the policy: detach it from the others, or rename the role, then run again"
+        )
     names = {d.name for d in desired}
     prefix = plan["options"].get("namePrefix", "")
     listed_roles = sorted({e["role"] for e in info["removals"] if e["kind"] == "delete-role"} - names) if info else []
@@ -346,7 +404,7 @@ def run_audit(plan: dict, aws: Aws, extra_drift: list | None = None) -> tuple[di
     generated = plan["generatedFrom"]
     account, partition = generated["account"], generated["partition"]
     _caller_check(aws, account, partition)
-    verify = identity_pool_verifier(aws, account)
+    verify = own_pool_verifier(aws, plan)
     iam = aws.client("iam")
     desired = desired_roles(plan, account, partition)
     trust_problem_list: list[dict] = []

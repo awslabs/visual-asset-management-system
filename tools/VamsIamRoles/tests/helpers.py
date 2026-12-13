@@ -89,5 +89,14 @@ def write_bundle(
     return directory
 
 
+def approve_plan(path: Path) -> Path:
+    """Record a deliberately edited plan file in its manifest, as a reviewer's `validate --approve` would."""
+    from vams_iam_roles import __version__
+    from vams_iam_roles.manifest import approve
+
+    approve(path, __version__)
+    return path
+
+
 def load(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
