@@ -41,9 +41,9 @@ from .plan import (
 )
 from .applied import applied_mismatches, applied_path
 from .export import plan_input, refuse_edit_of_export, render_export, run_export
-from .manifest import approve, verify_plan_file
+from .manifest import approve, file_sha256, read_verified_plan
 from .permissions import add_allowed_managed
-from .removal import make_removal_plan
+from .removal import make_removal_plan, refuse_other_deployment
 from .finalize import render_finalize, render_narrow, run_finalize, run_narrow
 from .review import render_review
 from .typewide import accept_type_wide, describe
@@ -139,6 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
     apply_.add_argument("plan", help="plan file, or an export directory")
     apply_.add_argument("--apply", action="store_true", dest="write", help="write to IAM (without it nothing is written)")
     apply_.add_argument("--plan-sha256", metavar="HEX", help="SHA-256 of the plan file you reviewed (instead of the manifest beside it)")
+    apply_.add_argument("--adopt", action="store_true", help="also take over (or, with a removal plan, delete) a role that exists without this tool's owner tag; a role tagged for another deployment is never touched")
     apply_.add_argument("--allow-removal", action="store_true", help="also execute removals; needs a plan written by `diff --removal-plan`")
 
     audit = sub.add_parser("audit", parents=[common, aws_common], help="compare the live roles with a plan (exit 7 drift, 5 trust problem)")
@@ -280,6 +281,8 @@ def cmd_diff(args: argparse.Namespace) -> int:
     if args.out:
         write_text(Path(args.out), dumps(result))
     if args.removal_plan:
+        for earlier in [old, *extra_old]:
+            refuse_other_deployment(earlier, new)
         marked = make_removal_plan(old, new, result, hashlib.sha256(dumps(old).encode("utf-8")).hexdigest(), extra_old)
         check_no_secrets(dumps(marked), "removal plan")
         _write_plan_files(marked, args.removal_plan, review=False)
@@ -348,6 +351,8 @@ def cmd_validate(args: argparse.Namespace) -> int:
             write_text(Path(args.plan), dumps(plan))
         approve(args.plan, __version__, plan.get("allowedManagedPolicies"))
         result["approved"] = True
+        result["planSha256"] = file_sha256(args.plan)
+        result["notes"].append(f"plan SHA-256 {result['planSha256']}: give it to the person who applies, who passes it as --plan-sha256 (the manifest beside the plan is not tamper-proof)")
         if plan.get("allowedManagedPolicies"):
             result["notes"].append("accepted AWS-managed policies recorded in the plan: " + ", ".join(sorted(plan["allowedManagedPolicies"])))
     _emit(args, result, render_validate(result))
@@ -356,9 +361,8 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 def cmd_apply(args: argparse.Namespace) -> int:
     args.plan, _exported = plan_input(args.plan)
-    plan = read_plan(args.plan)
-    verify_plan_file(args.plan, args.plan_sha256)
-    result, code = run_apply(plan, _aws(args, plan), write=args.write, allow_removal=args.allow_removal)
+    plan = read_verified_plan(args.plan, args.plan_sha256)
+    result, code = run_apply(plan, _aws(args, plan), write=args.write, allow_removal=args.allow_removal, adopt=args.adopt)
     applied = result.pop("rolesApplied", None)
     if applied is not None:
         write_text(applied_path(args.plan), dumps(applied))

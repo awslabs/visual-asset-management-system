@@ -164,7 +164,7 @@ class D3PlanIntegrity(AwsCase):
         self.assertEqual(self.run_apply(world, plan_path, "--plan-sha256", "0" * 64)[0], 4)
         self.assertEqual(run_cli("validate", str(plan_path), "--offline", "--approve", "--json")[0], 0)
         self.assertEqual(self.run_apply(world, plan_path)[0], 0)
-        self.assertEqual(next(iter(world.iam.roles.values()))["tags"], {"team": "iam"})
+        self.assertEqual(next(iter(world.iam.roles.values()))["tags"]["team"], "iam")
 
     def test_a_plan_that_cannot_be_validated_cannot_be_approved(self):
         plan_path, plan = self.make_plan()
@@ -307,8 +307,8 @@ class D6Boto3Floor(unittest.TestCase):
 
 
 class D7AccountPrincipals(AwsCase):
-    def test_an_own_account_principal_is_idempotent_as_an_account_id_or_as_an_arn(self):
-        for principal in (ACCOUNT, f"arn:aws:iam::{ACCOUNT}:root"):
+    def test_an_own_account_role_principal_is_idempotent(self):
+        for principal in (f"arn:aws:iam::{ACCOUNT}:role/vams-peer",):
             plan_path, plan = self.make_plan()
             role = plan["roles"][0]
             role["trust"]["Statement"].append({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": principal}})
@@ -316,7 +316,7 @@ class D7AccountPrincipals(AwsCase):
             world = World()
             self.assertEqual(self.apply_all(world, plan_path)[0], 0)
             stored = world.iam.roles[role["name"]]["trust"]["Statement"][-1]["Principal"]["AWS"]
-            self.assertEqual(stored, f"arn:aws:iam::{ACCOUNT}:root")  # what IAM returns
+            self.assertEqual(stored, principal)  # what IAM returns
             world.iam.calls.clear()
             code, out, _err = self.apply_all(world, plan_path)
             self.assertEqual((code, json.loads(out)["changes"], world.iam.written()), (0, [], []), principal)

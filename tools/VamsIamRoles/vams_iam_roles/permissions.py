@@ -12,7 +12,7 @@ own account. Refused whatever the path and whatever the plan lists: Administrato
 IAMFullAccess and any policy whose name ends in `FullAccess` (which includes the IAM, Organizations and STS-wide ones).
 
 Refused statements (Effect Allow): an Action of `*` or `*:*`, `iam:*`, `sts:*`, `NotAction`, and the IAM actions that
-change who can do what (attach or put a policy, set a policy version, update a trust, create credentials) on any resource.
+change who can do what (attach or put a policy, set a policy version, update a trust, create a role, user or policy, put or delete a permissions boundary, create credentials) on any resource, including a wildcard action that covers one of them (`iam:Attach*`, `iam:Put*`), and `sts:AssumeRole` or `iam:PassRole` on every role of an account.
 
 Reviewed or refused: an action with a wildcard (`s3:*`, `s3:Get*`) on `Resource: "*"` is a review finding. `apply` refuses it
 unless the plan lists the statement's hash under `reviewedAllow`, which a person adds after reading the statement (the refusal
@@ -22,6 +22,7 @@ a scoped resource (for example `aoss:*` on the collections of the account) is no
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import re
@@ -58,9 +59,29 @@ ESCALATION_ACTIONS = frozenset(
         "iam:CreateLoginProfile",
         "iam:UpdateLoginProfile",
         "iam:AddUserToGroup",
+        "iam:CreateRole",
+        "iam:UpdateRole",
+        "iam:CreateUser",
+        "iam:CreatePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:PutUserPermissionsBoundary",
+        "iam:DeleteUserPermissionsBoundary",
     )
 )
 WILDCARD_ACTIONS = frozenset({"*", "*:*", "iam:*", "sts:*"})
+
+
+def _expands_to_escalation(action: str) -> str | None:
+    """The first escalation action that a wildcard action (`iam:Attach*`, `iam:Put*`, `iam:*Role*`) also grants."""
+    if "*" not in action and "?" not in action:
+        return None
+    return next((name for name in sorted(ESCALATION_ACTIONS) if fnmatch.fnmatchcase(name, action.lower())), None)
+
+
+def _covers_every_role(resource) -> bool:
+    """True for a resource that names every role of an account (`*`, `arn:...:role/*`, an account wildcard)."""
+    return isinstance(resource, str) and (resource == "*" or re.fullmatch(r"arn:[^:]*:iam::[^:]*:role/(.*/)?\*", resource) is not None or "::*:" in resource)
 
 
 def reviewed_allow(plan: dict) -> frozenset:
@@ -120,8 +141,15 @@ def statement_problems(statements: list, reviewed: frozenset = frozenset()) -> l
                 problems.append(f"statement {index}: Allow with Action {action}")
             elif lowered in ESCALATION_ACTIONS:
                 problems.append(f"statement {index}: Allow with {action}, which changes who can do what")
+            elif _expands_to_escalation(str(action)):
+                problems.append(f"statement {index}: Allow with {action}, which includes {_expands_to_escalation(str(action))} and so changes who can do what")
+            elif fnmatch.fnmatchcase("sts:assumerole", lowered):
+                if any(_covers_every_role(r) for r in _list(statement.get("Resource", []))):
+                    problems.append(f"statement {index}: Allow with {action} on every role; scope it to the role ARNs")
         on_everything = "*" in _list(statement.get("Resource", []))
-        if on_everything and "iam:passrole" in [str(a).lower() for a in _list(actions)]:
+        if any(_covers_every_role(r) for r in _list(statement.get("Resource", []))) and not on_everything and any(fnmatch.fnmatchcase("iam:passrole", str(a).lower()) for a in _list(actions)):
+            problems.append(f"statement {index}: Allow with iam:PassRole on every role of an account; scope it to the role ARNs")
+        elif on_everything and "iam:passrole" in [str(a).lower() for a in _list(actions)]:
             problems.append(f"statement {index}: Allow with iam:PassRole on Resource *; scope it to the role ARNs")
         elif on_everything and any("*" in str(a) and str(a).lower() not in WILDCARD_ACTIONS for a in _list(actions)):
             digest = statement_hash(statement)

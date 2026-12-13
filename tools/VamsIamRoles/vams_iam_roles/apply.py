@@ -20,7 +20,7 @@ from .layout import INLINE_LIMIT, MANAGED_LIMIT, MANAGED_POLICIES_PER_ROLE, comp
 from .iamsyntax import plan_syntax_problems
 from .permissions import allowed_managed, reviewed_allow, role_permission_problems
 from .removal import is_listed, read_removal
-from .live import Change, Desired, compare, desired_roles, execute, read_live, trust_audit, verified_audiences
+from .live import OWNER_TAG_KEY, Change, Desired, compare, owner_tag_value, desired_roles, execute, read_live, trust_audit, verified_audiences
 from .plan import MAX_POLICY_NAME, MAX_ROLE_NAME, ROLE_NAME_RE, TAG_KEY_RE, TAG_VALUE_RE, check_no_secrets, dumps
 from .trust import trust_problems
 from .typewide import describe, unaccepted_type_wide
@@ -52,6 +52,8 @@ def check_plan(plan: dict, account: str, partition: str, *, require_type_wide_ac
         raise InputError("only the root role path is supported")
     tags = options.get("tags") or {}
     for key, value in tags.items():
+        if key == OWNER_TAG_KEY:
+            raise InputError(f"tag {OWNER_TAG_KEY} is set by the tool and cannot be a plan option")
         if not TAG_KEY_RE.fullmatch(key) or key.lower().startswith("aws:") or not isinstance(value, str) or not TAG_VALUE_RE.fullmatch(value):
             raise InputError(f"invalid tag {key!r} in the plan")
     boundary = options.get("permissionsBoundary") or ""
@@ -201,7 +203,7 @@ def _count(changes: list) -> dict:
     return dict(sorted(counts.items()))
 
 
-def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tuple[dict, int]:
+def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool, adopt: bool = False) -> tuple[dict, int]:
     generated = plan["generatedFrom"]
     account, partition = generated["account"], generated["partition"]
     check_plan(plan, account, partition)
@@ -226,6 +228,15 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
     desired = desired_roles(plan, account, partition)
     summary = iam.get_account_summary()["SummaryMap"]
     lives = {d.name: read_live(iam, d) for d in desired}
+    owner = owner_tag_value(plan)
+    strangers = sorted(
+        d.name for d in desired if lives[d.name] is not None and lives[d.name].tags.get(OWNER_TAG_KEY) != owner and (lives[d.name].tags.get(OWNER_TAG_KEY) is not None or not adopt)
+    )
+    if strangers:
+        raise PolicyError(
+            f"{len(strangers)} role(s) already exist and were not created by this plan's deployment: {', '.join(strangers[:20])}. Nothing was changed. "
+            f"A role without the {OWNER_TAG_KEY} tag can be taken over after you checked it: run again with --adopt. A role tagged for another deployment is never taken over"
+        )
     shortfalls, notes = quota_check(summary, desired, lives)
     pending = [p for r in plan["roles"] for p in r.get("pending", [])]
     if pending:
@@ -252,9 +263,12 @@ def run_apply(plan: dict, aws: Aws, *, write: bool, allow_removal: bool) -> tupl
             if is_missing(error):
                 continue
             raise
+        marker = {t["Key"]: t["Value"] for t in paged(iam, "list_role_tags", "Tags", RoleName=name)}.get(OWNER_TAG_KEY)
+        if marker != owner and (marker is not None or not adopt):
+            raise PolicyError(f"removal plan names role {name!r}, which was not created by this plan's deployment (no matching {OWNER_TAG_KEY} tag); nothing was changed. Check the role and pass --adopt to remove an untagged one")
         planned.append((None, Change(name, "delete-role", "role removed from the plan", removal=True)))
 
-    tags_for_create = [{"Key": k, "Value": v} for k, v in sorted((plan["options"].get("tags") or {}).items())]
+    tags_for_create = [{"Key": k, "Value": v} for k, v in sorted({**(plan["options"].get("tags") or {}), OWNER_TAG_KEY: owner}.items())]
     done: list[dict] = []
     blocked: list[dict] = []
     for d, change in planned:

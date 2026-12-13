@@ -310,10 +310,17 @@ REQUIRED_ROLE_KEYS = ("path", "name", "trust", "managedPolicyArns", "statements"
 
 
 def read_plan(path: str | Path) -> dict:
-    name = Path(path).name
     try:
-        plan = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise InputError(f"plan is not readable JSON: {Path(path).name}: {exc.__class__.__name__}") from None
+    return parse_plan(data, Path(path).name)
+
+
+def parse_plan(data: bytes, name: str) -> dict:
+    try:
+        plan = json.loads(data.decode("utf-8"))
+    except ValueError as exc:
         raise InputError(f"plan is not readable JSON: {name}: {exc.__class__.__name__}") from None
     if not isinstance(plan, dict) or not isinstance(plan.get("roles"), list) or "schemaVersion" not in plan:
         raise InputError(f"{name} is not a vams-iam-roles plan")

@@ -72,10 +72,15 @@ def _asset_key_only(added: list, removed: list) -> bool:
     return not pool
 
 
+POOL_MARK = "<pool>"
+
+
 def _mask_pools(value: object, known: set) -> object:
-    """A trust document with every placeholder pool id and every pool id the plan recorded as narrowed replaced by one marker."""
+    """A trust document with each placeholder pool id replaced by one marker and each narrowed pool id by a marker that keeps the id."""
     if isinstance(value, str):
-        return "<pool>" if PLACEHOLDER_RE.match(value) or value in known else value
+        if PLACEHOLDER_RE.match(value):
+            return POOL_MARK
+        return f"{POOL_MARK}:{value}" if value in known else value
     if isinstance(value, list):
         return [_mask_pools(v, known) for v in value]
     if isinstance(value, dict):
@@ -83,10 +88,21 @@ def _mask_pools(value: object, known: set) -> object:
     return value
 
 
+def _same_trust(a: object, b: object) -> bool:
+    """Equal, except that a placeholder pool (finalize and narrow) matches any narrowed pool; two different narrowed pools do not match."""
+    if isinstance(a, str) and isinstance(b, str):
+        return a == b or (POOL_MARK in (a, b) and a.startswith(POOL_MARK) and b.startswith(POOL_MARK))
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same_trust(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same_trust(a[k], b[k]) for k in a)
+    return a == b
+
+
 def _role_changes(old: dict, new: dict, old_known: set, new_known: set) -> dict:
     changes: dict = {}
     # a placeholder in one plan and its narrowed pool id in the other (finalize and narrow) is the same trust
-    if _mask_pools(_normalise(old["trust"]), old_known) != _mask_pools(_normalise(new["trust"]), new_known):
+    if not _same_trust(_mask_pools(_normalise(old["trust"]), old_known), _mask_pools(_normalise(new["trust"]), new_known)):
         changes["trust"] = True
     old_arns, new_arns = set(old["managedPolicyArns"]), set(new["managedPolicyArns"])
     if old_arns != new_arns:
@@ -146,6 +162,8 @@ def diff_plans(old: dict, new: dict) -> dict:
     for key in ("account", "partition", "region"):
         if old["generatedFrom"].get(key) != new["generatedFrom"].get(key):
             result["context"].append(f"{key} differs between the plans")
+    if sorted(x.get("name") for x in old["generatedFrom"].get("stacks", [])) != sorted(x.get("name") for x in new["generatedFrom"].get("stacks", [])):
+        result["context"].append("stack names differ between the plans")
     option_notes, loosened = _option_changes(old, new)
     result["context"].extend(option_notes)
     old_known, new_known = set(old.get("knownAudiences") or ()), set(new.get("knownAudiences") or ())
