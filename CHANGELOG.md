@@ -33,6 +33,7 @@ All notable changes to this project will be documented in this file. See [standa
     -   Note: the pipeline's later steps (extraction, commit, report) ship with later changes; a run ends with a failure after its plan until then.
 -   **Asset Data Catalog** `app.addons.useAssetDataCatalog.catalog.useCodeBuild` (default `false`) builds the catalog pipeline's container image in AWS CodeBuild instead of with local Docker. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
     -   Note: turning the capability on starts no catalog run and builds no catalog in this release, and existing databases allow it only after an administrator adds it.
+-   **Pipelines** The SYSTEM GenAI metadata pipeline and its asset summary no longer take `/catalog/schema.json` and `/catalog/tables/*` at the asset root, in any letter case, as input (a dataset catalog's own files; the exclude does not check that the asset is catalogued, so a user's own files at those paths lose their GenAI runs too), and a workflow run that expands a whole asset or a folder into per-file records (`assetFileMetadata`) leaves out the files the workflow's `inputFileFilters.exclude` names, so a custom workflow with an exclude list gets fewer expanded records. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 
 ## [2.7.0] (2026-12-18)
 

@@ -20,7 +20,7 @@
         },
         "inputFileFilters": {
             "allow": ["*"],
-            "exclude": ["*.previewFile.*"]
+            "exclude": ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]
         },
         "concurrencyRestriction": "perInputFileVersion",
         "outputTarget": {
@@ -34,7 +34,7 @@
             "triggerType": "fileUpload",
             "inputFileFilters": {
                 "allow": ["*"],
-                "exclude": ["*.previewFile.*"]
+                "exclude": ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]
             },
             "defaultTemplateIds": {
                 "GLOBAL:system-genai-metadata": "system-genai-metadata-default"

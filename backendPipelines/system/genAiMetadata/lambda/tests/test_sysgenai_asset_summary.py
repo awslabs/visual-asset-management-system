@@ -145,6 +145,11 @@ class TestBundle:
             assert record[name] == "SYSTEM - GenAI Asset Summary"
         assert "pipelineId" not in pipeline and "workflowId" not in workflow  # the CDK idOverrides supply them
 
+    def test_both_gates_exclude_previews_and_catalog_paths(self):
+        expected = {"allow": ["*"], "exclude": ["*.previewFile.*", "/catalog/schema.json", "/catalog/tables/*"]}
+        assert pipeline["systemConfig"]["inputFileFilters"] == expected
+        assert workflow["systemConfig"]["inputFileFilters"] == expected
+
     def test_it_takes_a_whole_asset_or_a_folder_of_one_asset(self):
         scope = {"crossAssetAllowed": False, "singleAssetOnly": True, "wholeAssetAllowed": True,
                  "folderAllowed": True}
