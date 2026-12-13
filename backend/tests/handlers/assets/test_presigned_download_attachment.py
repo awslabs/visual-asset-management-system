@@ -405,6 +405,29 @@ class TestBulkResponseOverTheBudgetIsRefused:
         envelope = json.dumps(bulk_download.success(body=response.dict()))
         assert len(envelope.encode()) <= LAMBDA_RESPONSE_LIMIT
 
+    def test_with_a_longer_session_token_fewer_of_the_longest_ascii_keys_fit(self, bulk_download):
+        """The 1,500 that fit above depend on the token length (#2736): a deployment's was longer."""
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES, MAX_KEYS_PER_DOWNLOAD_REQUEST
+        from models.common import VAMSGeneralErrorResponse
+        token = base64.b64encode(random.Random(2026).randbytes(1275)).decode()
+        assert len(token) == 1700
+        client = boto3.client("s3", region_name="us-west-2", aws_access_key_id="ASIAEXAMPLEEXAMPLE00",  # pragma: allowlist secret - test fixture, an example key id, not a credential
+                              aws_secret_access_key="example-secret", aws_session_token=token)  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+        bulk_download.s3.generate_presigned_url.side_effect = client.generate_presigned_url
+        keys = [k["key"] for k in _long_folder_keys("a", MAX_KEYS_PER_DOWNLOAD_REQUEST)]
+
+        response = bulk_download.download_asset_files_bulk(
+            "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys[:1450]}))
+        assert all(f.success for f in response.files)
+        assert bulk_download.bulk_response_bytes(response) <= MAX_DOWNLOAD_RESPONSE_BYTES
+
+        with pytest.raises(VAMSGeneralErrorResponse) as refusal:
+            bulk_download.download_asset_files_bulk(
+                "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert refusal.value.status_code == 400
+        assert refusal.value.user_message == (
+            "Download request too large; split the keys across several requests")
+
     @pytest.mark.parametrize("char", ["\u4e2d"], ids=["3-byte-folder"])
     def test_a_full_request_of_long_folder_keys_is_refused(self, bulk_download, char):
         from models.assetsV3 import MAX_KEYS_PER_DOWNLOAD_REQUEST
