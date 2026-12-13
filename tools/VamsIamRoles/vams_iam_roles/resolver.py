@@ -500,9 +500,17 @@ class Resolver:
             resources = stmt["Resource"] if isinstance(stmt["Resource"], list) else [stmt["Resource"]]
             kept = []
             for value in resources:
-                if value == OBJECT_PLACEHOLDER and actions and all(a.lower().startswith("cloudformation:") for a in actions):
+                if (
+                    value == OBJECT_PLACEHOLDER
+                    and "Action" in stmt
+                    and "NotAction" not in stmt
+                    and actions
+                    and all(isinstance(a, str) and STACK_ID_READ_ACTION_RE.fullmatch(a.lower()) for a in actions)
+                ):
                     # The report prints the id of a nested stack as a JavaScript object. It stands for
                     # a stack of this deployment: the generated nested stack names start with the root stack name.
+                    # Only for CloudFormation reads named in full, as for the AWS::StackId token; any other
+                    # statement keeps the object text and is refused below.
                     stack = self.bundle.stack_for(role_path)
                     anchor, _lower = self._anchor(stack.name)
                     kept.append(f"arn:{self.partition}:cloudformation:{stack.region}:{stack.account}:stack/{anchor}/*")

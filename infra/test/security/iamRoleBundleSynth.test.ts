@@ -13,13 +13,18 @@
  * - The roles passed to other services are named in discovery and in mapped mode.
  * - No token text, no `[object Object]`, and no `*` the report did not have.
  * - Every pseudo parameter token the report prints is a form `vams-iam-roles` resolves.
+ * - `vams-iam-roles plan` exits 0 on the discovery and the mapped synth of each cell, except for the references
+ *   a cell lists in `planGaps` (Python 3.12 or later; on CI a missing interpreter fails the file).
  * - The same input gives the same bytes.
  * - Writing the bundle changes no template: discovery and mapped templates equal a synth of the same
  *   configuration with the capture skipped.
  */
 
+import * as cxapi from "aws-cdk-lib/cx-api";
+import { spawnSync } from "child_process";
 import * as crypto from "crypto";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import * as iamRoleBundle from "../../lib/helper/iamRoleBundle";
 import { IamRoleBundle } from "../../lib/helper/iamRoleBundle";
@@ -28,7 +33,64 @@ import {
     TemplateName,
     comparableSynth,
     synthTemplate,
+    writeIamRolesToolInput,
 } from "../support/templateSynth";
+
+const TOOL_DIR = path.join(__dirname, "..", "..", "..", "tools", "VamsIamRoles");
+
+// The CDK CLI turns path metadata on; `vams-iam-roles` finds each construct reference's resource by it.
+const CLI_CONTEXT = { [cxapi.PATH_METADATA_ENABLE_CONTEXT]: true };
+
+/**
+ * A Python the tool runs on (3.12 or later): `VAMS_IAM_ROLES_PYTHON`, else the first of python3.13, python3.12 and
+ * python3 that is new enough. The tool needs nothing outside the standard library for `plan`.
+ */
+function toolPython(): string | undefined {
+    const candidates = [process.env.VAMS_IAM_ROLES_PYTHON, "python3.13", "python3.12", "python3"];
+    for (const candidate of candidates) {
+        if (!candidate) continue;
+        const probe = spawnSync(
+            candidate,
+            ["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)"],
+            { encoding: "utf8" }
+        );
+        if (probe.status === 0) return candidate;
+    }
+    return undefined;
+}
+
+const PYTHON = toolPython();
+if (!PYTHON && process.env.CI) {
+    // On a CI runner the plan check must run; a missing interpreter is a failure, not a skip.
+    throw new Error("No Python 3.12 or later found for vams-iam-roles; set VAMS_IAM_ROLES_PYTHON");
+}
+const testWithPython = PYTHON ? test : test.skip;
+
+/** `vams-iam-roles plan` on the files a synth writes, as an operator runs it on `cdk.out`; exit code and stderr. */
+function planWithTool(s: SynthResult, mapped: boolean): { status: number | null; stderr: string } {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "vams-iam-roles-plan-"));
+    try {
+        const cdkOut = path.join(directory, "cdk.out");
+        writeIamRolesToolInput(s, cdkOut);
+        const args = [
+            "-m",
+            "vams_iam_roles",
+            "plan",
+            cdkOut,
+            "--out",
+            path.join(directory, "plan.json"),
+        ];
+        if (mapped) args.push("--mapped-report");
+        const run = spawnSync(PYTHON as string, args, {
+            cwd: TOOL_DIR,
+            encoding: "utf8",
+            env: { ...process.env, PYTHONPATH: TOOL_DIR },
+        });
+        return { status: run.status, stderr: run.stderr };
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
+}
 
 // Up to eight full-app synths.
 jest.setTimeout(1_800_000);
@@ -47,6 +109,11 @@ interface Cell {
     template: TemplateName;
     partition: string;
     mutate?: (c: any) => void;
+    /**
+     * The references `vams-iam-roles plan` has no rule for yet in this cell (it exits 3 on them). Every cause it
+     * prints must match one of these, and each must still occur, so a new gap or a closed one fails the test.
+     */
+    planGaps?: RegExp[];
 }
 
 const CELLS: Cell[] = [
@@ -67,6 +134,14 @@ const CELLS: Cell[] = [
         template: "commercial",
         partition: "aws",
         mutate: everyPipeline,
+        planGaps: [
+            /^no rule for AWS::BedrockAgentCore::Runtime attribute AgentRuntimeArn /,
+            /^no rule for AWS::EFS::AccessPoint attribute Ref /,
+            /^no rule for AWS::EFS::FileSystem attribute (Arn|Ref) /,
+            /\/ModelOps\/\S+ statement \d+: unresolved CDK token in a resource of ecs:RunTask$/,
+            // the roles whose statements hold one of the references above
+            /^\S+ statements: an unresolved reference or CDK token is left$/,
+        ],
     },
 ];
 
@@ -108,6 +183,7 @@ function synthCell(
             c.iamRoleCustomizationJSON = { vamsStacks: { generateReportOnly, precreatedRoles } };
         },
         mutateKey: `${cell.name}::bundle::${generateReportOnly ? "report" : "prevent"}${keySuffix}`,
+        context: CLI_CONTEXT,
         // The determinism check needs a second real synth, not the cached first one.
         sharedCache: keySuffix === "" ? undefined : false,
     });
@@ -236,6 +312,35 @@ describe.each(CELLS)("IAM role bundle, $name", (cell) => {
             }
             expect(tokens).toBeGreaterThan(0); // the scan reads the report's token text
             expect(unhandled).toEqual([]);
+        }
+    });
+
+    // The form check above mirrors one rule of the tool; this runs the tool itself, so a report that `plan`
+    // refuses for any reason (an unresolved token or reference, an uncertain stack, the trust guard) fails here.
+    testWithPython("vams-iam-roles plan exits 0 on the discovery and the mapped synth", () => {
+        if (cell.planGaps) {
+            const result = planWithTool(discovery, false);
+            expect(result.status).toBe(3);
+            const listed = /^error: \d+ unresolved reference\(s\): (.*)$/m.exec(result.stderr);
+            expect(listed).not.toBeNull();
+            const causes = (listed as RegExpExecArray)[1].split("; ");
+            expect(causes.filter((c) => !cell.planGaps!.some((gap) => gap.test(c)))).toEqual([]);
+            expect(
+                cell.planGaps.filter((gap) => !causes.some((c) => gap.test(c))).map(String)
+            ).toEqual([]);
+            return;
+        }
+        for (const [synth, isMapped] of [
+            [discovery, false],
+            [mapped, true],
+        ] as const) {
+            const result = planWithTool(synth, isMapped);
+            const mode = isMapped ? "mapped" : "discovery";
+            expect(
+                result.status === 0
+                    ? `${mode}: exit 0`
+                    : `${mode}: exit ${result.status}: ${result.stderr}`
+            ).toBe(`${mode}: exit 0`);
         }
     });
 
@@ -398,6 +503,7 @@ function synthWithoutCapture(
             mutateKey: `${cell.name}::bundle::${
                 generateReportOnly ? "report" : "prevent"
             }::no-capture`,
+            context: CLI_CONTEXT,
             sharedCache: false,
         });
     } finally {

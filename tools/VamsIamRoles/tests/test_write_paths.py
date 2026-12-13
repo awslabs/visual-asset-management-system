@@ -72,6 +72,12 @@ REFUSED_TRUSTS = {
     "an audience under ForAllValues": {"Version": "2012-10-17", "Statement": [cognito_statement("cognito-identity.amazonaws.com", PLACEHOLDER, "ForAllValues:StringEquals")]},
     "an audience under ForAnyValue": {"Version": "2012-10-17", "Statement": [cognito_statement("cognito-identity.amazonaws.com", PLACEHOLDER, "ForAnyValue:StringEquals")]},
     "another partition's Cognito host": {"Version": "2012-10-17", "Statement": [cognito_statement("cognito-identity-us-gov.amazonaws.com", PLACEHOLDER)]},
+    **{
+        f"the {label} Cognito host with this partition's audience key": {"Version": "2012-10-17", "Statement": [dict(
+            cognito_statement("cognito-identity.amazonaws.com", PLACEHOLDER), Principal={"Federated": host},
+        )]}
+        for label, host in (("GovCloud", "cognito-identity-us-gov.amazonaws.com"), ("China", "cognito-identity.amazonaws.com.cn"))
+    },
     "a role name with a non-ASCII letter": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT}:role/\u0455vc"}}]},
     # IAM compares condition key names without regard to case: a second spelling of the audience key is the same key.
     "a second spelling of the audience key with another pool": {"Version": "2012-10-17", "Statement": [dict(
@@ -575,12 +581,21 @@ class SharedPolicyTests(WritePathCase):
         del plan_path
 
 
+def other_deployment(plan: dict) -> dict:
+    """The same plan as the deployment `example2` would have it: its stacks and its role paths renamed."""
+    other = copy.deepcopy(plan)
+    other["generatedFrom"]["stacks"] = [dict(s, name=s["name"].replace("-example-", "-example2-")) for s in plan["generatedFrom"]["stacks"]]
+    for role in other["roles"]:
+        role["path"] = role["path"].replace("-example-", "-example2-", 1)
+        if "stack" in role:
+            role["stack"] = role["stack"].replace("-example-", "-example2-")
+    return other
+
+
 class OwnerTagTests(WritePathCase):
     def test_the_owner_tag_names_the_core_stack(self):
         _path, plan = self.make_plan()
-        renamed = copy.deepcopy(plan)
-        renamed["generatedFrom"]["stacks"] = [dict(s, name=s["name"].replace("-example-", "-example2-")) for s in plan["generatedFrom"]["stacks"]]
-        self.assertNotEqual(owner_tag_value(plan), owner_tag_value(renamed))
+        self.assertNotEqual(owner_tag_value(plan), owner_tag_value(other_deployment(plan)))
 
     def test_the_owner_tag_is_the_same_for_every_plan_of_one_deployment(self):
         plan_path, plan = self.make_plan()
@@ -605,6 +620,7 @@ class OwnerTagTests(WritePathCase):
             ("vams-core-core-us-east-1", "vams-waf-core-us-east-1", "vams-origin-verify-core-us-east-1", "vams-xregion-core-us-east-1-eu-west-1"): "vams-core-core-us-east-1",
             ("my-core-core-prod-us-east-1", "my-core-waf-prod-us-east-1"): "my-core-core-prod-us-east-1",
             ("vams-core-x-core-y-us-east-1", "vams-waf-x-core-y-us-east-1", "vams-waf-regional-x-core-y-us-east-1"): "vams-core-x-core-y-us-east-1",
+            ("a-core-core-b", "a-core-waf-b", "a-core-xregion-b-eu-west-1"): "a-core-core-b",
             ("stack-b", "stack-a"): "stack-a",
         }
         for names, expected in cases.items():
@@ -620,12 +636,45 @@ class OwnerTagTests(WritePathCase):
             # a configured name that starts with another deployment's configured name
             ("vams-team-core-prod-us-east-1", "vams-team-waf-prod-us-east-1", "vams-core-prod-us-east-1"),
             ("vams-core-example-us-east-1", "vams-core-x-example-us-east-1"),
+            # a cross-Region stack name has a Region after `<name>-xregion-<base>-`; one with nothing there is no such stack
+            ("a-core-core-b", "a-core-waf-b", "a-core-xregion-b-"),
         )
         for names in cases:
             with self.subTest(names=names):
                 with self.assertRaises(InputError) as raised:
                     deployment_stack(self.stacks_plan(*names))
                 self.assertIn("more than one core stack", str(raised.exception))
+
+    def test_the_core_stack_must_hold_the_plans_roles(self):
+        def plan_of(names, role_stack):
+            return dict(self.stacks_plan(*names), roles=[{"path": f"{role_stack}/A/Fn/ServiceRole"}])
+
+        # Name `vams`, base `core-x`, with a WAF stack: the core stack holds the roles.
+        legit = ("vams-core-core-x-us-east-1", "vams-waf-core-x-us-east-1")
+        self.assertEqual(deployment_stack(plan_of(legit, "vams-core-core-x-us-east-1")), "vams-core-core-x-us-east-1")
+        # The same two names as two deployments without WAF (name `vams-waf`, base `x`, and name `vams`, base `core-x`):
+        # the roles are in `vams-waf-core-x-us-east-1`, so the other one is not taken as this deployment's core stack.
+        with self.assertRaises(InputError) as raised:
+            deployment_stack(plan_of(legit, "vams-waf-core-x-us-east-1"))
+        self.assertIn("holds none of its roles", str(raised.exception))
+        # One core stack listed, the roles in another stack: refused the same way.
+        with self.assertRaises(InputError):
+            deployment_stack(plan_of(("vams-core-example-us-east-1", "vams-waf-example-us-east-1"), "vams-waf-example-us-east-1"))
+
+    def test_a_plan_whose_roles_are_in_a_stack_it_does_not_list_is_refused(self):
+        _path, plan = self.make_plan()
+        plan["generatedFrom"]["stacks"] = [{"name": "vams-core-other-us-east-1", "region": "us-east-1"}]
+        with self.assertRaises(InputError) as raised:
+            deployment_stack(plan)
+        self.assertIn("vams-core-example-us-east-1", str(raised.exception))
+        edited = self.write_plan(self.tmp / "edited.json", plan)
+        code, out, _err = run_cli("validate", str(edited), "--offline", "--json")
+        self.assertEqual(code, 2, out)
+        approve_plan(edited)
+        world = World()
+        code, out, _err = self.apply_all(world, edited)
+        self.assertEqual(code, 2, out)
+        self.assertEqual(world.iam.written(), [])
 
     def test_validate_and_apply_refuse_a_plan_that_lists_another_core_stack(self):
         _path, plan = self.make_plan()
@@ -643,9 +692,7 @@ class OwnerTagTests(WritePathCase):
         plan_path, plan = self.make_plan()
         world = World()
         self.assertEqual(self.apply_all(world, plan_path)[0], 0)
-        other = copy.deepcopy(plan)
-        other["generatedFrom"]["stacks"] = [dict(s, name=s["name"].replace("-example-", "-example2-")) for s in plan["generatedFrom"]["stacks"]]
-        other_path = approve_plan(self.write_plan(self.tmp / "other.json", other))
+        other_path = approve_plan(self.write_plan(self.tmp / "other.json", other_deployment(plan)))
         world.iam.calls.clear()
         for extra in ((), ("--adopt",)):
             with self.subTest(extra):

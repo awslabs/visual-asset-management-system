@@ -52,20 +52,30 @@ def deployment_stack(plan: dict) -> str:
     """The stack that names the deployment: the core stack (the one `inspect` reports first), else the first stack name.
 
     Every plan of one deployment holds it (the unmapped, mapped, finalized and narrowed plans, and a plan made after a
-    switch that adds or removes another stack), and two deployments in one account never share it. A plan that lists
-    more than one core stack is refused: a VAMS deployment has one, and the other stacks it lists are named after it
-    (several names that contain `-core-` are accepted only when exactly one of them is the core stack of all the others).
+    switch that adds or removes another stack), and two deployments in one account never share it. Refused: a plan that
+    lists more than one core stack (a VAMS deployment has one, and the other stacks it lists are named after it; several
+    names that contain `-core-` are accepted only when exactly one of them is the core stack of all the others), a plan
+    whose roles are in a stack it does not list, and a plan whose core stack holds none of its roles. A plan whose stack
+    list and role paths were both rewritten to another deployment's is not told apart here; the review file lists the
+    stacks.
     """
     names = sorted(str(s.get("name", "")) for s in plan["generatedFrom"].get("stacks", []) if isinstance(s, dict))
+    holding = {str(r.get("path", "")).split("/", 1)[0] for r in plan.get("roles", []) if isinstance(r, dict)}
+    unlisted = sorted(holding - set(names))
+    if unlisted:
+        raise InputError(f"the plan's roles are in stack(s) the plan does not list ({', '.join(unlisted)}); plan again from the synth of this deployment")
     core = [name for name in names if _is_core_like(name)]
-    if len(core) == 1:
-        return core[0]
     if not core:
         return names[0] if names else ""
-    found = [name for name in names if _core_of(name, [other for other in names if other != name])]
-    if len(found) == 1:
-        return found[0]
-    raise InputError(f"the plan lists more than one core stack ({', '.join(core)}): a VAMS deployment has one; plan again from the synth of this deployment")
+    if len(core) == 1:
+        found = core
+    else:
+        found = [name for name in names if _core_of(name, [other for other in names if other != name])]
+        if len(found) != 1:
+            raise InputError(f"the plan lists more than one core stack ({', '.join(core)}): a VAMS deployment has one; plan again from the synth of this deployment")
+    if holding and found[0] not in holding:
+        raise InputError(f"the plan's core stack {found[0]} holds none of its roles; plan again from the synth of this deployment")
+    return found[0]
 
 
 def owner_tag_value(plan: dict) -> str:

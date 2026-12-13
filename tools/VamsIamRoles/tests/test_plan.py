@@ -361,6 +361,28 @@ class ObjectPlaceholderTests(TempDirCase):
         bundle = write_bundle(self.tmp / "b", [role("vams-core-example-us-east-1/A/R", [stmt])], {})
         self.assertEqual(run_cli("plan", str(bundle), "--out", str(self.tmp / "p.json"))[0], 3)
 
+    def test_an_object_value_is_scoped_only_for_cloudformation_read_actions(self):
+        refused = {
+            "DeleteStack": {"Action": "cloudformation:DeleteStack"},
+            "every CloudFormation action": {"Action": "cloudformation:*"},
+            "a wildcard read": {"Action": "cloudformation:Describe*"},
+            "a read and a write": {"Action": ["cloudformation:DescribeStacks", "cloudformation:UpdateStack"]},
+            "NotAction": {"Action": "cloudformation:DescribeStacks", "NotAction": "s3:GetObject"},
+        }
+        for name, actions in refused.items():
+            with self.subTest(case=name):
+                stmt = {"Effect": "Allow", "Resource": "[object Object]", **actions}
+                bundle = write_bundle(self.tmp / name.replace(" ", "-"), [role("vams-core-example-us-east-1/A/R", [stmt])], {})
+                code, _out, err = run_cli("plan", str(bundle), "--out", str(self.tmp / "p.json"))
+                self.assertEqual(code, 3, err)
+                self.assertIn("unresolved object value", err)
+        stmt = {"Effect": "Allow", "Action": ["cloudformation:DescribeStacks", "cloudformation:ListStackResources"], "Resource": "[object Object]"}
+        bundle = write_bundle(self.tmp / "reads", [role("vams-core-example-us-east-1/A/R", [stmt])], {})
+        out = self.tmp / "reads.json"
+        code, _out, err = run_cli("plan", str(bundle), "--out", str(out))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(load(out)["roles"][0]["statements"][0]["Resource"], "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*")
+
 
 class StackIdTokenTests(TempDirCase):
     """The report prints `cdk.Aws.STACK_ID` as `${Token[AWS.StackId.n]}`: the stack that holds the role, in its own
