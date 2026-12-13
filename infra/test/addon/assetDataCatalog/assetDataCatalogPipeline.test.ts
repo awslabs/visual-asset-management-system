@@ -623,7 +623,9 @@ describe("least privilege of the five functions whose handlers exist", () => {
         expect(aux).toHaveLength(1);
         expect(aux[0].resources.every((r) => r.endsWith("/pipelines/*"))).toBe(true);
         const schemaWrite = puts.filter((st) => st !== aux[0]);
-        expect(schemaWrite[0].resources.every((r) => r.endsWith("/*/catalog/schema.json"))).toBe(true);
+        expect(schemaWrite[0].resources.every((r) => r.endsWith("/*/catalog/schema.json"))).toBe(
+            true
+        );
         expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
         for (const a of ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem"]) {
             expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
@@ -914,11 +916,14 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
     test("resolveSchema writes only catalog/schema.json of an asset bucket, with its ACL", () => {
         const sts = fnStatements(commercial, "resolveSchema.lambda_handler");
         const writes = sts.filter(
-            (st) => st.actions.includes("s3:PutObject") && st.resources.some((r) => ASSET_BUCKET.test(r))
+            (st) =>
+                st.actions.includes("s3:PutObject") &&
+                st.resources.some((r) => ASSET_BUCKET.test(r))
         );
         expect(writes.length).toBe(1);
         expect([...writes[0].actions].sort()).toEqual(["s3:PutObject", "s3:PutObjectAcl"]);
-        for (const r of writes[0].resources) expect(r.endsWith("/*/catalog/schema.json")).toBe(true);
+        for (const r of writes[0].resources)
+            expect(r.endsWith("/*/catalog/schema.json")).toBe(true);
         expect(actions(sts).has("s3:DeleteObjectVersion")).toBe(false);
     });
 });
