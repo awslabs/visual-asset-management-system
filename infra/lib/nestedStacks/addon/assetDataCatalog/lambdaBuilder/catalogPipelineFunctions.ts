@@ -277,10 +277,9 @@ function grantSchemaFileWrite(fn: lambda.Function, region: string): void {
         {
             id: "AwsSolutions-IAM5",
             reason: "The schema step writes the stamped catalog/schema.json of the asset it catalogs. An asset's root is any folder of an asset bucket, so the object ARN names every asset's catalog/schema.json and no other key.",
-            appliesTo: [
-                { regex: "/^Resource::<.*Bucket.*\\.Arn>/\\*/catalog/schema\\.json$/g" },
-                { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/\\*/catalog/schema\\.json$/g" },
-            ],
+            // The registration's base prefix (literal: no `*` or `?`, so a wildcard prefix stays a finding) may sit
+            // between the bucket and the asset-root wildcard, as in security.ts's catalog-folder grants.
+            appliesTo: CATALOG_SCHEMA_NAG_APPLIES_TO,
         },
     ]);
     const keys = eligibleBucketKeyArns(region);
@@ -298,6 +297,18 @@ function grantSchemaFileWrite(fn: lambda.Function, region: string): void {
 
 /** The object pattern of every asset's `catalog/schema.json`. */
 export const CATALOG_SCHEMA_OBJECT_PATTERN = "*/catalog/schema.json";
+
+/**
+ * The IAM5 findings the schema-file grant may carry: `<bucket>/[base prefix/]*\/catalog/schema.json`, for a bucket
+ * token or a literal ARN. The prefix is one or more literal segments; a `*` or `?` anywhere but the asset-root
+ * position stays a finding.
+ */
+export const CATALOG_SCHEMA_NAG_APPLIES_TO = [
+    { regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/schema\\.json$/g" },
+    {
+        regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/schema\\.json$/g",
+    },
+];
 
 /** Whether the default bucket is one of the eligible buckets (its objects are then already readable). */
 function runIoBucketIsEligible(region: string): boolean {
