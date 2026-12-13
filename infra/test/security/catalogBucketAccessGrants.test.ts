@@ -188,13 +188,21 @@ describe("catalogWrite scope", () => {
                 )
         );
         expect(writes.length).toBeGreaterThan(0); // control
+        // Two statements: the writes that carry an ACL, held to the one ACL VAMS sends (P10a review M1), and the
+        // version delete and multipart abort, whose requests carry no ACL key.
+        const sorted = writes.map((s) => ([] as string[]).concat(s.Action).sort());
+        expect(sorted).toEqual(
+            expect.arrayContaining([
+                ["s3:PutObject", "s3:PutObjectAcl"],
+                ["s3:AbortMultipartUpload", "s3:DeleteObjectVersion"],
+            ])
+        );
+        expect(writes).toHaveLength(2);
         for (const s of writes) {
-            expect(([] as string[]).concat(s.Action).sort()).toEqual([
-                "s3:AbortMultipartUpload",
-                "s3:DeleteObjectVersion",
-                "s3:PutObject",
-                "s3:PutObjectAcl",
-            ]);
+            const acl = ([] as string[]).concat(s.Action).includes("s3:PutObjectAcl");
+            expect(s.Condition).toEqual(
+                acl ? { StringEquals: { "s3:x-amz-acl": "bucket-owner-full-control" } } : undefined
+            );
             for (const r of resources(s)) expect(r).toContain("/*/catalog/*");
         }
     });
