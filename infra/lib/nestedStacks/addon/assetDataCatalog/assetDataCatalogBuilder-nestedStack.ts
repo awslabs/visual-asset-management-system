@@ -19,7 +19,6 @@ import * as glue from "aws-cdk-lib/aws-glue";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
-import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as subscriptions from "aws-cdk-lib/aws-sns-subscriptions";
@@ -49,6 +48,7 @@ import {
 import { AssetDataCatalogConstruct } from "./catalogPipeline/assetDataCatalog-construct";
 import { CatalogLauncherConstruct } from "./constructs/catalogLauncher-construct";
 import {
+    addCatalogSqsEventSource,
     AssetDataCatalogFunctionProps,
     buildAssetDataCatalogAssetSyncFunction,
     buildAssetDataCatalogFileSyncFunction,
@@ -56,6 +56,7 @@ import {
     buildAssetDataCatalogServiceFunction,
     buildDataCatalogQueryServiceFunction,
     grantAssetDataCatalogFunctions,
+    grantCatalogQueueConsume,
 } from "./lambdaBuilder/assetDataCatalogFunctions";
 import { FileIndexPartitionIndexConstruct } from "./customResources/fileIndexPartitionIndex";
 import { FILE_INDEX_COLUMNS, FILE_INDEX_PARTITION_KEYS } from "./fileIndexColumns";
@@ -423,9 +424,9 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride(
                     "Tags"
                 );
-                queue.grantConsumeMessages(fn);
+                grantCatalogQueueConsume(fn, queue);
             } else {
-                fn.addEventSource(new eventsources.SqsEventSource(queue, settings));
+                addCatalogSqsEventSource(fn, queue, settings);
             }
         };
         consume("AssetDataCatalogFileSync", fileSyncQueue, fileSync);

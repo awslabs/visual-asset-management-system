@@ -80,10 +80,12 @@ export const CATALOG_EXTRACT_ATTEMPTS = 3;
 /**
  * The Lambda service-error retrier of every Lambda Task state (in place of CDK's default of 6 attempts, which waits
  * up to 126 s): `CATALOG_LAMBDA_RETRY_ERRORS`, 3 attempts after 2, 4 and 8 s, so at most 14 s of waits per state.
- * It never matches `States.Timeout`, so a timed-out attempt is not run again.
+ * It never matches `States.Timeout`, so a timed-out attempt is not run again. `Lambda.ClientExecutionTimeoutException`
+ * is not in the list on purpose: an attempt that failed by a client-side timeout may already have used a long wait,
+ * and a retry would hold the state for up to its timeout again, which the bound below does not count. Every handler
+ * is bounded by its own Lambda timeout (at most 900 s) and the state's `TimeoutSeconds`, so nothing needs the retry.
  */
 export const CATALOG_LAMBDA_RETRY_ERRORS = [
-    "Lambda.ClientExecutionTimeoutException",
     "Lambda.ServiceException",
     "Lambda.AWSLambdaException",
     "Lambda.SdkClientException",

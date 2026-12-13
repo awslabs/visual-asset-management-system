@@ -7,7 +7,7 @@
  */
 
 import * as path from "path";
-import { Duration, Size, Stack } from "aws-cdk-lib";
+import { Duration, Names, Size, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as ecr_assets from "aws-cdk-lib/aws-ecr-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
@@ -25,8 +25,8 @@ import {
 import {
     addIamNagSuppressions,
     globalLambdaEnvironmentsAndPermissions,
+    grantAuditLogWritePermissions,
     grantCatalogAccessToAllAssetBuckets,
-    setupSecurityAndLoggingEnvironmentAndPermissions,
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
@@ -101,6 +101,139 @@ export function grantCatalogKms(
             })
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Table and queue grants without the key: CDK's `table.grant*Data`, `queue.grantSendMessages`,
+// `queue.grantConsumeMessages` and `SqsEventSource` each add an unconditioned statement on the table's or queue's
+// KMS key. Every add-on role takes these instead, and the key only through `grantCatalogKms` (`kms:ViaService`).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** CDK's table read actions without the stream ones (no add-on function reads a stream). */
+export const CATALOG_TABLE_READ_ACTIONS = [
+    "dynamodb:BatchGetItem",
+    "dynamodb:ConditionCheckItem",
+    "dynamodb:DescribeTable",
+    "dynamodb:GetItem",
+    "dynamodb:Query",
+    "dynamodb:Scan",
+];
+/** CDK's table write actions. */
+export const CATALOG_TABLE_WRITE_ACTIONS = [
+    "dynamodb:BatchWriteItem",
+    "dynamodb:DeleteItem",
+    "dynamodb:PutItem",
+    "dynamodb:UpdateItem",
+];
+/** `queue.grantSendMessages`'s actions. */
+export const CATALOG_QUEUE_SEND_ACTIONS = [
+    "sqs:SendMessage",
+    "sqs:GetQueueAttributes",
+    "sqs:GetQueueUrl",
+];
+/** `queue.grantConsumeMessages`'s actions (what a Lambda event source mapping polls with). */
+export const CATALOG_QUEUE_CONSUME_ACTIONS = [
+    "sqs:ReceiveMessage",
+    "sqs:ChangeMessageVisibility",
+    "sqs:GetQueueUrl",
+    "sqs:DeleteMessage",
+    "sqs:GetQueueAttributes",
+];
+
+/**
+ * A table, read (and written with `write`), with no statement on the table's key. `indexes` adds the table's
+ * `index/*` ARN and is true only for a table that has global secondary indexes (asset, constraints, catalog
+ * state, bucket registrations), as CDK's own grant does; the other tables get the table ARN alone.
+ */
+export function grantCatalogTable(
+    grantee: iam.IGrantable,
+    tableArn: string,
+    options: { indexes: boolean; write?: boolean }
+): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: [
+                ...CATALOG_TABLE_READ_ACTIONS,
+                ...(options.write ? CATALOG_TABLE_WRITE_ACTIONS : []),
+            ],
+            resources: options.indexes ? [tableArn, `${tableArn}/index/*`] : [tableArn],
+        })
+    );
+}
+
+/** Send to a queue, with no statement on the queue's key. */
+export function grantCatalogQueueSend(grantee: iam.IGrantable, queue: sqs.IQueue): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_QUEUE_SEND_ACTIONS,
+            resources: [queue.queueArn],
+        })
+    );
+}
+
+/** Consume a queue (the event source mapping's poll), with no statement on the queue's key. */
+export function grantCatalogQueueConsume(grantee: iam.IGrantable, queue: sqs.IQueue): void {
+    grantee.grantPrincipal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_QUEUE_CONSUME_ACTIONS,
+            resources: [queue.queueArn],
+        })
+    );
+}
+
+/**
+ * The event source mapping `SqsEventSource` would add, under the same construct id (`SqsEventSource:<queue id>`
+ * on the function), so the synthesized logical ID is unchanged and an upgrade updates the mapping in place (Lambda
+ * refuses a second SQS mapping for the same function and queue, so a replacement would fail), plus the consume
+ * grant without the key.
+ */
+export function addCatalogSqsEventSource(
+    fn: lambda.Function,
+    queue: sqs.IQueue,
+    settings: {
+        enabled?: boolean;
+        batchSize?: number;
+        maxBatchingWindow?: Duration;
+        maxConcurrency?: number;
+        reportBatchItemFailures?: boolean;
+    }
+): lambda.EventSourceMapping {
+    const esm = fn.addEventSourceMapping(`SqsEventSource:${Names.nodeUniqueId(queue.node)}`, {
+        eventSourceArn: queue.queueArn,
+        ...settings,
+    });
+    grantCatalogQueueConsume(fn, queue);
+    return esm;
+}
+
+/**
+ * The add-on's form of the core `setupSecurityAndLoggingEnvironmentAndPermissions` (which stays as it is for every
+ * other VAMS function): read on the authorization tables (constraints, user roles, roles) without their key, and the
+ * audit log write grant.
+ */
+export function grantCatalogAuthorizationTables(
+    fn: lambda.Function,
+    storageResources: storageResources
+): void {
+    const dynamo = storageResources.dynamo;
+    // Only the constraints table has indexes (the enforcer queries them); user roles and roles have none.
+    grantCatalogTable(fn, dynamo.constraintsStorageTable.tableArn, { indexes: true });
+    grantCatalogTable(fn, dynamo.userRolesStorageTable.tableArn, { indexes: false });
+    grantCatalogTable(fn, dynamo.rolesStorageTable.tableArn, { indexes: false });
+    grantAuditLogWritePermissions(fn, storageResources);
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason:
+                "Index ARNs of the constraints table: the authorization check queries its global secondary " +
+                "indexes, and a GSI query is denied without the `index/*` resource. One named table, no " +
+                "other index wildcard.",
+            appliesTo: [{ regex: "/^Resource::<.*Table.*\\.Arn>/index/\\*$/g" }],
+        },
+    ]);
 }
 
 /** What every builder takes. `environment` is merged over the configuration environment. */
@@ -197,16 +330,17 @@ function buildBackendFunction(
             ...props.environment,
         },
     });
-    // The tables, the asset and results buckets and the add-on queues; the query function also reads and writes
-    // Athena's SSE_KMS results. No handler calls AWS KMS itself.
+    // The tables and the asset buckets; the query function also reads and writes Athena's SSE_KMS results (Athena
+    // reaches S3 with the caller's credentials, so S3 calls the key for it) and sends to no queue; the others send
+    // to or consume the add-on queues. No handler calls AWS KMS itself.
     grantCatalogKms(
         fn,
         props.storageResources.encryption.kmsKey,
         name === "dataCatalogQueryService"
-            ? ["dynamodb", "s3", "sqs", "athena"]
+            ? ["dynamodb", "s3", "athena"]
             : ["dynamodb", "s3", "sqs"]
     );
-    setupSecurityAndLoggingEnvironmentAndPermissions(fn, props.storageResources);
+    grantCatalogAuthorizationTables(fn, props.storageResources);
     globalLambdaEnvironmentsAndPermissions(fn, config);
     // Covers the AWSLambdaVPCAccessExecutionRole managed policy the VPC ENI aspect adds.
     suppressCdkNagLambda(fn);
@@ -431,7 +565,8 @@ export function reconcileSweepDynamoStatements(
 /**
  * What `grantAssetDataCatalogFunctions` needs: the stack's resources and the five functions. Every function
  * already holds the deployment key through the services it uses (`grantCatalogKms`), so no KMS grant
- * is added here.
+ * is added here, and the table and queue grants are the key-less forms (`grantCatalogTable`,
+ * `grantCatalogQueueSend`).
  */
 export interface AssetDataCatalogGrantProps {
     config: Config.Config;
@@ -545,21 +680,44 @@ export function grantAssetDataCatalogFunctions(
         })
     );
 
-    // DynamoDB.
-    dynamo.datasetQueryStorageTable.grantReadWriteData(fns.dataCatalogQueryService);
-    dynamo.datasetCatalogStateStorageTable.grantReadData(fns.dataCatalogQueryService);
-    dynamo.assetStorageTable.grantReadData(fns.dataCatalogQueryService);
+    // DynamoDB, without the tables' key (`grantCatalogTable`; the key comes through `grantCatalogKms`).
+    grantCatalogTable(fns.dataCatalogQueryService, dynamo.datasetQueryStorageTable.tableArn, {
+        indexes: false,
+        write: true,
+    });
+    grantCatalogTable(
+        fns.dataCatalogQueryService,
+        dynamo.datasetCatalogStateStorageTable.tableArn,
+        {
+            indexes: true,
+        }
+    );
+    grantCatalogTable(fns.dataCatalogQueryService, dynamo.assetStorageTable.tableArn, {
+        indexes: true,
+    });
 
-    dynamo.datasetCatalogStateStorageTable.grantReadData(fns.assetDataCatalogService);
+    grantCatalogTable(
+        fns.assetDataCatalogService,
+        dynamo.datasetCatalogStateStorageTable.tableArn,
+        {
+            indexes: true,
+        }
+    );
     fns.assetDataCatalogService.addToRolePolicy(
         dynamoStatement(["dynamodb:UpdateItem"], [dynamo.datasetCatalogStateStorageTable.tableArn])
     );
-    dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogService);
+    grantCatalogTable(fns.assetDataCatalogService, dynamo.assetStorageTable.tableArn, {
+        indexes: true,
+    });
     // A2 and A3 read the asset's bucket registration (`asset_bucket_details`, and the registrations the nested
-    // location lookup of a single-file reprocess reads); `grantReadData` covers the table's indexes.
-    dynamo.s3AssetBucketsStorageTable.grantReadData(fns.assetDataCatalogService);
+    // location lookup of a single-file reprocess reads); the grant covers the table's indexes.
+    grantCatalogTable(fns.assetDataCatalogService, dynamo.s3AssetBucketsStorageTable.tableArn, {
+        indexes: true,
+    });
     // A5 reads the database record for its Tier 2 check (`DatabaseAccessManager.get_accessible_database`).
-    dynamo.databaseStorageTable.grantReadData(fns.assetDataCatalogService);
+    grantCatalogTable(fns.assetDataCatalogService, dynamo.databaseStorageTable.tableArn, {
+        indexes: false,
+    });
 
     // The quarantine state the query scope reads (`dataCatalogAuthzScope.quarantined_among`): one
     // `BatchGetItem` on the page's keys, with no query and no index. The statement is skipped while the block
@@ -575,9 +733,17 @@ export function grantAssetDataCatalogFunctions(
         }
     }
 
-    dynamo.datasetCatalogStateStorageTable.grantReadWriteData(fns.assetDataCatalogFileSync);
-    dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogFileSync);
-    dynamo.s3AssetBucketsStorageTable.grantReadData(fns.assetDataCatalogFileSync);
+    grantCatalogTable(
+        fns.assetDataCatalogFileSync,
+        dynamo.datasetCatalogStateStorageTable.tableArn,
+        { indexes: true, write: true }
+    );
+    grantCatalogTable(fns.assetDataCatalogFileSync, dynamo.assetStorageTable.tableArn, {
+        indexes: true,
+    });
+    grantCatalogTable(fns.assetDataCatalogFileSync, dynamo.s3AssetBucketsStorageTable.tableArn, {
+        indexes: true,
+    });
 
     for (const statement of assetSyncDynamoStatements(storage)) {
         fns.assetDataCatalogAssetSync.addToRolePolicy(statement);
@@ -586,17 +752,17 @@ export function grantAssetDataCatalogFunctions(
         fns.assetDataCatalogReconcileSweep.addToRolePolicy(statement);
     }
 
-    // SQS sends. Consumption is the event source mapping's.
+    // SQS sends, without the queues' key. Consumption is the event source mapping's.
     for (const fn of [
         fns.assetDataCatalogService,
         fns.assetDataCatalogFileSync,
         fns.assetDataCatalogAssetSync,
         fns.assetDataCatalogReconcileSweep,
     ]) {
-        props.launcherQueue.grantSendMessages(fn);
+        grantCatalogQueueSend(fn, props.launcherQueue);
     }
-    props.assetSyncQueue.grantSendMessages(fns.assetDataCatalogAssetSync);
-    props.assetSyncQueue.grantSendMessages(fns.assetDataCatalogReconcileSweep);
+    grantCatalogQueueSend(fns.assetDataCatalogAssetSync, props.assetSyncQueue);
+    grantCatalogQueueSend(fns.assetDataCatalogReconcileSweep, props.assetSyncQueue);
 
     // Cross-calls: asset sync may abort a run, the sweep may read a run's details.
     fns.assetDataCatalogAssetSync.addToRolePolicy(

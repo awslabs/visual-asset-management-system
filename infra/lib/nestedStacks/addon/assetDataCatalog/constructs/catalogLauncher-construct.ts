@@ -11,12 +11,16 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
-import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../../../config/config";
 import { IAMArn } from "../../../../helper/service-helper";
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
+import {
+    addCatalogSqsEventSource,
+    grantCatalogQueueConsume,
+    grantCatalogQueueSend,
+} from "../lambdaBuilder/assetDataCatalogFunctions";
 import { buildCatalogLauncherFunction } from "../lambdaBuilder/catalogLauncherFunctions";
 
 /** What a launch that meets a held lock does: end, or wait in the queue and try again (a bounded number of times). */
@@ -112,9 +116,10 @@ export class CatalogLauncherConstruct extends Construct {
 
         // Consume, and send again (a wait or a defer) to the queue; the DLQ send parks an invalid message or
         // a launch that ran out of defers. The launcher reads no queue attribute.
-        this.queue.grantConsumeMessages(this.function);
-        this.queue.grantSendMessages(this.function);
-        this.dlq.grantSendMessages(this.function);
+        // The key-less forms: the key comes only through `grantCatalogKms` (`kms:ViaService` sqs and dynamodb).
+        grantCatalogQueueConsume(this.function, this.queue);
+        grantCatalogQueueSend(this.function, this.queue);
+        grantCatalogQueueSend(this.function, this.dlq);
 
         // The execute-workflow Lambda lives in ApiBuilder2; its ARN is composed from the name so no function
         // object crosses the nested-stack boundary. This is the one execute grant the add-on adds: a grant to
@@ -153,7 +158,7 @@ export class CatalogLauncherConstruct extends Construct {
                 "Tags"
             );
         } else {
-            this.function.addEventSource(new eventsources.SqsEventSource(this.queue, settings));
+            addCatalogSqsEventSource(this.function, this.queue, settings);
         }
 
         NagSuppressions.addResourceSuppressions(
