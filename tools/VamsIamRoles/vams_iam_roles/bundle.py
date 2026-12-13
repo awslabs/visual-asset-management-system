@@ -113,6 +113,9 @@ class Bundle:
     # `vams-iam-role-bundle.json` sidecar of the same synth (VAMS 2.8.0 and later); empty when the sidecar is absent or not usable.
     passed_roles: dict = field(default_factory=dict)
     sidecar: str = "absent"  # absent | used | ignored: <reason>
+    # Construct paths of the stacks and nested stacks the construct tree lists (a reduced tree may list none).
+    tree_stacks: set = field(default_factory=set)
+    nested_stacks: set = field(default_factory=set)
 
     @property
     def account(self) -> str:
@@ -123,6 +126,15 @@ class Bundle:
         if first in self.stacks:
             return self.stacks[first]
         return self.primary_stack
+
+    def holding_stack(self, construct_path: str) -> str | None:
+        """The construct path of the stack whose template holds a construct: its closest nested stack, else its
+        top-level stack. None when the construct tree does not list that top-level stack (a reduced tree)."""
+        top = construct_path.split("/", 1)[0]
+        if top not in self.stacks or top not in self.tree_stacks:
+            return None
+        nested = [path for path in self.nested_stacks if construct_path.startswith(path + "/")]
+        return max(nested, key=len) if nested else top
 
     @property
     def primary_stack(self) -> StackInfo:
@@ -157,6 +169,23 @@ def _cdk_lib_version(tree: Any) -> str:
             return str(info.get("version", ""))
         stack.extend(reversed(list((node.get("children") or {}).values())))
     return ""
+
+
+def _tree_stacks(tree: Any) -> tuple[set, set]:
+    """(stack paths, nested stack paths) of the construct tree, by the aws-cdk-lib type of each node."""
+    stacks, nested = set(), set()
+    pending = [tree.get("tree", tree)] if isinstance(tree, dict) else []
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, dict):
+            continue
+        fqn = str((node.get("constructInfo") or {}).get("fqn", ""))
+        if isinstance(node.get("path"), str) and fqn == "aws-cdk-lib.Stack":
+            stacks.add(node["path"])
+        elif isinstance(node.get("path"), str) and fqn == "aws-cdk-lib.NestedStack":
+            nested.add(node["path"])
+        pending.extend((node.get("children") or {}).values())
+    return stacks, nested
 
 
 def _classify(role: dict) -> str:
@@ -231,6 +260,7 @@ def read_bundle(cdk_out: str | Path) -> Bundle:
 
     roles = _read_report(directory)
     bundle = Bundle(directory, assembly_version, cdk_lib, stacks, roles)
+    bundle.tree_stacks, bundle.nested_stacks = _tree_stacks(tree)
     bundle.token_count = len(re.findall(r"\$\{Token\[[^\]]+\]\}", json.dumps([r.__dict__ for r in roles])))
     for template in sorted(directory.glob("*.template.json")):
         data = _load_json(template, "template")

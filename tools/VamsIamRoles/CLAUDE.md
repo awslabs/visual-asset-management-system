@@ -87,7 +87,10 @@ tools/VamsIamRoles/
     side manifest), no CDK token number anywhere. A test runs every golden cell twice and compares bytes.
 3.  **Every reference resolves from `REF_TABLE` or is an error (exit 3).** There is no `*<name>*` fallback. A new
     CloudFormation type or attribute is one table entry plus a golden or synthetic test. A new CDK token kind is a
-    new branch in `Resolver._token_resource` with a test; an unknown token is never guessed.
+    new branch in `Resolver._token_resource` with a test; an unknown token is never guessed. A pseudo parameter token
+    (`${Token[AWS.<name>.n]}`) is resolved only when `<name>` is in `RESOLVED_PSEUDO_TOKENS` (`Resolver._pseudo_resource`;
+    `AWS::StackId` is the stack that holds the role, read from the stack and nested stack nodes of `tree.json`), and
+    `infra/test/security/iamRoleBundleSynth.test.ts` fails when a synth's report prints one in any other form.
 4.  **The trust guard is not optional** and has no bypass flag. Any change to `trust.py` needs a test for the case
     it adds and keeps every case in `test_trust.py` passing. A failed guard writes no file (exit 5).
 5.  **Wildcards are visible**: an Allow on `Resource: "*"` is no finding only for the actions in

@@ -362,6 +362,58 @@ class ObjectPlaceholderTests(TempDirCase):
         self.assertEqual(run_cli("plan", str(bundle), "--out", str(self.tmp / "p.json"))[0], 3)
 
 
+class StackIdTokenTests(TempDirCase):
+    """The report prints `cdk.Aws.STACK_ID` as `${Token[AWS.StackId.n]}`: the stack that holds the role, in its own
+    partition, Region and account, and never wider than the deployment's stacks."""
+
+    NESTED = "StorageResourcesBuilder"
+
+    def plan(self, path, stmt, *, region="us-east-1", nested_stacks=(), managed=False):
+        stack = f"vams-core-example-{region}"
+        entry = role(f"{stack}/{path}", [] if managed else [stmt])
+        if managed:
+            entry["managedPolicyStatements"] = [stmt]
+        work = self.tmp / f"run{len(list(self.tmp.iterdir()))}"
+        bundle = write_bundle(work / "b", [entry], {}, region=region, stack=stack,
+                              nested_stacks=None if nested_stacks is None else tuple(f"{stack}/{n}" for n in nested_stacks))
+        out = work / "p.json"
+        code, _out, err = run_cli("plan", str(bundle), "--out", str(out))
+        return code, err, (load(out)["roles"][0]["statements"][0]["Resource"] if code == 0 else None)
+
+    def test_a_nested_stack_role_gets_the_deployment_nested_stack_pattern(self):
+        for region, partition in (("us-east-1", "aws"), ("us-gov-west-1", "aws-us-gov"), ("eusc-de-east-1", "aws-eusc")):
+            with self.subTest(region=region):
+                stack = f"vams-core-example-{region}"
+                stmt = {"Effect": "Allow", "Action": "cloudformation:DescribeStacks", "Resource": ["${Token[AWS.StackId.11]}", f"({stack}.AWS::StackId)"]}
+                code, err, resource = self.plan(f"{self.NESTED}/Fn/ServiceRole", stmt, region=region, nested_stacks=(self.NESTED, f"{self.NESTED}/Inner"))
+                self.assertEqual(code, 0, err)
+                prefix = f"arn:{partition}:cloudformation:{region}:111111111111:stack/"
+                self.assertEqual(resource, [f"{prefix}{stack}-*/*", f"{prefix}{stack}/*"])
+
+    def test_a_top_level_stack_role_gets_that_stack_only(self):
+        stmt = {"Effect": "Allow", "Action": ["cloudformation:DescribeStacks"], "Resource": "${Token[AWS.StackId.3]}"}
+        code, err, resource = self.plan("Decision/Handler/ServiceRole", stmt, nested_stacks=(self.NESTED,))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(resource, "arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*")
+
+    def test_every_other_pseudo_parameter_token_is_refused(self):
+        describe = {"Effect": "Allow", "Action": "cloudformation:DescribeStacks"}
+        cases = {
+            "tree lists no stack": (dict(describe, Resource="${Token[AWS.StackId.3]}"), {"nested_stacks": None}, "construct tree does not list"),
+            "managed policy": (dict(describe, Resource="${Token[AWS.StackId.3]}"), {"managed": True}, "AWS::StackId pseudo parameter"),
+            "not CloudFormation": ({"Effect": "Allow", "Action": "sns:Publish", "Resource": "${Token[AWS.StackId.3]}"}, {}, "AWS::StackId pseudo parameter"),
+            "inside a longer value": (dict(describe, Resource="${Token[AWS.StackId.3]}*"), {}, "AWS::StackId pseudo parameter"),
+            "stack name": (dict(describe, Resource="arn:aws:cloudformation:us-east-1:111111111111:stack/${Token[AWS.StackName.4]}/*"), {}, "AWS::StackName pseudo parameter"),
+            "URL suffix": ({"Effect": "Allow", "Action": "s3:GetObject", "Resource": "${Token[AWS.URLSuffix.5]}"}, {}, "AWS::URLSuffix pseudo parameter"),
+        }
+        for name, (stmt, options, message) in cases.items():
+            with self.subTest(case=name):
+                code, err, _resource = self.plan(f"{self.NESTED}/Fn/ServiceRole", stmt, **{"nested_stacks": (self.NESTED,), **options})
+                self.assertEqual(code, 3, name)
+                self.assertIn(message, err)
+                self.assertNotIn("${Token", err)
+
+
 if __name__ == "__main__":
     unittest.main()
 
