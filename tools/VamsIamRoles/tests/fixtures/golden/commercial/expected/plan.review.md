@@ -1,6 +1,7 @@
 # IAM role plan review
 
 - Account: 111111111111, partition: aws, Region: us-east-1
+- Stacks: `vams-core-example-us-east-1` (us-east-1), `vams-origin-verify-example-us-east-1` (us-east-1), `vams-waf-example-us-east-1` (us-east-1), `vams-waf-regional-example-us-east-1` (us-east-1)
 - VAMS version: 2.7.0, aws-cdk-lib: 2.278.0, cloud assembly: 55.0.0
 - Roles in this plan: 30
 - Roles with customer-managed policies (over 10240 characters inline): 0
@@ -56,7 +57,7 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 
 ## Patterns
 
-Resources that end in a wildcard because the name is generated at deploy time. `finalize` narrows them.
+Resources that end in a wildcard because the name is generated at deploy time. `finalize` makes a pattern exact only when the pattern carries the logical id of the resource it stands for (before its first wildcard) and `finalize` can read that resource's ARN from the stack; every other pattern, such as `<stack name>-*` and the CloudFormation stack patterns, stays as it is.
 
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*`
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*`

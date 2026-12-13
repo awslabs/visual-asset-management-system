@@ -15,7 +15,7 @@ from typing import Any, Callable
 from .aws import is_missing, paged
 from .canon import canonical, compact_json, same_doc
 from .diff import atoms
-from .errors import TrustGuardError
+from .errors import InputError, TrustGuardError
 from .trust import COGNITO_AUDIENCE_KEYS, PLACEHOLDER_RE, trust_problems
 
 MAX_POLICY_VERSIONS = 5
@@ -23,17 +23,49 @@ MAX_POLICY_VERSIONS = 5
 OWNER_TAG_KEY = "vams-iam-roles-owner"
 
 
+# The other stacks VAMS puts next to the core stack `<name>-core-<base>`: `<name>-<kind>-<base>`, and
+# `<name>-xregion-<base>-<Region>` for a cross-Region bucket notification stack (infra/bin/infra.ts, infra/lib/*-stack.ts).
+DEPLOYMENT_STACK_KINDS = ("origin-verify", "waf", "waf-regional")
+CROSS_REGION_STACK_KIND = "xregion"
+
+
+def _is_core_like(name: str) -> bool:
+    return "-core-" in name or name.startswith("vams-core")
+
+
+def _core_of(name: str, others: list[str]) -> bool:
+    """Whether `name` reads as `<name>-core-<base>` for a split that makes every other stack one of that deployment's."""
+    start = 0
+    while (cut := name.find("-core-", start)) > 0:
+        prefix, base = name[:cut], name[cut + len("-core-"):]
+        if all(
+            other in {f"{prefix}-{kind}-{base}" for kind in DEPLOYMENT_STACK_KINDS}
+            or (other.startswith(f"{prefix}-{CROSS_REGION_STACK_KIND}-{base}-") and len(other) > len(f"{prefix}-{CROSS_REGION_STACK_KIND}-{base}-"))
+            for other in others
+        ):
+            return True
+        start = cut + 1
+    return False
+
+
 def deployment_stack(plan: dict) -> str:
     """The stack that names the deployment: the core stack (the one `inspect` reports first), else the first stack name.
 
     Every plan of one deployment holds it (the unmapped, mapped, finalized and narrowed plans, and a plan made after a
-    switch that adds or removes another stack), and two deployments in one account never share it.
+    switch that adds or removes another stack), and two deployments in one account never share it. A plan that lists
+    more than one core stack is refused: a VAMS deployment has one, and the other stacks it lists are named after it
+    (several names that contain `-core-` are accepted only when exactly one of them is the core stack of all the others).
     """
     names = sorted(str(s.get("name", "")) for s in plan["generatedFrom"].get("stacks", []) if isinstance(s, dict))
-    for name in names:
-        if "-core-" in name or name.startswith("vams-core"):
-            return name
-    return names[0] if names else ""
+    core = [name for name in names if _is_core_like(name)]
+    if len(core) == 1:
+        return core[0]
+    if not core:
+        return names[0] if names else ""
+    found = [name for name in names if _core_of(name, [other for other in names if other != name])]
+    if len(found) == 1:
+        return found[0]
+    raise InputError(f"the plan lists more than one core stack ({', '.join(core)}): a VAMS deployment has one; plan again from the synth of this deployment")
 
 
 def owner_tag_value(plan: dict) -> str:

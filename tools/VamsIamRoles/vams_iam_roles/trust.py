@@ -172,7 +172,9 @@ def _statement_problems(index: int, statement: dict, account: str, partition: st
         for key, raw in sorted(pairs.items()):
             for value in _values(raw):
                 found = _condition_value_problems(tag, operator, key, value, account, partition)
-                if key in COGNITO_AUDIENCE_KEYS and isinstance(value, str) and not found:
+                # IAM compares condition key names without regard to case, so the value of every spelling of an audience
+                # key is checked; only the exact spelling CDK writes counts as the audience condition the statement needs.
+                if key.lower() in COGNITO_AUDIENCE_KEYS and isinstance(value, str) and not found:
                     if not (PLACEHOLDER_RE.match(value) or value in known_audiences):
                         found = [f"{tag}: Cognito audience {value!r} is neither the placeholder nor a known identity pool of this account"]
                 out.extend(found)

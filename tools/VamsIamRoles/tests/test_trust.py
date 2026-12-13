@@ -202,6 +202,21 @@ class TrustGuardTests(unittest.TestCase):
             stmt["Condition"] = {"StringEquals": {key: "o-abcdefghij"}}
             self.assertTrue(any("organisation" in p for p in self.problems(stmt)), key)
 
+    def test_every_spelling_of_the_audience_key_is_checked(self):
+        placeholder = placeholder_audience("us-east-1")
+        spelled = cognito_stmt(placeholder)
+        spelled["Condition"]["StringEquals"]["Cognito-Identity.amazonaws.com:AUD"] = "us-east-1:7a1b2c3d-1111-4222-8333-444455556666"
+        self.assertTrue(any("neither the placeholder nor a known identity pool" in p for p in self.problems(spelled)))
+        # Only the spelling CDK writes is the audience condition the statement needs: another spelling alone stays refused.
+        spelled["Condition"]["StringEquals"] = {"Cognito-Identity.amazonaws.com:AUD": placeholder}
+        self.assertTrue(any("without an exact audience condition" in p for p in self.problems(spelled)))
+
+    def test_a_wildcard_in_a_principal_is_named_as_a_wildcard(self):
+        for kind, value in (("Service", "*.amazonaws.com"), ("AWS", f"arn:aws:iam::{ACCOUNT}:role/*"), ("Federated", "cognito-identity.amazonaws.co?")):
+            with self.subTest(kind):
+                found = self.problems({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {kind: value}})
+                self.assertIn(f"wildcard {kind} principal", " ".join(found))
+
     def test_check_trust_raises_with_exit_5(self):
         with self.assertRaises(TrustGuardError) as raised:
             check_trust(doc({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": "*"}), ACCOUNT, PART)

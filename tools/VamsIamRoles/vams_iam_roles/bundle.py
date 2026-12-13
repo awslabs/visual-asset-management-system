@@ -43,6 +43,9 @@ PARTITIONS = ("aws", "aws-us-gov", "aws-eusc", "aws-cn")
 
 
 _COMMERCIAL_REGION = re.compile(r"^(us|eu|ap|sa|ca|me|af|il|mx)-[a-z]+-\d+$")
+# A CloudFormation stack name: a letter, then letters, digits and hyphens, at most 128 characters. The manifest key of a
+# stack artifact is its stack name, and the resolver builds name patterns from it, so a key that is not one is refused.
+STACK_NAME_RE = re.compile(r"[A-Za-z][-A-Za-z0-9]{0,127}", re.ASCII)
 
 
 def partition_for_region(region: str, override: str | None = None) -> str:
@@ -280,6 +283,8 @@ def read_bundle(cdk_out: str | Path) -> Bundle:
     stacks: dict[str, StackInfo] = {}
     for key, artifact in sorted((manifest.get("artifacts") or {}).items()):
         if artifact.get("type") == "aws:cloudformation:stack":
+            if not STACK_NAME_RE.fullmatch(key):
+                raise InputError(f"manifest stack {key!r} is not a CloudFormation stack name (a letter, then letters, digits and hyphens, at most 128 characters)")
             account, region = _parse_env(artifact.get("environment", ""))
             stacks[key] = StackInfo(key, account, region)
     if not stacks:

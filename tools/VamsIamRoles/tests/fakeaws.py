@@ -59,11 +59,12 @@ def rule_violations(doc, account: str, partition: str, own_pools) -> list:
                     found.append(f"{kind} {v!r}")
         condition = st.get("Condition") or {}
         if federated:
+            # Condition key names are case-insensitive in IAM: every spelling of the aud key, under any operator, counts.
             key = f"{ORACLE_COGNITO[partition]}:aud"
-            aud = (condition.get("StringEquals") or {}).get(key)
-            auds = aud if isinstance(aud, list) else [aud]
-            if aud is None or any(not isinstance(a, str) or not (a.endswith(":" + ORACLE_ZERO_POOL) or a in own_pools) for a in auds):
-                found.append(f"aud {aud!r}")
+            spelled = [(op, k, v) for op, pairs in (condition.items() if isinstance(condition, dict) else []) if isinstance(pairs, dict) for k, v in pairs.items() if k.lower() == key]
+            auds = [a for _op, _k, v in spelled for a in (v if isinstance(v, list) else [v])]
+            if not spelled or any(op != "StringEquals" for op, _k, _v in spelled) or any(not isinstance(a, str) or not (a.endswith(":" + ORACLE_ZERO_POOL) or a in own_pools) for a in auds):
+                found.append(f"aud {spelled!r}")
         for op, pairs in (condition.items() if isinstance(condition, dict) else []):
             for key, raw in (pairs.items() if isinstance(pairs, dict) else []):
                 for v in raw if isinstance(raw, list) else [raw]:
@@ -113,11 +114,28 @@ class Pager:
         yield {self.key: items[half:]}
 
 
+class EntitiesPager:
+    """ListEntitiesForPolicy: the roles that have the policy attached, and the users and groups a test attached it to."""
+
+    def __init__(self, iam):
+        self.iam = iam
+
+    def paginate(self, PolicyArn):
+        self.iam._log("list_entities_for_policy", PolicyArn=PolicyArn)
+        roles = [{"RoleName": n} for n, r in sorted(self.iam.roles.items()) if PolicyArn in r["attached"]]
+        users = [{"UserName": n} for n in sorted(self.iam.policy_users.get(PolicyArn, ()))]
+        groups = [{"GroupName": n} for n in sorted(self.iam.policy_groups.get(PolicyArn, ()))]
+        yield {"PolicyRoles": roles, "PolicyUsers": [], "PolicyGroups": []}  # two pages, so a missing paginator loop shows
+        yield {"PolicyRoles": [], "PolicyUsers": users, "PolicyGroups": groups}
+
+
 class FakeIam:
     def __init__(self, account: str, partition: str, guard_trust: bool = True):
         self.account, self.partition = account, partition
         self.roles: dict = {}
         self.policies: dict = {}  # arn -> {"versions": [(id, doc)], "default": id}
+        self.policy_users: dict = {}  # policy arn -> IAM user names it is attached to
+        self.policy_groups: dict = {}  # policy arn -> IAM group names it is attached to
         self.calls: list = []
         self.sent_trust: list = []
         self.violations: list = []  # one entry per trust document sent that the oracle refuses
@@ -182,9 +200,9 @@ class FakeIam:
             "list_attached_role_policies": (lambda RoleName: [{"PolicyArn": a, "PolicyName": a.split("/")[-1]} for a in sorted(self.roles[RoleName]["attached"])], "AttachedPolicies"),
             "list_role_policies": (lambda RoleName: sorted(self.roles[RoleName]["inline"]), "PolicyNames"),
             "list_roles": (lambda: [{"RoleName": n, "AssumeRolePolicyDocument": r["trust"]} for n, r in sorted(self.roles.items())], "Roles"),
-            # the fake has no IAM users or groups, so only PolicyRoles is ever filled
-            "list_entities_for_policy": (lambda PolicyArn: [{"RoleName": n} for n, r in sorted(self.roles.items()) if PolicyArn in r["attached"]], "PolicyRoles"),
         }
+        if name == "list_entities_for_policy":
+            return EntitiesPager(self)
         fn, key = table[name]
         return Pager(lambda **kw: (self._log(name, **kw) or fn(**kw)), key)
 
