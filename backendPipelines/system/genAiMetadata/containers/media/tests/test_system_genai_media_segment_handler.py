@@ -446,6 +446,50 @@ class TestGuardrail:
             assert all(leaked not in cause for cause in recorded), leaked
             assert leaked not in logged, leaked
 
+    def test_a_blocked_window_logs_the_guardrail_intervention_marker(self, monkeypatch):
+        """The window's skip is counted by the same metric filter as a blocked file (#2691): one warning whose
+        top-level event, code and step keys are those analysisCommon.write_skipped_record logs."""
+        blocked = converse_response("Blocked by the guardrail.", stop_reason="guardrail_intervened",
+                                    trace={"guardrail": {"inputAssessment": {"gr-abc123": {"contentPolicy": {"filters": [
+                                        {"type": "PROMPT_ATTACK", "confidence": "HIGH", "action": "BLOCKED"}]}}}}})
+        module = _load(monkeypatch, _seed(FakeS3()), FakeBedrockRuntime([blocked]), FakeEvents(), env=GUARDRAIL_ENV)
+        _run(module)
+        marked = [call.kwargs["extra"] for call in module.logger.warning.call_args_list if "extra" in call.kwargs]
+        assert marked == [{"event": "guardrail_intervention", "code": "BedrockGuardrailIntervened",
+                           "step": "segments/t0000010000.failed.json"}]
+
+    def test_the_marker_keys_are_top_level_keys_of_the_log_line(self, monkeypatch):
+        """The documented metric filter ``{ $.event = "guardrail_intervention" }`` matches the emitted JSON line."""
+        pytest.importorskip("aws_lambda_powertools")
+        blocked = converse_response("Blocked by the guardrail.", stop_reason="guardrail_intervened",
+                                    trace={"guardrail": {"inputAssessment": {"gr-abc123": {"contentPolicy": {"filters": [
+                                        {"type": "PROMPT_ATTACK", "confidence": "HIGH", "action": "BLOCKED"}]}}}}})
+        module = _load(monkeypatch, _seed(FakeS3()), FakeBedrockRuntime([blocked]), FakeEvents(), env=GUARDRAIL_ENV)
+        spec = importlib.util.spec_from_file_location(
+            "system_genai_media_real_logger", os.path.join(os.path.dirname(module.__file__), "customLogging", "logger.py"))
+        real = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(real)
+        stream = io.StringIO()
+        monkeypatch.setattr(module, "logger", real.safeLogger(service="ShapeTest", stream=stream))
+        _run(module)
+        lines = [json.loads(line) for line in stream.getvalue().splitlines() if line.strip()]
+        marked = [line for line in lines if line.get("event") == "guardrail_intervention"]
+        assert len(marked) == 1
+        assert marked[0]["code"] == "BedrockGuardrailIntervened"
+        assert marked[0]["step"] == "segments/t0000010000.failed.json"
+        assert marked[0]["level"] == "WARNING"
+
+    def test_the_marker_event_is_the_whole_file_analysis_event(self, monkeypatch):
+        module = _load(monkeypatch, _seed(FakeS3()), FakeBedrockRuntime([_reply()]), FakeEvents())
+        assert module.GUARDRAIL_INTERVENTION_LOG_EVENT == _analysis_common(monkeypatch).GUARDRAIL_INTERVENTION_LOG_EVENT
+
+    def test_a_failed_window_logs_no_marker(self, monkeypatch):
+        module = _load(monkeypatch, _seed(FakeS3()),
+                       FakeBedrockRuntime([client_error("AccessDeniedException", "no model access")]), FakeEvents())
+        assert _run(module)["status"] == "FAILED"
+        for method in (module.logger.warning, module.logger.error):
+            assert all("extra" not in call.kwargs for call in method.call_args_list)
+
     def test_an_anonymized_only_reply_is_a_masked_success(self, monkeypatch):
         """Bedrock returns stopReason guardrail_intervened when the sensitive-information filter masks the reply;
         the message is the complete answer with the filter's type tokens. The window is analysed, embedded and
