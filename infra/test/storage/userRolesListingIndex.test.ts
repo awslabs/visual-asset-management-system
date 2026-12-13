@@ -101,4 +101,21 @@ describe.each(TEMPLATES)("UserRolesStorageTable listing index (%s)", (name) => {
             expect(seed).toContain(`"userListKey":{"S":"${createdOn}#${userId}"}`);
         }
     });
+
+    test("a seeded row that already carries a listing key keeps it, so a re-run cannot split the user", () => {
+        const s = synth();
+        const seeds = s
+            .ofType("Custom::AWS")
+            .map((r) => SynthResult.flatten(r.properties.Create))
+            .filter(
+                (c) =>
+                    c.includes('"action":"putItem"') &&
+                    c.includes('"object__type":{"S":"userRole"}')
+            );
+        expect(seeds).toHaveLength(2);
+        for (const seed of seeds) {
+            expect(seed).toContain('"ConditionExpression":"attribute_not_exists(userListKey)"');
+            expect(seed).toContain('"ignoreErrorCodesMatching":"ConditionalCheckFailedException"');
+        }
+    });
 });

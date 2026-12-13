@@ -227,6 +227,66 @@ describe("apiClient backstop", () => {
         expect(mockLogout).not.toHaveBeenCalled();
     });
 
+    it("on 503 with retryUnavailable: asks again after Retry-After, a bounded number of times", async () => {
+        const unavailable = () =>
+            jsonResponse(503, { message: "Being prepared" }, { "Retry-After": "0" });
+        const fetchMock = jest
+            .fn()
+            .mockResolvedValueOnce(unavailable())
+            .mockResolvedValueOnce(unavailable())
+            .mockResolvedValueOnce(jsonResponse(200, { ok: 5 }));
+        (global.fetch as any) = fetchMock;
+        await expect(apiClient.get("thing", { retryUnavailable: 2 })).resolves.toEqual({ ok: 5 });
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+
+        const stuck = jest.fn().mockResolvedValue(unavailable());
+        (global.fetch as any) = stuck;
+        await expect(apiClient.get("thing", { retryUnavailable: 2 })).rejects.toMatchObject({
+            status: 503,
+        });
+        expect(stuck).toHaveBeenCalledTimes(3); // the first send and two retries
+        expect(mockLogout).not.toHaveBeenCalled();
+    });
+
+    it("on 503 with retryUnavailable: adds up to 10 percent jitter to the Retry-After wait", async () => {
+        const waits: number[] = [];
+        const timeoutSpy = jest.spyOn(global, "setTimeout").mockImplementation(((
+            fn: () => void,
+            ms?: number
+        ) => {
+            waits.push(ms ?? 0);
+            fn();
+            return 0 as any;
+        }) as any);
+        const randomSpy = jest.spyOn(Math, "random").mockReturnValue(1);
+        try {
+            (global.fetch as any) = jest
+                .fn()
+                .mockResolvedValueOnce(
+                    jsonResponse(503, { message: "Being prepared" }, { "Retry-After": "10" })
+                )
+                .mockResolvedValueOnce(jsonResponse(200, { ok: 1 }));
+            await expect(apiClient.get("thing", { retryUnavailable: 1 })).resolves.toEqual({
+                ok: 1,
+            });
+            expect(waits).toContain(11000);
+        } finally {
+            timeoutSpy.mockRestore();
+            randomSpy.mockRestore();
+        }
+    });
+
+    it("on 503 without retryUnavailable: surfaces at once", async () => {
+        const fetchMock = jest
+            .fn()
+            .mockResolvedValue(
+                jsonResponse(503, { message: "Unavailable" }, { "Retry-After": "0" })
+            );
+        (global.fetch as any) = fetchMock;
+        await expect(apiClient.get("thing")).rejects.toMatchObject({ status: 503 });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
     it("flattens a structured 400 message (triggerTemplateErrors) into readable lines", async () => {
         const body = {
             message: {
