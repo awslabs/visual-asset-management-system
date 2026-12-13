@@ -1247,7 +1247,7 @@ class DataCatalogResolvedFileModel(BaseModel, extra="ignore"):
     databaseId: StrictStr
     assetId: StrictStr
     relativeFileKey: StrictStr
-    versionId: StrictStr
+    versionId: Optional[StrictStr] = None
 
 
 class DataCatalogResolveResponseModel(BaseModel, extra="ignore"):

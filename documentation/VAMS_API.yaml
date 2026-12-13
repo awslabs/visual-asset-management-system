@@ -12223,6 +12223,125 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
               - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/queries/{queryId}/results:
+        parameters:
+            - name: queryId
+              in: path
+              required: true
+              description: "The query id (32 lower-case hexadecimal characters)."
+              schema:
+                  type: string
+                  pattern: "^[0-9a-f]{32}$"
+        get:
+            summary: "Read one page of a finished query's results."
+            description: "Returns one page of the results of a query the caller started and that has `SUCCEEDED`. The caller's permissions on the stored scope are checked on every page, and a database query's rows are filtered to the assets the caller may read now (`truncated:rows`, `excluded:quarantined`). Integers above 2^53 - 1, non-finite doubles and decimals are strings; timestamps are ISO 8601 UTC; a NULL is `null`; a cell over 2,048 characters is cut (`truncated:cells`). A page ends at the end of an Athena page or query part, or early at the response ceiling, so it can be shorter than `pageSize`; read until `NextToken` is `null`. `truncated` reports only the query's `limit`. While the compliance quarantine block is on, an asset query whose asset is quarantined answers 400 `{message: Asset is quarantined and cannot be queried}` with no `code`. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            parameters:
+                - name: startingToken
+                  in: query
+                  required: false
+                  description: "The `NextToken` of the previous page. Bound to this query; at most 2,048 characters."
+                  schema:
+                      type: string
+                      maxLength: 2048
+                - name: pageSize
+                  in: query
+                  required: false
+                  description: "Rows per page, 1 to 1,000."
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 1000
+                      default: 200
+            responses:
+                "200":
+                    description: "One page of results."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogQueryResultsResponse"
+                "400":
+                    description: "`DATA_CATALOG_QUERY_INVALID`: the query has not succeeded, the token or `pageSize` is invalid; or the quarantine refusal of an asset query (no `code`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier access, or no longer has access to the query's asset or database, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "No such query for this caller (`DATA_CATALOG_QUERY_NOT_FOUND`): unknown, expired, started by another user, or its results expired."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "503":
+                    description: "Athena or a table could not be used in time, or the assets of the page could not be decided in full. Repeat the call."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
+    /addon/data-catalog/queries/{queryId}/resolve:
+        parameters:
+            - name: queryId
+              in: path
+              required: true
+              description: "The query id (32 lower-case hexadecimal characters)."
+              schema:
+                  type: string
+                  pattern: "^[0-9a-f]{32}$"
+        post:
+            summary: "Resolve a files-mode query's results to file identities."
+            description: "For a `files`-mode query that has `SUCCEEDED`. Returns the distinct `{databaseId, assetId, relativeFileKey, versionId}` of one page, after the same per-page scope, archive and quarantine checks as the results route. A file read in place has `versionId: null` (latest). A path outside the asset's folder, with an empty or dot segment, or a duplicate is left out. The API never returns a download link: send the keys to `POST /database/{databaseId}/assets/{assetId}/download` with `downloadType: assetFile` (at most 1,500 keys per request, and 400 `Download request too large; split the keys across several requests` when the answer would be too large). An asset query whose asset is in a disconnected or retired bucket answers the 409 of the other asset routes. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            requestBody:
+                required: false
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/DataCatalogResolveRequest"
+            responses:
+                "200":
+                    description: "One page of file identities."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogResolveResponse"
+                "400":
+                    description: "`DATA_CATALOG_QUERY_INVALID`: the query has not succeeded or is not a files-mode query, or the body or token is invalid; or the quarantine refusal of an asset query (no `code`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "403":
+                    description: "Caller lacks API-tier access, or no longer has access to the query's asset or database, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "No such query for this caller (`DATA_CATALOG_QUERY_NOT_FOUND`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DataCatalogErrorResponse"
+                "409":
+                    description: "An asset query's bucket registration is disconnected or retired."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "503":
+                    description: "Athena or a table could not be used in time, or the assets of the page could not be decided in full. Repeat the call."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+              - DefaultCognitoAuthorizer: []
     /compliance/schemas:
         get:
             summary: "List compliance schemas."
@@ -17020,6 +17139,80 @@ components:
                         - SUCCEEDED
                         - FAILED
                         - CANCELLED
+        DataCatalogQueryResultsResponse:
+            type: object
+            properties:
+                columns:
+                    type: array
+                    maxItems: 64
+                    items:
+                        type: object
+                        properties:
+                            name:
+                                type: string
+                            type:
+                                type: string
+                rows:
+                    type: array
+                    maxItems: 1000
+                    description: "One array of cell values per row, in the order of `columns`. A NULL is `null`; an integer above 2^53 - 1 in magnitude, a non-finite double and a decimal are strings."
+                    items:
+                        type: array
+                        items: {}
+                NextToken:
+                    type: string
+                    nullable: true
+                    description: "Send as `startingToken` for the next page; `null` on the last page."
+                truncated:
+                    type: boolean
+                    description: "True when a part of the query returned as many rows as its `limit`, or when the row counts are unknown."
+                warnings:
+                    type: array
+                    maxItems: 20
+                    items:
+                        type: string
+                        description: "`truncated:assets`, `truncated:cells`, `truncated:rows`, `excluded:quarantined` or `order:perChunk`."
+            required:
+                - columns
+                - rows
+                - truncated
+                - warnings
+        DataCatalogResolveRequest:
+            type: object
+            properties:
+                startingToken:
+                    type: string
+                    maxLength: 2048
+                pageSize:
+                    type: integer
+                    minimum: 1
+                    maximum: 1000
+                    default: 200
+        DataCatalogResolveResponse:
+            type: object
+            properties:
+                files:
+                    type: array
+                    maxItems: 1000
+                    items:
+                        type: object
+                        properties:
+                            databaseId:
+                                type: string
+                            assetId:
+                                type: string
+                            relativeFileKey:
+                                type: string
+                                description: "The path in the asset, with a leading slash, as stored (never encoded)."
+                            versionId:
+                                type: string
+                                nullable: true
+                                description: "`null` means the latest version."
+                NextToken:
+                    type: string
+                    nullable: true
+            required:
+                - files
         error:
             type: object
             properties:

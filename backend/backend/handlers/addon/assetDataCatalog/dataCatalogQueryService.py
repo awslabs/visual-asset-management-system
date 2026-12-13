@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Asset Data Catalog query lifecycle (spec 9.1 A4, A6, A7; 9.4, 9.6): start, list-free status, cancel, and the
-scheduled reaper. A8 (results) and A9 (file identities) answer 404 until their handler replaces the shell.
+scheduled reaper, and the two reads of a finished query: A8 (results, paged) and A9 (file identities). The pure
+parts of A8 and A9 are in ``dataCatalogQueryResults``.
 
 A query runs as the CALLER's scope, never the Lambda's: Athena reads the asset buckets with this function's role,
 so the scope written into the SQL and the page filter of A8 and A9 are the only fences. Everything that decides
@@ -31,9 +32,12 @@ Raw Athena, Glue, S3 and DynamoDB text is never returned. Athena's failure reaso
 echo a literal of the query): only its error category and type are.
 """
 
+import base64
+import binascii
 import concurrent.futures
 import contextlib
 import contextvars
+import json
 import os
 import random
 import re
@@ -53,6 +57,8 @@ from common.addonApiRoutes import (
     API_ADDON_DATA_CATALOG_ASSET_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
     API_ADDON_DATA_CATALOG_QUERY,
+    API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
+    API_ADDON_DATA_CATALOG_QUERY_RESULTS,
 )
 from common.auditSearchText import search_text_parameters
 from common.auth.apiEvent import normalize_event
@@ -83,10 +89,16 @@ from models.addon.assetDataCatalog import (
     DataCatalogQueryBodyError,
     DataCatalogQueryCancelResponseModel,
     DataCatalogQueryRequestModel,
+    DataCatalogQueryResultsRequestModel,
+    DataCatalogQueryResultsResponseModel,
     DataCatalogQueryScopeModel,
     DataCatalogQueryStartResponseModel,
     DataCatalogQueryStatusResponseModel,
+    DataCatalogResolveRequestModel,
+    DataCatalogResolveResponseModel,
     DataCatalogSchemaError,
+    decode_paging_token,
+    format_validation_error,
     parse_catalog_schema_bytes,
     parse_query_body,
     request_audit_shape,
@@ -107,6 +119,7 @@ from models.common import (
     validation_error_message,
 )
 
+from . import dataCatalogQueryResults as results
 from . import dataCatalogQuerySlots as slots
 from .dataCatalogAuthzScope import (
     QUARANTINE_QUERY_BLOCK_MESSAGE,
@@ -114,6 +127,7 @@ from .dataCatalogAuthzScope import (
     DataCatalogScopeUnavailable,
     ScopeResult,
     authorize_asset,
+    authorize_page,
     build_asset_scope,
     build_database_scope,
     has_data_catalog_capability,
@@ -1294,6 +1308,176 @@ def _cancel_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query
 
 
 # --------------------------------------------------------------------------------------------------------------
+# Results and file resolution (A8, A9)
+# --------------------------------------------------------------------------------------------------------------
+
+MAX_RESOLVE_BODY_BYTES = 8192
+
+
+def _refuse_json_constant(constant: str) -> Any:
+    raise ValueError(constant)
+
+
+def _parse_results_request(event: Dict[str, Any]) -> DataCatalogQueryResultsRequestModel:
+    try:
+        return DataCatalogQueryResultsRequestModel.parse_obj(event.get("queryStringParameters") or {})
+    except ValidationError as exc:
+        raise DataCatalogQueryBodyError(format_validation_error(exc)) from None
+
+
+def _parse_resolve_request(event: Dict[str, Any]) -> DataCatalogResolveRequestModel:
+    body = event.get("body")
+    body = body if body is not None else ""
+    if event.get("isBase64Encoded"):
+        try:
+            body = base64.b64decode(body, validate=True).decode("utf-8")
+        except (binascii.Error, ValueError):
+            raise DataCatalogQueryBodyError("Request body is not valid base64") from None
+    if not isinstance(body, str):
+        raise DataCatalogQueryBodyError("Request body must be a JSON object")
+    if len(body.encode("utf-8", errors="surrogatepass")) > MAX_RESOLVE_BODY_BYTES:
+        raise DataCatalogQueryBodyError(f"Request body exceeds {MAX_RESOLVE_BODY_BYTES} bytes")
+    if not body.strip():
+        document: Any = {}
+    else:
+        try:
+            document = json.loads(body, parse_constant=_refuse_json_constant)
+        except (ValueError, RecursionError):
+            raise DataCatalogQueryBodyError("Request body is not valid JSON") from None
+    if not isinstance(document, dict):
+        raise DataCatalogQueryBodyError("Request body must be a JSON object")
+    try:
+        return DataCatalogResolveRequestModel.parse_obj(document)
+    except ValidationError as exc:
+        raise DataCatalogQueryBodyError(format_validation_error(exc)) from None
+
+
+def _with_row_counts(record: Dict[str, Any], deadline: _Deadline) -> Dict[str, Any]:
+    """A finished query's ``chunkOutputRows``. The terminal write does not hold the observation back for them, so a
+    record can lack them; A8 then reads them from Athena, inside its budget, and keeps them (a conditional write that
+    only fills an absent attribute). Counts that cannot be had leave the record as it is and ``truncated`` is true."""
+    if isinstance(record.get("chunkOutputRows"), list):
+        return record
+    ids = [str(item) for item in (record.get("athenaQueryExecutionIds") or [])]
+    absent_query_id = record["queryId"]
+    logger.warning("A query's row counts were absent when its results were read",
+                   extra={"queryId": absent_query_id, "chunks": len(ids)})
+    counts: List[Optional[int]] = []
+    for execution_id in ids:
+        if deadline.expired():
+            break
+        counts.append(_output_rows_when_ready(athena, execution_id, deadline))
+    if len(counts) != len(ids) or any(count is None for count in counts):
+        logger.warning("The row counts of a finished query could not be read", extra={"queryId": absent_query_id})
+        return record
+    try:
+        query_table.update_item(
+            Key={"queryKey": slots.query_key(record["queryId"])}, UpdateExpression="SET chunkOutputRows = :rows",
+            ConditionExpression="attribute_exists(queryKey) AND attribute_not_exists(chunkOutputRows)",
+            ExpressionAttributeValues={":rows": counts})
+    except (*_AWS_ERRORS, UpstreamUnavailable) as error:
+        logger.info("The row counts were not stored", extra={"errorType": type(error).__name__})
+    return {**record, "chunkOutputRows": counts}
+
+
+def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> results.PostFilter:
+    """The page filter of A8 and A9, on every page: ``authorize_page`` is the one entry point. It re-runs Tier 2 on
+    the stored scope, takes the caller's CURRENT class, and for a database scope keeps a row only while its asset is
+    live, not archived, capable, allowed and not quarantined. An aggregate over a database carries no asset column,
+    so it is returned as computed (its scope was fixed at start)."""
+
+    def run(rows: List[List[Any]]) -> Tuple[List[bool], bool, bool]:
+        if record.get("assetId") is None and record.get("mode") == "aggregate":
+            return [True] * len(rows), False, False
+        candidates = []
+        for index, row in enumerate(rows):
+            database_id, asset_id = results.row_asset(record, row)
+            candidates.append({"database_id": database_id, "asset_id": asset_id, "_i": index})
+        page = authorize_page(record, candidates, claims_and_roles, asset_table=asset_table,
+                              asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb, strip_hidden=False)
+        kept = {row["_i"] for row in page.rows}
+        return [index in kept for index in range(len(rows))], page.dropped, page.quarantine_dropped
+
+    return run
+
+
+def _finished_record(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str, deadline: _Deadline,
+                     *, resolve: bool) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]],
+                                                Optional[Dict[str, Any]], Optional[APIGatewayProxyResponseV2]]:
+    """The checks A8 and A9 share, in the spec's order: the caller's own live record, Tier 2 on its stored scope
+    (``_owned_record``), the quarantine refusal of an asset scope, for A9 on an asset scope the asset's bucket
+    registration (the core 409), then the observation of the query and the state checks. Returns the observed record,
+    the asset row and the registration (A9 on an asset scope only), or a response."""
+    record, refusal = _owned_record(event, claims_and_roles, query_id)
+    if refusal:
+        return None, None, None, refusal
+    asset_row: Optional[Dict[str, Any]] = None
+    registration: Optional[Dict[str, Any]] = None
+    if record.get("assetId") is not None:
+        if quarantined_among(record["databaseId"], [record["assetId"]]):
+            raise QuarantineBlockedResponse(record["databaseId"], record["assetId"], QUARANTINE_QUERY_BLOCK_MESSAGE)
+        if resolve:
+            asset_row = get_asset_record(asset_table, record["databaseId"], record["assetId"])
+            if not asset_row:
+                return None, None, None, _query_not_found(event)
+            registration = asset_bucket_details(asset_row, buckets_table=buckets_table)
+    observed = _observe(record, None, deadline)
+    if observed.get("status") != STATUS_SUCCEEDED:
+        raise DataCatalogQueryBodyError(results.RESULTS_NOT_READY_MESSAGE)
+    if resolve and observed.get("mode") != "files":
+        raise DataCatalogQueryBodyError(results.RESOLVE_NOT_FILES_MESSAGE)
+    return observed, asset_row, registration, None
+
+
+def _read_page(record: Dict[str, Any], starting_token: Optional[str], page_size: int) -> results.ResultsPage:
+    token = (decode_paging_token(starting_token, record["queryId"], _number(record.get("chunkCount")))
+             if starting_token is not None else None)
+    try:
+        return results.read_results_page(athena, record, token, page_size)
+    except _AWS_ERRORS as error:
+        logger.warning("Athena results could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("athena") from error
+
+
+def _results_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str,
+                   deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    request = _parse_results_request(event)
+    record, _asset_row, _registration, refusal = _finished_record(event, claims_and_roles, query_id, deadline,
+                                                                  resolve=False)
+    if refusal:
+        return refusal
+    page = _read_page(record, request.startingToken, request.pageSize)
+    counted = _with_row_counts(record, deadline)
+    body = results.results_response(counted, page, post_filter=_page_filter(counted, claims_and_roles))
+    log_action(event, "dataCatalogQueryResultsGet", entity_id=query_id,
+               request_parameters={"queryId": query_id, "pageSize": request.pageSize,
+                                   "continued": request.startingToken is not None},
+               item_count=len(body["rows"]))
+    return success(body=DataCatalogQueryResultsResponseModel(**body).dict())
+
+
+def _resolve_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str,
+                   deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    request = _parse_resolve_request(event)
+    record, asset_row, registration, refusal = _finished_record(event, claims_and_roles, query_id, deadline,
+                                                                resolve=True)
+    if refusal:
+        return refusal
+    page = _read_page(record, request.startingToken, request.pageSize)
+    keep = _page_filter(record, claims_and_roles)(page.rows)[0] if page.rows else []
+    identity = (record["databaseId"], record.get("assetId"))
+    asset_rows = {identity: asset_row} if asset_row is not None else {}
+    registrations = {identity: registration} if registration is not None else {}
+    resolved = results.resolve_rows(record, page, keep, asset_rows, registrations)
+    body = results.resolve_response(record, page, resolved)
+    log_action(event, "dataCatalogQueryResolve", entity_id=query_id,
+               request_parameters={"queryId": query_id, "pageSize": request.pageSize,
+                                   "continued": request.startingToken is not None},
+               item_count=len(body["files"]))
+    return success(body=DataCatalogResolveResponseModel(**body).dict())
+
+
+# --------------------------------------------------------------------------------------------------------------
 # Entrypoint
 # --------------------------------------------------------------------------------------------------------------
 
@@ -1348,7 +1532,10 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
             return _get_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
         if API_ADDON_DATA_CATALOG_QUERY.matches(path) and method == "DELETE":
             return _cancel_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
-        # A8 and A9 answer as the shell did until their handler replaces it.
+        if API_ADDON_DATA_CATALOG_QUERY_RESULTS.matches(path) and method == "GET":
+            return _results_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
+        if API_ADDON_DATA_CATALOG_QUERY_RESOLVE.matches(path) and method == "POST":
+            return _resolve_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
         return general_error(status_code=404, body={"message": "Not Found"}, event=event)
     except ValidationError as error:
         return validation_error(body={"message": validation_error_message(error)}, event=event)
@@ -1356,6 +1543,8 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
         return quarantine_refusal(refusal, event)
     except BucketNotConnectedError as error:
         return bucket_not_connected_error(error, event)
+    except results.ResultsUnavailable:
+        return _query_not_found(event)  # the results expired from the results bucket
     except DataCatalogQueryBodyError as error:
         return validation_error(body={"message": str(error), "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
                                 event=event)
