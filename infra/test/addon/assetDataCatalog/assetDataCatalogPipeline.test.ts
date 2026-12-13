@@ -580,6 +580,7 @@ describe("logging", () => {
 });
 
 const ASSET_BUCKET = /AssetBucket|assetBucket/;
+const AUX_RUN_OBJECT = /\/pipelines\/system-asset-data-catalog\/\*\/catalog-(plan|fargate)\//;
 const isTable = (name: string) => (r: string) => r.includes(name) && !r.includes("/index/");
 
 describe("least privilege of the five functions whose handlers exist", () => {
@@ -824,7 +825,10 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                         handler === "resolveSchema.lambda_handler" &&
                         r.endsWith("/*/catalog/schema.json");
                     expect(
-                        r.endsWith("/catalog/*") || r.endsWith("/pipelines/*") || schemaFile
+                        r.endsWith("/catalog/*") ||
+                            r.endsWith("/pipelines/*") ||
+                            AUX_RUN_OBJECT.test(r) ||
+                            schemaFile
                     ).toBe(true);
                 }
             }
@@ -929,7 +933,7 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
 });
 
 describe("the Fargate job role", () => {
-    test("catalogWrite, state table, auxiliary bucket; no token, queue or Glue action", () => {
+    test("catalogStage, its own run objects; no DynamoDB, token, queue or Glue action", () => {
         const jobDef = inAddon(fargate.ofType("AWS::Batch::JobDefinition"))[0];
         const roleId = jobDef.properties.ContainerProperties.JobRoleArn["Fn::GetAtt"][0];
         const sts = roleStatements(fargate, roleId);
@@ -939,14 +943,98 @@ describe("the Fargate job role", () => {
         const versions = sts.filter((st) => st.actions.includes("s3:ListBucketVersions"));
         expect(versions.length).toBeGreaterThan(0);
         expect(versions.every((st) => st.raw.Condition === undefined)).toBe(true);
-        for (const a of ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]) {
-            expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
-        }
-        expect(has(sts, "s3:PutObject", (r) => r.endsWith("/pipelines/*"))).toBe(true);
+        expect([...actions(sts)].filter((a) => a.startsWith("dynamodb:"))).toEqual([]);
+        const auxPuts = sts.filter(
+            (st) =>
+                st.actions.includes("s3:PutObject") &&
+                st.resources.some((r) => AUX_RUN_OBJECT.test(r))
+        );
+        expect(auxPuts.flatMap((st) => st.resources)).toEqual([
+            expect.stringMatching(
+                /\/pipelines\/system-asset-data-catalog\/\*\/catalog-fargate\/\*\/result\.json$/
+            ),
+        ]);
+        expect(has(sts, "s3:PutObject", (r) => r.endsWith("/pipelines/*"))).toBe(false);
         for (const a of ["states:SendTaskSuccess", "states:SendTaskFailure", "sqs:SendMessage"]) {
             expect(actions(sts).has(a)).toBe(false);
         }
         expect([...actions(sts)].filter((a) => a.startsWith("glue:"))).toEqual([]);
+    });
+});
+
+describe("the roles that parse untrusted files (P10a review H2)", () => {
+    const PARSERS = ["extractFile.lambda_handler", "collectFargateResult.lambda_handler"];
+    test("hold no DynamoDB action and reach only their own run objects in the auxiliary bucket", () => {
+        for (const handler of PARSERS) {
+            const sts = fnStatements(commercial, handler);
+            expect([handler, [...actions(sts)].filter((a) => a.startsWith("dynamodb:"))]).toEqual([
+                handler,
+                [],
+            ]);
+            for (const st of sts) {
+                for (const r of st.resources.filter((x) => /AssetAuxiliary/.test(x))) {
+                    expect([handler, AUX_RUN_OBJECT.test(r)]).toEqual([handler, true]);
+                }
+            }
+        }
+        const extract = fnStatements(commercial, "extractFile.lambda_handler");
+        expect(
+            extract
+                .filter((st) => st.resources.some((r) => AUX_RUN_OBJECT.test(r)))
+                .map((st) => [
+                    st.actions,
+                    st.resources.map((r) => r.replace(/^.*\/pipelines\//, "")),
+                ])
+        ).toEqual([[["s3:GetObject"], ["system-asset-data-catalog/*/catalog-plan/schema.json"]]]);
+        const collect = fnStatements(commercial, "collectFargateResult.lambda_handler");
+        expect(
+            collect
+                .filter((st) => st.resources.some((r) => AUX_RUN_OBJECT.test(r)))
+                .map((st) => [
+                    st.actions,
+                    st.resources.map((r) => r.replace(/^.*\/pipelines\//, "")),
+                ])
+        ).toEqual([
+            [["s3:GetObject"], ["system-asset-data-catalog/*/catalog-fargate/*/result.json"]],
+        ]);
+    });
+
+    test("claimAndRoute holds exactly the claim calls and the Fargate item write", () => {
+        const sts = fnStatements(commercial, "claimAndRoute.lambda_handler");
+        const dynamo = sts.filter((st) => st.actions.some((a) => a.startsWith("dynamodb:")));
+        const byTable = dynamo.map((st) => [
+            [...st.actions].sort(),
+            st.resources.some((r) => r.includes("DatasetCatalogStateStorageTable"))
+                ? "state"
+                : "executions",
+        ]);
+        expect(byTable).toEqual(
+            expect.arrayContaining([
+                [["dynamodb:GetItem", "dynamodb:PutItem"], "state"],
+                [["dynamodb:GetItem"], "executions"],
+            ])
+        );
+        expect(dynamo).toHaveLength(2);
+        const puts = sts.filter((st) => st.actions.includes("s3:PutObject"));
+        expect(
+            puts.flatMap((st) => st.resources.map((r) => r.replace(/^.*\/pipelines\//, "")))
+        ).toEqual(["system-asset-data-catalog/*/catalog-fargate/*/item.json"]);
+    });
+
+    test("every PutObjectAcl and catalog-folder PutObject allows only bucket-owner-full-control", () => {
+        for (const handler of ALL_HANDLERS) {
+            for (const st of fnStatements(commercial, handler)) {
+                // The writes into an asset's catalog/ folder; writeReport's run-I/O results are not catalog objects.
+                const assetWrite =
+                    st.actions.includes("s3:PutObject") &&
+                    st.resources.some((r) => ASSET_BUCKET.test(r) && /\/catalog\//.test(r));
+                if (!st.actions.includes("s3:PutObjectAcl") && !assetWrite) continue;
+                expect([handler, st.raw.Condition]).toEqual([
+                    handler,
+                    { StringEquals: { "s3:x-amz-acl": "bucket-owner-full-control" } },
+                ]);
+            }
+        }
     });
 });
 

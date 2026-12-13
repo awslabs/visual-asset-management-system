@@ -51,16 +51,15 @@ import { CatalogImageCodeBuildConstruct } from "../constructs/catalogImageCodeBu
 import {
     CATALOG_LAMBDA_DIR,
     DATA_CATALOG_CATALOG_WRITE_NAG_REASON,
-    dynamoStatement,
 } from "../lambdaBuilder/assetDataCatalogFunctions";
 import {
-    CATALOG_STATE_READ_WRITE,
+    CATALOG_AUX_OBJECTS,
     STATE_TIMEOUT_MARGIN_SECONDS,
     buildCatalogOpenPipelineFunction,
     buildCatalogStepFunctions,
     buildCatalogVamsExecuteFunction,
     catalogPipelineEnvironment,
-    grantAuxiliaryPipelines,
+    grantAuxiliaryRunObjects,
     grantCatalogKms,
 } from "../lambdaBuilder/catalogPipelineFunctions";
 
@@ -635,16 +634,21 @@ export class AssetDataCatalogConstruct extends Construct {
             config.env.region,
             DATA_CATALOG_CATALOG_WRITE_NAG_REASON
         );
-        jobRole.addToPrincipalPolicy(
-            dynamoStatement(CATALOG_STATE_READ_WRITE, [
-                storage.dynamo.datasetCatalogStateStorageTable.tableArn,
-            ])
+        // The job parses untrusted files: no DynamoDB, and in the auxiliary bucket only its item object and the
+        // planning document (read) and its result object (write); the result travels to CollectFargateResultTask.
+        grantAuxiliaryRunObjects(
+            jobRole,
+            storage.s3.assetAuxiliaryBucket,
+            ["s3:GetObject"],
+            [CATALOG_AUX_OBJECTS.fargateItem, CATALOG_AUX_OBJECTS.planningDocument]
         );
-        grantAuxiliaryPipelines(jobRole, storage.s3.assetAuxiliaryBucket, [
-            "s3:GetObject",
-            "s3:PutObject",
-        ]);
-        grantCatalogKms(jobRole, props.kmsKey, ["dynamodb", "s3"]);
+        grantAuxiliaryRunObjects(
+            jobRole,
+            storage.s3.assetAuxiliaryBucket,
+            ["s3:PutObject"],
+            [CATALOG_AUX_OBJECTS.fargateResult]
+        );
+        grantCatalogKms(jobRole, props.kmsKey, ["s3"]);
 
         const batchPipeline = new BatchFargatePipelineConstruct(this, "FargateExtract", {
             config,

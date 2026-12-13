@@ -105,6 +105,9 @@ def append_table(s3: Any, bucket: str, staging_parts: List[WriteRecord], current
             return "done", copy_stamped_object(s3, bucket, part["key"], part["versionId"], dest, stamp,
                                                if_none_match=True, source_size=part["bytes"])
         except ClientError as error:
+            # 412 PreconditionFailed: an object is at the key. 409 ConditionalRequestConflict: another write to the
+            # key is in flight. They mean different things, but the HEAD below resolves both: this execution's
+            # stamp is a completed copy, anything else (or nothing yet) switches the table to a rebuild.
             if _code(error) not in ("PreconditionFailed", "412", "ConditionalRequestConflict"):
                 raise
         head = _head(s3, bucket, dest)
