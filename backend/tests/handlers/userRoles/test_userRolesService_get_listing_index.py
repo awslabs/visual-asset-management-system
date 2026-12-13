@@ -441,6 +441,23 @@ class TestRowsNotYetInTheIndex:
         assert table.full_scans == 0 and table.index_queries == 0
         assert all(r.get("userListKey") for r in table.rows.values()), "the request did not heal"
 
+    def test_the_heal_window_answer_names_when_to_retry(self):
+        """The 503 carries a Retry-After header (readable cross-origin) and a message naming the wait."""
+        table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(300)])
+        _Enforcer.denied = frozenset()
+        _Enforcer.decided = []
+        with patch.object(userRolesService, "USER_LIST_HEALED_SCAN_MAX_ROWS", 100), \
+                patch.object(userRolesService, "dynamodb_client", table), \
+                patch.object(userRolesService, "user_roles_table_name", "user-roles"), \
+                patch.object(userRolesService, "request_to_claims", _claims_of), \
+                patch.object(userRolesService, "CasbinEnforcer", _Enforcer):
+            response = userRolesService.lambda_handler(_event(1000, None), MagicMock())
+
+        assert response["statusCode"] == 503
+        assert response["headers"]["Retry-After"] == "10"
+        assert "Retry-After" in response["headers"]["Access-Control-Expose-Headers"]
+        assert "10 seconds" in json.loads(response["body"])["message"]
+
     def test_no_request_during_the_heal_window_returns_a_partial_listing(self):
         users = 120
         table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(users)])

@@ -33,6 +33,11 @@ interface ApiClientOptions {
     headers?: Record<string, string>;
     /** Aborts the request in flight. */
     signal?: AbortSignal;
+    /**
+     * How many times a 503 is asked again, each time after the server's Retry-After (default 2s).
+     * Only a request that names it waits: other 503s are surfaced at once.
+     */
+    retryUnavailable?: number;
 }
 
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
@@ -178,7 +183,8 @@ class ApiClient {
         method: HttpMethod,
         path: string,
         options?: ApiClientOptions,
-        retried = false
+        retried = false,
+        unavailableRetries = 0
     ): Promise<any> {
         let headers: Record<string, string>;
         try {
@@ -216,6 +222,12 @@ class ApiClient {
                     return this.request(method, path, options, true);
                 }
                 throw await parseErrorResponse(response);
+            }
+            if (response.status === 503 && unavailableRetries < (options?.retryUnavailable ?? 0)) {
+                const waitMs = parseRetryAfterMs(response.headers.get("Retry-After"));
+                // Up to 10 percent extra so tabs that hit the same 503 do not all ask again at once.
+                await delay(waitMs + Math.random() * waitMs * 0.1);
+                return this.request(method, path, options, retried, unavailableRetries + 1);
             }
             if (response.status === 401 || response.status === 403) {
                 // The REST authorizer answers a token it does not accept (expired, invalid or
