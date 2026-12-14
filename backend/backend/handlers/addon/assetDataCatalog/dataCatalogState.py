@@ -299,11 +299,26 @@ def marker_is_live(run_id: Optional[str], since: Optional[str], now_epoch: float
     return since >= stale_marker_cutoff(now_epoch)
 
 
+def open_run_is_active(entry: object, now_epoch: float) -> bool:
+    """An ``openRuns`` entry is a run still working when it has no ``endedAt`` and started less than
+    ``CLAIM_TTL_SECONDS`` ago (the pipeline's ``catalogState.open_run_is_active``; spec 6.9 as amended 2026-12-14:
+    every recorded exit stamps ``endedAt`` and the entry stays for the reconcile sweep)."""
+    if not isinstance(entry, dict) or entry.get("endedAt") is not None:
+        return False
+    started = entry.get("startedAt")
+    if started is None or isinstance(started, (bool, str)):
+        return False
+    try:
+        return int(started) > int(now_epoch) - CLAIM_TTL_SECONDS
+    except (TypeError, ValueError):
+        return False
+
+
 def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None) -> str:
     """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins (spec 9.1, 7.6): no record is
     ``notEnabled`` whether or not the capability is present (the record is written by asset sync, so an asset that
     just gained the capability has none yet); ``deregistering`` or ``deregistered`` is ``deregistered``; a
-    ``failureReason`` is ``failed``; ``enabling``, or ``enabled`` with an open run, a pending whole-asset run or a
+    ``failureReason`` is ``failed``; ``enabling``, or ``enabled`` with a run still working (``open_run_is_active``), a pending whole-asset run or a
     live reprocess marker, is ``building``; any other record is ``ready``. A stale reprocess marker is ignored
     (see ``REPROCESS_MARKER_TTL_SECONDS``). ``capability_present`` does not change the answer: a record that
     outlives a removed capability is reported as the record says, and asset sync deregisters it."""
@@ -318,7 +333,8 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
         return STATUS_BUILDING
     now = datetime.now(timezone.utc).timestamp() if now_epoch is None else now_epoch
     if state == STATE_ENABLED and (
-            asset_record.get("openRuns") or asset_record.get("pendingWholeAssetRunId")
+            any(open_run_is_active(run, now) for run in asset_record.get("openRuns") or [])
+            or asset_record.get("pendingWholeAssetRunId")
             or marker_is_live(asset_record.get("pendingReprocessRunId"),
                               asset_record.get("pendingReprocessSince"), now)):
         return STATUS_BUILDING

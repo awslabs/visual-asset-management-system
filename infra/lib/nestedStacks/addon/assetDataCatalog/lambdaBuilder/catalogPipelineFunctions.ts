@@ -34,10 +34,10 @@ import {
     CATALOG_HANDLERS,
     CATALOG_LAMBDA_DIR,
     DATA_CATALOG_CATALOG_WRITE_NAG_REASON,
+    DATA_CATALOG_GLUE_TABLE_NAG_REASON,
     buildCatalogImageFunction,
     dataCatalogConfigEnvironment,
     dynamoStatement,
-    grantAssetDataCatalogGlue,
     grantCatalogKms,
 } from "./assetDataCatalogFunctions";
 
@@ -64,16 +64,23 @@ export const STATE_TIMEOUT_MARGIN_SECONDS = 30;
  * come from the AWS Service Reference for Glue; `planning/feature-2530-dc-p10b-commit-report/evidence/iam-derivation.md`
  * records the derivation.
  */
-export const CATALOG_COMMIT_GLUE_ACTIONS = [
-    // glueRegistration.py: register_table, swap_table_location, delete_table (spec 7.6 step 1).
+export const CATALOG_COMMIT_GLUE_TABLE_ACTIONS = [
+    // glueRegistration.py: register_table, swap_table_location, delete_table (spec 7.6 step 1), on the per-asset
+    // tables only (`table/<db>/a_*`).
     "GetTable",
     "CreateTable",
     "UpdateTable",
     "DeleteTable",
-    // swap_file_index_partition, delete_partition (spec 7.6 step 2; the superseded path).
+];
+export const CATALOG_COMMIT_GLUE_PARTITION_ACTIONS = [
+    // swap_file_index_partition, delete_partition (spec 7.6 step 2; the superseded path), on `file_index` only.
     "BatchCreatePartition",
     "BatchUpdatePartition",
     "BatchDeletePartition",
+];
+export const CATALOG_COMMIT_GLUE_ACTIONS = [
+    ...CATALOG_COMMIT_GLUE_TABLE_ACTIONS,
+    ...CATALOG_COMMIT_GLUE_PARTITION_ACTIONS,
 ];
 
 /** The environment every catalog function and the Fargate extractor carry. */
@@ -354,6 +361,8 @@ function grantRunIo(fn: lambda.Function, write: boolean): void {
  * narrowest static scope is the catalog pipeline's prefix plus the object's name inside the run.
  */
 export const CATALOG_AUX_RUN_PREFIX = `pipelines/${SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID}/*/`;
+/** Every catalog run object in the auxiliary bucket is under this prefix. */
+export const CATALOG_AUX_PIPELINE_PREFIX = `pipelines/${SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID}/`;
 /** What the Map child steps and the Fargate job touch under a run prefix. */
 export const CATALOG_AUX_OBJECTS = {
     planningDocument: "catalog-plan/schema.json",
@@ -397,18 +406,21 @@ export function grantAuxiliaryPipelines(
     aux: s3.IBucket,
     actions: string[]
 ): void {
+    // The catalog runs' own prefix only (P10b review L3), not every pipeline's.
     grantee.grantPrincipal.addToPrincipalPolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions,
-            resources: [aux.arnForObjects("pipelines/*")],
+            resources: [aux.arnForObjects(CATALOG_AUX_PIPELINE_PREFIX + "*")],
         })
     );
     addIamNagSuppressions(grantee, [
         {
             id: "AwsSolutions-IAM5",
             reason: DATA_CATALOG_RUN_IO_NAG_REASON,
-            appliesTo: RUN_IO_APPLIES_TO,
+            appliesTo: [
+                { regex: "/^Resource::.*\\/pipelines\\/system-asset-data-catalog\\/\\*$/g" },
+            ],
         },
     ]);
 }
@@ -518,11 +530,12 @@ export function buildCatalogPipelineEndFunction(
     fun.addToRolePolicy(
         taskTokenStatement(fun, ["states:SendTaskSuccess", "states:SendTaskFailure"])
     );
-    // catalogClaims.release_run_claims on $.error: a Query of the asset's CLAIM# records and a conditional
-    // DeleteItem of each one the run holds (carry-forward hard requirement 3).
+    // catalogClaims.release_run_claims on $.error (a Query of the asset's CLAIM# records and a conditional DeleteItem
+    // of each one the run holds, carry-forward hard requirement 3), and catalogState.stamp_open_run_ended on every
+    // end (a GetItem of the ASSET record and one conditional UpdateItem, spec 6.9 as amended 2026-12-14).
     fun.addToRolePolicy(
         dynamoStatement(
-            ["dynamodb:Query", "dynamodb:DeleteItem"],
+            ["dynamodb:Query", "dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:UpdateItem"],
             [props.storageResources.dynamo.datasetCatalogStateStorageTable.tableArn]
         )
     );
@@ -716,7 +729,7 @@ export function buildCatalogStepFunctions(
     grantAuxiliaryRunObjects(collect, aux, ["s3:GetObject"], [CATALOG_AUX_OBJECTS.fargateResult]);
     // The report and execution.outputs.json go to the run's results path.
     grantRunIo(report, true);
-    grantAssetDataCatalogGlue(commit, config, grants.glueDatabaseName, CATALOG_COMMIT_GLUE_ACTIONS);
+    grantCommitGlue(commit, grants.glueDatabaseName);
     grants.grantAssetSyncSend(commit);
     for (const fn of [claim, report]) {
         grantCatalogKms(fn, props.kmsKey, ["dynamodb", "s3"]);
@@ -742,6 +755,47 @@ export function buildCatalogStepFunctions(
         PipelineEndTask: end,
     };
 }
+
+/**
+ * The commit's Glue statements (P10b review L2): table get, create, update and delete only on the per-asset tables
+ * (`table/<db>/a_*`, the prefix `glueRegistration.glue_table_name` gives every name), and the partition calls only on
+ * the shared `file_index` table, so no single statement can both replace a per-asset table and every asset's
+ * partitions. Both name the add-on's catalog and database (the resource types the Service Reference lists).
+ */
+function grantCommitGlue(fn: lambda.Function, databaseName: string): void {
+    const stack = Stack.of(fn);
+    const arn = (resource: string, resourceName?: string) =>
+        stack.formatArn({ service: "glue", resource, resourceName });
+    const base = [arn("catalog"), arn("database", databaseName)];
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_COMMIT_GLUE_TABLE_ACTIONS.map((a) => `glue:${a}`),
+            resources: [...base, arn("table", `${databaseName}/a_*`)],
+        })
+    );
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_COMMIT_GLUE_PARTITION_ACTIONS.map((a) => `glue:${a}`),
+            resources: [...base, arn("table", `${databaseName}/${FILE_INDEX_TABLE_NAME}`)],
+        })
+    );
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: DATA_CATALOG_GLUE_TABLE_NAG_REASON,
+            appliesTo: [
+                {
+                    regex: `/^Resource::arn:<AWS::Partition>:glue:[^:]+:(?:[^:]+|<AWS::AccountId>):table\\/${databaseName}\\/a_\\*$/g`,
+                },
+            ],
+        },
+    ]);
+}
+
+/** The shared file-index table's name (equal to `catalogLayout.FILE_INDEX_TABLE`). */
+const FILE_INDEX_TABLE_NAME = "file_index";
 
 /** Catalog-state calls of the later steps (claims, file rows, commit lease and the guarded commit). */
 export const CATALOG_STATE_READ_WRITE = [

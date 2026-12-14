@@ -261,11 +261,39 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
         replaced_files, new_rows, stamp)
     _purge(s3, bucket, index_folder, [index_write], execution_id)
     plan.file_index = {"location": index_folder, "previousLocation": index_previous, "write": index_write,
-                       "rows": index_rows}
+                       "rows": index_rows, "removed": sorted(removed), "replaced": sorted(replaced_files),
+                       "newRows": new_rows}
     plan.failed_rows, plan.failed_overflow = failed_markers(items, file_rows, schema.get("schemaHash", ""),
                                                             _now_iso())
     plan.write_list.append(index_write)
     return plan
+
+
+def rewrite_file_index(clients: Dict[str, Any], run: Dict[str, Any], plan: CommitPlan,
+                       failed_tables: Iterable[str]) -> None:
+    """Write the run's ``file_index`` part again without the tables Glue refused (P10b review H2), so the index never
+    names a table that is not registered. Called after the table registration and before the partition swap, so the
+    run's index folder is still unregistered: the new version replaces the first one, which the purge deletes (this
+    execution wrote it), and the write list names the new one."""
+    failed = set(failed_tables)
+    if not failed or not plan.file_index:
+        return
+    s3 = clients["s3"]
+    bucket, execution_id = run["bucketName"], run["executionId"]
+    stamp = catalog_stamp(run.get("databaseId"), run.get("assetId"), run.get("changeUserId"), execution_id)
+    rows = []
+    for row in plan.file_index.get("newRows") or []:
+        row = dict(row)
+        row["table_names"] = [name for name in row.get("table_names") or [] if name not in failed]
+        rows.append(row)
+    index = plan.file_index
+    previous = index["previousLocation"] if index["previousLocation"] != index["location"] else None
+    old_write = index["write"]
+    write, count = fileIndex.merge_file_index_streaming(s3, bucket, previous, index["location"], index["removed"],
+                                                        index["replaced"], rows, stamp)
+    _purge(s3, bucket, index["location"], [write], execution_id)
+    plan.write_list = [w for w in plan.write_list if w is not old_write and w["key"] != old_write["key"]] + [write]
+    index.update(write=write, rows=count, newRows=rows)
 
 
 def _sources_in(s3: Any, bucket: str, folder: Optional[str]) -> Set[str]:

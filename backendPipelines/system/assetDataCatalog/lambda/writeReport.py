@@ -37,6 +37,7 @@ AUXILIARY_BUCKET_NAME = os.environ["ASSET_AUXILIARY_BUCKET_NAME"]
 STATE_TABLE_NAME = os.environ["DATASET_CATALOG_STATE_STORAGE_TABLE_NAME"]
 USE_FARGATE_EXTRACTOR = os.environ.get("DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR") == "true"
 READ_BYTES_LIMIT = 64 * 1024 * 1024
+CATALOG_RUN_PREFIX = "pipelines/system-asset-data-catalog/"
 
 s3 = catalogClients.client("s3")
 state_table = catalogClients.table(STATE_TABLE_NAME)
@@ -48,8 +49,8 @@ class RunObjectInvalid(Exception):
 
 def _aux_key(uri: str) -> str:
     bucket, key = manifestHelper.parse_s3_uri(uri)
-    if bucket != AUXILIARY_BUCKET_NAME or not key.startswith("pipelines/"):
-        raise RunObjectInvalid("a run object is not under the auxiliary bucket's pipelines/ prefix")
+    if bucket != AUXILIARY_BUCKET_NAME or not key.startswith(CATALOG_RUN_PREFIX):
+        raise RunObjectInvalid("a run object is not under the auxiliary bucket's catalog run prefix")
     return key
 
 

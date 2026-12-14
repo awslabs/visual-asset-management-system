@@ -495,14 +495,24 @@ def test_gate_order(world):
 
 
 def test_open_runs_full_raises(world):
-    runs = [{"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": 1730000000 + n}
+    # Amended with spec 6.9 (2026-12-14): the cap counts runs still running; 20 of them refuse the gate.
+    now = int(time.time())
+    runs = [{"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": now - 100 + n}
             for n in range(20)]
-    runs[0]["startedAt"] = int(time.time()) - 50000
     world.put_asset_record(openRuns=runs)
     with pytest.raises(world.module.catalogState.OpenRunsFull):
         world.run()
     assert [r["runId"] for r in world.asset_record()["openRuns"]] == [f"r{n}" for n in range(20)]
     assert "failureReason" not in world.asset_record()
+
+
+def test_ended_runs_do_not_refuse_the_gate(world):
+    now = int(time.time())
+    runs = [{"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": now - 100,
+             "endedAt": now - 50} for n in range(25)]
+    world.put_asset_record(openRuns=runs)
+    assert "run" in world.run()
+    assert len(world.asset_record()["openRuns"]) == 26
 
 
 def test_no_log_line_holds_the_task_token(world):

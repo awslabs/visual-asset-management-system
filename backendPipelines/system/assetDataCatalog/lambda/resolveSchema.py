@@ -62,6 +62,8 @@ state_table = catalogClients.table(STATE_TABLE_NAME)
 asset_table = catalogClients.table(ASSET_TABLE_NAME)
 
 PLAN_FOLDER = "catalog-plan/"
+# Every object a catalog run keeps in the auxiliary bucket is under this prefix (its role writes nowhere else).
+CATALOG_RUN_PREFIX = "pipelines/system-asset-data-catalog/"
 ITEMS_NAME = "items.json"
 HINT_REFRESH_NAME = "hint-refresh.json"
 LISTING_SKIPS_NAME = "listing-skips.json"
@@ -243,7 +245,7 @@ class S3ReuseLookup:
 
 def _aux_location(aux_run_prefix: str) -> Tuple[str, str]:
     bucket, key = manifestHelper.parse_s3_uri(aux_run_prefix)
-    if not bucket or bucket != AUXILIARY_BUCKET_NAME or not key.startswith("pipelines/"):
+    if not bucket or bucket != AUXILIARY_BUCKET_NAME or not key.startswith(CATALOG_RUN_PREFIX):
         raise AuxiliaryPrefixInvalid("the run's auxiliary prefix is not under the auxiliary bucket")
     return bucket, key if key.endswith("/") else key + "/"
 

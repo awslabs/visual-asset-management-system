@@ -60,6 +60,11 @@ class GlueTableQuotaExceeded(GlueRegistrationError):
     """``ResourceNumberLimitExceededException``: the table is reported ``failed``, the other tables commit."""
 
 
+class GlueTableRejected(GlueRegistrationError):
+    """``InvalidInputException``: Glue refused this table's input. The table is reported ``failed``, the other tables
+    commit (like a quota refusal)."""
+
+
 class GlueCatalogAccessDenied(GlueRegistrationError):
     """``AccessDeniedException``: the role cannot use this account's Glue Data Catalog."""
 
@@ -86,6 +91,8 @@ def _mapped(error: ClientError) -> Exception:
         return GlueTableQuotaExceeded(code)
     if code == "AccessDeniedException":
         return GlueCatalogAccessDenied(code)
+    if code == "InvalidInputException":
+        return GlueTableRejected(code)
     if code == "ConcurrentModificationException":
         return GuardFailed(code)
     return error
@@ -120,6 +127,18 @@ def _columns(decl: Dict[str, Any]) -> List[Dict[str, str]]:
 def _csv_parameters(options: Dict[str, Any]) -> Dict[str, str]:
     return {"separatorChar": options.get("separatorChar", ","), "quoteChar": options.get("quoteChar", '"'),
             "escapeChar": options.get("escapeChar", "\\")}
+
+
+def check_serde_parameters(table_input: Dict[str, Any]) -> None:
+    """Raise ``GlueTableInputInvalid`` unless every SerDe parameter is one printable character (the CSV separator,
+    quote and escape) and the header count is ``"1"`` (review L4)."""
+    descriptor = table_input.get("StorageDescriptor") or {}
+    for value in ((descriptor.get("SerdeInfo") or {}).get("Parameters") or {}).values():
+        if not isinstance(value, str) or len(value) != 1 or not value.isprintable():
+            raise GlueTableInputInvalid("a SerDe parameter is not one printable character")
+    header = (table_input.get("Parameters") or {}).get("skip.header.line.count")
+    if header not in (None, "1"):
+        raise GlueTableInputInvalid("the header line count is not 1")
 
 
 def build_table_input(name: str, table_decl: Dict[str, Any], location: str) -> Dict[str, Any]:
