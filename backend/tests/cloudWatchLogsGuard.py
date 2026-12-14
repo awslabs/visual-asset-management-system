@@ -37,9 +37,10 @@ def _target(request):
 
 
 def is_guarded_request(request):
-    """True for a CloudWatch Logs request: its protocol target, or its endpoint host, names the service."""
-    host = urlsplit(request.url).hostname or ""
-    return _target(request).startswith(CLOUDWATCH_LOGS_TARGET_PREFIX) or host.startswith("logs.")
+    """True for a CloudWatch Logs request: its protocol target, or the first label of its endpoint host
+    (``logs`` in ``logs.<region>.<dns suffix>``), names the service."""
+    first_host_label = (urlsplit(request.url).hostname or "").split(".", 1)[0]
+    return _target(request).startswith(CLOUDWATCH_LOGS_TARGET_PREFIX) or first_host_label == "logs"
 
 
 def _guarded_send(endpoint, request):

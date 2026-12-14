@@ -9,6 +9,7 @@ the requests it was added for: models.common writing its error records through t
 
 import importlib
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import boto3
 import pytest
@@ -26,9 +27,9 @@ def test_an_unstubbed_logs_request_is_refused_and_recorded():
     try:
         with pytest.raises(cloudWatchLogsGuard.RealRequestRefused):
             client.describe_log_groups()
-        refused = cloudWatchLogsGuard.refused_requests[first:]
-        assert [entry.split(" ", 1)[0] for entry in refused] == ["DescribeLogGroups"]
-        assert refused[0].endswith("logs.us-east-1.amazonaws.com/")
+        refused = [entry.split(" ", 1) for entry in cloudWatchLogsGuard.refused_requests[first:]]
+        assert [operation for operation, _url in refused] == ["DescribeLogGroups"]
+        assert urlsplit(refused[0][1]).hostname == "logs.us-east-1.amazonaws.com"
     finally:
         # This test sends one on purpose; take it back so the conftest does not fail the test for it.
         del cloudWatchLogsGuard.refused_requests[first:]
@@ -40,8 +41,10 @@ def test_an_unstubbed_logs_request_is_refused_and_recorded():
     (_request("https://logs.eusc-de-east-1.amazonaws.eu/"), True),
     (_request("https://dynamodb.us-east-1.amazonaws.com/", "DynamoDB_20120810.GetItem"), False),
     (_request("https://s3.us-east-1.amazonaws.com/bucket/logs/key"), False),
+    (_request("https://logstash.example.com/logs.us-east-1.amazonaws.com/"), False),
     (_request("http://127.0.0.1:8080/2015-03-31/functions/f/invocations"), False),
-], ids=["logs-target", "logs-target-local-endpoint", "logs-host", "dynamodb", "s3-logs-prefix", "loopback"])
+], ids=["logs-target", "logs-target-local-endpoint", "logs-host", "dynamodb", "s3-logs-prefix",
+        "logs-host-in-path", "loopback"])
 def test_only_cloudwatch_logs_requests_are_guarded(request_, guarded):
     assert cloudWatchLogsGuard.is_guarded_request(request_) is guarded
 
