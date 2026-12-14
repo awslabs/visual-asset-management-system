@@ -36,6 +36,11 @@ STACK_ID_READ_ACTION_RE = re.compile(r"cloudformation:(?:describe|list|get)[a-z]
 REF_RE = re.compile(r"\(([^()\s\"]+)\.([A-Za-z:]+)\)")
 # (service, ARN resource type) pairs whose name token may be replaced by `*` (see Resolver._token_resource).
 POSITIONAL_TOKEN_TYPES = frozenset({("batch", "job-queue"), ("batch", "job-definition")})
+# `arn:<partition>:ecs:<region>:<account>:task-definition/<family>:*` as the Step Functions ECS task writes it: every part but
+# the literals is a token (partition, service, Region, account, resource type, family).
+ECS_RUN_TASK_TOKEN_RE = re.compile(r"arn:(?:\$\{Token\[[^\]]+\]\}:){4}\$\{Token\[[^\]]+\]\}/\$\{Token\[[^\]]+\]\}:\*")
+# An ECS task definition family: letters, digits, hyphens and underscores, at most 255 characters.
+ECS_FAMILY_RE = re.compile(r"[A-Za-z0-9_-]{1,255}")
 OBJECT_PLACEHOLDER = "[object Object]"
 # What a finished plan must not hold: a CDK token, a construct reference, a pseudo placeholder or a JS object.
 UNRESOLVED_RE = re.compile(r"\$\{Token\[|\((?:PARTITION|ACCOUNT|REGION)\)|\([^()\s\"]+\.[A-Za-z:]+\)|\[object Object\]")
@@ -454,6 +459,17 @@ class Resolver:
                 return positional.group(1) + named + positional.group(5)
             self.notes.append((role_path, -1, "token-by-position", f"{positional.group(2)} {positional.group(3)} name is a CDK token: scoped to every {positional.group(3)} of the account and Region"))
             return positional.group(1) + "*"
+        # 5. Step Functions `ecs:RunTask` on the task definition: CDK builds `arn:<partition>:ecs:<region>:<account>:
+        # task-definition/<family>:*` from six tokens. The task definition is the one built next to the role
+        # (the pipeline's own); its family is a literal in the template and the revision is the wildcard.
+        if ECS_RUN_TASK_TOKEN_RE.fullmatch(value) and lowered == ["ecs:runtask"]:
+            family = self._nearest_literal(role_path, "AWS::ECS::TaskDefinition", "Family")
+            if family is not None and ECS_FAMILY_RE.fullmatch(family):
+                stack = self.bundle.stack_for(role_path)
+                self.notes.append((role_path, -1, "ecs-run-task-definition", f"an ecs:RunTask resource that is a CDK token was scoped to the task definition family {family} of this account and Region (every revision)"))
+                return f"arn:{self.partition}:ecs:{stack.region}:{stack.account}:task-definition/{family}:*"
+            self._errors.append(f"{where}: the ecs:RunTask task definition is a CDK token and the task definition built next to the role has no literal family (or there is more than one)")
+            return None
         self._errors.append(f"{where}: unresolved CDK token in a resource of {actions[0] if actions else '?'}")
         return None
 
@@ -498,6 +514,10 @@ class Resolver:
             "job-definition": ("AWS::Batch::JobDefinition", "JobDefinitionName"),
             "job-queue": ("AWS::Batch::JobQueue", "JobQueueName"),
         }[kind]
+        return self._nearest_literal(role_path, cfn_type, name_property)
+
+    def _nearest_literal(self, role_path: str, cfn_type: str, name_property: str) -> str | None:
+        """The literal `name_property` of the one `cfn_type` resource closest to the role in the construct tree, else None."""
         mine = role_path.split("/")
         best, found = 0, []
         for path, resource in self.bundle.resources.items():
