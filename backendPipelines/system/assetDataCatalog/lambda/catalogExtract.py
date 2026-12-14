@@ -95,6 +95,8 @@ NESTED_BYTES_LIMIT = 65536              # a nested byte sequence stored as numbe
 BUFFER_BYTES_LIMIT = ROW_GROUP_MAX_BYTES
 # CSV: one physical line read at a time (a newline-free file never fills memory), and the header width.
 CSV_LINE_BYTES_LIMIT = 16 * 1024 * 1024
+CSV_READ_CHUNK_BYTES = 1024 * 1024       # the block the CSV line reader reads at a time
+_CSV_LINE_END = re.compile(rb"\r\n|\r|\n")
 CSV_HEADER_COLUMNS_LIMIT = MAX_COLUMNS * 32
 # Parquet: a column chunk (the most one page can decompress to) and a row group's selected columns are refused
 # above these before any page is read; a batch holds at most PARQUET_BATCH_BYTES of decoded values, sized from the
@@ -655,26 +657,51 @@ def _column_lookup(table: Dict[str, Any]) -> Dict[str, str]:
 
 
 def _csv_lines(path: str, deadline: _Deadline) -> Iterator[str]:
-    """The file's physical lines, each at most ``CSV_LINE_BYTES_LIMIT`` bytes (a longer one ends the file as
-    ``extractLimitExceeded``), decoded as UTF-8 with the BOM of the first line dropped."""
+    """The file's physical lines, each with its terminator and at most ``CSV_LINE_BYTES_LIMIT`` bytes (a longer one
+    ends the file as ``extractLimitExceeded``), decoded as UTF-8 with the BOM of the first line dropped. A line ends
+    at ``\\n``, ``\\r\\n`` or a lone ``\\r``, as inference reads the sample (``io.StringIO(newline="")``), so a file
+    saved with ``\\r`` line ends (Excel's "CSV (Macintosh)") reads the same in every mode. The file is read in
+    ``CSV_READ_CHUNK_BYTES`` blocks; at most one unfinished line is held."""
     with open(path, "rb") as handle:
         first = True
         number = 0
+        pending = b""
         while True:
-            line = handle.readline(CSV_LINE_BYTES_LIMIT + 1)
-            if not line:
+            chunk = handle.read(CSV_READ_CHUNK_BYTES)
+            data = pending + chunk
+            if not data:
                 return
-            if len(line) > CSV_LINE_BYTES_LIMIT:
+            start = 0
+            for match in _CSV_LINE_END.finditer(data):
+                end = match.end()
+                # A \r as the last byte may be the first half of \r\n: keep it until the next block, unless the
+                # file ended.
+                if chunk and end == len(data) and data[end - 1:end] == b"\r":
+                    break
+                line = data[start:end]
+                start = end
+                if len(line) > CSV_LINE_BYTES_LIMIT:
+                    raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
+                number += 1
+                if number % CHECK_EVERY_ROWS == 0:
+                    deadline.check()
+                deadline.charge(len(line))
+                if first:
+                    first = False
+                    if line.startswith(b"\xef\xbb\xbf"):
+                        line = line[3:]
+                yield line.decode("utf-8")
+            pending = data[start:]
+            if len(pending) > CSV_LINE_BYTES_LIMIT:
                 raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
-            number += 1
-            if number % CHECK_EVERY_ROWS == 0:
-                deadline.check()
-            deadline.charge(len(line))
-            if first:
-                first = False
-                if line.startswith(b"\xef\xbb\xbf"):
-                    line = line[3:]
-            yield line.decode("utf-8")
+            if not chunk:
+                if pending:
+                    number += 1
+                    deadline.charge(len(pending))
+                    if first and pending.startswith(b"\xef\xbb\xbf"):
+                        pending = pending[3:]
+                    yield pending.decode("utf-8")
+                return
 
 
 def csv_inferred_names(first: List[str], deadline: _Deadline) -> List[str]:

@@ -123,3 +123,79 @@ def test_an_extract_table_gets_every_column_inference_declared(world, header):
     assert result["status"] == "ok"
     rows = world.read_part(result["tables"][0]["parts"][0]["key"]).read().to_pylist()
     assert len(rows) == ROWS and all(row[name] is not None for row in rows for name in names)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Line ends (review round 3 M2): the CSV line reader ends a line where inference does (\n, \r\n, lone \r).
+# ---------------------------------------------------------------------------------------------------------------
+
+LINE_ENDS = {
+    "LF": b"Order ID,Amount ($)\n1,2\n3,4\n",
+    "CRLF": b"Order ID,Amount ($)\r\n1,2\r\n3,4\r\n",
+    "CR only": b"Order ID,Amount ($)\r1,2\r3,4\r",
+    "CR only, no final line end": b"Order ID,Amount ($)\r1,2\r3,4",
+    "mixed": b"Order ID,Amount ($)\r1,2\n3,4\r\n5,6\r",
+    "BOM and CR only": b"\xef\xbb\xbfOrder ID,Amount ($)\r1,2\r",
+    "blank lines before the header": b"\r\n\rOrder ID,Amount ($)\r1,2\r",
+}
+
+
+@pytest.mark.parametrize("data", list(LINE_ENDS.values()), ids=list(LINE_ENDS))
+def test_every_line_end_inference_accepts_passes_the_in_place_check(world, data):
+    doc = _in_place_document("/data/a.csv", data)
+    assert [c["name"] for c in doc["tables"][0]["columns"]] == ["order_id", "amount____"]
+    result = _check(world, "/data/a.csv", data, doc)
+    assert (result["status"], result.get("reason")) == ("ok", None)
+
+
+@pytest.mark.parametrize("data", [b'"Order\nID","Amount\r\n($)",x\n1,2,3\n', b'"Order\rID","Amount ($)",x\r1,2,3\r'],
+                         ids=["LF inside quotes", "CR inside quotes"])
+def test_a_quoted_header_with_an_embedded_line_end(world, data):
+    doc = _in_place_document("/data/a.csv", data)
+    assert _check(world, "/data/a.csv", data, doc)["status"] == "ok"
+
+
+def test_a_large_cr_only_file_is_read_line_by_line(world):
+    """20 MB of CR-ended rows: one line each, never one 20 MB line (which the line cap would refuse)."""
+    rows = b"".join(b"%d,%d\r" % (n, n * 2) for n in range(2_000_000))
+    data = b"Order ID,Amount ($)\r" + rows
+    assert len(data) > 16 * 1024 * 1024
+    doc = document(dict(table("t", "csv", [("order_id", "bigint"), ("amount____", "bigint")], ["data/*.csv"]),
+                        source="inPlace"))
+    assert _check(world, "/data/a.csv", data, doc)["status"] == "ok"
+
+
+def test_a_cr_only_line_over_the_cap_is_still_refused(world):
+    data = b"Order ID,Amount ($)" + b"x" * (16 * 1024 * 1024 + 10)
+    doc = document(dict(table("t", "csv", [("order_id", "bigint")], ["data/*.csv"]), source="inPlace"))
+    result = _check(world, "/data/a.csv", data, doc)
+    assert (result["status"], result["reason"]) == ("skipped", "extractLimitExceeded")
+
+
+@pytest.mark.parametrize("data", [LINE_ENDS["CR only"], LINE_ENDS["mixed"], LINE_ENDS["BOM and CR only"]],
+                         ids=["CR only", "mixed", "BOM and CR only"])
+def test_extraction_reads_every_row_of_a_cr_file(world, data):
+    version = world.put("/data/a.csv", data)
+    doc = FakeAsset().put("/data/a.csv", data).infer().document
+    result = world.extract_one(world.item("/data/a.csv", version, tables=[doc["tables"][0]["name"]]), doc)
+    assert result["status"] == "ok"
+    rows = world.read_part(result["tables"][0]["parts"][0]["key"]).read().to_pylist()
+    expected = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n").strip(b"\n").count(b"\n")
+    assert len(rows) == expected
+    assert all(row["order_id"] is not None and row["amount____"] is not None for row in rows)
+
+
+def test_the_line_reader_splits_as_inference_does_across_block_boundaries(tmp_path, monkeypatch):
+    """Differential: random text of \r, \n and letters, read in blocks of 1 to 7 bytes, gives the lines
+    io.StringIO(newline="") gives (inference's reader), so a \r\n cut by a block boundary is one line end."""
+    import io
+    import random
+    extract = load_local("catalogExtract")
+    deadline = extract._guard(extract.Limits())
+    rng = random.Random(2530)
+    path = tmp_path / "x.csv"
+    for trial in range(400):
+        text = "".join(rng.choice("ab,\r\n") for _ in range(rng.randint(0, 40)))
+        path.write_bytes(text.encode())
+        monkeypatch.setattr(extract, "CSV_READ_CHUNK_BYTES", rng.randint(1, 7))
+        assert list(extract._csv_lines(str(path), deadline)) == list(io.StringIO(text, newline="")), (trial, text)
