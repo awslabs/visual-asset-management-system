@@ -42,6 +42,7 @@ import catalogClaims
 import catalogClients
 import catalogCommit
 import catalogFailures
+import catalogInference
 import catalogLayout
 import catalogPlan
 import catalogState
@@ -52,6 +53,7 @@ import executionLogKeys
 import fileIndex
 import glueRegistration
 import guardedCommit
+import itemValidation
 import manifestHelper
 import mapResults
 from catalogConstants import (ERROR_CATALOG_COMMIT_CONFLICT, ERROR_CATALOG_COMMIT_FAILED,
@@ -81,6 +83,8 @@ sqs = catalogClients.client("sqs")
 state_table = catalogClients.table(STATE_TABLE_NAME)
 
 COMMIT_FOLDER = "catalog-commit/"
+# Every object a catalog run keeps in the auxiliary bucket is under this prefix (review L3).
+CATALOG_RUN_PREFIX = "pipelines/system-asset-data-catalog/"
 WRITES_NAME = "writes.json"
 SKIPPED_NAME = "skipped.json"
 INTENT_NAME = "intent.json"
@@ -110,7 +114,7 @@ def _now_iso(epoch: Optional[int] = None) -> str:
 
 def _aux_location(aux_run_prefix: str) -> Tuple[str, str]:
     bucket, key = manifestHelper.parse_s3_uri(aux_run_prefix)
-    if not bucket or bucket != AUXILIARY_BUCKET_NAME or not key.startswith("pipelines/"):
+    if not bucket or bucket != AUXILIARY_BUCKET_NAME or not key.startswith(CATALOG_RUN_PREFIX):
         raise AuxiliaryPrefixInvalid("the run's auxiliary prefix is not under the auxiliary bucket")
     return bucket, key if key.endswith("/") else key + "/"
 
@@ -130,12 +134,20 @@ def _get_json(bucket: str, key: str, default: Any = None) -> Any:
         raise
 
 
+def _aux_key(uri: str) -> str:
+    """The key of a run object named by ``uri``, which must be under the auxiliary bucket's catalog run prefix."""
+    bucket, key = manifestHelper.parse_s3_uri(uri)
+    if bucket != AUXILIARY_BUCKET_NAME or not key.startswith(CATALOG_RUN_PREFIX):
+        raise AuxiliaryPrefixInvalid("a run object is not under the auxiliary bucket's catalog run prefix")
+    return key
+
+
 def _read_planning_document(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     uri = (state.get("schema") or {}).get("documentS3Key") or ""
     if not uri:
         return None
     bucket, key = manifestHelper.parse_s3_uri(uri)
-    if bucket != AUXILIARY_BUCKET_NAME or not key.startswith("pipelines/"):
+    if bucket != AUXILIARY_BUCKET_NAME or not key.startswith(CATALOG_RUN_PREFIX):
         raise AuxiliaryPrefixInvalid("the planning document is not under the auxiliary bucket")
     return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
 
@@ -145,7 +157,7 @@ def _read_hint_refresh(state: Dict[str, Any]) -> List[Dict[str, Any]]:
     if not uri:
         return []
     bucket, key = manifestHelper.parse_s3_uri(uri)
-    if bucket != AUXILIARY_BUCKET_NAME or not key.startswith("pipelines/"):
+    if bucket != AUXILIARY_BUCKET_NAME or not key.startswith(CATALOG_RUN_PREFIX):
         raise AuxiliaryPrefixInvalid("the hint refresh is not under the auxiliary bucket")
     value = _get_json(bucket, key, {})
     return [entry for entry in value.values() if isinstance(entry, dict) and entry.get("recordKey")] \
@@ -219,8 +231,12 @@ class _Commit:
         self.file_index_swapped = False
         self.plan: Optional[catalogCommit.CommitPlan] = None
         self.table_rows: Dict[str, Dict[str, Any]] = {}
+        self.file_rows: Dict[str, List[Dict[str, Any]]] = {}
+        # inPlace and catalog tables this attempt registered, with their committed TABLE# row (None: new).
+        self.in_place_registered: Dict[str, Optional[Dict[str, Any]]] = {}
         self.registered_names: Set[str] = set()
         self.swap_time = int(time.time())
+        self.location_prefix = f"s3://{self.bucket}/{self.root}"
 
     # -- exits ------------------------------------------------------------------------------------------------
     def _commit_block(self, outcome: str, generation_before: int, generation_after: Optional[int], tables: List[Dict],
@@ -258,6 +274,7 @@ class _Commit:
             catalogClaims.release_run_claims(state_table, self.database_id, self.asset_id, self.execution_id)
         except Exception as error:  # the claims expire, and the sweep releases a terminal run's claims
             logger.warning("Releasing the run's claims failed", errorType=type(error).__name__)
+        _stamp_ended(self.database_id, self.asset_id, self.execution_id)
 
     def _compensate(self, plan: Optional[catalogCommit.CommitPlan], record: Optional[Dict[str, Any]]) -> bool:
         """The §7.6 step 4 restore. ``True`` when it completed; a failure leaves the run's id in
@@ -269,12 +286,26 @@ class _Commit:
                 glue, s3, state_table, plan, record or {}, self.restore_run, database_name=GLUE_DATABASE_NAME,
                 table_rows=self.table_rows, new_prune_key=f"prune-{uuid.uuid4()}",
                 file_index_swapped=self.file_index_swapped, swapped_tables=self.swapped)
+            self._restore_in_place()
             self._send_cleanup()
             return True
         except Exception as error:
             logger.error("The compensation failed; the run stays in appendPendingRunIds",
                          errorType=type(error).__name__)
             return False
+
+    def _restore_in_place(self) -> None:
+        """Put back the inPlace and catalog tables this attempt registered (live smoke F1): a table that had no
+        committed row is deleted, one that had a row gets its committed ``glueTableInput`` again."""
+        for name, committed in sorted(self.in_place_registered.items()):
+            glue_name = glueRegistration.glue_table_name(self.asset_key, name)
+            stored = (committed or {}).get("glueTableInput")
+            if committed is None:
+                glueRegistration.delete_table(glue, GLUE_DATABASE_NAME, glue_name)
+            elif stored:
+                itemValidation.check_table_input(stored, self.asset_key, name, self.location_prefix)
+                glueRegistration.register_table(glue, GLUE_DATABASE_NAME, stored, exists=True)
+        self.in_place_registered = {}
 
     def _send_cleanup(self) -> None:
         delayedCleanup.send_delete_superseded(sqs, ASSET_SYNC_QUEUE_URL, self.database_id, self.asset_id,
@@ -285,7 +316,7 @@ class _Commit:
         state = self.state
         record = catalogState.get_asset_record(state_table, self.database_id, self.asset_id)
         generation_at_start = int(self.run.get("generationAtStart", 0))
-        if guardedCommit.already_committed(record, self.execution_id, generation_at_start):
+        if guardedCommit.already_committed(record, self.execution_id):
             intent = _get_json(self.aux_bucket, self.commit_key + INTENT_NAME)
             if intent is not None:
                 return self._finish_applied(intent, record)
@@ -297,14 +328,14 @@ class _Commit:
         kept, superseded = guardedCommit.drop_superseded_items(s3, self.bucket, self.root, items)
         counts = item_counts(state, items, len(superseded))
         skips = item_skips(kept)
-        hint_refresh = _read_hint_refresh(state)
+        hint_refresh = itemValidation.validate_hint_refresh(_read_hint_refresh(state))
         tables_to_deregister = list((state.get("schema") or {}).get("tablesToDeregister") or [])
 
         for attempt in range(guardedCommit.GUARD_ATTEMPTS):
             record = catalogState.get_asset_record(state_table, self.database_id, self.asset_id)
             if record is None or record.get("state") in (STATE_DEREGISTERING, STATE_DEREGISTERED):
                 return self._superseded(generation_at_start, counts, skips)
-            if attempt > 0 and guardedCommit.already_committed(record, self.execution_id, generation_at_start):
+            if attempt > 0 and guardedCommit.already_committed(record, self.execution_id):
                 intent = _get_json(self.aux_bucket, self.commit_key + INTENT_NAME)
                 if intent is not None:
                     return self._finish_applied(intent, record)
@@ -313,13 +344,19 @@ class _Commit:
                 break  # the sweep pruned this run's entry: the commit cannot claim the asset
             file_rows, self.table_rows = guardedCommit.read_state_rows(state_table, self.database_id, self.asset_id,
                                                                       catalogFailures.FAILED_MARKERS_MAX)
+            self.file_rows = file_rows
             repeat = attempt > 0 or self.retry_count > 0 or self.run_id in (record.get("appendPendingRunIds") or ())
             result = self._attempt(attempt, record, index, document, kept, file_rows, counts, skips, hint_refresh,
                                    tables_to_deregister, repeat, generation_at_start)
             if result is not None:
                 return result
-        # Exhausted: restore, then fail with the conflict code.
+        # Exhausted (or this run's entry is gone): restore, then fail with the conflict code. A guard this execution
+        # applied in an attempt that then answered an error is finished, never undone.
         record = catalogState.get_asset_record(state_table, self.database_id, self.asset_id)
+        if guardedCommit.already_committed(record, self.execution_id):
+            intent = _get_json(self.aux_bucket, self.commit_key + INTENT_NAME)
+            if intent is not None:
+                return self._finish_applied(intent, record)
         restored = self._compensate(self.plan, record)
         guardedCommit.set_coverage_check_due(state_table, self.database_id, self.asset_id)
         logger.warning("The guarded commit was refused", restored=restored)
@@ -331,7 +368,16 @@ class _Commit:
         prefix = self.state["mapResultKeyPrefix"]
         if not prefix.startswith(self.aux_prefix):
             raise AuxiliaryPrefixInvalid("the map results are not under the run's auxiliary prefix")
-        return mapResults.read_map_results(s3, self.aux_bucket, prefix)
+        results = mapResults.read_map_results(s3, self.aux_bucket, prefix)
+        plan_items = _get_json(self.aux_bucket, _aux_key(self.state.get("planS3Key") or ""), [])
+        schema_hash = (self.state.get("schema") or {}).get("schemaHash") or ""
+        items, rejected = itemValidation.validate_results(results, plan_items if isinstance(plan_items, list) else [],
+                                                          {"databaseId": self.database_id, "assetId": self.asset_id,
+                                                           "assetRoot": self.root, "runKey": self.run["runKey"],
+                                                           "schemaHash": schema_hash})
+        if rejected:
+            logger.warning("Map results that break the result rules were recorded as failed", rejected=rejected)
+        return items
 
     def _superseded(self, generation_before: int, counts: Dict[str, int], skips: List[Dict]) -> Dict[str, Any]:
         """The asset was deregistered while the run worked: what this run registered is deleted (idempotent) and the
@@ -388,15 +434,22 @@ class _Commit:
         try:
             if plan is not None:
                 self._register(plan, decls, tables_to_deregister, kept, entries, table_updates, failed_tables)
+                if failed_tables:
+                    # The index must not name a table Glue refused (review H2): rewrite it before the swap.
+                    catalogCommit.rewrite_file_index({"s3": s3, "state": state_table}, self.run_for_plan, plan,
+                                                     failed_tables)
                 self._swap_index(plan)
-        except glueRegistration.GuardFailed:
-            return None  # a stale VersionId is a failed guard: re-read and repeat
-        except glueRegistration.GlueCatalogAccessDenied:
+        except glueRegistration.GuardFailed as error:
+            logger.warning("A Glue table version was stale; the guard repeats", **glueRegistration.error_fields(error))
+            return None
+        except glueRegistration.GlueCatalogAccessDenied as error:
+            # The error code and operation make a denied call diagnosable (live smoke D2), with no table name.
+            logger.error("A Glue call was denied", **glueRegistration.error_fields(error))
             if not self.swapped and not (plan and plan.first_append_done):
                 return self._failure(ERROR_GLUE_CATALOG_ACCESS_DENIED, CAUSE_GLUE_DENIED, generation, counts, skips)
             return self._step_failed("register", plan, record, generation, counts, skips)
         except Exception as error:
-            logger.error("The Glue registration failed", errorType=type(error).__name__)
+            logger.error("The Glue registration failed", **glueRegistration.error_fields(error))
             return self._step_failed("register", plan, record, generation, counts, skips)
 
         writes = list(plan.write_list) if plan else []
@@ -407,6 +460,7 @@ class _Commit:
                                                  tables_to_deregister, writes, counts)
         reason = guardedCommit.registration_failure_reason(tables)
         updates, remove, conditions = self._asset_update(record, index, schema, counts, reason, plan, no_change)
+        updates["lastCatalogGeneration"] = generation + (0 if no_change else 1)
         intent = {"outcome": OUTCOME_NO_CHANGE if no_change else OUTCOME_COMMITTED, "generationBefore": generation,
                   "tables": tables, "counts": counts, "writes": writes, "skipped": skips, "rows": asdict(rows),
                   "swapTime": self.swap_time, "reason": reason,
@@ -420,7 +474,7 @@ class _Commit:
             # record again, strongly consistent, and treat an applied guard as applied.
             logger.error("The guarded update answered an error", errorType=type(error).__name__)
             again = catalogState.get_asset_record(state_table, self.database_id, self.asset_id)
-            if guardedCommit.already_committed(again, self.execution_id, generation_at_start):
+            if guardedCommit.already_committed(again, self.execution_id):
                 return self._finish_applied(intent, again)
             return self._step_failed("commit", plan, record, generation, counts, skips)
         if not applied:
@@ -467,14 +521,15 @@ class _Commit:
                                        _columns_hash(decl), "append": True, "rows": row_count}
                 entries.append(self._entry(name, decl, guardedCommit.ACTION_UPDATED, row_count))
                 continue
-            table_input = glueRegistration.build_table_input(
-                glue_name, decl, catalogLayout.location_uri(self.bucket, self.root, relative))
             try:
+                table_input = self._table_input(glue_name, decl, relative)
                 glueRegistration.register_table(glue, GLUE_DATABASE_NAME, table_input,
                                                 exists=True if committed is not None else None)
-            except glueRegistration.GlueTableQuotaExceeded:
+            except (glueRegistration.GlueTableQuotaExceeded, glueRegistration.GlueTableRejected,
+                    glueRegistration.GlueTableInputInvalid) as refused:
+                logger.warning("Glue refused a table", **glueRegistration.error_fields(refused))
                 failed_tables.add(name)
-                entries.append(self._entry(name, decl, guardedCommit.ACTION_FAILED, 0, guardedCommit.REASON_QUOTA))
+                entries.append(self._entry(name, decl, guardedCommit.ACTION_FAILED, 0, _refusal_reason(refused)))
                 continue
             self.registered_names.add(name)
             if entry["path"] != "append":
@@ -493,6 +548,13 @@ class _Commit:
                 entries.append(self._entry(name, decl, guardedCommit.ACTION_DEREGISTERED, 0,
                                            REASON_SCHEMA_INCOMPATIBLE))
                 continue
+            if decl.get("format") == "parquet" and ((checked is not None and checked["anyFailed"])
+                                                    or self._has_failed_file(decl, kept)):
+                # A file of an inPlace Parquet folder that does not read fails every query of the table (live
+                # smoke D4): the table is not registered over that folder until the file is fixed or removed.
+                entries.append(self._entry(name, decl, guardedCommit.ACTION_DEREGISTERED, 0,
+                                           guardedCommit.REASON_IN_PLACE_FILE_UNREADABLE))
+                continue
             committed = self.table_rows.get(name)
             relative = decl["location"]
             hash_now = _columns_hash(decl)
@@ -501,17 +563,20 @@ class _Commit:
                 if checked is not None:
                     entries.append(self._entry(name, decl, guardedCommit.ACTION_UPDATED, 0))
                 continue
-            table_input = glueRegistration.build_table_input(
-                glueRegistration.glue_table_name(self.asset_key, name), decl,
-                catalogLayout.location_uri(self.bucket, self.root, relative))
             try:
+                table_input = self._table_input(glueRegistration.glue_table_name(self.asset_key, name), decl,
+                                                relative)
                 glueRegistration.register_table(glue, GLUE_DATABASE_NAME, table_input,
                                                 exists=True if committed is not None else None)
-            except glueRegistration.GlueTableQuotaExceeded:
-                entries.append(self._entry(name, decl, guardedCommit.ACTION_FAILED, 0, guardedCommit.REASON_QUOTA))
+            except (glueRegistration.GlueTableQuotaExceeded, glueRegistration.GlueTableRejected,
+                    glueRegistration.GlueTableInputInvalid) as refused:
+                logger.warning("Glue refused a table", **glueRegistration.error_fields(refused))
+                failed_tables.add(name)
+                entries.append(self._entry(name, decl, guardedCommit.ACTION_FAILED, 0, _refusal_reason(refused)))
                 continue
             self.registered_names.add(name)
             self.swapped.add(name)
+            self.in_place_registered[name] = committed
             table_updates[name] = {"location": relative, "input": table_input, "append": False, "partCount": 0,
                                    "columnsHash": hash_now, "rows": 0}
             entries.append(self._entry(name, decl, guardedCommit.ACTION_UPDATED, 0))
@@ -520,9 +585,40 @@ class _Commit:
                                                                                                         "inPlace")}
             entries.append(self._entry(item["table"], decl, guardedCommit.ACTION_DEREGISTERED, 0, item["reason"]))
 
+    def _table_input(self, glue_name: str, decl: Dict[str, Any], relative: str) -> Dict[str, Any]:
+        """The ``TableInput`` built by the commit from the validated planning document (never from a result), with
+        its Location and SerDe values checked (review L4)."""
+        table_input = glueRegistration.build_table_input(
+            glue_name, decl, catalogLayout.location_uri(self.bucket, self.root, relative))
+        glueRegistration.check_serde_parameters(table_input)
+        itemValidation.check_table_input(table_input, self.asset_key, glue_name[len(f"a_{self.asset_key}_"):],
+                                         self.location_prefix)
+        return table_input
+
     @staticmethod
     def _entry(name: str, decl: Dict[str, Any], action: str, rows: int, reason: Optional[str] = None) -> Dict:
         return {"table": name, "source": decl.get("source"), "action": action, "rows": rows, "reason": reason}
+
+    def _has_failed_file(self, decl: Dict[str, Any], kept: List[Dict[str, Any]]) -> bool:
+        """Whether a failed-file marker names a file of this inPlace table that no newer catalogued version replaced:
+        a marker whose key has an ``ok`` item in this run, or a current ``FILE#`` row at another version, is a file
+        that was fixed."""
+        document = {"tables": [decl]}
+        fixed = {item["relativeFileKey"] for item in kept if item.get("status") == ITEM_STATUS_OK}
+        for key, rows in (self.file_rows or {}).items():
+            markers = [r for r in rows if str(r.get("recordKey", "")).startswith("FAILED#")]
+            if not markers or key in fixed:
+                continue
+            current = {r.get("versionId") for r in rows if str(r.get("recordKey", "")).startswith("FILE#")
+                       and r.get("state", "current") == "current"}
+            if current and all(m.get("versionId") not in current for m in markers):
+                continue
+            try:
+                if catalogInference.match_table(document, key) is not None:
+                    return True
+            except Exception:  # a key that does not match is not this table's
+                continue
+        return False
 
     def _rows_by_table(self, kept: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Rows this run wrote per extract table, and per inPlace table whether every checked file failed
@@ -538,7 +634,8 @@ class _Commit:
         for name, group in checks.items():
             rows[f"check:{name}"] = {"failedAll": all(i.get("status") == ITEM_STATUS_FAILED
                                                        and i.get("reason") == REASON_SCHEMA_INCOMPATIBLE
-                                                       for i in group)}
+                                                       for i in group),
+                                     "anyFailed": any(i.get("status") != ITEM_STATUS_OK for i in group)}
         return rows
 
     def _swap_index(self, plan: catalogCommit.CommitPlan) -> None:
@@ -557,12 +654,17 @@ class _Commit:
         completed_iso = _now_iso(self.swap_time)
         rows = guardedCommit.CommittedRows(run_id=self.run_id, execution_id=self.execution_id)
         written_versions: Dict[str, str] = {}
+        refused = {e["table"] for e in entries if e["action"] == guardedCommit.ACTION_FAILED}
         for item in kept:
             file_row = item.get("fileRow")
             if not file_row or catalogFailures.needs_marker(item) or item.get("status") == ITEM_STATUS_FAILED:
                 continue
             key, version = item["relativeFileKey"], item["versionId"]
             written_versions[key] = version
+            if refused & set(file_row.get("tableNames") or []):
+                # A table of this file was not registered (review H2): no current row, so a later run plans the
+                # file again; the older version's row is still removed below (its parts were replaced).
+                continue
             rows.file_rows.append(dict(file_row, state="current", executionId=self.execution_id,
                                        stateChangedAt=completed_iso))
         for key, version in written_versions.items():
@@ -571,7 +673,8 @@ class _Commit:
                 if record_key.startswith("FILE#") and row.get("versionId") != version:
                     if row.get("state", "current") == "current":
                         rows.superseded_file_keys.append(record_key)
-                elif record_key.startswith("FAILED#") and row.get("versionId") == version:
+                elif record_key.startswith("FAILED#"):
+                    # The marker of this version, or of an older one this run replaced: the file is catalogued now.
                     rows.failed_delete_keys.append(record_key)
         for refresh in hint_refresh:
             rows.hint_refresh.append(refresh)
@@ -653,11 +756,26 @@ class _Commit:
         message, write the write list and return the state. Every step is idempotent, so a retried commit that
         finds its guard applied calls this and nothing earlier."""
         self.swap_time = int(intent.get("swapTime") or self.swap_time)
+        # The intent is replayed only after its rows are checked to be this asset's and this run's (review H1).
+        itemValidation.validate_committed_rows(intent["rows"], self.asset_key, self.location_prefix, self.run_id,
+                                               self.execution_id)
         for table in intent.get("deleteTables") or []:
             glueRegistration.delete_table(glue, GLUE_DATABASE_NAME, glueRegistration.glue_table_name(self.asset_key,
                                                                                                    table))
         rows = guardedCommit.CommittedRows(**intent["rows"])
+        # Review M2: rows are written only while the registration is the one this guard committed, and removed
+        # again when a deregistration started while they were written (a deregistration that takes the lease, Task
+        # 30b, cannot interleave at all).
+        current = catalogState.get_asset_record(state_table, self.database_id, self.asset_id)
+        if not guardedCommit.registration_holds(current, self.execution_id):
+            logger.warning("The registration changed after the guard; the rows are not written")
+            return self._superseded(int(intent["generationBefore"]), intent["counts"], intent["skipped"])
         guardedCommit.write_committed_rows(state_table, self.database_id, self.asset_id, rows)
+        current = catalogState.get_asset_record(state_table, self.database_id, self.asset_id)
+        if not guardedCommit.registration_holds(current, self.execution_id):
+            guardedCommit.delete_committed_rows(state_table, self.database_id, self.asset_id, rows)
+            logger.warning("The registration changed while the rows were written; they were removed")
+            return self._superseded(int(intent["generationBefore"]), intent["counts"], intent["skipped"])
         if intent["outcome"] == OUTCOME_COMMITTED:
             self._send_cleanup()
         outcome = intent["outcome"]
@@ -669,6 +787,12 @@ class _Commit:
         if intent.get("reason") == ERROR_SCHEMA_INCOMPATIBLE:
             result["outcome"] = recorded_failure(ERROR_SCHEMA_INCOMPATIBLE, CAUSE_SCHEMA_INCOMPATIBLE)
         return result
+
+
+def _refusal_reason(error: Exception) -> str:
+    if isinstance(error, glueRegistration.GlueTableQuotaExceeded):
+        return guardedCommit.REASON_QUOTA
+    return guardedCommit.REASON_TABLE_REJECTED
 
 
 def _columns_hash(decl: Dict[str, Any]) -> str:
@@ -684,6 +808,14 @@ def _file_index_columns_hash() -> str:
 # The handler
 # ---------------------------------------------------------------------------------------------------------------
 
+def _stamp_ended(database_id: str, asset_id: str, execution_id: str) -> None:
+    """Stamp ``endedAt`` on the run's ``openRuns`` entry (a recorded exit that keeps the entry for the sweep)."""
+    try:
+        catalogState.stamp_open_run_ended(state_table, database_id, asset_id, execution_id)
+    except Exception as error:  # the claim TTL ends the entry instead
+        logger.warning("Stamping the run's end failed", errorType=type(error).__name__)
+
+
 def _lease_exhausted(state: Dict[str, Any]) -> Dict[str, Any]:
     """The last retry (``RetryCount`` 12) found the lease still held: the run ends with ``DataCatalogCommitConflict``
     and writes nothing to S3. The coverage diff relaunches what this run did not commit; the run's claims are
@@ -695,6 +827,7 @@ def _lease_exhausted(state: Dict[str, Any]) -> Dict[str, Any]:
         catalogClaims.release_run_claims(state_table, database_id, asset_id, run["executionId"])
     except Exception as error:
         logger.warning("Releasing the run's claims failed", errorType=type(error).__name__)
+    _stamp_ended(database_id, asset_id, run["executionId"])
     return dict(state, outcome=recorded_failure(ERROR_CATALOG_COMMIT_CONFLICT, CAUSE_CONFLICT))
 
 

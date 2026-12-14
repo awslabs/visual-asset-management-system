@@ -22,7 +22,7 @@ STALE = st.iso_at(NOW - st.REPROCESS_MARKER_TTL_SECONDS - 1)
     ({"state": "deregistered"}, True, "deregistered"),
     ({"state": "enabled", "failureReason": "DataCatalogCommitFailed"}, True, "failed"),
     ({"state": "enabling"}, True, "building"),
-    ({"state": "enabled", "openRuns": [{"runId": "r1"}]}, True, "building"),
+    ({"state": "enabled", "openRuns": [{"runId": "r1", "startedAt": NOW - 60}]}, True, "building"),
     ({"state": "enabled", "pendingWholeAssetRunId": "r1"}, True, "building"),
     ({"state": "enabled", "pendingReprocessRunId": "r2", "pendingReprocessSince": LIVE}, True, "building"),
     ({"state": "enabled", "openRuns": []}, True, "ready"),
@@ -50,3 +50,13 @@ def test_the_record_a_commit_leaves_for_an_asset_with_no_catalogable_file_is_rea
     record = {"state": "enabled", "generation": 1, "openRuns": [], "schemaHash": "h", "schemaSource": "inferred",
               "lastCatalogExecutionId": "exec-1"}
     assert st.catalog_status(record, True, now_epoch=NOW) == "ready"
+
+
+def test_ended_and_stale_open_runs_are_not_building():
+    # Spec 6.9 as amended 2026-12-14: a failed run's entry stays (stamped endedAt) and is not a run still working;
+    # an entry older than the claim TTL (an aborted or timed-out run) is not either.
+    ended = {"state": "enabled", "openRuns": [{"runId": "r1", "startedAt": NOW - 60, "endedAt": NOW - 10}]}
+    stale = {"state": "enabled", "openRuns": [{"runId": "r1", "startedAt": NOW - st.CLAIM_TTL_SECONDS - 1}]}
+    untimed = {"state": "enabled", "openRuns": [{"runId": "r1"}]}
+    for record in (ended, stale, untimed):
+        assert st.catalog_status(record, True, now_epoch=NOW) == "ready"

@@ -35,6 +35,10 @@ ACTION_UPDATED = "updated"
 ACTION_FAILED = "failed"
 ACTION_DEREGISTERED = "deregistered"
 REASON_QUOTA = "glueTableQuotaExceeded"
+# Glue refused the table's input (InvalidInputException), or the commit's own check of the input refused it.
+REASON_TABLE_REJECTED = "glueTableInputRejected"
+# An inPlace Parquet table with a file that does not read: not registered over the folder (live smoke D4).
+REASON_IN_PLACE_FILE_UNREADABLE = "inPlaceFileUnreadable"
 # A path the guard builds into an expression is one of these shapes (an attribute, an indexed attribute, or an
 # attribute of an indexed entry); the commit builds them from its own code and an integer index, never from input.
 _PATH = re.compile(r"^[A-Za-z][A-Za-z0-9]*(\[[0-9]{1,3}\])?(\.[A-Za-z][A-Za-z0-9]*)?$")
@@ -87,14 +91,17 @@ def commit_asset_record(state_table: Any, database_id: str, asset_id: str, gener
         raise
 
 
-def already_committed(record: Optional[Dict[str, Any]], execution_id: str, generation_at_start: int) -> bool:
-    """True when an earlier attempt of this execution's commit already applied its guarded update (§7.8): the record
-    names this execution in ``lastCatalogExecutionId`` and its generation has moved past the one the run started at.
-    The retried step then skips the guard and finishes the row writes."""
+def already_committed(record: Optional[Dict[str, Any]], execution_id: str, generation_at_start: int = 0) -> bool:
+    """True when an earlier attempt of this execution's commit already applied its guarded update (spec 7.8): the
+    guard sets ``lastCatalogExecutionId`` to the execution and ``lastCatalogGeneration`` to the generation it left,
+    for a commit and for a no-change commit alike (the no-change guard does not increment the generation, so the
+    generation alone cannot tell). Execution ids are unique, and a retry comes back while this execution still
+    holds the lease, so no other commit can have replaced the stamp in between. ``generation_at_start`` is kept
+    for callers and not used."""
+    del generation_at_start
     if not record or not execution_id:
         return False
-    return (record.get("lastCatalogExecutionId") == execution_id
-            and int(record.get("generation", 0)) > int(generation_at_start))
+    return record.get("lastCatalogExecutionId") == execution_id and record.get("lastCatalogGeneration") is not None
 
 
 def registration_failure_reason(table_entries: Iterable[Dict[str, Any]]) -> Optional[str]:
@@ -295,6 +302,22 @@ def read_state_rows(state_table: Any, database_id: str, asset_id: str, failed_li
     return file_rows, table_rows
 
 
+def registration_holds(record: Optional[Dict[str, Any]], execution_id: str) -> bool:
+    """Whether the asset is still registered as this execution's guard left it: ``enabling`` or ``enabled``, and no
+    other commit or deregistration has replaced the guard's stamp since (review M2)."""
+    return bool(record) and record.get("state") in (STATE_ENABLING, STATE_ENABLED) and \
+        record.get("lastCatalogExecutionId") == execution_id
+
+
+def delete_committed_rows(state_table: Any, database_id: str, asset_id: str, rows: "CommittedRows") -> None:
+    """Delete the ``FILE#``, ``TABLE#`` and ``FAILED#`` rows ``write_committed_rows`` wrote (a deregistration started
+    while they were written); deletes of absent keys are no-ops."""
+    with state_table.batch_writer(overwrite_by_pkeys=[catalogState.PARTITION_ATTRIBUTE,
+                                                      catalogState.SORT_ATTRIBUTE]) as batch:
+        for row in list(rows.file_rows) + list(rows.table_rows) + list(rows.failed_rows):
+            batch.delete_item(Key=_key(database_id, asset_id, row["recordKey"]))
+
+
 def remove_append_pending(state_table: Any, database_id: str, asset_id: str, run_id: str) -> None:
     """Remove ``run_id`` from ``appendPendingRunIds`` (a string set; removing an absent member is a no-op). The
     record must exist: a deregistered asset has nothing to remove it from."""
@@ -424,7 +447,7 @@ def restore_after_conflict(glue: Any, s3: Any, state_table: Any, commit_plan: An
                              "glueTableInput = :g",
             ExpressionAttributeNames={"#l": "location"},
             ExpressionAttributeValues={":l": new_relative, ":s": superseded, ":c": len(carried),
-                                       ":g": _plain(_input_at(committed, root, bucket, new_relative))})
+                                       ":g": _plain(_input_at(committed, root, bucket, new_relative, glue_name))})
         result.rebuilt_tables.append(name)
     index_row = table_rows.get(catalogLayout.FILE_INDEX_TABLE)
     if file_index_swapped:
@@ -438,10 +461,20 @@ def restore_after_conflict(glue: Any, s3: Any, state_table: Any, commit_plan: An
     return result
 
 
-def _input_at(committed: Dict[str, Any], root: str, bucket: str, location: str) -> Optional[Dict[str, Any]]:
+def _input_at(committed: Dict[str, Any], root: str, bucket: str, location: str,
+              glue_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
     stored = committed.get("glueTableInput")
     if not stored:
         return None
+    # A stored input is replayed only when it names this asset's table (the name the commit builds from the asset
+    # key, ``glue_name``) and a Location under the asset's root (review H1).
+    import itemValidation
+    descriptor = stored.get("StorageDescriptor") if isinstance(stored, dict) else None
+    if (glue_name is None or not isinstance(stored, dict) or stored.get("Name") != glue_name
+            or not isinstance(descriptor, dict)
+            or not str(descriptor.get("Location", "")).startswith(f"s3://{bucket}/{root}")
+            or set(stored) - set(glueRegistration.TABLE_INPUT_KEYS)):
+        raise itemValidation.ResultInvalid("a stored table input does not name this asset's table")
     updated = dict(stored)
     descriptor = dict(updated.get("StorageDescriptor") or {})
     descriptor["Location"] = catalogLayout.location_uri(bucket, root, location)
@@ -453,7 +486,7 @@ def _point_table(glue: Any, database_name: str, glue_name: str, committed: Dict[
                  location: str) -> None:
     """Put a table at ``location`` with the definition its ``TABLE#`` row records (the ``glueTableInput`` last
     passed to Glue), or, when the row has none, keeping the definition Glue holds."""
-    table_input = _input_at(committed, root, bucket, location)
+    table_input = _input_at(committed, root, bucket, location, glue_name)
     if table_input is None:
         glueRegistration.swap_table_location(glue, database_name, glue_name,
                                              catalogLayout.location_uri(bucket, root, location))

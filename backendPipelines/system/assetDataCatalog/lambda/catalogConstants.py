@@ -81,6 +81,10 @@ STATE_DEREGISTERING = "deregistering"
 STATE_DEREGISTERED = "deregistered"
 CATALOG_LIST_PARTITION = "assetCatalog"
 OPEN_RUNS_MAX = 20
+# The most entries the openRuns list may physically hold. OPEN_RUNS_MAX bounds the ACTIVE runs only (no endedAt and
+# younger than CLAIM_TTL_SECONDS); ended entries stay for the reconcile sweep (spec 6.9, amended 2026-12-14), so the
+# list may hold more, up to this bound (an item stays far below DynamoDB's 400 KB at about 200 bytes an entry).
+OPEN_RUNS_PHYSICAL_MAX = 100
 # A file's extraction claim outlives the longest run that can hold it: the state machine's 20,700 s timeout plus 900 s
 # (equal to the bundle's 21,600 s task timeout). A run that ends TIMED_OUT skips every Catch, so nothing releases its
 # claims; the expiry is what lets a retry take the files again, after at most 6 h instead of 11.5 h.

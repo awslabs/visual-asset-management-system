@@ -1476,6 +1476,7 @@ def _jsonl_table(folder: str, kind_files: List[ListedFile], readers: _Readers, d
             result = readers.guard(_read_jsonl, item, readers.object)
         except _Skip as skip:
             skipped.add(item.relative_key, skip.reason)
+            exact = False  # a sampled file Athena could not read makes the folder extract (as for Parquet)
             continue
         read_any = True
         exact = exact and result.exact
@@ -1503,13 +1504,17 @@ def _parquet_table(folder: str, kind_files: List[ListedFile], readers: _Readers,
     merger = _Merger()
     nodes: Dict[str, Any] = {}
     order: List[str] = []
-    exact, read_any = True, False
+    # An inPlace Parquet table is read file by file by Athena, and one file that does not read fails every query of
+    # the table (HIVE_BAD_DATA, live smoke D4). So the folder is inPlace only when every file's footer was read and
+    # fits: a skipped file, or a folder above the footer bound (some files never read), makes the table extract.
+    exact, read_any = len(kind_files) <= PARQUET_FOOTER_LIMIT, False
     for item in sample:
         deadline()
         try:
             result = readers.guard(_read_parquet, item, readers.range)
         except _Skip as skip:
             skipped.add(item.relative_key, skip.reason)
+            exact = False
             continue
         read_any = True
         exact = exact and result.exact

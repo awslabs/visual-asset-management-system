@@ -84,6 +84,7 @@ FARGATE_ITEM_SECONDS = 6000.0
 FARGATE_MAX_FILE_BYTES = 64 * 1024 * 1024 * 1024
 CSV_FIELD_BYTES_LIMIT = 1048576         # one CSV field
 JSONL_LINE_BYTES_LIMIT = 8 * 1024 * 1024    # one JSON Lines line
+JSONL_CHECK_ROWS = 100                      # objects an inPlace check reads for a declared key
 MESSAGE_BYTES_LIMIT = MCAP_RECORD_LIMIT     # one MCAP or bag message
 BAG_RECORD_HEADER_LIMIT = 1024 * 1024       # one bag record header
 BAG_CHUNK_BYTES_LIMIT = MCAP_CHUNK_BYTES_LIMIT
@@ -1368,9 +1369,16 @@ def _in_place_check(path: str, kind: str, table: Dict[str, Any], deadline: _Dead
         names = csv_inferred_names(header, deadline)
         return None if names[:len(columns)] == columns else REASON_IN_PLACE_HEADER_MISMATCH
     if kind == "jsonl":
-        for row in _read_jsonl(path, {"columns": [{"name": n} for n in declared]}, deadline):
-            return None if declared <= set(row) else REASON_SCHEMA_INCOMPATIBLE
-        return None
+        # JSON Lines is read by key and every column is nullable: inference makes the table the union of the
+        # files' keys, so a file fits when its objects carry at least one declared key (a file with some keys, or
+        # an object without an optional key, is valid; live smoke D3). Only a file none of whose first
+        # JSONL_CHECK_ROWS objects names a declared column holds nothing the table can read.
+        for number, row in enumerate(_read_jsonl(path, {"columns": [{"name": n} for n in declared]}, deadline)):
+            if row:
+                return None
+            if number + 1 >= JSONL_CHECK_ROWS:
+                break
+        return REASON_SCHEMA_INCOMPATIBLE if declared else None
     return None
 
 

@@ -55,6 +55,9 @@ class FakeGlue:
         self.partitions: Dict[tuple, Dict[str, Any]] = {}
         self.fail: Dict[str, List[Optional[Exception]]] = {}
         self.versions: Dict[str, int] = {}
+        # The shared file_index table's own Location, as the add-on stack creates it. Glue refuses to add a partition
+        # to a table without a Location (live smoke D1), and so does this fake.
+        self.file_index_location: Optional[str] = "s3://results-bucket/file_index/"
 
     def named(self, name):
         return [kwargs for called, kwargs in self.calls if called == name]
@@ -103,6 +106,8 @@ class FakeGlue:
 
     def batch_create_partition(self, **kwargs):
         self._hit("batch_create_partition", kwargs)
+        if not self.file_index_location:
+            raise client_error("InvalidInputException", "BatchCreatePartition")
         errors = []
         for partition in kwargs["PartitionInputList"]:
             values = tuple(partition["Values"])
@@ -170,6 +175,7 @@ class RunWorld:
         self.db_key = self.keys.db_key("db1")
         self.tables = list(tables)
         self.items: List[Dict[str, Any]] = []
+        self.plan: List[Dict[str, Any]] = []
         self.generation = generation
         self.asset_record(generation=generation)
 
@@ -283,8 +289,10 @@ class RunWorld:
                     "rowCounts": {table: rows} if table else {}, "sourceSize": 8, "sourceLastModified": None,
                     "sourceETag": "e"}
         result = {"status": status, "relativeFileKey": relative_key, "versionId": version, "mode": mode,
-                  "fileRow": file_row, "fileIndexRow": index_row, "tableNames": [table] if table else [],
+                  "fileRow": file_row, "fileIndexRow": index_row,
                   "tables": [{"table": table, "rows": rows, "parts": written}] if written else []}
+        self.plan.append({"relativeFileKey": relative_key, "versionId": version, "mode": mode,
+                          "tableNames": [table] if table else []})
         if reason:
             result["reason"] = reason
         self.items.append(result)
@@ -304,6 +312,7 @@ class RunWorld:
         document = {"schemaVersion": 1, "tables": self.tables}
         self.raw.put_object(Bucket=AUX, Key=AUX_KEY + "catalog-plan/schema.json", Body=json.dumps(document))
         self.raw.put_object(Bucket=AUX, Key=AUX_KEY + "catalog-plan/hint-refresh.json", Body=b"{}")
+        self.raw.put_object(Bucket=AUX, Key=AUX_KEY + "catalog-plan/items.json", Body=json.dumps(self.plan))
         self.write_results()
         value = {"databaseId": "db1", "assetId": "a1", "bucketId": "b1", "relativeFileKey": relative_key,
                  "inputVersionId": "", "assetRootS3Key": ROOT, "excludeLocations": [], "auxRunPrefix": AUX_RUN,

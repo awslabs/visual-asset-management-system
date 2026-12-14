@@ -43,6 +43,7 @@ NOW = "2026-11-07T12:00:00Z"
 NOW_EPOCH = calendar.timegm(time.strptime(NOW, "%Y-%m-%dT%H:%M:%SZ"))
 STALE = st.iso_at(NOW_EPOCH - st.REPROCESS_MARKER_TTL_SECONDS - 60)
 LIVE = st.iso_at(NOW_EPOCH - st.REPROCESS_MARKER_TTL_SECONDS + 60)
+RUN_STARTED = int(NOW_EPOCH) - 60
 CAP = "dataCatalogued"
 VALID_SCHEMA = json.dumps({"schemaVersion": 1, "tables": []}).encode()
 
@@ -395,7 +396,8 @@ def test_rest_event_shape_a3_post(world):
     ({"state": "enabling", "failureReason": "DataCatalogFolderConflict"}, "failed"),
     ({"state": "deregistering", "failureReason": "DataCatalogFolderConflict"}, "deregistered"),
     ({"state": "enabling"}, "building"),
-    ({"state": "enabled", "openRuns": [{"runId": "r"}]}, "building"),
+    ({"state": "enabled", "openRuns": [{"runId": "r", "startedAt": RUN_STARTED}]}, "building"),
+    ({"state": "enabled", "openRuns": [{"runId": "r", "startedAt": RUN_STARTED, "endedAt": RUN_STARTED}]}, "ready"),
     ({"state": "enabled", "pendingWholeAssetRunId": "r"}, "building"),
     ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": LIVE}, "building"),
     ({"state": "enabled", "pendingReprocessRunId": "r", "pendingReprocessSince": STALE}, "ready"),

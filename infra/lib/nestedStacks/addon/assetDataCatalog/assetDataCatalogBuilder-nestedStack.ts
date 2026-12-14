@@ -101,6 +101,12 @@ export function assetDataCatalogRuleName(rule: Construct): string {
     });
 }
 
+/**
+ * The `file_index` table's own Location: an empty prefix of the results bucket that nothing writes to. Glue needs a
+ * table Location before it adds a partition; every asset's partition names its own folder in the asset's bucket.
+ */
+export const FILE_INDEX_TABLE_LOCATION_PREFIX = "file_index/";
+
 const PARQUET_INPUT_FORMAT = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat";
 const PARQUET_OUTPUT_FORMAT = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat";
 const PARQUET_SERDE = "org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe";
@@ -140,40 +146,6 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             },
         });
 
-        // file_index: one explicit partition per catalogued asset, registered at runtime. No table
-        // location: each partition carries its own.
-        this.fileIndexTable = new glue.CfnTable(this, "AssetDataCatalogFileIndexTable", {
-            catalogId: cdk.Aws.ACCOUNT_ID,
-            databaseName: this.glueDatabaseName,
-            tableInput: {
-                name: ASSET_DATA_CATALOG_FILE_INDEX_TABLE,
-                tableType: "EXTERNAL_TABLE",
-                parameters: {
-                    "partition_filtering.enabled": "true",
-                    classification: "parquet",
-                },
-                partitionKeys: FILE_INDEX_PARTITION_KEYS.map((key) => ({
-                    name: key.name,
-                    type: key.type,
-                })),
-                storageDescriptor: {
-                    columns: FILE_INDEX_COLUMNS.map((column) => ({
-                        name: column.name,
-                        type: column.type,
-                    })),
-                    inputFormat: PARQUET_INPUT_FORMAT,
-                    outputFormat: PARQUET_OUTPUT_FORMAT,
-                    serdeInfo: { serializationLibrary: PARQUET_SERDE },
-                },
-            },
-        });
-        this.fileIndexTable.addDependency(database);
-
-        new FileIndexPartitionIndexConstruct(this, "FileIndexPartitionIndexConstruct", {
-            databaseName: this.glueDatabaseName,
-            table: this.fileIndexTable,
-        });
-
         // Query results bucket. RETAIN and auto-named: each disable of the add-on leaves one bucket.
         this.resultsBucket = new s3.Bucket(this, "AssetDataCatalogQueryResultsBucket", {
             encryption: this.kmsKey ? s3.BucketEncryption.KMS : s3.BucketEncryption.S3_MANAGED,
@@ -203,6 +175,44 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             ADDON_RESOURCE_PARAM_KEYS.s3Buckets.assetDataCatalogQueryResults,
             this.resultsBucket.bucketName
         );
+
+        // file_index: one explicit partition per catalogued asset, registered at runtime; each partition
+        // carries its own Location. The table itself must have a Location too: Glue refuses to add a
+        // partition to a table without one ("Cannot add partition to a table without location", P10b live
+        // smoke D1). It names an empty prefix of the add-on's own results bucket that nothing writes to
+        // (Athena writes under `athena/`), so a query that matches no partition reads nothing.
+        this.fileIndexTable = new glue.CfnTable(this, "AssetDataCatalogFileIndexTable", {
+            catalogId: cdk.Aws.ACCOUNT_ID,
+            databaseName: this.glueDatabaseName,
+            tableInput: {
+                name: ASSET_DATA_CATALOG_FILE_INDEX_TABLE,
+                tableType: "EXTERNAL_TABLE",
+                parameters: {
+                    "partition_filtering.enabled": "true",
+                    classification: "parquet",
+                },
+                partitionKeys: FILE_INDEX_PARTITION_KEYS.map((key) => ({
+                    name: key.name,
+                    type: key.type,
+                })),
+                storageDescriptor: {
+                    columns: FILE_INDEX_COLUMNS.map((column) => ({
+                        name: column.name,
+                        type: column.type,
+                    })),
+                    location: `s3://${this.resultsBucket.bucketName}/${FILE_INDEX_TABLE_LOCATION_PREFIX}`,
+                    inputFormat: PARQUET_INPUT_FORMAT,
+                    outputFormat: PARQUET_OUTPUT_FORMAT,
+                    serdeInfo: { serializationLibrary: PARQUET_SERDE },
+                },
+            },
+        });
+        this.fileIndexTable.addDependency(database);
+
+        new FileIndexPartitionIndexConstruct(this, "FileIndexPartitionIndexConstruct", {
+            databaseName: this.glueDatabaseName,
+            table: this.fileIndexTable,
+        });
 
         // Athena workgroup.
         this.workGroupName = assetDataCatalogWorkGroupName(config);

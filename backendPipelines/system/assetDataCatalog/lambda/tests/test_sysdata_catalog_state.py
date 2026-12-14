@@ -6,6 +6,7 @@
 import os
 import re
 import threading
+import time
 
 import pytest
 from boto3.dynamodb.conditions import Key
@@ -27,7 +28,7 @@ def state(monkeypatch):
 
 
 def entry(n):
-    return {"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": 1730000000 + n}
+    return {"runId": f"r{n}", "runKey": f"k{n}", "executionId": f"e{n}", "startedAt": int(time.time()) - 60 + n}
 
 
 def put_asset(table, **attributes):
@@ -86,16 +87,56 @@ def test_append_open_run_creates_the_list(state):
     assert [r["runId"] for r in module.get_asset_record(table, "db1", "a1")["openRuns"]] == ["r0"]
 
 
-@pytest.mark.parametrize("stale", [True, False])
-def test_a_full_list_is_never_dropped_from(state, stale):
+def test_a_full_list_of_running_runs_is_never_dropped_from(state):
+    # Amended with spec 6.9 (2026-12-14): 20 runs that are genuinely running (no endedAt, younger than the claim TTL)
+    # still fill the list, and nothing is dropped from it.
     module, table = state
-    runs = [entry(n) for n in range(20)]
-    if stale:
-        runs[0]["startedAt"] = 1730000000 - 43201
-    put_asset(table, openRuns=runs)
+    put_asset(table, openRuns=[entry(n) for n in range(20)])
     with pytest.raises(module.OpenRunsFull):
         module.append_open_run(table, "db1", "a1", entry(99))
     assert [r["runId"] for r in module.get_asset_record(table, "db1", "a1")["openRuns"]] == [f"r{n}" for n in range(20)]
+
+
+@pytest.mark.parametrize("ended", ["endedAt", "stale"])
+def test_ended_and_stale_entries_do_not_count_and_are_kept(state, ended):
+    module, table = state
+    runs = [entry(n) for n in range(20)]
+    if ended == "endedAt":
+        runs[0]["endedAt"] = int(time.time())
+    else:
+        runs[0]["startedAt"] = int(time.time()) - module.CLAIM_TTL_SECONDS - 1  # an aborted or timed-out run
+    put_asset(table, openRuns=runs)
+    module.append_open_run(table, "db1", "a1", entry(99))
+    kept = [r["runId"] for r in module.get_asset_record(table, "db1", "a1")["openRuns"]]
+    assert kept == [f"r{n}" for n in range(20)] + ["r99"]  # the sweep still finds the ended entry
+
+
+def test_twenty_five_failed_runs_do_not_lock_the_asset(state):
+    module, table = state
+    put_asset(table)
+    for n in range(25):
+        module.append_open_run(table, "db1", "a1", entry(n))
+        assert module.stamp_open_run_ended(table, "db1", "a1", f"e{n}") is True
+    module.append_open_run(table, "db1", "a1", entry(77))
+    runs = module.get_asset_record(table, "db1", "a1")["openRuns"]
+    assert len(runs) == 26 and module.active_open_runs(runs, int(time.time())) == 1
+
+
+def test_the_physical_bound_still_holds(state):
+    module, table = state
+    runs = [dict(entry(n), endedAt=1) for n in range(module.OPEN_RUNS_PHYSICAL_MAX)]
+    put_asset(table, openRuns=runs)
+    with pytest.raises(module.OpenRunsFull):
+        module.append_open_run(table, "db1", "a1", entry(999))
+
+
+def test_stamping_a_missing_entry_is_a_no_op(state):
+    module, table = state
+    put_asset(table, openRuns=[entry(1)])
+    assert module.stamp_open_run_ended(table, "db1", "a1", "e-other") is False
+    assert module.stamp_open_run_ended(table, "db1", "a1", "e1") is True
+    assert module.stamp_open_run_ended(table, "db1", "a1", "e1") is True
+    assert "endedAt" in module.get_asset_record(table, "db1", "a1")["openRuns"][0]
 
 
 def test_append_to_a_missing_record_creates_nothing(state):

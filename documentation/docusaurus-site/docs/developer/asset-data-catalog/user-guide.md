@@ -169,3 +169,9 @@ Two routes serve a query that has `SUCCEEDED`. Both belong to the user who start
 -   **Audit.** Each successful call records one `read` action under the entity type `search` (`dataCatalogQueryResultsGet` and `dataCatalogQueryResolve`), with the query id, the page size and whether the call continued a read. The token and the rows are never recorded.
 -   **Slow pages.** A results read that does not come back in time, or that Athena fails on its side, is repeated once with the same token and half as many rows (never fewer than the page's skip); a page that is too wide for one read therefore comes back smaller instead of failing every time. The read is repeated only while the request's time budget has room.
 -   **503.** The API answers 503 `Service unavailable` when Athena, DynamoDB or the quarantine state cannot be read in time, or when the assets of a page cannot be decided in full (a page is then never served unfiltered). Repeat the call.
+
+## Troubleshooting a stopped run
+
+A catalog run that was stopped, or that timed out, ends without its pipeline end step. Its files stay claimed for up to 6 hours (the claim expiry), so a run started in that time reports them as `skippedClaimed` and marks the asset for the coverage check. The stopped run no longer counts against the 20 runs an asset may have working after the same 6 hours. The reconcile sweep releases the claims and deletes the run's folders sooner once it runs; to catalog the files at once, start a reprocess after the claim expiry.
+
+An abort that reaches a catalog run after it finished leaves the workflow execution shown as aborted while the catalog holds the run's commit; the asset's Data Catalog status and its tables show what was committed.

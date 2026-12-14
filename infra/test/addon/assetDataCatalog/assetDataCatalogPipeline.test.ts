@@ -622,7 +622,9 @@ describe("least privilege of the five functions whose handlers exist", () => {
         expect(puts).toHaveLength(2);
         const aux = puts.filter((st) => JSON.stringify(st.raw).includes("AssetAuxiliary"));
         expect(aux).toHaveLength(1);
-        expect(aux[0].resources.every((r) => r.endsWith("/pipelines/*"))).toBe(true);
+        expect(
+            aux[0].resources.every((r) => r.endsWith("/pipelines/system-asset-data-catalog/*"))
+        ).toBe(true);
         const schemaWrite = puts.filter((st) => st !== aux[0]);
         expect(schemaWrite[0].resources.every((r) => r.endsWith("/*/catalog/schema.json"))).toBe(
             true
@@ -827,6 +829,7 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
                     expect(
                         r.endsWith("/catalog/*") ||
                             r.endsWith("/pipelines/*") ||
+                            r.endsWith("/pipelines/system-asset-data-catalog/*") ||
                             AUX_RUN_OBJECT.test(r) ||
                             schemaFile
                     ).toBe(true);
@@ -871,7 +874,7 @@ describe("the five later steps take the spec 3.5 catalogWrite row", () => {
             for (const st of glue) {
                 for (const r of st.resources) {
                     expect(r).toMatch(
-                        /:glue:.*:(catalog|database\/vams_data_catalog_[a-z0-9]+|table\/vams_data_catalog_[a-z0-9]+\/\*)$/
+                        /:glue:.*:(catalog|database\/vams_data_catalog_[a-z0-9]+|table\/vams_data_catalog_[a-z0-9]+\/(a_\*|file_index))$/
                     );
                 }
             }
@@ -963,7 +966,7 @@ describe("the Fargate job role", () => {
 });
 
 describe("the commit, report and end roles hold exactly their handlers' calls (Tasks 39 and 40)", () => {
-    test("commit: the seven Glue calls glueRegistration.py makes, on the add-on database only", () => {
+    test("commit: the Glue calls glueRegistration.py makes and their dependents, add-on database only", () => {
         const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
         const glue = [...actions(sts)].filter((a) => a.startsWith("glue:")).sort();
         expect(glue).toEqual(
@@ -972,8 +975,10 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
                 "glue:BatchDeletePartition",
                 "glue:BatchUpdatePartition",
                 "glue:CreateTable",
+                "glue:DeletePartition",
                 "glue:DeleteTable",
                 "glue:GetTable",
+                "glue:UpdatePartition",
                 "glue:UpdateTable",
             ].sort()
         );
@@ -989,7 +994,33 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
                 )
             )
         );
-        expect([...called].map((c) => `glue:${c}`).sort()).toEqual(glue);
+        // Each call's own action plus the actions Glue also authorises for it (live smoke D2).
+        const DEPENDENT: Record<string, string[]> = {
+            BatchUpdatePartition: ["UpdatePartition"],
+            BatchDeletePartition: ["DeletePartition"],
+        };
+        const needed = new Set<string>();
+        for (const c of called) {
+            needed.add(`glue:${c}`);
+            for (const d of DEPENDENT[c] ?? []) needed.add(`glue:${d}`);
+        }
+        expect([...needed].sort()).toEqual(glue);
+    });
+
+    test("commit: table calls only on the per-asset tables, partition calls only on file_index (review L2)", () => {
+        const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
+        const glue = sts.filter((st) => st.actions.some((a) => a.startsWith("glue:")));
+        expect(glue).toHaveLength(2);
+        const tables = glue.find((st) => st.actions.includes("glue:CreateTable"))!;
+        const partitions = glue.find((st) => st.actions.includes("glue:BatchCreatePartition"))!;
+        expect(tables.actions.some((a) => a.includes("Partition"))).toBe(false);
+        expect(partitions.actions.some((a) => a.endsWith("Table"))).toBe(false);
+        expect(tables.resources.filter((r) => r.includes(":table/"))).toEqual([
+            expect.stringMatching(/:table\/vams_data_catalog_[a-z0-9]+\/a_\*$/),
+        ]);
+        expect(partitions.resources.filter((r) => r.includes(":table/"))).toEqual([
+            expect.stringMatching(/:table\/vams_data_catalog_[a-z0-9]+\/file_index$/),
+        ]);
     });
 
     test("commit: lists only the catalog runs' prefix of the auxiliary bucket, and reads no asset row", () => {
@@ -1025,10 +1056,15 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
         expect(auxPuts).toEqual([]);
     });
 
-    test("pipelineEnd: the claim release (Query and DeleteItem on the catalog state) and nothing more", () => {
+    test("pipelineEnd: the claim release and the openRuns end stamp on the catalog state, nothing more", () => {
         const sts = fnStatements(commercial, "pipelineEnd.lambda_handler");
         const dynamo = [...actions(sts)].filter((a) => a.startsWith("dynamodb:")).sort();
-        expect(dynamo).toEqual(["dynamodb:DeleteItem", "dynamodb:Query"]);
+        expect(dynamo).toEqual([
+            "dynamodb:DeleteItem",
+            "dynamodb:GetItem",
+            "dynamodb:Query",
+            "dynamodb:UpdateItem",
+        ]);
         for (const st of sts.filter((x) => x.actions.some((a) => a.startsWith("dynamodb:")))) {
             expect(st.resources.every(isTable("DatasetCatalogStateStorageTable"))).toBe(true);
         }

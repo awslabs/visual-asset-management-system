@@ -107,8 +107,8 @@ def test_pending_attributes_cleared_only_for_this_run(make, attributes, cleared,
 def test_skipped_claimed_sets_coverage_check_due(make):
     world = make()
     world.item("/imu/a.csv")
-    world.item("/imu/b.csv", table=None, status="skipped", reason="skippedClaimed", mode="skipped")
-    world.item("/imu/c.csv", table=None, status="skipped", reason="skippedClaimed", mode="skipped")
+    world.item("/imu/b.csv", table=None, status="skipped", reason="skippedClaimed")
+    world.item("/imu/c.csv", table=None, status="skipped", reason="skippedClaimed")
     result = world.commit()
     assert result["commit"]["counts"]["skippedClaimed"] == 2
     assert world.record()["coverageCheckDue"] is True
@@ -350,7 +350,7 @@ def test_quota_marks_the_table_failed(make):
 def test_every_table_incompatible_records_schema_incompatible(make):
     world = make(tables=(DATA,))
     world.item("/data/a.csv", table=None, status="failed", reason="schemaIncompatible", mode="inPlaceCheck")
-    world.items[-1]["tableNames"] = ["data"]
+    world.plan[-1]["tableNames"] = ["data"]
     result = world.commit()
     assert result["commit"]["tables"] == [{"table": "data", "source": "inPlace", "action": "deregistered",
                                            "rows": 0, "reason": "schemaIncompatible"}]

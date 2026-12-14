@@ -49,7 +49,12 @@ _PARTITION_VALUE = re.compile(r"^[0-9a-f]{32}$")
 
 
 class GlueRegistrationError(Exception):
-    """Base of the errors below."""
+    """Base of the errors below. ``code`` is the Glue error code and ``operation`` the API operation (both safe to
+    log: neither names a table, a key or a value)."""
+
+    def __init__(self, code: str = "", operation: str = ""):
+        super().__init__(code)
+        self.code, self.operation = code, operation
 
 
 class GuardFailed(GlueRegistrationError):
@@ -60,6 +65,11 @@ class GlueTableQuotaExceeded(GlueRegistrationError):
     """``ResourceNumberLimitExceededException``: the table is reported ``failed``, the other tables commit."""
 
 
+class GlueTableRejected(GlueRegistrationError):
+    """``InvalidInputException``: Glue refused this table's input. The table is reported ``failed``, the other tables
+    commit (like a quota refusal)."""
+
+
 class GlueCatalogAccessDenied(GlueRegistrationError):
     """``AccessDeniedException``: the role cannot use this account's Glue Data Catalog."""
 
@@ -67,13 +77,15 @@ class GlueCatalogAccessDenied(GlueRegistrationError):
 class GluePartitionError(GlueRegistrationError):
     """A batch partition call answered a non-empty ``Errors`` list. ``codes`` holds the Glue error codes only."""
 
-    def __init__(self, codes: Iterable[str]):
+    def __init__(self, codes: Iterable[str], operation: str = ""):
         self.codes = sorted(set(codes))
-        super().__init__("a partition call failed: " + ",".join(self.codes))
+        super().__init__(",".join(self.codes), operation)
 
 
 class GlueTableInputInvalid(ValueError):
     """A table declaration cannot be registered (a name or type that fails the Glue rules). Never echoes a value."""
+
+    code, operation = "GlueTableInputInvalid", "build_table_input"
 
 
 def _code(error: ClientError) -> str:
@@ -82,13 +94,27 @@ def _code(error: ClientError) -> str:
 
 def _mapped(error: ClientError) -> Exception:
     code = _code(error)
-    if code == "ResourceNumberLimitExceededException":
-        return GlueTableQuotaExceeded(code)
-    if code == "AccessDeniedException":
-        return GlueCatalogAccessDenied(code)
-    if code == "ConcurrentModificationException":
-        return GuardFailed(code)
+    operation = getattr(error, "operation_name", "") or ""
+    for name, kind in (("ResourceNumberLimitExceededException", GlueTableQuotaExceeded),
+                       ("AccessDeniedException", GlueCatalogAccessDenied),
+                       ("InvalidInputException", GlueTableRejected),
+                       ("ConcurrentModificationException", GuardFailed)):
+        if code == name:
+            return kind(code, operation)
     return error
+
+
+def error_fields(error: BaseException) -> Dict[str, str]:
+    """The loggable fields of a Glue failure: the error type, the Glue error code and the operation. Never a table
+    name, a key, a Location or a message (a message can name the resource)."""
+    fields = {"errorType": type(error).__name__}
+    if isinstance(error, GluePartitionError):
+        fields.update(errorCode=",".join(error.codes), operation=error.operation)
+    elif isinstance(error, GlueRegistrationError):
+        fields.update(errorCode=getattr(error, "code", ""), operation=getattr(error, "operation", ""))
+    elif isinstance(error, ClientError):
+        fields.update(errorCode=_code(error), operation=getattr(error, "operation_name", "") or "")
+    return fields
 
 
 def glue_table_name(asset_key: str, table: str) -> str:
@@ -120,6 +146,18 @@ def _columns(decl: Dict[str, Any]) -> List[Dict[str, str]]:
 def _csv_parameters(options: Dict[str, Any]) -> Dict[str, str]:
     return {"separatorChar": options.get("separatorChar", ","), "quoteChar": options.get("quoteChar", '"'),
             "escapeChar": options.get("escapeChar", "\\")}
+
+
+def check_serde_parameters(table_input: Dict[str, Any]) -> None:
+    """Raise ``GlueTableInputInvalid`` unless every SerDe parameter is one printable character (the CSV separator,
+    quote and escape) and the header count is ``"1"`` (review L4)."""
+    descriptor = table_input.get("StorageDescriptor") or {}
+    for value in ((descriptor.get("SerdeInfo") or {}).get("Parameters") or {}).values():
+        if not isinstance(value, str) or len(value) != 1 or not value.isprintable():
+            raise GlueTableInputInvalid("a SerDe parameter is not one printable character")
+    header = (table_input.get("Parameters") or {}).get("skip.header.line.count")
+    if header not in (None, "1"):
+        raise GlueTableInputInvalid("the header line count is not 1")
 
 
 def build_table_input(name: str, table_decl: Dict[str, Any], location: str) -> Dict[str, Any]:
@@ -254,7 +292,7 @@ def swap_file_index_partition(glue: Any, database_name: str, db_key: str, asset_
     if errors and set(_error_codes(errors)) == {switch}:
         errors = other()
     if errors:
-        raise GluePartitionError(_error_codes(errors))
+        raise GluePartitionError(_error_codes(errors), "BatchUpdatePartition" if exists else "BatchCreatePartition")
 
 
 def delete_table(glue: Any, database_name: str, table_name: str) -> None:
@@ -279,7 +317,7 @@ def delete_partition(glue: Any, database_name: str, db_key: str, asset_key: str)
         raise _mapped(error)
     codes = [code for code in _error_codes(errors) if code != "EntityNotFoundException"]
     if codes:
-        raise GluePartitionError(codes)
+        raise GluePartitionError(codes, "BatchDeletePartition")
 
 
 def delete_asset_registration(glue: Any, database_name: str, db_key: str, asset_key: str,
