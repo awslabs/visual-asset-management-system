@@ -93,6 +93,14 @@ sys.path.append(os.path.abspath('backend'))
 sys.path.append(os.path.abspath('backend/backend'))
 sys.path.append(os.path.abspath('tests/mocks'))
 
+# No test sends a real AWS request: one that no stub answered is refused before it leaves the host
+# (tests/awsRequestGuard.py), and the test that sent it fails. Installed before the early loads below
+# build any client, so the module-client defaults (tests/moduleClientStubs.py) reach every client.
+from tests import awsRequestGuard, moduleClientStubs
+
+awsRequestGuard.install()
+moduleClientStubs.install()
+
 # Create backend directory structure for imports
 backend_path = os.path.join(os.path.dirname(__file__), 'backend')
 if not os.path.exists(backend_path):
@@ -172,49 +180,43 @@ sys.modules['models.common'].log_errors = import_module_from_path_early(
 import pytest
 from unittest.mock import MagicMock
 
-import botocore.client
-import botocore.exceptions
-
-from tests import cloudWatchLogsGuard
-
-# No test sends a CloudWatch Logs request: one that no stub answered is refused before it leaves the
-# host (tests/cloudWatchLogsGuard.py), and the test that sent it fails.
-cloudWatchLogsGuard.install()
-
 
 @pytest.fixture(autouse=True)
-def _no_unstubbed_cloudwatch_logs_request():
-    first = len(cloudWatchLogsGuard.refused_requests)
+def _no_unstubbed_aws_request():
+    first = len(awsRequestGuard.refused_requests)
     yield
-    refused = cloudWatchLogsGuard.refused_requests[first:]
+    refused = awsRequestGuard.claim(first)
     if refused:
-        pytest.fail("the test sent CloudWatch Logs requests that no stub answered (refused, not sent): "
-                    + "; ".join(refused), pytrace=False)
+        pytest.fail("the test sent AWS requests that no stub answered (refused, not sent): "
+                    + "; ".join(str(entry) for entry in refused), pytrace=False)
 
 
-# The workflow error handler and the execution service read a run's log through their module-level
-# Logs client (FilterLogEvents), on paths many workflow and compliance tests reach without stubbing it.
-# Unless a test patches it, that client answers as for a missing log group, which both modules treat
-# as non-critical.
-_EXECUTION_LOG_READING_MODULES = (
-    'backend.backend.handlers.workflows.sfn.handleExecutionError',
-    'backend.backend.handlers.workflows.executionService',
-)
-
-
-def _no_execution_log_group(**kwargs):
-    raise botocore.exceptions.ClientError(
-        {"Error": {"Code": "ResourceNotFoundException", "Message": "The specified log group does not exist."}},
-        "FilterLogEvents")
-
-
+# Module-level clients that handler tests reach on non-critical paths without stubbing them answer as
+# for a missing resource, unless the test stubs them itself (tests/moduleClientStubs.py).
 @pytest.fixture(autouse=True)
-def _execution_log_reads_find_no_log_group(monkeypatch):
-    for name in _EXECUTION_LOG_READING_MODULES:
-        client = getattr(sys.modules.get(name), 'logs_client', None)
-        if isinstance(client, botocore.client.BaseClient):
-            monkeypatch.setattr(client, 'filter_log_events', _no_execution_log_group)
-    yield
+def _module_clients_find_no_resource():
+    with moduleClientStubs.active():
+        yield
+
+
+# A refused request that no test claimed (sent during collection, by a module or session fixture, or by
+# a thread that outlived its test) fails the run, under pytest-xdist as well.
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    awsRequestGuard.collect_worker_entries(node)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    awsRequestGuard.finish_session(session)
+
+
+def pytest_terminal_summary(terminalreporter):
+    unclaimed = awsRequestGuard.unclaimed_descriptions()
+    if unclaimed:
+        terminalreporter.section("AWS requests sent outside a test (refused, not sent)", red=True)
+        for entry in unclaimed:
+            terminalreporter.line(entry)
+
 
 @pytest.fixture(autouse=True)
 def setup_mock_imports():

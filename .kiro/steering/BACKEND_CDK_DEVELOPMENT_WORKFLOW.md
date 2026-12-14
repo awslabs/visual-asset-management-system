@@ -3287,14 +3287,17 @@ around every test by an autouse fixture in `tests/conftest.py`; a new cache ther
 it. Fix an order-dependent test rather than skipping it. Details:
 `backend/tests/CLAUDE.md`, "Running in parallel".
 
-#### **No Test Sends a CloudWatch Logs Request**
+#### **No Test Sends a Real AWS Request**
 
-`tests/cloudWatchLogsGuard.py`, installed by the root `backend/conftest.py`, refuses every CloudWatch Logs
-request that neither moto nor a `Stubber` answered, at `botocore.endpoint.Endpoint._send`, and an autouse
-fixture fails the test that sent it. Stub the Logs client the code path uses. Unless a test patches it, the
-`logs_client` of `handleExecutionError.py` and `executionService.py` answers `FilterLogEvents` as for a missing
-log group. The early `common.tagScope` load binds `models.common.log_errors` to the mock audit module. Other
-services are not guarded yet. Details: `backend/tests/CLAUDE.md`, "Root `conftest.py`".
+`tests/awsRequestGuard.py`, installed by the root `backend/conftest.py`, refuses every botocore request, to any
+service, that neither moto nor a `Stubber` answered, at `botocore.endpoint.Endpoint._send`. An autouse fixture
+fails the test that sent it, naming the service and operation; a request no test claimed (collection, a module
+or session fixture, a thread that outlived its test) fails the run at session end, under `pytest-xdist` too.
+Loopback requests pass. Stub the client the code path uses. `tests/moduleClientStubs.py` lists the module-level
+clients that handler tests reach on non-critical paths: unless a test stubs them, each listed operation answers
+as for a missing resource, after botocore's parameter validation and never while moto serves. The guard has
+no off switch: only its own tests delete the entries they add. The early `common.tagScope` load binds
+`models.common.log_errors` to the mock audit module. Details: `backend/tests/CLAUDE.md`, "Root `conftest.py`".
 
 #### **Mark a Temporary Test with `@pytest.mark.temporary`**
 
