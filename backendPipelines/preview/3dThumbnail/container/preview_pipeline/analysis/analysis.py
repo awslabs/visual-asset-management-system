@@ -12,8 +12,8 @@ load degrades to attributes-only with ``renderSkipped: "error"``. So does an inp
 (a text file named ``.las`` or ``.ply``, a STEP file with no geometry): the result carries no attributes and
 a warning naming the format and the error type. Only the reader calls are guarded (``_reading``); a fault
 in the attribute code after a successful read, and any other load fault, propagates: a missing library, a
-full disk, a referenced file outside the asset, or a COLLADA file whose DTD or entity the hardened parser
-refuses.
+full disk, a referenced file the asset resolver refuses (``RefusedReferenceError``, when a caller passes
+``asset_root``), or a COLLADA file whose DTD or entity the hardened parser refuses.
 """
 
 import contextlib
