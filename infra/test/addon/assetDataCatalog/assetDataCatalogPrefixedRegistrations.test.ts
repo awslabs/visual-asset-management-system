@@ -18,6 +18,19 @@ jest.setTimeout(900_000);
 
 const IN_ADDON_STACK = /AssetDataCatalogBuilderNestedStack/;
 
+/** The synth helper's own config type (its mutate callback's parameter). */
+type SynthConfig = Parameters<
+    NonNullable<NonNullable<Parameters<typeof synthTemplate>[1]>["mutate"]>
+>[0];
+
+/** One IAM policy statement as the template holds it. */
+interface IamStatement {
+    Effect?: string;
+    Action?: string | string[];
+    Resource?: unknown;
+    Condition?: unknown;
+}
+
 /** Prefixed registrations in several shapes: nested, with a leading slash, with regex metacharacters, root (config
  * validation requires the trailing slash). */
 const REGISTRATIONS = [
@@ -27,7 +40,7 @@ const REGISTRATIONS = [
     { bucket: "p10a-ext-root", prefix: "/", expected: "" },
 ];
 
-function withRegistrations(c: any, kms: boolean): void {
+function withRegistrations(c: SynthConfig, kms: boolean): void {
     enableAssetDataCatalog(c);
     if (kms) c.app.useKmsCmkEncryption.enabled = true;
     c.app.assetBuckets = c.app.assetBuckets ?? {};
@@ -42,16 +55,18 @@ function withRegistrations(c: any, kms: boolean): void {
 const handlerOf = (fn: Resource): string =>
     fn.properties.Handler ?? fn.properties.ImageConfig?.Command?.[0] ?? "";
 
-function statementsOfRole(s: SynthResult, roleId: string): any[] {
+function statementsOfRole(s: SynthResult, roleId: string): IamStatement[] {
     const inAddon = (rs: Resource[]) => rs.filter((r) => IN_ADDON_STACK.test(r.stack));
     const policies = inAddon([
         ...s.ofType("AWS::IAM::Policy"),
         ...s.ofType("AWS::IAM::ManagedPolicy"),
     ]).filter((p) => JSON.stringify(p.properties.Roles ?? []).includes(`"${roleId}"`));
-    return policies.flatMap((p) => (p.properties.PolicyDocument?.Statement ?? []) as any[]);
+    return policies.flatMap(
+        (p) => (p.properties.PolicyDocument?.Statement ?? []) as IamStatement[]
+    );
 }
 
-function functionStatements(s: SynthResult, handler: string): any[] {
+function functionStatements(s: SynthResult, handler: string): IamStatement[] {
     const fn = s
         .ofType("AWS::Lambda::Function")
         .filter((f) => IN_ADDON_STACK.test(f.stack) && handlerOf(f) === handler);
@@ -59,9 +74,9 @@ function functionStatements(s: SynthResult, handler: string): any[] {
     return statementsOfRole(s, fn[0].properties.Role["Fn::GetAtt"][0]);
 }
 
-const actionsOf = (st: any): string[] => ([] as string[]).concat(st.Action ?? []);
-const resourcesOf = (st: any): string[] =>
-    ([] as any[]).concat(st.Resource ?? []).map((r) => SynthResult.flatten(r));
+const actionsOf = (st: IamStatement): string[] => ([] as string[]).concat(st.Action ?? []);
+const resourcesOf = (st: IamStatement): string[] =>
+    ([] as unknown[]).concat(st.Resource ?? []).map((r) => SynthResult.flatten(r));
 
 const CELLS: [string, boolean, boolean][] = [
     ["default", false, false],
@@ -73,7 +88,7 @@ describe("prefixed external asset bucket registrations (P10a round 2 H1)", () =>
     test.each(CELLS)("%s: no Nag error anywhere in the app", (label, kms, fargate) => {
         const s = synthTemplate("commercial", {
             nag: true,
-            mutate: (c: any) => {
+            mutate: (c: SynthConfig) => {
                 withRegistrations(c, kms);
                 if (fargate) {
                     c.app.useGlobalVpc.enabled = true;
