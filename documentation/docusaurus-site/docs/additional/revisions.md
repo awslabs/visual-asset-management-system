@@ -62,6 +62,10 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Asset Data Catalog image build option** — the add-on option `catalog.useCodeBuild` (default `false`) builds the catalog pipeline's container image in AWS CodeBuild instead of with local Docker (issue #2530).
 -   **GenAI catalog-path excludes** — The SYSTEM GenAI metadata pipeline and its asset summary no longer take `/catalog/schema.json` and `/catalog/tables/*` at the asset root, in any letter case, as input (a dataset catalog's own files; the exclude does not check that the asset is catalogued, so a user's own files at those paths lose their GenAI runs too), and a workflow run that expands a whole asset or a folder into per-file records (`assetFileMetadata`) leaves out the files the workflow's `inputFileFilters.exclude` names, so a custom workflow with an exclude list gets fewer expanded records. (issue [#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 
+**Fixed:**
+
+-   **Registration prefixes checked for IAM characters** — An external asset bucket registration whose `baseAssetsPrefix` contains `*`, `?`, `${` (an IAM policy variable) or a control character is rejected during configuration validation, naming `baseAssetsPrefix`, because the prefix is used in IAM resource ARNs. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+
 ### 2.7.0
 
 **Release date:** 2026-12-18

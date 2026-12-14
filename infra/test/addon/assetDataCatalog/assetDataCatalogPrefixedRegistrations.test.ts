@@ -169,3 +169,37 @@ describe("prefixed external asset bucket registrations (P10a round 2 H1)", () =>
         }
     });
 });
+
+describe("the schema-file Nag suppression patterns (P10a review round 3 L2)", () => {
+    const patterns = CATALOG_SCHEMA_NAG_APPLIES_TO.map(({ regex }) => {
+        const body = regex.slice(1, regex.lastIndexOf("/"));
+        return new RegExp(body);
+    });
+    const covered = (finding: string): boolean => patterns.some((p) => p.test(finding));
+
+    test.each([
+        "Resource::<AssetBucketE94B8138.Arn>/*/catalog/schema.json",
+        "Resource::<referencetoStackAssetBucketE94B8138Arn.Arn>/assets/team-a/*/catalog/schema.json",
+        "Resource::arn:aws:s3:::my-bucket/*/catalog/schema.json",
+        "Resource::arn:aws-us-gov:s3:::my-bucket/raw/2024/*/catalog/schema.json",
+        "Resource::arn:aws-eusc:s3:::my-bucket/data.v1+(x)/*/catalog/schema.json",
+    ])("covers %s", (finding) => {
+        expect(covered(finding)).toBe(true);
+    });
+
+    test.each([
+        "Resource::<x*/Bucket.Arn>/*/catalog/schema.json",
+        "Resource::<Asset?Bucket.Arn>/*/catalog/schema.json",
+        "Resource::<AssetBucket.Arn>/assets/*/*/catalog/schema.json",
+        "Resource::<AssetBucket.Arn>/a?b/*/catalog/schema.json",
+        "Resource::<AssetBucket.Arn>/*",
+        "Resource::<AssetBucket.Arn>/*/catalog/*",
+        "Resource::<AssetBucket.Arn>/*/catalog/schema.json/extra",
+        "Resource::<Key.Arn>/*/catalog/schema.json",
+        "Resource::arn:aws:s3:::*/*/catalog/schema.json",
+        "Resource::arn:aws:s3:::my-bucket/assets/*/*/catalog/schema.json",
+        "Resource::*",
+    ])("does not cover %s", (finding) => {
+        expect(covered(finding)).toBe(false);
+    });
+});

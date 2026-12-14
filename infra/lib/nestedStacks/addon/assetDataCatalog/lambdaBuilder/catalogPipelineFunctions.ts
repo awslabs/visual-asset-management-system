@@ -304,7 +304,9 @@ export const CATALOG_SCHEMA_OBJECT_PATTERN = "*/catalog/schema.json";
  * position stays a finding.
  */
 export const CATALOG_SCHEMA_NAG_APPLIES_TO = [
-    { regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/schema\\.json$/g" },
+    {
+        regex: "/^Resource::<[^<>/\\*?]*Bucket[^<>/\\*?]*\\.Arn>/(?:[^\\*?]+/)?\\*/catalog/schema\\.json$/g",
+    },
     {
         regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/catalog/schema\\.json$/g",
     },
