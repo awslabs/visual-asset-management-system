@@ -442,6 +442,23 @@ def row_asset(record: Dict[str, Any], row: List[Any]) -> Tuple[Optional[str], Op
     return record.get("databaseId"), record.get("assetId")
 
 
+def resolve_in_place_path(path: Any, asset_row: Dict[str, Any], registration: Dict[str, Any],
+                          nested: Any = None) -> Optional[str]:
+    """The asset-relative path of a ``"$path"`` value of an in-place table, or ``None`` when the asset cannot name it:
+    not a string, a cell that may have been cut, outside the asset's bucket or folder, held by a nested asset, or
+    not canonical (an empty, ``.`` or ``..`` segment, a trailing slash). A9 resolves with this and A8 keeps a row of
+    an in-place files query only when it returns a path, so the two routes answer for the same files."""
+    if not isinstance(path, str) or len(path) >= MAX_CELL_CHARS:
+        return None
+    object_key = path_to_key(path, registration["bucketName"])
+    if object_key is None:
+        return None
+    if nested is not None and nested.holder(object_key) is not None:
+        return None
+    key = canonical_relative_key(asset_row, object_key, registration)
+    return key if isinstance(key, str) and is_canonical_relative_key(key) else None
+
+
 def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool],
                  asset_rows: Dict[Tuple[str, str], Optional[Dict[str, Any]]],
                  registration_by_asset: Dict[Tuple[str, str], Dict[str, Any]],
@@ -479,14 +496,9 @@ def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool]
             registration = registration_by_asset.get((row_db, row_asset_id))
             asset_row = asset_rows.get((row_db, row_asset_id))
             path = _cell_at(row, aliases, hidden["path"])
-            if registration is None or asset_row is None or not isinstance(path, str):
+            if registration is None or asset_row is None:
                 continue
-            object_key = path_to_key(path, registration["bucketName"])
-            if object_key is None:
-                continue
-            if nested is not None and nested.holder(object_key) is not None:
-                continue
-            key = canonical_relative_key(asset_row, object_key, registration)
+            key = resolve_in_place_path(path, asset_row, registration, nested)
         else:
             continue
         if not isinstance(key, str) or not is_canonical_relative_key(key):
@@ -525,33 +537,19 @@ def resolve_response(record: Dict[str, Any], page: ResultsPage, resolved: List[T
     return envelope
 
 
-_S3_PATH = re.compile(r"s3://([^/]+)/(.*)\Z", re.DOTALL)
-MAX_PATH_BUCKETS = 3
-
-
-def nested_path_mask(record: Dict[str, Any], rows: Sequence[List[Any]],
-                     nested_for_bucket: Callable[[str], Any]) -> List[bool]:
-    """For the rows of an in-place FILES query over one asset: whether each row's path lies outside every location
-    nested in the asset (True keeps the row). A row with no readable path, or in a bucket beyond the first
-    ``MAX_PATH_BUCKETS``, is dropped (closed). ``nested_for_bucket(bucket)`` returns that bucket's
-    ``NestedLocations`` of the asset. Rows of a query with no path column are all kept."""
+def in_place_path_mask(record: Dict[str, Any], rows: Sequence[List[Any]], asset_row: Dict[str, Any],
+                       registration: Optional[Dict[str, Any]], nested: Any = None) -> List[bool]:
+    """For the rows of an in-place FILES query over one asset: whether the asset can name each row's file
+    (``resolve_in_place_path``). The rows of such a query hold no visible cell, so the row count is all A8 returns,
+    and a count that included paths the asset does not own (a table registered over another asset's folder, a
+    nested asset's files) would tell how many objects that folder holds. A row the asset cannot name is dropped. With
+    no registration (a bucket that is not connected) no row is named. Rows of a query with no path column are all
+    kept."""
     aliases = record.get("aliases") or []
     path_alias = (record.get("hidden") or {}).get("path")
     if not path_alias:
         return [True] * len(rows)
-    lookups: Dict[str, Any] = {}
-    mask: List[bool] = []
-    for row in rows:
-        path = _cell_at(row, aliases, path_alias)
-        matched = _S3_PATH.match(path) if isinstance(path, str) else None
-        if matched is None:
-            mask.append(False)
-            continue
-        bucket = matched.group(1)
-        if bucket not in lookups:
-            if len(lookups) >= MAX_PATH_BUCKETS:
-                mask.append(False)
-                continue
-            lookups[bucket] = nested_for_bucket(bucket)
-        mask.append(lookups[bucket].holder(matched.group(2)) is None)
-    return mask
+    if registration is None:
+        return [False] * len(rows)
+    return [resolve_in_place_path(_cell_at(row, aliases, path_alias), asset_row, registration, nested) is not None
+            for row in rows]

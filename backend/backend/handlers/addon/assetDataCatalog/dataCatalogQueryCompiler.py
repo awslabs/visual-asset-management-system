@@ -47,6 +47,9 @@ MAX_CHUNKS_PER_QUERY = 5
 MAX_STATEMENT_BYTES = 250_000
 MAX_PARAMETER_CHARS = 1024
 MAX_CELL_CHARS = 2048
+# The SQL projects one character more than a cell may hold, so the result layer can tell a cell that was cut (it
+# holds MAX_CELL_CHARS + 1 characters) from one that fits exactly, and warn (``truncated:cells``).
+SQL_CELL_CHARS = MAX_CELL_CHARS + 1
 MAX_WIDE_PROJECTIONS = 16
 CMP_OPS = {"eq": "=", "ne": "<>", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
 # ``$`` also matches before a final newline, so both patterns are only ever applied with ``fullmatch``.
@@ -486,9 +489,9 @@ class _Emitter:
 def _wrap_projection(sql: str, hive: HiveType) -> Tuple[str, str]:
     """C9: the projected expression and the type name the response reports."""
     if hive.kind in ("string", "binary"):
-        return f"substr({sql}, 1, {MAX_CELL_CHARS})", "string" if hive.kind == "string" else "binary"
+        return f"substr({sql}, 1, {SQL_CELL_CHARS})", "string" if hive.kind == "string" else "binary"
     if hive.kind in ("array", "map", "struct"):
-        return f"substr(json_format(CAST({sql} AS JSON)), 1, {MAX_CELL_CHARS})", "string"
+        return f"substr(json_format(CAST({sql} AS JSON)), 1, {SQL_CELL_CHARS})", "string"
     return sql, _type_text(hive)
 
 
@@ -1123,7 +1126,7 @@ class _Expected:
 
     @staticmethod
     def _wrapped(tokens: List[SqlToken], kind: str) -> List[SqlToken]:
-        tail = [_COMMA, _number(1), _COMMA, _number(MAX_CELL_CHARS), _CLOSE]
+        tail = [_COMMA, _number(1), _COMMA, _number(MAX_CELL_CHARS + 1), _CLOSE]
         if kind in ("string", "binary"):
             return [_word("substr"), _OPEN, *tokens, *tail]
         if kind in ("array", "map", "struct"):

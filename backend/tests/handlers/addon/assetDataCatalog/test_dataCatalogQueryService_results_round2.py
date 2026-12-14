@@ -102,9 +102,9 @@ def test_a8_in_place_files_rows_in_a_nested_location_are_dropped(world):
                                ["garbage"], ["s3://elsewhere/a1/own.csv"]],
                          mode="files", aliases=("h2",), types=("varchar",), columns=[], hidden={"path": "h2"})
     body = body_of(world.run(a8(Q1)))
-    # The nested path and the unreadable one are dropped; a path in another bucket has no nested location of this
-    # asset to hit and is the table's own business (A9 refuses it: it is not the asset's bucket).
-    assert len(body["rows"]) == 2 and body["warnings"] == ["truncated:rows"]
+    # A8 keeps a row only when the asset can name its file, as A9 does: the nested path, the unreadable cell and
+    # the path in another bucket are dropped.
+    assert len(body["rows"]) == 1 and body["warnings"] == ["truncated:rows"]
 
 
 def test_a8_in_place_files_rows_with_no_nested_asset_are_kept(world):
@@ -114,18 +114,15 @@ def test_a8_in_place_files_rows_with_no_nested_asset_are_kept(world):
     assert len(body["rows"]) == 1 and body["warnings"] == []
 
 
-def test_nested_path_mask_bounds_the_buckets_it_looks_up():
+def test_in_place_path_mask_keeps_only_paths_the_asset_can_name():
     record = {"aliases": ["h2"], "hidden": {"path": "h2"}}
-    rows = [[f"s3://bucket{i}/k"] for i in range(5)]
-
-    class Nothing:
-        def holder(self, key):
-            return None
-
-    calls = []
-    mask = res.nested_path_mask(record, rows, lambda bucket: calls.append(bucket) or Nothing())
-    assert mask == [True, True, True, False, False] and len(calls) == res.MAX_PATH_BUCKETS
-    assert res.nested_path_mask({"aliases": ["c0"], "hidden": {}}, [[1]], lambda b: None) == [True]
+    asset = {"databaseId": D, "assetId": A, "assetLocation": {"Key": "a1/"}}
+    registration = {"bucketName": "vams-assets", "baseAssetsPrefix": "/"}
+    rows = [["s3://vams-assets/a1/ok.csv"], ["s3://vams-assets/a2/other.csv"], ["s3://other/a1/ok.csv"], [None],
+            ["s3://vams-assets/a1/" + "x" * 3000], ["s3://vams-assets/a1//x.csv"]]
+    assert res.in_place_path_mask(record, rows, asset, registration) == [True, False, False, False, False, False]
+    assert res.in_place_path_mask(record, rows, asset, None) == [False] * 6
+    assert res.in_place_path_mask({"aliases": ["c0"], "hidden": {}}, [[1]], asset, registration) == [True]
 
 
 def _in_place_table(world, source="inPlace"):
@@ -336,3 +333,69 @@ def test_a_file_index_row_whose_ids_disagree_is_dropped(world):
                          asset_id=None, aliases=("c0", "c1", "c2", "c3", "h0", "h1"), types=("varchar",) * 6,
                          columns=FILE_COLUMNS, hidden={"databaseId": "h0", "assetId": "h1"})
     assert [f["relativeFileKey"] for f in body_of(world.run(a9(Q1)))["files"]] == ["/y.csv"]
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Round 3: the cut cell warning (D1) and the A8 row count of an in-place files query (F2)
+# --------------------------------------------------------------------------------------------------------------
+
+def test_a_cell_over_2048_characters_is_cut_and_warned_in_a8(world):
+    """The SQL projects 2,049 characters (``SQL_CELL_CHARS``), so Athena returns one more than a cell may hold and
+    the result layer cuts it and says so; with 2,048 characters in SQL (the old projection) it never could."""
+    from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryCompiler as compiler
+    assert compiler.SQL_CELL_CHARS == compiler.MAX_CELL_CHARS + 1 == 2049
+    world.finished_query(rows=[["x" * 2049], ["y" * 2048], ["z"]])
+    body = body_of(world.run(a8(Q1)))
+    assert [len(row[0]) for row in body["rows"]] == [2048, 2048, 1]
+    assert body["warnings"] == ["truncated:cells"]
+
+
+def test_a_cell_of_exactly_2048_characters_is_not_a_cut(world):
+    world.finished_query(rows=[["y" * 2048]])
+    assert body_of(world.run(a8(Q1)))["warnings"] == []
+
+
+def test_a9_refuses_a_row_whose_cell_was_cut(world):
+    file_index_query(world, [[D, A, "/" + "k" * 2049, "v"], [D, A, "/ok.csv", "v"]])
+    assert [f["relativeFileKey"] for f in body_of(world.run(a9(Q1)))["files"]] == ["/ok.csv"]
+
+
+def test_a8_of_a_table_registered_over_another_assets_folder_names_no_rows(world):
+    """A table registered under a1 over b1's folder (not nested in a1): its files-mode rows are b1's objects. A9
+    drops them; A8 must not return one empty row per object either, or the row count tells how many b1 holds."""
+    world.asset("b1", assetLocation={"Key": "b1/"})
+    paths = [f"s3://vams-assets/b1/f{i}.csv" for i in range(7)]
+    world.finished_query(Q1, rows=[[p] for p in paths], mode="files", aliases=("h2",), types=("varchar",),
+                         columns=[], hidden={"path": "h2"})
+    world.finished_query(Q2, rows=[], mode="files", aliases=("h2",), types=("varchar",), columns=[],
+                         hidden={"path": "h2"})
+    mis, empty = body_of(world.run(a8(Q1))), body_of(world.run(a8(Q2)))
+    assert mis["rows"] == [] and mis["NextToken"] is None
+    assert {k: v for k, v in mis.items() if k != "warnings"} == {k: v for k, v in empty.items() if k != "warnings"}
+    assert body_of(world.run(a9(Q1))) == body_of(world.run(a9(Q2))) == {"files": [], "NextToken": None}
+
+
+def test_a8_in_place_files_rows_of_the_asset_are_still_served(world):
+    world.finished_query(rows=[["s3://vams-assets/a1/runs/a.csv"], ["s3://vams-assets/a1/b.csv"]], mode="files",
+                         aliases=("h2",), types=("varchar",), columns=[], hidden={"path": "h2"})
+    body = body_of(world.run(a8(Q1)))
+    assert len(body["rows"]) == 2 and body["warnings"] == []
+
+
+def test_a8_in_place_files_of_a_disconnected_bucket_serve_no_row_but_answer(world):
+    world.finished_query(rows=[["s3://vams-assets/a1/a.csv"]], mode="files", aliases=("h2",), types=("varchar",),
+                         columns=[], hidden={"path": "h2"})
+    world.register(retired=True)
+    response = world.run(a8(Q1))
+    assert response["statusCode"] == 200 and body_of(response)["rows"] == []
+
+
+def test_the_nested_rules_of_round_2_still_hold(world):
+    """A4 refuses a non-extract table with a nested asset, and A8 and A9 drop the nested asset's paths."""
+    world.table(A, "raw", source="inPlace")
+    nested_asset(world)
+    request = {"table": "raw", "select": [{"kind": "column", "ref": {"column": "i"}}], "limit": 10}
+    assert body_of(world.run(a4(request))) == NESTED
+    in_place_query(world, ["s3://vams-assets/a1/sub/b1/secret.csv", "s3://vams-assets/a1/own.csv"])
+    assert [f["relativeFileKey"] for f in body_of(world.run(a9(Q1)))["files"]] == ["/own.csv"]
+    assert len(body_of(world.run(a8(Q1)))["rows"]) == 1

@@ -1433,7 +1433,7 @@ Query parameters: `startingToken` (optional, the `NextToken` of the previous pag
         { "name": "size_bytes", "type": "bigint" }
     ],
     "rows": [
-        ["/runs/a.csv", 1730000000123456789],
+        ["/runs/a.csv", "1730000000123456789"],
         ["/runs/b.csv", null]
     ],
     "NextToken": "<token or null>",

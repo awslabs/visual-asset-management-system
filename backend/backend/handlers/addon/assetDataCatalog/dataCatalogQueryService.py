@@ -1422,12 +1422,16 @@ def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> re
         mask = [index in kept for index in range(len(rows))]
         dropped = page.dropped
         if record.get("assetId") is not None and (record.get("hidden") or {}).get("path"):
-            # An in-place files query: a path in a location nested in the asset is another asset's file.
+            # An in-place files query: keep a row only when the asset can name its file, as A9 does.
             asset_row = get_asset_record(asset_table, record["databaseId"], record["assetId"])
             if not asset_row:
                 return [False] * len(rows), True, page.quarantine_dropped
-            by_path = results.nested_path_mask(
-                record, rows, lambda bucket: _nested_locations_of(asset_row, bucket))
+            try:
+                registration = asset_bucket_details(asset_row, buckets_table=buckets_table)
+            except BucketNotConnectedError:
+                registration = None  # results are still served; the rows of such a query name no file
+            nested = _nested_locations_of(asset_row, registration["bucketName"]) if registration else None
+            by_path = results.in_place_path_mask(record, rows, asset_row, registration, nested)
             dropped = dropped or any(keep and not ok for keep, ok in zip(mask, by_path))
             mask = [keep and ok for keep, ok in zip(mask, by_path)]
         return mask, dropped, page.quarantine_dropped
