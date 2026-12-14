@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .apply import render_apply, render_audit, run_apply, run_audit
+from .apply import guard_plan, render_apply, render_audit, run_apply, run_audit
 from .aws import Aws, translate
 from .bundle import partition_for_region, read_bundle
 from .diff import diff_plans, render
@@ -149,9 +149,11 @@ def build_parser() -> argparse.ArgumentParser:
     finalize.add_argument("plan", help="plan file, or an export directory")
     finalize.add_argument("--out", required=True, help="finalized plan file to write (the review, mapping and manifest files go beside it)")
     finalize.add_argument("--stack", action="append", default=[], help="a stack of the plan to read (repeatable; default all stacks of the plan)")
+    finalize.add_argument("--plan-sha256", metavar="HEX", help="SHA-256 of the plan file you reviewed (instead of the manifest beside it)")
 
     narrow = sub.add_parser("narrow", parents=[common, aws_common], help="write the real identity pool id into the live trust documents (dry run unless --apply)")
     narrow.add_argument("plan", help="finalized plan file, or an export directory")
+    narrow.add_argument("--plan-sha256", metavar="HEX", help="SHA-256 of the plan file you reviewed (instead of the manifest beside it)")
     narrow.add_argument("--apply", action="store_true", dest="write", help="write to IAM")
     narrow.add_argument("--confirm", action="append", default=[], metavar="POOL_ID", help="identity pool id to confirm (once per pool)")
     narrow.add_argument("--out", help="with --apply: the narrowed plan file to write")
@@ -275,9 +277,12 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
 
 def cmd_diff(args: argparse.Namespace) -> int:
-    old, new = read_plan(plan_input(args.old)[0]), read_plan(plan_input(args.new)[0])
+    # A removal plan is a new plan with a fresh manifest, so every plan it is made from must match its own manifest,
+    # as `apply` would require: an edited plan is not turned into one `apply` accepts. A plain diff writes no plan.
+    read = (lambda path: read_verified_plan(path, None)) if args.removal_plan else read_plan
+    old, new = read(plan_input(args.old)[0]), read(plan_input(args.new)[0])
     result = diff_plans(old, new)
-    extra_old = [read_plan(plan_input(path)[0]) for path in args.extra_old]
+    extra_old = [read(plan_input(path)[0]) for path in args.extra_old]
     if args.out:
         write_text(Path(args.out), dumps(result))
     if args.removal_plan:
@@ -285,10 +290,17 @@ def cmd_diff(args: argparse.Namespace) -> int:
             refuse_other_deployment(earlier, new)
         marked = make_removal_plan(old, new, result, hashlib.sha256(dumps(old).encode("utf-8")).hexdigest(), extra_old)
         check_no_secrets(dumps(marked), "removal plan")
+        _guard_derived(marked)
         _write_plan_files(marked, args.removal_plan, review=False)
     document = dict(result, ok=True, command="diff")
     _emit(args, document, render(result, args.check))
     return result["exitCode"]
+
+
+def _guard_derived(plan: dict) -> None:
+    """The trust guard on a plan that a command is about to write (offline): a derived plan never carries a refused trust."""
+    generated = plan["generatedFrom"]
+    guard_plan(plan, generated["account"], generated["partition"], tuple(plan.get("knownAudiences") or ()))
 
 
 def _aws(args: argparse.Namespace, plan: dict) -> Aws:
@@ -381,8 +393,10 @@ def cmd_audit(args: argparse.Namespace) -> int:
 
 def cmd_finalize(args: argparse.Namespace) -> int:
     args.plan, _exported = plan_input(args.plan)
-    plan = read_plan(args.plan)
+    plan = read_verified_plan(args.plan, args.plan_sha256)  # the finalized plan gets a fresh manifest: check the input first
+    _guard_derived(plan)
     new_plan, summary = run_finalize(plan, _aws(args, plan), args.stack)
+    _guard_derived(new_plan)
     paths = _write_plan_files(new_plan, args.out)
     summary["files"] = {key: str(path) for key, path in sorted(paths.items())}
     _emit(args, summary, render_finalize(summary) + "".join(f"wrote {p}\n" for _k, p in sorted(summary["files"].items())))
@@ -391,11 +405,13 @@ def cmd_finalize(args: argparse.Namespace) -> int:
 
 def cmd_narrow(args: argparse.Namespace) -> int:
     args.plan, _exported = plan_input(args.plan)
-    plan = read_plan(args.plan)
+    plan = read_verified_plan(args.plan, args.plan_sha256)  # narrow writes trust documents and a new plan: check the input first
     if args.write and not args.out:
         raise UsageError("--apply needs --out: the narrowed plan file to write")
+    _guard_derived(plan)
     new_plan, result, code = run_narrow(plan, _aws(args, plan), write=args.write, confirmed=args.confirm)
     if new_plan is not None:
+        _guard_derived(new_plan)
         result["files"] = {key: str(path) for key, path in sorted(_write_plan_files(new_plan, args.out).items())}
     _emit(args, result, render_narrow(result) + "".join(f"wrote {p}\n" for _k, p in sorted(result.get("files", {}).items())))
     return code

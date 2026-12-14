@@ -24,6 +24,11 @@ USER_ROLE_LIST_KEY_ATTRIBUTE = "userListKey"
 USER_ROLE_LIST_PARTITION = "userRole"
 #: Attributes that exist only for the index; never part of an authorization object or a response.
 USER_ROLE_LIST_PRIVATE_ATTRIBUTES = (USER_ROLE_LIST_PARTITION_ATTRIBUTE, USER_ROLE_LIST_KEY_ATTRIBUTE)
+#: The time part of the key the deploy-time seed gives the rows it writes (the `admin` role of SYSTEM_USER and of
+#: `app.adminUserId`). The seed writes its row without reading the user's other rows, so the listing finds the
+#: seeded users by this value and moves their rows onto one key. Never change it: it equals
+#: `SEED_USER_LIST_KEY_TIME` in infra/lib/helper/seedCustomResource.ts, which an infra test pins.
+SEED_USER_LIST_KEY_TIME = "2026-12-03T00:00:00.000Z"
 
 
 def user_list_key(created_on: Optional[str], user_id: str) -> str:

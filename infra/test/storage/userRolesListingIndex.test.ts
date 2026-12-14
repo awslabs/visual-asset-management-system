@@ -16,6 +16,7 @@
  * partition template and with the KMS CMK on or off, so the Query needs no extra statement.
  */
 
+import { SEED_USER_LIST_KEY_TIME } from "../../lib/helper/seedCustomResource";
 import {
     SynthResult,
     TemplateName,
@@ -96,9 +97,25 @@ describe.each(TEMPLATES)("UserRolesStorageTable listing index (%s)", (name) => {
         for (const seed of seeds) {
             expect(seed).toContain('"allListPartition":{"S":"userRole"}');
             const userId = /"userId":\{"S":"([^"]+)"\}/.exec(seed)?.[1];
-            const createdOn = /"createdOn":\{"S":"([^"]+)"\}/.exec(seed)?.[1];
             expect(userId).toBeDefined();
-            expect(seed).toContain(`"userListKey":{"S":"${createdOn}#${userId}"}`);
+            expect(seed).toContain(`"userListKey":{"S":"${SEED_USER_LIST_KEY_TIME}#${userId}"}`);
+        }
+    });
+
+    test("a seeded row that already carries a listing key keeps it, so a re-run cannot split the user", () => {
+        const s = synth();
+        const seeds = s
+            .ofType("Custom::AWS")
+            .map((r) => SynthResult.flatten(r.properties.Create))
+            .filter(
+                (c) =>
+                    c.includes('"action":"putItem"') &&
+                    c.includes('"object__type":{"S":"userRole"}')
+            );
+        expect(seeds).toHaveLength(2);
+        for (const seed of seeds) {
+            expect(seed).toContain('"ConditionExpression":"attribute_not_exists(userListKey)"');
+            expect(seed).toContain('"ignoreErrorCodesMatching":"ConditionalCheckFailedException"');
         }
     });
 });
