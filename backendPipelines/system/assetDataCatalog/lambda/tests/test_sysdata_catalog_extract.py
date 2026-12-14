@@ -283,7 +283,7 @@ def test_in_place_check_writes_nothing(world):
     bad = document(dict(table("t", "csv", [("id", "bigint"), ("zz", "bigint")], ["data/*.csv"]), source="inPlace"))
     ok = world.extract_one(world.item("/data/a.csv", version, mode="inPlaceCheck", tables=["t"]), good)
     failed = world.extract_one(world.item("/data/a.csv", version, mode="inPlaceCheck", tables=["t"]), bad)
-    assert ok["status"] == "ok" and failed["status"] == "failed" and failed["reason"] == "schemaIncompatible"
+    assert ok["status"] == "ok" and failed["status"] == "failed" and failed["reason"] == "inPlaceHeaderMismatch"
     assert world.s3.named("put_object") == []
 
 

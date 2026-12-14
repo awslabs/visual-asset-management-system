@@ -23,8 +23,9 @@ Outcomes:
   budget or the memory ceiling), ``fileTooLargeForLambda`` or, on the Fargate extractor,
   ``fileTooLargeForExtractor``, ``sourceVersionMissing``, ``partNameCollision``). The file still
   gets its ``fileRow`` and ``fileIndexRow``, so it is catalogued with no rows and listed in the report.
-* ``failed`` with a reason: ``schemaIncompatible`` (an ``inPlaceCheck`` mismatch) or ``extractTimeout`` (the item
-  reached ``limits.seconds``).
+* ``failed`` with a reason: ``inPlaceHeaderMismatch`` (an ``inPlaceCheck`` of a CSV file whose header, named by
+  the inference rules, no longer gives the table's columns in order), ``schemaIncompatible`` (any other
+  ``inPlaceCheck`` mismatch) or ``extractTimeout`` (the item reached ``limits.seconds``).
 
 A transient read error (throttling, a timeout, a 5xx answer) is never a skip: ``ExtractReadError`` is raised, the
 step's retrier and then its Catch take it (``extractError``), and the file is planned again by the next run.
@@ -54,8 +55,9 @@ import catalogLayout
 import dataCatalogKeys
 from catalogConstants import (ITEM_STATUS_FAILED, ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_EXTRACT_LIMIT_EXCEEDED,
                               REASON_EXTRACT_TIMEOUT, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
-                              REASON_FILE_TOO_LARGE_FOR_LAMBDA, REASON_PART_NAME_COLLISION,
-                              REASON_SCHEMA_INCOMPATIBLE, REASON_SOURCE_VERSION_MISSING)
+                              REASON_FILE_TOO_LARGE_FOR_LAMBDA, REASON_IN_PLACE_HEADER_MISMATCH,
+                              REASON_PART_NAME_COLLISION, REASON_SCHEMA_INCOMPATIBLE,
+                              REASON_SOURCE_VERSION_MISSING)
 from catalogInference import (MCAP_CHANNEL_LIMIT, MCAP_CHUNK_BYTES_LIMIT, MCAP_MAGIC, MCAP_RECORD_LIMIT,
                               BAG_MAGIC, PARQUET_THRIFT_CONTAINER_LIMIT, PARQUET_THRIFT_STRING_LIMIT,
                               REASON_CSV_NO_HEADER, REASON_CSV_RAGGED, REASON_EMPTY_FILE, REASON_TRUNCATED,
@@ -675,22 +677,53 @@ def _csv_lines(path: str, deadline: _Deadline) -> Iterator[str]:
             yield line.decode("utf-8")
 
 
-def _csv_header_names(first: List[str], declared: List[str], lookup: Dict[str, str], deadline: _Deadline
-                      ) -> List[Optional[str]]:
+def csv_inferred_names(first: List[str], deadline: _Deadline) -> List[str]:
+    """The column names inference gives a CSV header (``catalogInference._name_columns`` over the raw cells,
+    the extractor's columns reserved), in the header's order."""
     if len(first) > CSV_HEADER_COLUMNS_LIMIT:
         raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
-    declared_names = set(declared)
     taken: set = set(EXTRACTOR_COLUMNS)
     counters: Dict[str, int] = {}
-    names: List[Optional[str]] = []
+    names: List[str] = []
     for position, cell in enumerate(first, start=1):
         if position % CHECK_EVERY_ROWS == 0:
             deadline.check()
-        exact = lookup.get(cell.strip().lower())
-        name = exact or sanitise_name_linear(cell.strip(), taken, position, counters)
+        name = sanitise_name_linear(cell, taken, position, counters)
         taken.add(name)
-        names.append(name if name in declared_names else None)
+        names.append(name)
     return names
+
+
+def _csv_header_names(first: List[str], declared: List[str], lookup: Dict[str, str], deadline: _Deadline
+                      ) -> List[Optional[str]]:
+    """The declared column each header cell feeds (``None`` for none): the name inference gives the cell, or
+    for a user-authored table a declared name equal to the trimmed, lower-cased cell. A declared column is fed
+    by one cell at most."""
+    declared_names = set(declared)
+    used: set = set()
+    names: List[Optional[str]] = []
+    for cell, inferred in zip(first, csv_inferred_names(first, deadline)):
+        name = inferred if inferred in declared_names else lookup.get(cell.strip().lower())
+        if name is None or name in used:
+            names.append(None)
+            continue
+        used.add(name)
+        names.append(name)
+    return names
+
+
+def _csv_reader(path: str, options: Dict[str, Any], deadline: _Deadline):
+    return csv.reader(_csv_lines(path, deadline), delimiter=options.get("separatorChar", ","),
+                      quotechar=options.get("quoteChar", '"'), escapechar=options.get("escapeChar"),
+                      strict=False)
+
+
+def _first_csv_row(reader) -> Optional[List[str]]:
+    """The first non-empty row (inference skips blank lines before the header too)."""
+    row = next(reader, None)
+    while row == []:
+        row = next(reader, None)
+    return row
 
 
 def _read_csv(path: str, table: Dict[str, Any], deadline: _Deadline) -> Iterator[Dict[str, Any]]:
@@ -701,11 +734,9 @@ def _read_csv(path: str, table: Dict[str, Any], deadline: _Deadline) -> Iterator
     previous_limit = csv.field_size_limit()
     csv.field_size_limit(CSV_FIELD_BYTES_LIMIT)
     try:
-        reader = csv.reader(_csv_lines(path, deadline), delimiter=options.get("separatorChar", ","),
-                            quotechar=options.get("quoteChar", '"'), escapechar=options.get("escapeChar"),
-                            strict=False)
+        reader = _csv_reader(path, options, deadline)
         try:
-            first = next(reader, None)
+            first = _first_csv_row(reader)
             if first is None:
                 return
             if header:
@@ -1284,28 +1315,36 @@ def _stamp_execution(s3: Any, bucket: str, key: str) -> Optional[str]:
     return metadata.get("vams-changeworkflowexecutionid")
 
 
-def _in_place_check(path: str, kind: str, table: Dict[str, Any], deadline: _Deadline) -> bool:
-    """True when the file holds every declared column (Parquet footer, CSV header, first JSON Lines object)."""
-    declared = {column["name"].lower() for column in table.get("columns") or []}
+def _in_place_check(path: str, kind: str, table: Dict[str, Any], deadline: _Deadline) -> Optional[str]:
+    """``None`` when the file still fits its ``inPlace`` table, else the failure reason. Parquet and JSON Lines
+    are read by name, so the footer or the first object must hold every declared column
+    (``schemaIncompatible``). CSV is read by position, so the header, named by the inference rules, must give
+    the declared columns in order; trailing extra columns are fine (``inPlaceHeaderMismatch``)."""
+    columns = [column["name"] for column in table.get("columns") or []]
+    declared = {name.lower() for name in columns}
     if kind == "parquet":
         schema = pq.ParquetFile(path, thrift_string_size_limit=PARQUET_THRIFT_STRING_LIMIT,
                                 thrift_container_size_limit=PARQUET_THRIFT_CONTAINER_LIMIT).schema_arrow
-        return declared <= {name.lower() for name in schema.names}
+        return None if declared <= {name.lower() for name in schema.names} else REASON_SCHEMA_INCOMPATIBLE
     if kind == "csv":
-        if not (table.get("csv") or {}).get("header", True):
-            return True
-        # The header through the bounded line reader: a newline-free file ends at CSV_LINE_BYTES_LIMIT as
-        # extractLimitExceeded instead of being read whole.
-        header = next(csv.reader(_csv_lines(path, deadline),
-                                 delimiter=(table.get("csv") or {}).get("separatorChar", ",")), [])
-        if len(header) > CSV_HEADER_COLUMNS_LIMIT:
-            raise _Skip(REASON_EXTRACT_LIMIT_EXCEEDED)
-        return declared <= {cell.strip().lower() for cell in header}
+        options = table.get("csv") or {}
+        if not options.get("header", True):
+            return None
+        # The header through the bounded line reader and the table's own reader options: a newline-free file
+        # ends at CSV_LINE_BYTES_LIMIT as extractLimitExceeded instead of being read whole.
+        previous_limit = csv.field_size_limit()
+        csv.field_size_limit(CSV_FIELD_BYTES_LIMIT)
+        try:
+            header = _first_csv_row(_csv_reader(path, options, deadline)) or []
+        finally:
+            csv.field_size_limit(previous_limit)
+        names = csv_inferred_names(header, deadline)
+        return None if names[:len(columns)] == columns else REASON_IN_PLACE_HEADER_MISMATCH
     if kind == "jsonl":
         for row in _read_jsonl(path, {"columns": [{"name": n} for n in declared]}, deadline):
-            return declared <= set(row)
-        return True
-    return True
+            return None if declared <= set(row) else REASON_SCHEMA_INCOMPATIBLE
+        return None
+    return None
 
 
 def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict[str, str], workdir: str,
@@ -1358,15 +1397,19 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
                                   limits.too_large_reason)
         identity = content_identity(head, sha256_hex)
         if mode == "inPlaceCheck":
+            reason = None
             try:
-                compatible = all(_in_place_check(path, kind, table, deadline) for table in tables)
+                for table in tables:
+                    reason = _in_place_check(path, kind, table, deadline)
+                    if reason is not None:
+                        break
             except (_Skip, _Timeout):
                 raise
             except Exception:  # noqa: BLE001 - an unreadable footer or header is an incompatible file
-                compatible = False
-            if compatible:
+                reason = REASON_SCHEMA_INCOMPATIBLE
+            if reason is None:
                 return finished(ITEM_STATUS_OK)
-            return finished(ITEM_STATUS_FAILED, REASON_SCHEMA_INCOMPATIBLE)
+            return finished(ITEM_STATUS_FAILED, reason)
         source_key = dataCatalogKeys.source_key(item["relativeFileKey"])
         writers = {table["name"]: PartWriter(table, source_key, workdir, limits) for table in tables}
         stats = _ContainerStats(topics={})

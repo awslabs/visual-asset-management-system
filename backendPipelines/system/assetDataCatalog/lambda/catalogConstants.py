@@ -125,6 +125,9 @@ REASON_FARGATE_JOB_FAILED = "fargateJobFailed"
 REASON_FARGATE_RESULT_MISSING = "fargateResultMissing"
 REASON_MAP_RESULT_UNREADABLE = "mapResultUnreadable"
 REASON_SCHEMA_INCOMPATIBLE = "schemaIncompatible"
+# An inPlace CSV file whose header, named by the inference rules, no longer gives the table's columns in order:
+# never final (the failed-file marker plans it again), since a schema edit or a corrected file fixes it.
+REASON_IN_PLACE_HEADER_MISMATCH = "inPlaceHeaderMismatch"
 # A file whose source version vanished between the plan and the extraction (deleted or replaced by a later write):
 # skipped, the coverage diff catalogs the new version.
 REASON_SOURCE_VERSION_MISSING = "sourceVersionMissing"

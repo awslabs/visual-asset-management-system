@@ -18,6 +18,8 @@ catalogued after it. A fresh marker is **final** (the file is left out as ``prev
   ``fargateJobFailed``): only after a retry failed on a fresh invocation (a cold Lambda or a Fargate job;
   ``freshRetryFailures``), or after ``FAILED_ATTEMPTS_MAX`` attempts, so a warm container's leftovers never make it
   final on their own;
+* ``naming`` (``inPlaceHeaderMismatch``, an ``inPlace`` CSV header that no longer names the table's columns in
+  order): never; the file is planned again by every run until the header or the schema is corrected;
 * ``transient`` (any other reason, such as ``extractError``): after ``FAILED_ATTEMPTS_MAX`` attempts.
 
 An asset keeps at most ``FAILED_MARKERS_MAX`` markers: beyond it the commit writes none and counts the rest (by
@@ -37,7 +39,9 @@ KIND_DATA = "data"
 KIND_LIMIT = "limit"
 KIND_RESOURCE = "resource"
 KIND_TRANSIENT = "transient"
+KIND_NAMING = "naming"
 DATA_FAILURES = ("schemaIncompatible",)
+NAMING_FAILURES = ("inPlaceHeaderMismatch",)
 LIMIT_FAILURES = ("fileTooLargeForLambda", "fileTooLargeForExtractor")
 RESOURCE_FAILURES = ("extractTimeout", "extractLimitExceeded", "fargateJobFailed")
 # Skips that are not a property of the file but of a bound: they get a marker, never a current FILE# row, so a
@@ -56,6 +60,8 @@ _VERSION: Optional[str] = None
 def failure_kind(reason: Optional[str]) -> str:
     if reason in DATA_FAILURES:
         return KIND_DATA
+    if reason in NAMING_FAILURES:
+        return KIND_NAMING
     if reason in LIMIT_FAILURES:
         return KIND_LIMIT
     if reason in RESOURCE_FAILURES:
@@ -107,6 +113,8 @@ def is_final(marker: Dict[str, Any]) -> bool:
     """Whether a fresh marker leaves the file out of the plan (the kinds in the module text)."""
     kind = marker.get("failureKind") or failure_kind(marker.get("failureReason"))
     attempts = int(marker.get("failedAttempts") or 0)
+    if kind == KIND_NAMING:
+        return False
     if kind in (KIND_DATA, KIND_LIMIT):
         return True
     if kind == KIND_RESOURCE:
