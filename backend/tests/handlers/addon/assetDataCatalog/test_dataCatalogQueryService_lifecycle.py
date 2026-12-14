@@ -24,7 +24,7 @@ from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryServ
 from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE
 
 from .query_lifecycle_world import (
-    A, AGG_BODY, CLAIMS, D, NOW, OTHER_CLAIMS, Q1, ROWS_BODY, SENSOR_COLUMNS, USER, a4, a6, a7_delete, a7_get, a8,
+    A, AGG_BODY, CLAIMS, D, NOW, OTHER_CLAIMS, Q1, ROWS_BODY, SENSOR_COLUMNS, USER, a4, a6, a7_delete, a7_get, a8, a9,
     body_of, client_error, event, make_world, rest_event)
 
 pytestmark = pytest.mark.unit
@@ -116,9 +116,10 @@ def test_invalid_path_ids_answer_400(world):
     assert response["statusCode"] == 400 and world.athena.started == []
 
 
-def test_a8_and_a9_still_answer_the_shell_404(world):
-    response = world.run(a8(Q1))
-    assert response["statusCode"] == 404 and body_of(response) == {"message": "Not Found"}
+def test_a8_and_a9_answer_an_unknown_query_with_the_query_404(world):
+    for request_event in (a8(Q1), a9(Q1)):
+        response = world.run(request_event)
+        assert response["statusCode"] == 404 and body_of(response) == NOT_FOUND
 
 
 # --------------------------------------------------------------------------------------------------------------
