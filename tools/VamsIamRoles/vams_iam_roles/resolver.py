@@ -88,6 +88,7 @@ NAME_PROPERTY = {
     "AWS::SNS::Topic": "TopicName",
     "AWS::Events::EventBus": "Name",
     "AWS::CodeBuild::Project": "Name",
+    "AWS::BedrockAgentCore::Runtime": "AgentRuntimeName",
 }
 
 
@@ -185,8 +186,22 @@ def _state_machine_pattern(logical_id: str) -> str:
     return logical_id + "-*"
 
 
-# (CloudFormation type, attribute) -> builder. A builder returns the ARN (or bare name or id).
-REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str]] = {
+# An AgentCore runtime id is `<AgentRuntimeName>-<10 alphanumeric characters>` and the ARN is
+# `arn:<partition>:bedrock-agentcore:<region>:<account>:runtime/<id>` (GetAgentRuntime: agentRuntimeArn and agentRuntimeId
+# patterns; Service Authorization Reference: resource type `runtime`). The name is a CloudFormation property that VAMS
+# sets to a literal; without a literal that fits the name pattern there is nothing to scope the ARN to, so no rule applies.
+AGENT_RUNTIME_NAME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_]{0,47}")
+
+
+def _agent_runtime_arn(c: _Ctx) -> str | None:
+    if c.literal is None or not AGENT_RUNTIME_NAME_RE.fullmatch(c.literal):
+        return None
+    return _arn(c, "bedrock-agentcore", f"runtime/{c.literal}-" + "?" * 10)
+
+
+# (CloudFormation type, attribute) -> builder. A builder returns the ARN (or bare name or id), or None when the
+# template does not give it what it needs (the reference is then an error).
+REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str | None]] = {
     ("AWS::DynamoDB::Table", "Arn"): lambda c: _arn(c, "dynamodb", f"table/{_name(c)}"),
     ("AWS::DynamoDB::Table", "StreamArn"): lambda c: _arn(c, "dynamodb", f"table/{_name(c)}/stream/*"),
     ("AWS::S3::Bucket", "Arn"): lambda c: f"arn:{c.partition}:s3:::{_bucket(c)}",
@@ -220,6 +235,7 @@ REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str]] = {
     # EFS: `Ref` is the id (`fs-<hex>`, `fsap-<hex>`), `Arn` of a file system is `...:file-system/<id>`. CloudFormation
     # generates every id, so the pattern is the id prefix. `finalize` puts the exact id of a file system in its place
     # (TYPE_WIDE_REFS); an access point id sits in a Condition value, which `finalize` does not rewrite, so it stays `fsap-*`.
+    ("AWS::BedrockAgentCore::Runtime", "AgentRuntimeArn"): _agent_runtime_arn,
     ("AWS::EFS::FileSystem", "Arn"): lambda c: _arn(c, "elasticfilesystem", "file-system/fs-*"),
     ("AWS::EFS::FileSystem", "Ref"): lambda c: "fs-*",  # an id inside a larger string
     ("AWS::EFS::AccessPoint", "Ref"): lambda c: "fsap-*",  # an id inside a larger string
@@ -322,7 +338,10 @@ class Resolver:
         if builder is None:
             self._errors.append(f"no rule for {found.type} attribute {attribute} (first seen at {where})")
             return None
-        return builder(self._ctx(path))
+        built = builder(self._ctx(path))
+        if built is None:
+            self._errors.append(f"{found.type} attribute {attribute} needs a literal name in the template, which {path!r} does not have (first seen at {where})")
+        return built
 
     # ---- strings and intrinsics ----------------------------------------------------------------------
 
