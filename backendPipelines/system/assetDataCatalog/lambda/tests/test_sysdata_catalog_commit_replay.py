@@ -297,3 +297,139 @@ def test_a_tampered_undo_record_cannot_write_another_attribute(make):
     with pytest.raises(ValueError):
         guarded.undo_asset_record(world.states, "db1", "a1", world.execution,
                                   {"set": {}, "absent": ["state"], "openRun": dict(entry, executionId="other")})
+
+
+# -- Round 4: D7, the undo's own failures, F15 -------------------------------------------------------------------
+
+def run_to_undo(world, state):
+    for retry in range(world.module.REPLAY_MAX_RETRIES):
+        with pytest.raises(world.module.CommitReplayPending):
+            world.commit(state, retry=retry)
+    return world.commit(state, retry=world.module.REPLAY_MAX_RETRIES)
+
+
+def deny_row_deletes(world):
+    """Every DynamoDB batch write is denied from now on (the live fault of smoke F)."""
+    real = world.states
+
+    class Denied:
+        def __getattr__(self, name):
+            if name == "batch_writer":
+                def refuse(*a, **k):
+                    raise client_error("AccessDeniedException", "BatchWriteItem")
+                return refuse
+            return getattr(real, name)
+    world.module.state_table = Denied()
+
+
+def test_an_undo_whose_row_delete_is_denied_still_undoes_the_guard_and_ends_recorded(make):
+    world = committed_world(make)
+    fail_rows(world, 99)
+    state = world.state()
+    for retry in range(world.module.REPLAY_MAX_RETRIES):
+        with pytest.raises(world.module.CommitReplayPending):
+            world.commit(state, retry=retry)
+    deny_row_deletes(world)
+    result = world.commit(state, retry=world.module.REPLAY_MAX_RETRIES)
+    assert result["outcome"]["error"] == "DataCatalogCommitFailed"
+    record = world.record()
+    assert "lastCatalogExecutionId" not in record and record["coverageCheckDue"] is True
+    assert record["undoRowsIntent"].endswith("catalog-commit/intent.json")
+    assert "commitLeaseOwner" not in record
+
+
+def test_the_next_commit_takes_back_the_rows_an_undo_left(make):
+    world = committed_world(make)
+    old_row = dict(world.row("TABLE#imu"))
+    real_write = world.module.guardedCommit.write_committed_rows
+    fail_rows(world, 99)
+    state = world.state()
+    # rows partly written: a FILE# row of the run exists when the undo starts and its delete is denied
+    for retry in range(world.module.REPLAY_MAX_RETRIES):
+        with pytest.raises(world.module.CommitReplayPending):
+            world.commit(state, retry=retry)
+    world.states.put_item(Item={"databaseId:assetId": "db1:a1", "recordKey": "TABLE#imu",
+                                "glueTableName": old_row["glueTableName"], "source": "extract",
+                                "location": "catalog/tables/imu/bbbbbbbbbbbb/", "columnsHash": "x", "partCount": 1})
+    deny_row_deletes(world)
+    world.commit(state, retry=world.module.REPLAY_MAX_RETRIES)
+    world.module.state_table = world.states
+    world.module.guardedCommit.write_committed_rows = real_write
+    assert "undoRowsIntent" in world.record() and world.row("TABLE#imu")["location"].endswith("bbbbbbbbbbbb/")
+    # A later run (another execution) heals first: the committed TABLE# row is back and the marker is gone.
+    world.module._Commit(world.state(), 0)._heal_undone_rows(world.record())  # noqa: SLF001
+    assert "undoRowsIntent" not in world.record()
+    assert dict(world.row("TABLE#imu"))["location"] == old_row["location"]
+
+
+def test_an_undo_that_cannot_be_trusted_finishes_forward_as_a_recorded_exit(make):
+    """Appended parts no longer tracked (the old CommitUndoRefused): the run is finished forward, never raised."""
+    world = committed_world(make)
+    fail_rows(world, 3)  # the run and its two replays fail; the finish-forward row write then works
+    state = world.state()
+    for retry in range(world.module.REPLAY_MAX_RETRIES):
+        with pytest.raises(world.module.CommitReplayPending):
+            world.commit(state, retry=retry)
+    key = "pipelines/system-asset-data-catalog/exec-2/catalog-commit/intent.json"
+    intent = world.aux_json(key)
+    intent["appendTables"] = ["imu"]  # the run is not in appendPendingRunIds
+    world.raw.put_object(Bucket="aux-bucket", Key=key, Body=json.dumps(intent))
+    result = world.commit(state, retry=world.module.REPLAY_MAX_RETRIES)
+    assert result["commit"]["outcome"] == "committed"
+    assert world.record()["lastCatalogExecutionId"] == world.execution
+
+
+def test_an_undo_refused_that_cannot_finish_forward_is_a_recorded_failure(make):
+    world = committed_world(make)
+    fail_rows(world, 99)
+    state = world.state()
+    for retry in range(world.module.REPLAY_MAX_RETRIES):
+        with pytest.raises(world.module.CommitReplayPending):
+            world.commit(state, retry=retry)
+    key = "pipelines/system-asset-data-catalog/exec-2/catalog-commit/intent.json"
+    intent = world.aux_json(key)
+    intent["appendTables"] = ["imu"]
+    world.raw.put_object(Bucket="aux-bucket", Key=key, Body=json.dumps(intent))
+    result = world.commit(state, retry=world.module.REPLAY_MAX_RETRIES)
+    assert result["outcome"]["error"] == "DataCatalogCommitFailed"
+    assert world.record()["coverageCheckDue"] is True
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda b: b["set"].update(state="deregistered"),
+    lambda b: b["set"].update(schemaHash=["x"]),
+    lambda b: b["set"].update(lastCatalogGeneration=True),
+    lambda b: b["set"].update(failureReason="NotACode"),
+    lambda b: b["set"].update(generation=0),
+    lambda b: b["absent"].append("openRuns"),
+    lambda b: b["openRun"].update(executionId="other"),
+    lambda b: b["tables"]["imu"].update(location="../../x/"),
+    lambda b: b["tables"]["imu"].update(extra="x"),
+    lambda b: b["tables"]["imu"].update(recordKey="TABLE#logs"),
+    lambda b: b["tables"]["imu"].update(glueTableName="a_x_imu"),
+    lambda b: b["tables"]["imu"]["glueTableInput"]["StorageDescriptor"].update(Location="s3://other/x/")])
+def test_a_tampered_undo_snapshot_is_refused_and_writes_nothing(make, mutate):
+    world = committed_world(make)
+    fail_rows(world, 3)
+    state = world.state()
+    for retry in range(world.module.REPLAY_MAX_RETRIES):
+        with pytest.raises(world.module.CommitReplayPending):
+            world.commit(state, retry=retry)
+    key = "pipelines/system-asset-data-catalog/exec-2/catalog-commit/intent.json"
+    intent = world.aux_json(key)
+    mutate(intent["before"])
+    world.raw.put_object(Bucket="aux-bucket", Key=key, Body=json.dumps(intent))
+    result = world.commit(state, retry=world.module.REPLAY_MAX_RETRIES)
+    # Not undone with the tampered values: finished forward from the validated rows, the claim stays the run's.
+    assert result["commit"]["outcome"] == "committed"
+    assert world.record()["lastCatalogExecutionId"] == world.execution and world.record()["state"] == "enabled"
+    assert "undoRowsIntent" not in world.record()
+
+
+def test_the_report_names_the_tables_a_healing_run_registered_again(pipeline):
+    seeded(pipeline)
+    lose_glue(pipeline)
+    state = pipeline.run("exec-2")
+    assert state["commit"]["outcome"] == "noChange"
+    entries = {t["table"]: t for t in state["commit"]["tables"]}
+    assert set(entries) == {"d", "e"} and all(t["action"] == "updated" for t in entries.values())

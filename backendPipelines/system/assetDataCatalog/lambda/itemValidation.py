@@ -318,6 +318,73 @@ def validate_table_names(names: Any) -> None:
         raise ResultInvalid("intent table names")
 
 
+# What the guard may have replaced on the ASSET record, and the type each value must have for an undo to write it back.
+UNDO_VALUE_TYPES = {"state": str, "lastCatalogExecutionId": str, "lastCatalogGeneration": int,
+                    "lastCatalogCompletedAt": str, "dateModified": str, "schemaHash": str, "schemaSource": str,
+                    "schemaVersionId": str, "failureReason": str, "failedFilesUncounted": dict,
+                    "coverageCheckDue": bool, "pendingWholeAssetRunId": str, "pendingWholeAssetReason": str,
+                    "pendingSince": str, "plannedAt": str, "pendingReprocessRunId": str,
+                    "pendingReprocessSince": str}
+_UNDO_STATES = ("enabling", "enabled")
+_TABLE_ROW_KEYS = {"recordKey", "glueTableName", "source", "location", "columnsHash", "partCount",
+                   "glueTableInput", "supersededLocations"}
+
+
+def validate_undo_before(before: Any, asset_key: str, location_prefix: str, execution_id: str) -> None:
+    """Raise ``ResultInvalid`` unless the ``before`` snapshot of an intent holds only what the guard replaced: ASSET
+    attributes of the known names and types (``state`` one of the two registered states), this run's own open-run
+    entry, and ``TABLE#`` rows of this asset's own shape (key, Glue name, relative location, input)."""
+    import glueRegistration
+    from catalogConstants import CATALOG_ERROR_CODES
+    if not isinstance(before, dict):
+        raise ResultInvalid("undo snapshot")
+    values, absent = before.get("set") or {}, before.get("absent") or []
+    if not isinstance(values, dict) or not isinstance(absent, list):
+        raise ResultInvalid("undo snapshot shape")
+    for name, value in values.items():
+        expected = UNDO_VALUE_TYPES.get(name)
+        if expected is None or isinstance(value, bool) != (expected is bool) or not isinstance(value, expected):
+            raise ResultInvalid("undo attribute")
+        if name == "state" and value not in _UNDO_STATES:
+            raise ResultInvalid("undo state")
+        if name == "failureReason" and value not in CATALOG_ERROR_CODES:
+            raise ResultInvalid("undo failure reason")
+        if isinstance(value, str) and len(value) > 1024:
+            raise ResultInvalid("undo value size")
+    if any(name not in UNDO_VALUE_TYPES for name in absent):
+        raise ResultInvalid("undo absent attribute")
+    entry = before.get("openRun")
+    if not isinstance(entry, dict) or entry.get("executionId") != execution_id or len(entry) > 12 or any(
+            not isinstance(v, (str, int)) or isinstance(v, bool) for v in entry.values()):
+        raise ResultInvalid("undo open run")
+    tables = before.get("tables") or {}
+    if not isinstance(tables, dict):
+        raise ResultInvalid("undo tables")
+    for name, row in tables.items():
+        if not isinstance(name, str) or not _TABLE.fullmatch(name) or not isinstance(row, dict) \
+                or set(row) - _TABLE_ROW_KEYS or row.get("recordKey") != f"TABLE#{name}":
+            raise ResultInvalid("undo TABLE# row")
+        location = row.get("location")
+        if not isinstance(location, str) or ".." in location or location.startswith("/") or len(location) > 1024:
+            raise ResultInvalid("undo TABLE# location")
+        if name == "file_index":
+            if row.get("glueTableName") != "file_index" or "glueTableInput" in row:
+                raise ResultInvalid("undo file_index row")
+        else:
+            if row.get("glueTableName") != glueRegistration.glue_table_name(asset_key, name):
+                raise ResultInvalid("undo TABLE# glue name")
+            check_table_input(row.get("glueTableInput"), asset_key, name, location_prefix, optional=True)
+        for field in ("columnsHash", "source"):
+            if field in row and not isinstance(row[field], str):
+                raise ResultInvalid("undo TABLE# field")
+        if "partCount" in row and (not isinstance(row["partCount"], int) or isinstance(row["partCount"], bool)):
+            raise ResultInvalid("undo TABLE# partCount")
+        for old in row.get("supersededLocations") or []:
+            if not isinstance(old, dict) or set(old) - {"location", "supersededAt"} \
+                    or not isinstance(old.get("location"), str):
+                raise ResultInvalid("undo superseded location")
+
+
 def check_table_input(table_input: Any, asset_key: str, name: str, location_prefix: str,
                       optional: bool = False) -> None:
     """Raise ``ResultInvalid`` unless ``table_input`` names this asset's table ``name`` and a Location under the

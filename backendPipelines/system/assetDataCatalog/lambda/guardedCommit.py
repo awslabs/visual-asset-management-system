@@ -99,8 +99,24 @@ UNDO_ATTRIBUTES = frozenset({"state", "lastCatalogExecutionId", "lastCatalogGene
                              "pendingReprocessSince"})
 
 
+# The ASSET attribute that names the intent object of a run whose rows are still to be taken back.
+UNDO_ROWS_ATTRIBUTE = "undoRowsIntent"
+
+
+def clear_undo_marker(state_table: Any, database_id: str, asset_id: str, uri: str) -> None:
+    """Remove the marker when it still names ``uri``."""
+    try:
+        state_table.update_item(Key=catalogState.asset_record_key(database_id, asset_id),
+                                UpdateExpression="REMOVE #m", ConditionExpression="#m = :u",
+                                ExpressionAttributeNames={"#m": UNDO_ROWS_ATTRIBUTE},
+                                ExpressionAttributeValues={":u": uri})
+    except ClientError as error:
+        if not _condition_failed(error):
+            raise
+
+
 def undo_asset_record(state_table: Any, database_id: str, asset_id: str, execution_id: str,
-                      before: Dict[str, Any]) -> bool:
+                      before: Dict[str, Any], rows_pending: Optional[str] = None) -> bool:
     """Take back the claim of ``execution_id``'s guarded update (live smoke E, D5): the attributes the guard set go
     back to the values it replaced (``before["set"]``) or are removed (``before["absent"]``), the run's ``openRuns``
     entry (``before["openRun"]``) is put back so the reconcile sweep still finds the run's folders, and
@@ -126,6 +142,12 @@ def undo_asset_record(state_table: Any, database_id: str, asset_id: str, executi
             continue
         names[f"#r{index}"] = attribute
         removes.append(f"#r{index}")
+    if rows_pending:
+        # The record that the run's rows still have to be taken back (``heal_undone_rows``): set in the same write
+        # as the undo, so there is no moment where the claim is gone and the marker is not.
+        names["#pend"] = UNDO_ROWS_ATTRIBUTE
+        values[":pend"] = rows_pending
+        sets.append("#pend = :pend")
     expression = "SET " + ", ".join(sets) + (" REMOVE " + ", ".join(removes) if removes else "")
     try:
         state_table.update_item(Key=catalogState.asset_record_key(database_id, asset_id), UpdateExpression=expression,
