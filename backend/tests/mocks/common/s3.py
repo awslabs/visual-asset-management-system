@@ -508,7 +508,7 @@ def is_object_version_archived(bucket, key, version_id=None, client=None):
         return False
 
 
-def validateS3AssetExtensionsAndContentType(bucket, prefixKey):
+def validateS3AssetExtensionsAndContentType(bucket, prefixKey, sniff_header=False):
     """Mock: always returns True (valid)."""
     return True
 

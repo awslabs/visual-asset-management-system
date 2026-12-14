@@ -367,7 +367,7 @@ def _run(first_attempt, with_preview=False, with_large=False, old_code_first=Fal
         p(uf, "bucket_region_for_name", return_value=REGION)
         p(uf, "get_database_details", return_value={"databaseId": DATABASE_ID})
         p(uf, "validateS3AssetExtensionsAndContentType",
-          side_effect=lambda _bucket, key: not (fail_upload_of and key.endswith(fail_upload_of)))
+          side_effect=lambda _bucket, key, **_kwargs: not (fail_upload_of and key.endswith(fail_upload_of)))
         p(uf, "determine_asset_type", return_value=".glb")
         p(uf, "send_subscription_email")
         p(uf, "log_file_upload")
