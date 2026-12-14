@@ -42,6 +42,7 @@ import catalogClaims
 import catalogClients
 import catalogCommit
 import catalogFailures
+import catalogInference
 import catalogLayout
 import catalogPlan
 import catalogState
@@ -230,6 +231,9 @@ class _Commit:
         self.file_index_swapped = False
         self.plan: Optional[catalogCommit.CommitPlan] = None
         self.table_rows: Dict[str, Dict[str, Any]] = {}
+        self.file_rows: Dict[str, List[Dict[str, Any]]] = {}
+        # inPlace and catalog tables this attempt registered, with their committed TABLE# row (None: new).
+        self.in_place_registered: Dict[str, Optional[Dict[str, Any]]] = {}
         self.registered_names: Set[str] = set()
         self.swap_time = int(time.time())
         self.location_prefix = f"s3://{self.bucket}/{self.root}"
@@ -282,12 +286,26 @@ class _Commit:
                 glue, s3, state_table, plan, record or {}, self.restore_run, database_name=GLUE_DATABASE_NAME,
                 table_rows=self.table_rows, new_prune_key=f"prune-{uuid.uuid4()}",
                 file_index_swapped=self.file_index_swapped, swapped_tables=self.swapped)
+            self._restore_in_place()
             self._send_cleanup()
             return True
         except Exception as error:
             logger.error("The compensation failed; the run stays in appendPendingRunIds",
                          errorType=type(error).__name__)
             return False
+
+    def _restore_in_place(self) -> None:
+        """Put back the inPlace and catalog tables this attempt registered (live smoke F1): a table that had no
+        committed row is deleted, one that had a row gets its committed ``glueTableInput`` again."""
+        for name, committed in sorted(self.in_place_registered.items()):
+            glue_name = glueRegistration.glue_table_name(self.asset_key, name)
+            stored = (committed or {}).get("glueTableInput")
+            if committed is None:
+                glueRegistration.delete_table(glue, GLUE_DATABASE_NAME, glue_name)
+            elif stored:
+                itemValidation.check_table_input(stored, self.asset_key, name, self.location_prefix)
+                glueRegistration.register_table(glue, GLUE_DATABASE_NAME, stored, exists=True)
+        self.in_place_registered = {}
 
     def _send_cleanup(self) -> None:
         delayedCleanup.send_delete_superseded(sqs, ASSET_SYNC_QUEUE_URL, self.database_id, self.asset_id,
@@ -326,6 +344,7 @@ class _Commit:
                 break  # the sweep pruned this run's entry: the commit cannot claim the asset
             file_rows, self.table_rows = guardedCommit.read_state_rows(state_table, self.database_id, self.asset_id,
                                                                       catalogFailures.FAILED_MARKERS_MAX)
+            self.file_rows = file_rows
             repeat = attempt > 0 or self.retry_count > 0 or self.run_id in (record.get("appendPendingRunIds") or ())
             result = self._attempt(attempt, record, index, document, kept, file_rows, counts, skips, hint_refresh,
                                    tables_to_deregister, repeat, generation_at_start)
@@ -420,14 +439,17 @@ class _Commit:
                     catalogCommit.rewrite_file_index({"s3": s3, "state": state_table}, self.run_for_plan, plan,
                                                      failed_tables)
                 self._swap_index(plan)
-        except glueRegistration.GuardFailed:
-            return None  # a stale VersionId is a failed guard: re-read and repeat
-        except glueRegistration.GlueCatalogAccessDenied:
+        except glueRegistration.GuardFailed as error:
+            logger.warning("A Glue table version was stale; the guard repeats", **glueRegistration.error_fields(error))
+            return None
+        except glueRegistration.GlueCatalogAccessDenied as error:
+            # The error code and operation make a denied call diagnosable (live smoke D2), with no table name.
+            logger.error("A Glue call was denied", **glueRegistration.error_fields(error))
             if not self.swapped and not (plan and plan.first_append_done):
                 return self._failure(ERROR_GLUE_CATALOG_ACCESS_DENIED, CAUSE_GLUE_DENIED, generation, counts, skips)
             return self._step_failed("register", plan, record, generation, counts, skips)
         except Exception as error:
-            logger.error("The Glue registration failed", errorType=type(error).__name__)
+            logger.error("The Glue registration failed", **glueRegistration.error_fields(error))
             return self._step_failed("register", plan, record, generation, counts, skips)
 
         writes = list(plan.write_list) if plan else []
@@ -505,6 +527,7 @@ class _Commit:
                                                 exists=True if committed is not None else None)
             except (glueRegistration.GlueTableQuotaExceeded, glueRegistration.GlueTableRejected,
                     glueRegistration.GlueTableInputInvalid) as refused:
+                logger.warning("Glue refused a table", **glueRegistration.error_fields(refused))
                 failed_tables.add(name)
                 entries.append(self._entry(name, decl, guardedCommit.ACTION_FAILED, 0, _refusal_reason(refused)))
                 continue
@@ -525,6 +548,13 @@ class _Commit:
                 entries.append(self._entry(name, decl, guardedCommit.ACTION_DEREGISTERED, 0,
                                            REASON_SCHEMA_INCOMPATIBLE))
                 continue
+            if decl.get("format") == "parquet" and ((checked is not None and checked["anyFailed"])
+                                                    or self._has_failed_file(decl, kept)):
+                # A file of an inPlace Parquet folder that does not read fails every query of the table (live
+                # smoke D4): the table is not registered over that folder until the file is fixed or removed.
+                entries.append(self._entry(name, decl, guardedCommit.ACTION_DEREGISTERED, 0,
+                                           guardedCommit.REASON_IN_PLACE_FILE_UNREADABLE))
+                continue
             committed = self.table_rows.get(name)
             relative = decl["location"]
             hash_now = _columns_hash(decl)
@@ -540,11 +570,13 @@ class _Commit:
                                                 exists=True if committed is not None else None)
             except (glueRegistration.GlueTableQuotaExceeded, glueRegistration.GlueTableRejected,
                     glueRegistration.GlueTableInputInvalid) as refused:
+                logger.warning("Glue refused a table", **glueRegistration.error_fields(refused))
                 failed_tables.add(name)
                 entries.append(self._entry(name, decl, guardedCommit.ACTION_FAILED, 0, _refusal_reason(refused)))
                 continue
             self.registered_names.add(name)
             self.swapped.add(name)
+            self.in_place_registered[name] = committed
             table_updates[name] = {"location": relative, "input": table_input, "append": False, "partCount": 0,
                                    "columnsHash": hash_now, "rows": 0}
             entries.append(self._entry(name, decl, guardedCommit.ACTION_UPDATED, 0))
@@ -567,6 +599,27 @@ class _Commit:
     def _entry(name: str, decl: Dict[str, Any], action: str, rows: int, reason: Optional[str] = None) -> Dict:
         return {"table": name, "source": decl.get("source"), "action": action, "rows": rows, "reason": reason}
 
+    def _has_failed_file(self, decl: Dict[str, Any], kept: List[Dict[str, Any]]) -> bool:
+        """Whether a failed-file marker names a file of this inPlace table that no newer catalogued version replaced:
+        a marker whose key has an ``ok`` item in this run, or a current ``FILE#`` row at another version, is a file
+        that was fixed."""
+        document = {"tables": [decl]}
+        fixed = {item["relativeFileKey"] for item in kept if item.get("status") == ITEM_STATUS_OK}
+        for key, rows in (self.file_rows or {}).items():
+            markers = [r for r in rows if str(r.get("recordKey", "")).startswith("FAILED#")]
+            if not markers or key in fixed:
+                continue
+            current = {r.get("versionId") for r in rows if str(r.get("recordKey", "")).startswith("FILE#")
+                       and r.get("state", "current") == "current"}
+            if current and all(m.get("versionId") not in current for m in markers):
+                continue
+            try:
+                if catalogInference.match_table(document, key) is not None:
+                    return True
+            except Exception:  # a key that does not match is not this table's
+                continue
+        return False
+
     def _rows_by_table(self, kept: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Rows this run wrote per extract table, and per inPlace table whether every checked file failed
         ``schemaIncompatible`` (``check:<table>``)."""
@@ -581,7 +634,8 @@ class _Commit:
         for name, group in checks.items():
             rows[f"check:{name}"] = {"failedAll": all(i.get("status") == ITEM_STATUS_FAILED
                                                        and i.get("reason") == REASON_SCHEMA_INCOMPATIBLE
-                                                       for i in group)}
+                                                       for i in group),
+                                     "anyFailed": any(i.get("status") != ITEM_STATUS_OK for i in group)}
         return rows
 
     def _swap_index(self, plan: catalogCommit.CommitPlan) -> None:
@@ -619,7 +673,8 @@ class _Commit:
                 if record_key.startswith("FILE#") and row.get("versionId") != version:
                     if row.get("state", "current") == "current":
                         rows.superseded_file_keys.append(record_key)
-                elif record_key.startswith("FAILED#") and row.get("versionId") == version:
+                elif record_key.startswith("FAILED#"):
+                    # The marker of this version, or of an older one this run replaced: the file is catalogued now.
                     rows.failed_delete_keys.append(record_key)
         for refresh in hint_refresh:
             rows.hint_refresh.append(refresh)

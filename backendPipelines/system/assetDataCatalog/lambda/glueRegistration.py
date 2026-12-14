@@ -49,7 +49,12 @@ _PARTITION_VALUE = re.compile(r"^[0-9a-f]{32}$")
 
 
 class GlueRegistrationError(Exception):
-    """Base of the errors below."""
+    """Base of the errors below. ``code`` is the Glue error code and ``operation`` the API operation (both safe to
+    log: neither names a table, a key or a value)."""
+
+    def __init__(self, code: str = "", operation: str = ""):
+        super().__init__(code)
+        self.code, self.operation = code, operation
 
 
 class GuardFailed(GlueRegistrationError):
@@ -72,13 +77,15 @@ class GlueCatalogAccessDenied(GlueRegistrationError):
 class GluePartitionError(GlueRegistrationError):
     """A batch partition call answered a non-empty ``Errors`` list. ``codes`` holds the Glue error codes only."""
 
-    def __init__(self, codes: Iterable[str]):
+    def __init__(self, codes: Iterable[str], operation: str = ""):
         self.codes = sorted(set(codes))
-        super().__init__("a partition call failed: " + ",".join(self.codes))
+        super().__init__(",".join(self.codes), operation)
 
 
 class GlueTableInputInvalid(ValueError):
     """A table declaration cannot be registered (a name or type that fails the Glue rules). Never echoes a value."""
+
+    code, operation = "GlueTableInputInvalid", "build_table_input"
 
 
 def _code(error: ClientError) -> str:
@@ -87,15 +94,27 @@ def _code(error: ClientError) -> str:
 
 def _mapped(error: ClientError) -> Exception:
     code = _code(error)
-    if code == "ResourceNumberLimitExceededException":
-        return GlueTableQuotaExceeded(code)
-    if code == "AccessDeniedException":
-        return GlueCatalogAccessDenied(code)
-    if code == "InvalidInputException":
-        return GlueTableRejected(code)
-    if code == "ConcurrentModificationException":
-        return GuardFailed(code)
+    operation = getattr(error, "operation_name", "") or ""
+    for name, kind in (("ResourceNumberLimitExceededException", GlueTableQuotaExceeded),
+                       ("AccessDeniedException", GlueCatalogAccessDenied),
+                       ("InvalidInputException", GlueTableRejected),
+                       ("ConcurrentModificationException", GuardFailed)):
+        if code == name:
+            return kind(code, operation)
     return error
+
+
+def error_fields(error: BaseException) -> Dict[str, str]:
+    """The loggable fields of a Glue failure: the error type, the Glue error code and the operation. Never a table
+    name, a key, a Location or a message (a message can name the resource)."""
+    fields = {"errorType": type(error).__name__}
+    if isinstance(error, GluePartitionError):
+        fields.update(errorCode=",".join(error.codes), operation=error.operation)
+    elif isinstance(error, GlueRegistrationError):
+        fields.update(errorCode=getattr(error, "code", ""), operation=getattr(error, "operation", ""))
+    elif isinstance(error, ClientError):
+        fields.update(errorCode=_code(error), operation=getattr(error, "operation_name", "") or "")
+    return fields
 
 
 def glue_table_name(asset_key: str, table: str) -> str:
@@ -273,7 +292,7 @@ def swap_file_index_partition(glue: Any, database_name: str, db_key: str, asset_
     if errors and set(_error_codes(errors)) == {switch}:
         errors = other()
     if errors:
-        raise GluePartitionError(_error_codes(errors))
+        raise GluePartitionError(_error_codes(errors), "BatchUpdatePartition" if exists else "BatchCreatePartition")
 
 
 def delete_table(glue: Any, database_name: str, table_name: str) -> None:
@@ -298,7 +317,7 @@ def delete_partition(glue: Any, database_name: str, db_key: str, asset_key: str)
         raise _mapped(error)
     codes = [code for code in _error_codes(errors) if code != "EntityNotFoundException"]
     if codes:
-        raise GluePartitionError(codes)
+        raise GluePartitionError(codes, "BatchDeletePartition")
 
 
 def delete_asset_registration(glue: Any, database_name: str, db_key: str, asset_key: str,

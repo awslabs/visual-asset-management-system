@@ -135,3 +135,5 @@ A query reads one asset or one database. The API decides the scope on every call
 ## Troubleshooting a stopped run
 
 A catalog run that was stopped, or that timed out, ends without its pipeline end step. Its files stay claimed for up to 6 hours (the claim expiry), so a run started in that time reports them as `skippedClaimed` and marks the asset for the coverage check. The stopped run no longer counts against the 20 runs an asset may have working after the same 6 hours. The reconcile sweep releases the claims and deletes the run's folders sooner once it runs; to catalog the files at once, start a reprocess after the claim expiry.
+
+An abort that reaches a catalog run after it finished leaves the workflow execution shown as aborted while the catalog holds the run's commit; the asset's Data Catalog status and its tables show what was committed.

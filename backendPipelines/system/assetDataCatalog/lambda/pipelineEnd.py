@@ -72,6 +72,22 @@ def _stamp_ended(state) -> None:
         logger.warning("Stamping the run's end failed", errorType=type(error).__name__)
 
 
+def _clear_reprocess(state) -> None:
+    """A run that ended with a failure clears the reprocess marker A3 set for its run id (live smoke F3), so the next
+    reprocess request starts a run instead of answering ``alreadyQueued`` for the marker window."""
+    run_id = (state.get("run") or {}).get("runId")
+    context = state.get("systemExecutionContext")
+    if not run_id and isinstance(context, dict):
+        run_id = context.get("runId")
+    if state_table is None or not run_id or not state.get("databaseId") or not state.get("assetId"):
+        return
+    try:
+        catalogState.clear_reprocess_markers(state_table, state["databaseId"], state["assetId"], run_id,
+                                             state.get("relativeFileKey"))
+    except Exception as error:  # never keeps the token from being reported; the marker window ends it
+        logger.warning("Clearing the reprocess marker failed", errorType=type(error).__name__)
+
+
 def lambda_handler(state, context):
     executionLogKeys.bind_execution_ids(logger, state)
     # Identifiers only: the state carries externalSfnTaskToken, so it is never rendered whole.
@@ -83,6 +99,8 @@ def lambda_handler(state, context):
     error = state.get("error")
     if error:
         _release_claims(state)
+    if error or outcome.get("status") == "failed":
+        _clear_reprocess(state)
     _stamp_ended(state)
     if not token:
         logger.warning("The state carries no task token; nothing to report")

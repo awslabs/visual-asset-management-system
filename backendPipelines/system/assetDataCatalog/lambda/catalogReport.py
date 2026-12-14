@@ -27,7 +27,7 @@ REPORT_KEYS = ("schemaVersion", "workflowExecutionId", "databaseId", "assetId", 
                "generation", "outcome", "schema", "tables", "files", "carryOverCopies", "writesOmitted",
                "outputsManifestOmitted", "durationMs", "skipped", "writes", "deletes")
 FILE_COUNT_KEYS = ("considered", "extracted", "reused", "checked", "indexOnly", "skippedAlreadyCatalogued",
-                   "skippedClaimed", "skippedTooLarge", "skippedSuperseded", "failed")
+                   "skippedClaimed", "skippedTooLarge", "skippedSuperseded", "skippedPreviouslyFailed", "failed")
 TABLE_ENTRY_KEYS = ("table", "source", "action", "rows", "reason")
 RECOMMEND_FARGATE_EXTRACTOR = "useFargateExtractor"
 WHOLE_ASSET_KEY = "/"

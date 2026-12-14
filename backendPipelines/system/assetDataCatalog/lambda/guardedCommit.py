@@ -37,6 +37,8 @@ ACTION_DEREGISTERED = "deregistered"
 REASON_QUOTA = "glueTableQuotaExceeded"
 # Glue refused the table's input (InvalidInputException), or the commit's own check of the input refused it.
 REASON_TABLE_REJECTED = "glueTableInputRejected"
+# An inPlace Parquet table with a file that does not read: not registered over the folder (live smoke D4).
+REASON_IN_PLACE_FILE_UNREADABLE = "inPlaceFileUnreadable"
 # A path the guard builds into an expression is one of these shapes (an attribute, an indexed attribute, or an
 # attribute of an indexed entry); the commit builds them from its own code and an integer index, never from input.
 _PATH = re.compile(r"^[A-Za-z][A-Za-z0-9]*(\[[0-9]{1,3}\])?(\.[A-Za-z][A-Za-z0-9]*)?$")

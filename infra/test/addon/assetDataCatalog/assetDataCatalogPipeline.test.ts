@@ -966,7 +966,7 @@ describe("the Fargate job role", () => {
 });
 
 describe("the commit, report and end roles hold exactly their handlers' calls (Tasks 39 and 40)", () => {
-    test("commit: the seven Glue calls glueRegistration.py makes, on the add-on database only", () => {
+    test("commit: the Glue calls glueRegistration.py makes and their dependents, add-on database only", () => {
         const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
         const glue = [...actions(sts)].filter((a) => a.startsWith("glue:")).sort();
         expect(glue).toEqual(
@@ -975,8 +975,10 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
                 "glue:BatchDeletePartition",
                 "glue:BatchUpdatePartition",
                 "glue:CreateTable",
+                "glue:DeletePartition",
                 "glue:DeleteTable",
                 "glue:GetTable",
+                "glue:UpdatePartition",
                 "glue:UpdateTable",
             ].sort()
         );
@@ -992,7 +994,17 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
                 )
             )
         );
-        expect([...called].map((c) => `glue:${c}`).sort()).toEqual(glue);
+        // Each call's own action plus the actions Glue also authorises for it (live smoke D2).
+        const DEPENDENT: Record<string, string[]> = {
+            BatchUpdatePartition: ["UpdatePartition"],
+            BatchDeletePartition: ["DeletePartition"],
+        };
+        const needed = new Set<string>();
+        for (const c of called) {
+            needed.add(`glue:${c}`);
+            for (const d of DEPENDENT[c] ?? []) needed.add(`glue:${d}`);
+        }
+        expect([...needed].sort()).toEqual(glue);
     });
 
     test("commit: table calls only on the per-asset tables, partition calls only on file_index (review L2)", () => {

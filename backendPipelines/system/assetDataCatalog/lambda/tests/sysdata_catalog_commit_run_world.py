@@ -55,6 +55,9 @@ class FakeGlue:
         self.partitions: Dict[tuple, Dict[str, Any]] = {}
         self.fail: Dict[str, List[Optional[Exception]]] = {}
         self.versions: Dict[str, int] = {}
+        # The shared file_index table's own Location, as the add-on stack creates it. Glue refuses to add a partition
+        # to a table without a Location (live smoke D1), and so does this fake.
+        self.file_index_location: Optional[str] = "s3://results-bucket/file_index/"
 
     def named(self, name):
         return [kwargs for called, kwargs in self.calls if called == name]
@@ -103,6 +106,8 @@ class FakeGlue:
 
     def batch_create_partition(self, **kwargs):
         self._hit("batch_create_partition", kwargs)
+        if not self.file_index_location:
+            raise client_error("InvalidInputException", "BatchCreatePartition")
         errors = []
         for partition in kwargs["PartitionInputList"]:
             values = tuple(partition["Values"])

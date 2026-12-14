@@ -8,6 +8,7 @@ between two writers has one winner. The backend's ``dataCatalogState.py`` owns t
 the constants below are restated here (a pipeline Lambda imports no backend module) and a test ties them.
 """
 
+import hashlib
 import time
 from typing import Any, Dict, List, Optional
 
@@ -157,6 +158,32 @@ def stamp_open_run_ended(table: Any, database_id: str, asset_id: str, execution_
             if not _condition_failed(error):
                 raise
     return False
+
+
+REPROCESS_RECORD_PREFIX = "REPROCESS#"
+
+
+def clear_reprocess_markers(table: Any, database_id: str, asset_id: str, run_id: Optional[str],
+                            relative_file_key: Optional[str] = None) -> None:
+    """Clear the reprocess markers A3 wrote for ``run_id`` once that run ended with a recorded failure (live smoke
+    F3): ``pendingReprocessRunId``/``pendingReprocessSince`` on the ``ASSET`` record and, for a single-file run, the
+    marker of its ``REPROCESS#`` record. Each update is conditioned on the marker naming this run, so a newer
+    request's marker is left alone; a marker that is gone is not an error."""
+    if not run_id:
+        return
+    keys = [asset_record_key(database_id, asset_id)]
+    if relative_file_key and relative_file_key != "/":
+        digest = hashlib.sha1(relative_file_key.encode("utf-8")).hexdigest()  # nosec B324 - a record key
+        keys.append({PARTITION_ATTRIBUTE: partition_key(database_id, asset_id),
+                     SORT_ATTRIBUTE: REPROCESS_RECORD_PREFIX + digest})
+    for key in keys:
+        try:
+            table.update_item(Key=key, UpdateExpression="REMOVE pendingReprocessRunId, pendingReprocessSince",
+                              ConditionExpression="pendingReprocessRunId = :r",
+                              ExpressionAttributeValues={":r": run_id})
+        except ClientError as error:
+            if not _condition_failed(error):
+                raise
 
 
 def set_planned_at(table: Any, database_id: str, asset_id: str, run_id: str, now_iso: str) -> bool:

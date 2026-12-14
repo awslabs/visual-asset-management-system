@@ -134,8 +134,9 @@ def test_a_tampered_intent_is_not_replayed(make):
     intent = json.loads(world.raw.get_object(Bucket=AUX, Key=key)["Body"].read())
     intent["rows"]["file_rows"][0]["recordKey"] = "ASSET"
     world.raw.put_object(Bucket=AUX, Key=key, Body=json.dumps(intent))
-    with pytest.raises(load_local("itemValidation").ResultInvalid):
+    with pytest.raises(ValueError) as raised:  # the handler's own copy of itemValidation.ResultInvalid
         world.commit(state, retry=1)
+    assert type(raised.value).__name__ == "ResultInvalid"
     assert world.record()["state"] == "enabled" and "lastCatalogExecutionId" in world.record()
 
 

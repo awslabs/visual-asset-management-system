@@ -77,7 +77,24 @@ export const CATALOG_COMMIT_GLUE_PARTITION_ACTIONS = [
     "BatchCreatePartition",
     "BatchUpdatePartition",
     "BatchDeletePartition",
+    // Actions Glue also authorises for the batch calls, which the Service Reference does not list
+    // (CATALOG_GLUE_DEPENDENT_ACTIONS).
+    "UpdatePartition",
+    "DeletePartition",
 ];
+
+/**
+ * The actions Glue authorises besides the one a call is named for. `BatchUpdatePartition` also needs
+ * `glue:UpdatePartition`: proven on a live deployment (P10b smoke D2: clone roles with the commit policy were denied
+ * `glue:UpdatePartition` on the catalog; the same role with it succeeded). `BatchDeletePartition` is granted
+ * `glue:DeletePartition` by the same rule (not yet proven live: the smoke only met a missing partition, which answers
+ * EntityNotFound before the check). `BatchCreatePartition` needed nothing more live (smoke D W1). The pipeline test
+ * `test_sysdata_catalog_glue_grants.py` holds the same map and fails when a Glue call lacks a grant.
+ */
+export const CATALOG_GLUE_DEPENDENT_ACTIONS: Record<string, string[]> = {
+    BatchUpdatePartition: ["UpdatePartition"],
+    BatchDeletePartition: ["DeletePartition"],
+};
 export const CATALOG_COMMIT_GLUE_ACTIONS = [
     ...CATALOG_COMMIT_GLUE_TABLE_ACTIONS,
     ...CATALOG_COMMIT_GLUE_PARTITION_ACTIONS,
