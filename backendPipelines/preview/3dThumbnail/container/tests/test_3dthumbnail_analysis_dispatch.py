@@ -253,7 +253,7 @@ class TestRenderableRoutes:
             result = analysis.analyze_local_file(_write(tmp_path, "a.obj"), ".obj")
         render_stack.ensure.assert_not_called()
         render_stack.stills.assert_not_called()
-        reason = "The input could not be read as a .obj file: No valid mesh geometry found"
+        reason = "The input could not be read as a .obj file (ValueError)"
         assert (result.attributes, result.facts, result.frames, result.loader) == ({}, {}, [], None)
         assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
         assert result.warnings == [reason] and result.render_error == reason
@@ -264,8 +264,38 @@ class TestRenderableRoutes:
                              side_effect=ValueError("No geometry found in STEP file after tessellation")):
             result = analysis.analyze_local_file(_write(tmp_path, "a.step"), ".step")
         assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
-        assert result.warnings == ["The input could not be read as a .step file: "
-                                   "No geometry found in STEP file after tessellation"]
+        assert result.warnings == ["The input could not be read as a .step file (ValueError)"]
+
+    def test_the_warning_leaves_out_the_readers_message(self, tmp_path, render_stack):
+        # Some readers quote the file's own content; the manifest keeps only the format and error type.
+        message = "unexpected token: " + "A" * 5000
+        with patch.object(analysis.mesh_handler, "load", side_effect=ValueError(message)), \
+                patch.object(analysis.logger, "warning") as warning:
+            result = analysis.analyze_local_file(_write(tmp_path, "a.obj"), ".obj")
+        assert result.warnings == ["The input could not be read as a .obj file (ValueError)"]
+        (logged,), _ = warning.call_args
+        assert logged.startswith("The input could not be read as a .obj file (ValueError): unexpected token: AAA")
+        assert len(logged) < 300 and logged.endswith("... (a.obj)")
+
+    def test_a_text_file_named_ply_is_a_skipped_render(self, tmp_path, render_stack):
+        result = analysis.analyze_local_file(_write(tmp_path, "a.ply", b"x y z\n1 2 3\n"), ".ply")
+        render_stack.ensure.assert_not_called()
+        assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
+        assert result.warnings == ["The input could not be read as a .ply file (HeaderError)"]
+
+    def test_a_fault_in_the_attribute_code_after_a_read_propagates(self, tmp_path, render_stack):
+        # Only the reader calls are guarded: a ValueError from building the attributes is a bug, not a file fault.
+        with patch.object(analysis.mesh_handler, "load", return_value=_polydata()), \
+                patch.object(analysis.attributes, "polydata_attributes",
+                             side_effect=ValueError("not enough values to unpack")):
+            with pytest.raises(ValueError, match="not enough values to unpack"):
+                analysis.analyze_local_file(_write(tmp_path, "a.obj"), ".obj")
+
+    def test_a_referenced_file_outside_the_asset_still_fails_the_task(self, tmp_path, render_stack):
+        refused = analysis.mesh_handler.RefusedReferenceError("'../../secret.png' is outside the asset")
+        with patch.object(analysis.mesh_handler, "load", side_effect=refused):
+            with pytest.raises(analysis.mesh_handler.RefusedReferenceError):
+                analysis.analyze_local_file(_write(tmp_path, "a.gltf"), ".gltf")
 
     @pytest.mark.parametrize("fault", [ImportError("No module named 'laspy'"),
                                        OSError(28, "No space left on device"), MemoryError()],
@@ -282,8 +312,16 @@ class TestRenderableRoutes:
         render_stack.ensure.assert_not_called()
         assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
         assert result.attributes == {} and result.frames == []
-        assert len(result.warnings) == 1
-        assert result.warnings[0].startswith("The input could not be read as a .las file: Invalid file signature")
+        assert result.warnings == ["The input could not be read as a .las file (LaspyException)"]
+
+    @pytest.mark.parametrize("ext, error", [
+        pytest.param(".e57", "E57Exception", marks=requires_real("pye57"), id="e57"),
+        pytest.param(".drc", "FileTypeException", marks=requires_real("DracoPy"), id="draco")])
+    def test_a_text_file_its_library_rejects_is_a_skipped_render(self, tmp_path, render_stack, ext, error):
+        result = analysis.analyze_local_file(_write(tmp_path, "bad" + ext, b"x y z: a text file\n"), ext)
+        render_stack.ensure.assert_not_called()
+        assert result.render_skipped == analysis.RENDER_SKIPPED_ERROR
+        assert result.warnings == [f"The input could not be read as a {ext} file ({error})"]
 
     def test_render_false_skips_display_and_renderer(self, tmp_path, render_stack):
         with patch.object(analysis.mesh_handler, "load", return_value=_polydata()):

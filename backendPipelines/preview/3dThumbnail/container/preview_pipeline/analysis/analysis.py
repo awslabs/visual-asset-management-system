@@ -8,12 +8,15 @@ Extensions fall into three groups. Renderable ones load to a PolyData and are re
 caller asks for attributes only. Attributes-only ones (2D DXF, IFC, Gaussian-splat containers) have
 no renderable geometry here and report ``renderSkipped: "unsupported"``. Mesh containers no library
 in this image reads yield file attributes only, also ``unsupported``. A render fault after a successful
-load degrades to attributes-only with ``renderSkipped: "error"``. So does an input the loader cannot read
-(a text file named ``.las``, a STEP file with no geometry): the result carries no attributes and a
-warning naming the format. Any other load fault propagates: a missing library, a full disk, or a COLLADA
-file whose DTD or entity the hardened parser refuses.
+load degrades to attributes-only with ``renderSkipped: "error"``. So does an input the reader cannot read
+(a text file named ``.las`` or ``.ply``, a STEP file with no geometry): the result carries no attributes and
+a warning naming the format and the error type. Only the reader calls are guarded (``_reading``); a fault
+in the attribute code after a successful read, and any other load fault, propagates: a missing library, a
+full disk, a referenced file outside the asset, or a COLLADA file whose DTD or entity the hardened parser
+refuses.
 """
 
+import contextlib
 import dataclasses
 import os
 from typing import Dict, List, Optional
@@ -94,27 +97,21 @@ def analyze_local_file(
             return _attributes_only({}, None, warnings)
         return _attributes_only(attributes.splat_attributes(ext, local_path), "header", warnings)
 
-    ply_header = None
-    if ext == ".ply":
-        ply_header = headers.read_ply_header(local_path)
-        if headers.ply_kind(ply_header) == "splat":
-            return _attributes_only(attributes.splat_attributes(".ply", local_path), "header", warnings)
-
-    if ext in UNLOADABLE_MESH_EXTENSIONS or ext not in RENDERABLE_EXTENSIONS:
-        warnings.append(f"No loader for {ext} in the 3D render image; file attributes only")
-        return _attributes_only({}, None, warnings)
-
     try:
+        ply_header = None
+        if ext == ".ply":
+            with _reading():
+                ply_header = headers.read_ply_header(local_path)
+            if headers.ply_kind(ply_header) == "splat":
+                return _attributes_only(attributes.splat_attributes(".ply", local_path), "header", warnings)
+
+        if ext in UNLOADABLE_MESH_EXTENSIONS or ext not in RENDERABLE_EXTENSIONS:
+            warnings.append(f"No loader for {ext} in the 3D render image; file attributes only")
+            return _attributes_only({}, None, warnings)
+
         pv_data, attrs, loader = _load_and_extract(local_path, ext, max_points, ply_header)
-    except xml_mesh_handler.UnsafeXmlError:
-        raise  # a refused DTD or entity is a hostile input, not an unreadable one: it still fails the task
-    except _unreadable_input_errors() as exc:
-        # The file itself is the fault, not the environment: a skipped render with the reason, no traceback.
-        reason = f"The input could not be read as a {ext} file: {exc or type(exc).__name__}"
-        logger.warning(f"{reason} ({os.path.basename(local_path)})")
-        warnings.append(reason)
-        return AnalysisResult(attributes={}, facts={}, frames=[], render_skipped=RENDER_SKIPPED_ERROR,
-                              warnings=warnings, loader=None, render_error=reason)
+    except _UnreadableInput as unreadable:
+        return _unreadable_result(local_path, ext, unreadable.__cause__, warnings)
 
     frames: list = []
     render_skipped = None
@@ -140,17 +137,53 @@ def analyze_local_file(
                           render_error=render_error)
 
 
-def _unreadable_input_errors() -> tuple:
-    """The exceptions a loader raises for an input it cannot read. The format handlers raise ValueError
-    for a file they cannot parse or that holds no geometry; laspy raises its own LaspyException."""
-    errors = [ValueError]
+# How much of a reader's own message the WARNING log line keeps: some readers quote the file's content.
+_UNREADABLE_DETAIL_CHARS = 200
+
+
+class _UnreadableInput(Exception):
+    """A reader could not read the input; the reader's exception is ``__cause__``."""
+
+
+@contextlib.contextmanager
+def _reading():
+    """Guard one reader call: an error that says the file itself cannot be read becomes ``_UnreadableInput``.
+    A refused DTD, entity or referenced file is a hostile input, not an unreadable one, and still fails
+    the task."""
     try:
-        from laspy.errors import LaspyException
-    except ImportError:
-        pass
-    else:
-        if isinstance(LaspyException, type) and issubclass(LaspyException, BaseException):
-            errors.append(LaspyException)
+        yield
+    except (xml_mesh_handler.UnsafeXmlError, mesh_handler.RefusedReferenceError):
+        raise
+    except _unreadable_input_errors() as exc:
+        raise _UnreadableInput() from exc
+
+
+def _unreadable_result(local_path: str, ext: str, exc: BaseException, warnings: List[str]) -> AnalysisResult:
+    """A skipped render for an input its reader cannot read: the file is the fault, not the environment,
+    so no traceback. The warning names the format and the error type only; the log line adds a shortened
+    detail."""
+    reason = f"The input could not be read as a {ext} file ({type(exc).__name__})"
+    detail = str(exc)
+    if len(detail) > _UNREADABLE_DETAIL_CHARS:
+        detail = detail[:_UNREADABLE_DETAIL_CHARS] + "..."
+    logger.warning(f"{reason}: {detail} ({os.path.basename(local_path)})")
+    warnings.append(reason)
+    return AnalysisResult(attributes={}, facts={}, frames=[], render_skipped=RENDER_SKIPPED_ERROR,
+                          warnings=warnings, loader=None, render_error=reason)
+
+
+def _unreadable_input_errors() -> tuple:
+    """The exceptions a reader raises for an input it cannot read. The format handlers raise ValueError
+    for a file they cannot parse or that holds no geometry; laspy, pye57 and DracoPy raise their own."""
+    errors = [ValueError]
+    for module, name in (("laspy.errors", "LaspyException"), ("pye57.libe57", "E57Exception"),
+                         ("DracoPy", "FileTypeException")):
+        try:
+            error = getattr(__import__(module, fromlist=[name]), name)
+        except (ImportError, AttributeError):
+            continue
+        if isinstance(error, type) and issubclass(error, BaseException):
+            errors.append(error)
     return tuple(errors)
 
 
@@ -163,30 +196,36 @@ def _attributes_only(attrs: dict, loader: Optional[str], warnings: List[str]) ->
 def _load_and_extract(local_path: str, ext: str, max_points: int, ply_header):
     """``(pv_data, attributes, loader)`` for a renderable extension."""
     if ext in CAD_EXTENSIONS:
-        shape = cad_handler.load_shape(local_path)
-        pv_data = cad_handler.tessellate_shape(shape)
+        with _reading():
+            shape = cad_handler.load_shape(local_path)
+            pv_data = cad_handler.tessellate_shape(shape)
         return pv_data, attributes.cad_shape_attributes(shape, ext, local_path, pv_data), "OCP"
 
     if ext in POINTCLOUD_EXTENSIONS:
-        header = attributes.pointcloud_header(ext, local_path)
-        points, colors = pointcloud_handler.load_points(local_path, max_points=max_points)
+        with _reading():
+            header = attributes.pointcloud_header(ext, local_path)
+            points, colors = pointcloud_handler.load_points(local_path, max_points=max_points)
         pv_data = pointcloud_handler.to_polydata(points, colors)
         loader = pointcloud_handler.LOADERS[ext]
         return pv_data, attributes.pointcloud_attributes(ext, points, colors, header, loader), loader
 
     if ext in USD_EXTENSIONS:
-        pv_data = usd_handler.load(local_path)
+        with _reading():
+            pv_data = usd_handler.load(local_path)
         attrs = attributes.merge_groups(attributes.polydata_attributes(pv_data, ext, "usd-core"),
                                         attributes.usd_scene_attributes(local_path))
         return pv_data, attrs, "usd-core"
 
     if ext in COLLADA_EXTENSIONS:
-        pv_data = xml_mesh_handler.load(local_path, ext, max_triangles=resources.compute_budgets().triangles)
+        max_triangles = resources.compute_budgets().triangles
+        with _reading():
+            pv_data = xml_mesh_handler.load(local_path, ext, max_triangles=max_triangles)
         attrs = attributes.merge_groups(attributes.polydata_attributes(pv_data, ext, COLLADA_LOADER),
                                         attributes.collada_unit_attributes(local_path))
         return pv_data, attrs, COLLADA_LOADER
 
-    pv_data = mesh_handler.load(local_path)
+    with _reading():
+        pv_data = mesh_handler.load(local_path)
     loader = "DracoPy" if ext == ".drc" else "trimesh"
     if ply_header is not None and headers.ply_kind(ply_header) == "pointcloud":
         # A PLY point cloud is bounded like the other clouds and described as one.
