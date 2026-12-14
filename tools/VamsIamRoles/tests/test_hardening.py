@@ -7,7 +7,7 @@ import json
 import unittest
 
 from fakeaws import World
-from helpers import run_cli
+from helpers import approve_plan, run_cli
 from test_aws_commands import ACCOUNT, AwsCase
 from vams_iam_roles.diff import _mask_pools, _same_trust
 from vams_iam_roles.live import OWNER_TAG_KEY
@@ -121,6 +121,7 @@ class OwnershipTests(AwsCase):
         gone = new["roles"].pop()
         new_path = self.tmp / "new.json"
         new_path.write_text(json.dumps(new))
+        approve_plan(new_path)
         removal_path = self.tmp / "removal.json"
         self.assertEqual(run_cli("diff", str(old_path), str(new_path), "--removal-plan", str(removal_path))[0], 11)
         world.iam.roles[gone["name"]]["tags"].clear()
@@ -141,8 +142,10 @@ class RemovalSourceTests(AwsCase):
         for label, changed in (("stacks", other), ("prefix", dict(copy.deepcopy(old), options=dict(old["options"], namePrefix="other")))):
             other_path = self.tmp / f"other-{label}.json"
             other_path.write_text(json.dumps(changed))
+            approve_plan(other_path)
             new_path = self.tmp / "new.json"
             new_path.write_text(json.dumps(new))
+            approve_plan(new_path)
             removal_path = self.tmp / f"removal-{label}.json"
             code, _out, err = run_cli("diff", str(other_path), str(new_path), "--removal-plan", str(removal_path))
             self.assertEqual(code, 4, (label, err))
@@ -154,6 +157,7 @@ class RemovalSourceTests(AwsCase):
         new["roles"].pop()
         new_path = self.tmp / "new.json"
         new_path.write_text(json.dumps(new))
+        approve_plan(new_path)
         self.assertEqual(run_cli("diff", str(old_path), str(new_path), "--removal-plan", str(self.tmp / "r.json"))[0], 11)
 
 

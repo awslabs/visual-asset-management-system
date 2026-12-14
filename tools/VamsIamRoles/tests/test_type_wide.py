@@ -192,7 +192,7 @@ class GoldenFinalizeTests(AwsCase):
         old_path = self.write_plan(self.tmp / "old.json", plan)
         stack = plan["generatedFrom"]["stacks"][0]["name"]
         world = World(partition="aws-us-gov", cfn={stack: [("AWS::KMS::Key", "Key", PHYSICAL["AWS::KMS::Key"])]})
-        code, out, _err = self.aws(world, "finalize", str(old_path), "--out", str(self.tmp / "o.json"), "--stack", stack, "--json")
+        code, out, _err = self.aws(world, "finalize", str(old_path), "--out", str(self.tmp / "o.json"), "--stack", stack, "--json", "--plan-sha256", file_sha256(old_path))
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["typeWideReplaced"], 0)
         self.assertTrue(unaccepted_type_wide(dict(plan, acceptedTypeWide=[])))

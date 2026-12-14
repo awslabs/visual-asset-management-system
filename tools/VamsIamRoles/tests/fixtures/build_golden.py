@@ -4,7 +4,8 @@ A full synth is several hundred megabytes. The golden keeps what the tool reads 
 
 - the report, reduced to the roles that together cover every trust document shape, every reference
   kind, every CDK token kind, a `Resource: *` statement, a condition and a service-linked role;
-- the manifest reduced to its stack artifacts, a tree reduced to the aws-cdk-lib version node;
+- the manifest reduced to its stack artifacts, a tree reduced to the aws-cdk-lib version and the stack and
+  nested stack nodes;
 - the templates reduced to the resources the report refers to (type, path, the name properties and
   whether a table has indexes), plus a stub for every selected role.
 
@@ -125,9 +126,17 @@ def build(source: Path, target: Path, known: Path | None = None) -> None:
         if str(info.get("fqn", "")).startswith("aws-cdk-lib"):
             version = info["version"]
         stack.extend((node.get("children") or {}).values())
-    (target / "tree.json").write_text(
-        json.dumps({"version": "tree-0.1", "tree": {"id": "App", "path": "", "constructInfo": {"fqn": "aws-cdk-lib.App", "version": version}}}, indent=2) + "\n"
-    )
+    # The stack and nested stack nodes, flattened under the App: the tool reads which stack holds a role from them.
+    children = {}
+    stack = [tree["tree"]]
+    while stack:
+        node = stack.pop()
+        fqn = (node.get("constructInfo") or {}).get("fqn")
+        if fqn in ("aws-cdk-lib.Stack", "aws-cdk-lib.NestedStack"):
+            children[node["path"]] = {"id": node["id"], "path": node["path"], "constructInfo": {"fqn": fqn, "version": version}}
+        stack.extend((node.get("children") or {}).values())
+    app = {"id": "App", "path": "", "constructInfo": {"fqn": "aws-cdk-lib.App", "version": version}, "children": dict(sorted(children.items()))}
+    (target / "tree.json").write_text(json.dumps({"version": "tree-0.1", "tree": app}, indent=2) + "\n")
 
     by_file: dict = {}
     for path, (file, desc, logical_id, resource) in sorted(templates.items()):

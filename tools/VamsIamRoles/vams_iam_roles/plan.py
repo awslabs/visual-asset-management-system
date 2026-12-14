@@ -17,13 +17,14 @@ from . import __version__
 from .bundle import ROLE_NAMED, ROLE_TO_CREATE, Bundle, partition_for_region
 from .errors import EXIT_POLICY, InputError, PolicyError, TrustGuardError, UnresolvedError, UsageError
 from .layout import build_layout
+from .live import deployment_stack
 from .resolver import Finding, Resolver, statement_findings
 from .trust import trust_problems
 
 SCHEMA_VERSION = 1
 MAX_ROLE_NAME = 64
 MAX_POLICY_NAME = 128
-ROLE_NAME_RE = re.compile(r"^[\w+=,.@-]+$")
+ROLE_NAME_RE = re.compile(r"^[\w+=,.@-]+$", re.ASCII)
 TAG_KEY_RE = re.compile(r"^[\w.:/=+@ -]{1,128}$")
 TAG_VALUE_RE = re.compile(r"^[\w.:/=+@ -]{0,256}$")
 SECRET_PATTERNS = (
@@ -255,6 +256,7 @@ def build_plan(bundle: Bundle, options: PlanOptions) -> PlanResult:
         "roles": roles,
         "placeholders": sorted(placeholders, key=lambda p: (p["role"], p["key"])),
     }
+    deployment_stack(plan)  # refuses a bundle whose stacks hold more than one core stack
     exit_code = 0
     messages: list[str] = []
     errors = [(r["path"], f) for r in roles for f in r["findings"] if f["severity"] == "error"]

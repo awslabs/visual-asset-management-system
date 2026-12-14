@@ -1,8 +1,9 @@
 # IAM role plan review
 
 - Account: 111111111111, partition: aws, Region: us-east-1
+- Stacks: `vams-core-example-us-east-1` (us-east-1), `vams-origin-verify-example-us-east-1` (us-east-1), `vams-waf-example-us-east-1` (us-east-1), `vams-waf-regional-example-us-east-1` (us-east-1)
 - VAMS version: 2.7.0, aws-cdk-lib: 2.278.0, cloud assembly: 55.0.0
-- Roles in this plan: 31
+- Roles in this plan: 30
 - Roles with customer-managed policies (over 10240 characters inline): 0
 - Roles without any policy statement: 3
 - Placeholders to replace after the first deploy: 1
@@ -12,7 +13,7 @@
 Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while any is left. After the first deploy `finalize` replaces a type-wide scope by the exact ARN only for a resource of the stacks it can read (KMS key, Cognito user pool, OpenSearch domain or collection, ECR repository, Bedrock guardrail, CloudFront distribution, WAF web ACL, CodeBuild project, Batch job queue, subnet). Until then, and for every other type-wide scope, `validate --approve --accept-type-wide` records that a person read each statement that gives a sensitive action such a scope.
 
 
-### Resource that starts with a wildcard (matches other deployments in the account and Region) (11)
+### Resource that starts with a wildcard (matches other deployments in the account and Region) (10)
 
 - `vams-core-example-us-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 0: arn:aws:events:us-east-1:111111111111:event-bus/*vams* on: events:PutEvents
 - `vams-core-example-us-east-1/ApiBuilder2/VAMSWorkflowIAMRole` statement 1: arn:aws:lambda:us-east-1:111111111111:function:*vams* on: lambda:InvokeFunction
@@ -22,18 +23,12 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 - `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:execution:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-us-east-1/ApiBuilder2/executionDetails/ServiceRole` statement 11: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:DescribeExecution, states:DescribeStateMachine, states:GetExecutionHistory
 - `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole` statement 5: arn:aws:lambda:us-east-1:111111111111:function:*vams* on: lambda:CreateFunction, lambda:TagResource
-- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole` statement 5: arn:aws:states:us-east-1:111111111111:stateMachine:*vams* on: states:CreateStateMachine, states:DeleteStateMachineVersion, states:DescribeStateMachine, states:ListStateMachineVersions, states:PublishStateMachineVersion, states:UpdateStateMachine
 - `vams-core-example-us-east-1/PipelineBuilder/SystemGenAiMetadataNestedStack/SystemGenAiAssetSummary/SystemGenAiAssetSummarySummarizeAsset/ServiceRole` statement 1: arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0 on: bedrock:InvokeModel
 - `vams-core-example-us-east-1/SearchBuilder/assetIndexer/ServiceRole` statement 2: arn:aws:ssm:us-east-1:111111111111:parameter/*vams* on: ssm:GetParameter
 
-### Statement that passes a role with no name yet (written by the plan made from the mapped report) (2)
+### Statement that passes a role with no name yet (written by the plan made from the mapped report) (1)
 
 - `vams-core-example-us-east-1/ApiBuilder2/pipelineService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
-- `vams-core-example-us-east-1/ApiBuilder2/workflowService/ServiceRole`: 1 statement(s) pass a role that has no name yet; the plan made from the mapped report writes them
-
-### Value the report prints as an object (1)
-
-- `vams-core-example-us-east-1/StorageResourcesBuilder/PopulateS3AssetBucketsTableLambda/ServiceRole`: a nested stack id that the report prints as an object was scoped to the stacks of this deployment
 
 ### SNS resource scoped by rule to the AssetTopic* topics (2)
 
@@ -62,7 +57,7 @@ Every finding of severity review, by kind. `--fail-on-wildcard` exits 4 while an
 
 ## Patterns
 
-Resources that end in a wildcard because the name is generated at deploy time. `finalize` narrows them.
+Resources that end in a wildcard because the name is generated at deploy time. `finalize` makes a pattern exact only when the pattern carries the logical id of the resource it stands for (before its first wildcard) and `finalize` can read that resource's ARN from the stack; every other pattern, such as `<stack name>-*` and the CloudFormation stack patterns, stays as it is.
 
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1-*/*`
 - `arn:aws:cloudformation:us-east-1:111111111111:stack/vams-core-example-us-east-1/*`
@@ -142,7 +137,6 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | `vams-pcr-ec91ec690ee1` | 2560 | inline |
 | `vams-pcr-0551457535d9` | 2553 | inline |
 | `vams-pcr-6732c2d556f3` | 2513 | inline |
-| `vams-pcr-a87f60f5ab8e` | 2432 | inline |
 | `vams-pcr-507a6db6f3b5` | 2241 | inline |
 | `vams-pcr-1b2ac3bd1917` | 2234 | inline |
 | `vams-pcr-1c5d7c65318f` | 2174 | inline |
@@ -157,4 +151,5 @@ Characters without white space. Inline limit 10240, customer-managed policy limi
 | `vams-pcr-37331249e40b` | 500 | inline |
 | `vams-pcr-8b2a63a8478a` | 393 | inline |
 | `vams-pcr-ccaedc168563` | 257 | inline |
+| `vams-pcr-825a2835a493` | 217 | inline |
 

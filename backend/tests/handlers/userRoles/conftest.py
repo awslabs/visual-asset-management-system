@@ -5,8 +5,8 @@
 
 `get_user_roles` reads from the listing index once the index is known to cover every row, and
 scans the whole table otherwise. The suites here stub the scan, so they report the index as just
-healed (the request lists by scan); `test_userRolesService_get_listing_index.py` runs the index path against an
-in-memory table and is left alone.
+healed (the request lists by scan); `test_userRolesService_get_listing_index.py` (an in-memory table)
+and `test_userRolesService_seed_list_key.py` (moto) run the index path and are left alone.
 """
 
 import importlib
@@ -14,14 +14,14 @@ import importlib
 import pytest
 from unittest.mock import patch
 
-_INDEX_SUITE = "test_userRolesService_get_listing_index"
+_INDEX_SUITES = ("test_userRolesService_get_listing_index", "test_userRolesService_seed_list_key")
 _MODULE_NAMES = ("backend.backend.handlers.userRoles.userRolesService",
                  "handlers.userRoles.userRolesService")
 
 
 @pytest.fixture(autouse=True)
 def _list_by_scan(request):
-    if request.module.__name__.endswith(_INDEX_SUITE):
+    if request.module.__name__.endswith(_INDEX_SUITES):
         yield
         return
     patches = []
