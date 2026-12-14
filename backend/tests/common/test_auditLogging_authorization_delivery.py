@@ -321,3 +321,58 @@ class TestDataAuthorizationDelivery:
         auditLogging.log_authorization(CLAIMS, True, DATA_CHECK)
         auditLogging.log_authorization(CLAIMS, False, DATA_CHECK)
         assert len(clients.module.calls) == 2 and clients.flush.calls == []
+
+
+# ---------------------------------------------------------------------------------------------------
+# The API Gateway authorizer's record (log_authorization_gateway)
+# ---------------------------------------------------------------------------------------------------
+
+GATEWAY_VERIFIED = {"vams:tokens": json.dumps(["alice"]), "vams:roles": json.dumps(["admin"]),
+                    "vams:mfaEnabled": "true"}
+
+
+def gateway_event():
+    return {"type": "REQUEST", "methodArn": "arn:aws:execute-api:us-east-1:123456789012:abc/prod/GET/database",
+            "headers": {"Authorization": "Bearer secret-token-value"}, "path": "/database", "httpMethod": "GET",
+            "requestContext": {"requestId": "req-1", "http": {"sourceIp": "198.51.100.7"},
+                               "identity": {"sourceIp": "198.51.100.7"}}}
+
+
+@pytest.mark.unit
+class TestGatewayAuthorizationDelivery:
+    """The authorizer's decision waits for its record, so the record is written with the bounded
+    flush client under the flush deadline, never with the module client's SDK-default timeouts."""
+
+    @pytest.mark.parametrize("authorized", [True, False], ids=["allow", "deny"])
+    def test_the_record_is_written_with_the_bounded_client(self, clients, authorized):
+        auditLogging.log_authorization_gateway(gateway_event(), authorized, None if authorized else "Token verification failed",
+                                               verified_context=GATEWAY_VERIFIED if authorized else None)
+        assert clients.module.calls == []
+        (message,) = clients.flush.messages(clients.auth)
+        assert message.startswith(f"[AUTHORIZATION][authorized: {authorized}]")
+
+    def test_the_record_is_the_same_as_an_unbounded_write(self, clients):
+        event = gateway_event()
+        auditLogging.log_authorization_gateway(event, True, None, verified_context=GATEWAY_VERIFIED)
+        bounded = clients.flush.messages(clients.auth)
+        user_context = auditLogging._gateway_user_context(GATEWAY_VERIFIED)
+        auditLogging._write_audit_entry(KEYS.AUDIT_LOG_AUTHORIZATION, "[AUTHORIZATION][authorized: True]",
+                                        user_context, {"sourceIp": "198.51.100.7", "failureReason": None}, event)
+        assert bounded == clients.module.messages(clients.auth) and len(bounded) == 1
+
+    def test_a_write_past_the_deadline_reports_the_record_without_waiting_for_it(self, clients, monkeypatch, capsys):
+        monkeypatch.setattr(auditLogging, "AUDIT_FLUSH_DEADLINE_SECONDS", 0.05)
+        monkeypatch.setattr(auditLogging, "audit_flush_client", RecordingClient(delay=0.5))
+        started = time.monotonic()
+        auditLogging.log_authorization_gateway(gateway_event(), True, None, verified_context=GATEWAY_VERIFIED)
+        assert time.monotonic() - started < 0.4
+        fallbacks = _fallbacks(capsys)
+        assert [(line["logGroupKey"], line["reason"]) for line in fallbacks] == [
+            ("auditAuthorization", "flushDeadlineExceeded")]
+        assert fallbacks[0]["record"].startswith("[AUTHORIZATION][authorized: True]")
+
+    def test_a_rejected_write_reports_the_record(self, clients, monkeypatch, capsys):
+        monkeypatch.setattr(auditLogging, "audit_flush_client", RecordingClient(put_error=RuntimeError("no route")))
+        auditLogging.log_authorization_gateway(gateway_event(), False, "Token verification failed")
+        assert [(line["logGroupKey"], line["reason"]) for line in _fallbacks(capsys)] == [
+            ("auditAuthorization", "putLogEventsFailed")]

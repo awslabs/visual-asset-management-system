@@ -54,8 +54,9 @@ def _segment(message, label):
 def _captured(call):
     """Run an audit call with the single-entry writer captured; return the formatted messages."""
     written = []
-    with patch.object(auditLogging, "_write_to_cloudwatch",
-                      side_effect=lambda group, message, event: written.append(message)):
+    capture = lambda group, message, event: written.append(message)  # noqa: E731
+    with patch.object(auditLogging, "_write_to_cloudwatch", side_effect=capture), \
+            patch.object(auditLogging, "_write_to_cloudwatch_bounded", side_effect=capture):
         call()
     return written
 

@@ -73,11 +73,11 @@ except Exception as e:
     logger.exception(f"Failed to initialize CloudWatch Logs client: {e}")
     cloudwatch_logs = None
 
-# The client the request audit context (audit_request) writes with. It runs on the request path,
-# so it is bounded rather than Rule 6's five adaptive attempts: one-second connect and two-second
-# read timeouts and three attempts, under the flush's own AUDIT_FLUSH_DEADLINE_SECONDS. A record the
-# flush cannot confirm in time is reported as undelivered (auditFallback) instead of holding the
-# response.
+# The client the request audit context (audit_request) and the API Gateway authorizer's record
+# (log_authorization_gateway) write with. Both run on the request path, so it is bounded rather than
+# Rule 6's five adaptive attempts: one-second connect and two-second read timeouts and three
+# attempts, under the flush's own AUDIT_FLUSH_DEADLINE_SECONDS. A record the flush cannot confirm in
+# time is reported as undelivered (auditFallback) instead of holding the response.
 flush_client_config = Config(connect_timeout=1, read_timeout=2, retries={'max_attempts': 3, 'mode': 'standard'})
 
 try:
@@ -322,7 +322,7 @@ def _report_unresolved_log_group(key, messages: List[str], event: Optional[Dict[
 
 def _write_audit_entry(key, event_type: str, user_context: Dict[str, Any], custom_data: Any,
                        event: Optional[Dict[str, Any]], canonical: Optional[Dict[str, Any]] = None,
-                       buffer: bool = False) -> None:
+                       buffer: bool = False, bounded: bool = False) -> None:
     """
     Format one audit entry and write it to the audit log group `key` names, or report it as
     undelivered when that name does not resolve.
@@ -330,7 +330,9 @@ def _write_audit_entry(key, event_type: str, user_context: Dict[str, Any], custo
     Inside the request's audit context, a call that passes ``canonical`` (action, outcome and entity
     type) gains the record contract keys in its payload and is handed to the context's delivery: a
     ``buffer`` entry is held until the request ends, any other is written at once. A call without
-    ``canonical``, or outside a context, is written as before.
+    ``canonical``, or outside a context, is written as before. ``bounded`` writes such a record
+    with the bounded flush client under AUDIT_FLUSH_DEADLINE_SECONDS, as a context's flush writes,
+    for a caller on the request path that has no context (the API Gateway authorizer).
     """
     ctx = _context_for(event) if canonical is not None else None
     if ctx is not None:
@@ -348,6 +350,9 @@ def _write_audit_entry(key, event_type: str, user_context: Dict[str, Any], custo
     log_group_name = _audit_log_group(key)
     if not log_group_name:
         _report_unresolved_log_group(key, [message], echo_event)
+        return
+    if bounded:
+        _write_to_cloudwatch_bounded(log_group_name, message, echo_event)
         return
     _write_to_cloudwatch(log_group_name, message, echo_event)
 
@@ -594,6 +599,34 @@ def _write_to_cloudwatch(log_group_name: str, message: str, event: Dict[str, Any
         event: The original event (for masking sensitive data)
     """
     _write_batch_to_cloudwatch(log_group_name, [message], event)
+
+
+def _write_to_cloudwatch_bounded(log_group_name: str, message: str, event: Dict[str, Any]) -> None:
+    """
+    Write one audit log entry with the bounded flush client, waiting at most
+    AUDIT_FLUSH_DEADLINE_SECONDS; an entry not confirmed in time is reported as undelivered. Never raises.
+
+    Args:
+        log_group_name: The CloudWatch log group name
+        message: The formatted log message
+        event: The original event (for masking sensitive data)
+    """
+    log_type = _audit_log_types_by_name.get(log_group_name, "unknown")
+    records = [message]
+    try:
+        records = _records_with_echo([message], event)
+        executor = _get_flush_executor()
+        future = executor.submit(_put_audit_records, log_group_name, records, audit_flush_client)
+    except Exception as e:
+        logger.exception(f"Failed to write audit log to CloudWatch log group {log_group_name}: {e}")
+        report_undelivered_audit_records(log_type, "unexpectedError", records)
+        return
+    done, _ = wait_for_futures([future], timeout=_flush_deadline_seconds(None))
+    if not done:
+        logger.error(f"Audit write deadline passed with 1 {log_type} record unconfirmed")
+        report_undelivered_audit_records(log_type, "flushDeadlineExceeded", records)
+    elif future.exception() is not None:
+        report_undelivered_audit_records(log_type, "unexpectedError", records)
 
 
 def _records_with_echo(messages: List[str], event: Optional[Dict[str, Any]]) -> List[str]:
@@ -1488,7 +1521,10 @@ def log_authorization_gateway(event: Dict[str, Any], authorized: bool, failure_r
         }
         if authorized and token_audience:
             custom_data["tokenAudience"] = str(token_audience)
-        _write_audit_entry(ResourceKeys.AUDIT_LOG_AUTHORIZATION, event_type, user_context, custom_data, event)
+        # The decision waits for this write, so it is bounded: a missing or slow route to
+        # CloudWatch Logs costs at most the flush deadline, and the record goes to the function log.
+        _write_audit_entry(ResourceKeys.AUDIT_LOG_AUTHORIZATION, event_type, user_context, custom_data, event,
+                           bounded=True)
         
     except Exception as e:
         # Silent failure - log locally but don't raise

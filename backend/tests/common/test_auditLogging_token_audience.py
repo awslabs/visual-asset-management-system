@@ -23,7 +23,7 @@ from backend.backend.customLogging import auditLogging  # noqa: E402
 def _record(authorized, reason=None, token_audience=None):
     written = []
     with patch.object(auditLogging, "_audit_log_group", return_value="test-auditAuthorization"), \
-         patch.object(auditLogging, "_write_to_cloudwatch",
+         patch.object(auditLogging, "_write_to_cloudwatch_bounded",
                       side_effect=lambda group, message, event: written.append(message)):
         auditLogging.log_authorization_gateway(
             {"headers": {"Authorization": "Bearer secret.jwt.value"},

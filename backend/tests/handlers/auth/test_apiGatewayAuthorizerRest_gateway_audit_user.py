@@ -52,7 +52,7 @@ def _run(auth_result):
         rest, "log_authorization_gateway", auditLogging.log_authorization_gateway
     ), patch.object(
         auditLogging, "_audit_log_group", return_value="test-auditAuthorization"
-    ), patch.object(auditLogging, "_write_to_cloudwatch", side_effect=capture):
+    ), patch.object(auditLogging, "_write_to_cloudwatch_bounded", side_effect=capture):
         policy = rest.lambda_handler(_event(), None)
     return policy, messages
 
