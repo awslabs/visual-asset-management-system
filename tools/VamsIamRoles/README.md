@@ -140,7 +140,9 @@ review when synthesis succeeds but the permissions changed.
 -   The `AWS::StackId` token (`${Token[AWS.StackId.n]}`, ASCII digits only) is resolved to the stack that holds the
     role only in the role's own policy and only for CloudFormation read actions named in full (`Describe*`, `List*`,
     `Get*`, such as `cloudformation:DescribeStacks`); a write action, an action wildcard, a statement that also has
-    `NotAction`, or a role whose stack is not certain from the templates and `tree.json` is exit 3.
+    `NotAction`, or a role whose stack is not certain from the templates and `tree.json` is exit 3. The
+    `[object Object]` value that a report of VAMS 2.7.0 or earlier prints there is scoped to the deployment's nested
+    stacks under the same action rule, and is exit 3 on any other statement.
 -   The plan is refused when it holds something that looks like a credential.
 
 ### AWS commands
@@ -197,9 +199,12 @@ review when synthesis succeeds but the permissions changed.
     trust document holds is accepted only when it is an `AWS::Cognito::IdentityPool` resource of the deployment's core
     stack, the one the owner tag names (`cloudformation:ListStackResources`, nested stacks included, read once and only
     when a real pool id appears), and `cognito-identity:DescribeIdentityPool` finds it in the account. Another pool of
-    the same account is refused. A plan that lists the core stack of another deployment is refused before any AWS call
-    (exit 2; `plan`, `validate`, `apply`, `finalize`, `narrow` and `audit`), and the review file lists the plan's stacks.
-    `narrow` writes only to roles that carry this deployment's owner tag (exit 7 otherwise).
+    the same account is refused. Before any AWS call (exit 2; `plan`, `validate`, `apply`, `finalize`, `narrow` and
+    `audit`), the tool refuses a plan that lists more than one core stack, whose roles are in a stack it does not list,
+    or whose core stack holds none of its roles. A plan edited so that both its stack list and its role paths name
+    another deployment's core stack is not told apart offline: the review file lists the plan's stacks, so check that
+    line before you approve an edited plan. `narrow` writes only to roles that carry this deployment's owner tag (exit 7
+    otherwise).
 -   **A shared customer-managed policy is not changed.** `apply` gives an existing customer-managed policy a new
     version only while no IAM user, group or role other than its planned role has it attached
     (`iam:ListEntitiesForPolicy`); otherwise it exits 4 and writes nothing.

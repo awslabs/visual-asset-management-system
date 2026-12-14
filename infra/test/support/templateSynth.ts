@@ -133,7 +133,13 @@ export class SynthResult {
          * `vams-iam-role-bundle.json` as written (the exact bytes), present only with VAMS stack role
          * customization; undefined otherwise.
          */
-        readonly iamRoleBundleText?: string
+        readonly iamRoleBundleText?: string,
+        /**
+         * `manifest.json` and `tree.json` of the assembly as written, keyed by file name, present only with
+         * VAMS stack role customization: with the templates and the two files above, what `vams-iam-roles`
+         * reads from a `cdk.out` directory (see `writeIamRolesToolInput`).
+         */
+        readonly assemblyMetadataText?: Record<string, string>
     ) {}
 
     /** The parsed IAM role bundle, or undefined when none was written. */
@@ -454,6 +460,7 @@ export function synthTemplate(
                     infos: r.infos,
                     policyReport: r.policyReport ?? null,
                     iamRoleBundleText: r.iamRoleBundleText ?? null,
+                    assemblyMetadataText: r.assemblyMetadataText ?? null,
                 }),
             (text) => {
                 const payload = JSON.parse(text);
@@ -468,7 +475,8 @@ export function synthTemplate(
                     payload.errors,
                     payload.infos,
                     payload.policyReport ?? undefined,
-                    payload.iamRoleBundleText ?? undefined
+                    payload.iamRoleBundleText ?? undefined,
+                    payload.assemblyMetadataText ?? undefined
                 );
             },
             comparableSynth
@@ -625,6 +633,14 @@ function synthFresh(
     const iamRoleBundleText = fs.existsSync(bundleFile)
         ? fs.readFileSync(bundleFile, "utf8")
         : undefined;
+    const assemblyMetadataText = policyReport
+        ? Object.fromEntries(
+              ["manifest.json", "tree.json"].map((file) => [
+                  file,
+                  fs.readFileSync(path.join(asm.directory, file), "utf8"),
+              ])
+          )
+        : undefined;
 
     if (resources.length === 0) {
         // A zero-resource result would satisfy every negative assertion in the suite.
@@ -674,8 +690,36 @@ function synthFresh(
         errors,
         infos,
         policyReport,
-        iamRoleBundleText
+        iamRoleBundleText,
+        assemblyMetadataText
     );
+}
+
+/**
+ * Write the files `vams-iam-roles` reads from a `cdk.out` directory into `directory`: every template, the IAM
+ * policy report, the IAM role bundle, `manifest.json` and `tree.json`. Only for a synth with VAMS stack role
+ * customization, and with path metadata on (`aws:cdk:enable-path-metadata`, which the CDK CLI sets), because the
+ * tool finds each construct reference's resource by its `aws:cdk:path`.
+ */
+export function writeIamRolesToolInput(s: SynthResult, directory: string): void {
+    if (!s.policyReport || s.iamRoleBundleText === undefined || !s.assemblyMetadataText) {
+        throw new Error("writeIamRolesToolInput(): the synth has no IAM policy report");
+    }
+    fs.mkdirSync(directory, { recursive: true });
+    for (const [stackKey, template] of Object.entries(s.templates)) {
+        fs.writeFileSync(
+            path.join(directory, `${stackKey}.template.json`),
+            JSON.stringify(template)
+        );
+    }
+    fs.writeFileSync(
+        path.join(directory, "iam-policy-report.json"),
+        JSON.stringify(s.policyReport)
+    );
+    fs.writeFileSync(path.join(directory, IAM_ROLE_BUNDLE_FILE), s.iamRoleBundleText);
+    for (const [file, text] of Object.entries(s.assemblyMetadataText)) {
+        fs.writeFileSync(path.join(directory, file), text);
+    }
 }
 
 /** All three shipped templates. Used by anything asserting a partition-wide property. */
