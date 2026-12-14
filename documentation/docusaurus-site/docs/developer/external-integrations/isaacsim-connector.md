@@ -386,4 +386,4 @@ tools/ExternalIntegrations/isaacsim_vams_integration/
 -   [External Tool Integrations Overview](overview.md) -- All available integrations
 -   [CLI Installation](../../cli/installation.md) -- Installing the VAMS CLI
 -   [Workflows](../../api/workflows.md) -- Workflow API reference
--   [EDH Workstations](../edh-workstations/overview.md) -- Desktops whose `isaacsim` image ships the connector, signed in and with the Content window connection on
+-   [EDH Workstations](../addon/edh-workstations/overview.md) -- Desktops whose `isaacsim` image ships the connector, signed in and with the Content window connection on

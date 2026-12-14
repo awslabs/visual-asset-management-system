@@ -618,7 +618,7 @@ GET /user-roles
 
 #### Response
 
-`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
+`NextToken` is present only when more users follow; page until it is absent. Each user appears once across the pages. A page is read from an index, so its cost follows `maxItems` and not the number of users; a page can hold fewer than `maxItems` users, or none, while `NextToken` is present when the caller may not read many of the rows that were checked, so keep following `NextToken`. Users come back in a fixed order, and a user's `createdOn` is that of the first role in its `roleName`. Right after an upgrade from a release without the index, a large table answers `503` (try again shortly) for a few requests while rows are prepared, and no page is returned with users missing. A role assignment written to the table outside VAMS (for example by a table copy during a migration) is listed within an hour. The token is opaque, works only for the user it was issued to, and expires 24 hours after it was issued.
 
 ```json
 {
@@ -637,11 +637,12 @@ GET /user-roles
 
 #### Error responses
 
-| Status | Description                                                                                                                                                                              |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours |
-| `403`  | Not authorized                                                                                                                                                                           |
-| `500`  | Internal server error                                                                                                                                                                    |
+| Status | Description                                                                                                                                                                                   |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | An invalid `maxItems`, `pageSize` or `startingToken` value, or `Invalid pagination token`: a token from before the upgrade, from another user or listing, edited, or older than 24 hours      |
+| `403`  | Not authorized                                                                                                                                                                                |
+| `500`  | Internal server error                                                                                                                                                                         |
+| `503`  | The listing is still being prepared after an upgrade. The answer carries `Retry-After: 10`; ask again, each request prepares more of it. The web application and VamsCLI ask again themselves |
 
 ---
 
@@ -797,6 +798,8 @@ POST /user/cognito
 | `email`  | string | Yes      | Email address                                      |
 | `phone`  | string | No       | Phone number in E.164 format (e.g. `+12345678900`) |
 
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400`.
+
 #### Request body example
 
 ```json
@@ -833,6 +836,8 @@ At least one of `email`, `phone`, or `clearPhone` must be provided.
 
 The update is partial: an attribute the request does not mention keeps its stored value, so an email-only request leaves the phone number as it is. Removing the number takes `clearPhone` set to `true`, which is accepted on its own or alongside an email change. A request that sends both `phone` and `clearPhone` is rejected with `400`.
 
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400`.
+
 ---
 
 ### Delete a Cognito user
@@ -846,6 +851,8 @@ DELETE /user/cognito/{userId}
 | Parameter | Type   | Required | Description               |
 | --------- | ------ | -------- | ------------------------- |
 | `userId`  | string | Yes      | User identifier to delete |
+
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400`, and no user is deleted.
 
 ---
 
@@ -862,6 +869,8 @@ POST /user/cognito/{userId}/resetPassword
 | Parameter | Type   | Required | Description     |
 | --------- | ------ | -------- | --------------- |
 | `userId`  | string | Yes      | User identifier |
+
+A `userId` that is, or reads as, the reserved system identity (`SYSTEM_USER`, ignoring case, spacing and look-alike characters) is refused with `400` and does not reach Amazon Cognito.
 
 #### Request body
 

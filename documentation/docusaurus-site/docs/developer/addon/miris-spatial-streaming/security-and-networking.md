@@ -10,6 +10,8 @@ The status route needs Tier 1 `GET` on `/addon/miris/asset-status` and the viewe
 
 The viewer key route returns a key only for an asset the core download and stream routes would serve, and the key streams only that asset's Miris asset; see [Which assets can be streamed and uploaded](./how-it-works.md#which-assets-can-be-streamed-and-uploaded).
 
+The upload job's role may invoke one Lambda function, `MirisUploadFileReleaseFunction`, and no other. That function reads the asset table, the bucket registration table, the run's workflow execution and its inputs, and, while `app.compliance.quarantineBlocksDownload` is `true`, the compliance asset state table; it reads each file's object metadata in the asset bucket at the version the run read, and writes the file-download audit records. It reads no authorization table. See [Files released to Miris](./upload-pipeline.md#files-released-to-miris).
+
 ## Data sent to Miris
 
 -   **Uploads.** The root USD file and the files it references, packaged as one `.usdz`, with its file name and size; the Miris asset name (the template's value, the VAMS asset name, or the file name); and the tags `vams`, `vams-asset-<assetId>` and `vams-database-<databaseId>`, plus any tags a user enters in the upload template.
@@ -37,3 +39,15 @@ The Miris web SDK runs in the VAMS web application's own origin, with the same a
 The add-on's Lambda functions run outside the VPC and call the Miris API at `*.miris.com` over HTTPS. Configuration validation rejects the add-on with `app.useGlobalVpc.useForAllLambdas`, which would place them in the isolated subnets, where nothing reaches Miris. Browsers stream from Miris directly over HTTPS and WebSocket.
 
 The upload pipeline needs `app.useGlobalVpc.enabled`. Its AWS Batch jobs run on AWS Fargate in the private subnets and reach Miris through the NAT gateway. Enabling it adds public and private subnets, a NAT gateway per Availability Zone, and the AWS Batch, Amazon ECR API and Amazon ECR Docker interface endpoints to a VPC that VAMS creates; an imported VPC needs `app.useGlobalVpc.optionalExternalPrivateSubnetIds` with a route to the internet. Input and output buckets must be in the deployment Region: the container reads the asset and writes the stream metadata with an Amazon S3 client for the deployment Region, so the pipeline's `vamsExecute` function refuses a run whose input or output bucket is in another Region, before anything is claimed or uploaded to Miris.
+
+### IP addresses
+
+The streaming viewer takes no address, because its functions run outside the VPC. The upload pipeline's AWS Batch compute environment holds 256 vCPU of 1 vCPU jobs, so up to 256 tasks run at once and each takes one address in a private subnet. For each Availability Zone (2 zones):
+
+| Resource                                                                | Subnet group | Low-end | High-end |
+| ----------------------------------------------------------------------- | ------------ | ------- | -------- |
+| Upload tasks at the environment maximum                                 | Private      | 128     | 256      |
+| NAT gateway                                                             | Public       | 1       | 2        |
+| AWS Batch, Amazon ECR API and Amazon ECR Docker interface endpoints (3) | Isolated     | 3       | 6        |
+
+The high-end figure is twice the low-end figure. A VAMS-created private subnet is a /26 with 59 usable addresses, so tasks beyond that limit do not start; an imported VPC can supply larger private subnets. See [CIDR and IP Address Planning](../../../architecture/networking.md#cidr-and-ip-address-planning) for the sizing rules and the VPC range.

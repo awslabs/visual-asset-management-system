@@ -167,7 +167,7 @@ import create from "zustand";
 
 VAMS clients (both the web application and the VAMS CLI) reach the backend through **two distinct paths**, and understanding the split matters for deployment fronting and CORS:
 
--   **Bootstrap only — the base (static-website) domain `/api/*`:** The single request the web app makes to its own origin is `GET /api/amplify-config`, fetched from `window.location.origin` (the Amazon CloudFront distribution or ALB domain). This is the one endpoint that must be reachable through the web front. The response includes the `api` field — the API Gateway invoke URL (stage-inclusive).
+-   **Bootstrap only — the base (static-website) domain `/api/*`:** The web app makes two requests to its own origin, both fetched from `window.location.origin` (the Amazon CloudFront distribution or ALB domain) with no `Authorization` header: `GET /api/amplify-config` at startup, and `GET /api/version`, which the signed-in shell's page footer reads to show the backend version. These are the endpoints that must be reachable through the web front. The amplify-config response includes the `api` field — the API Gateway invoke URL (stage-inclusive).
 -   **Everything else — directly to Amazon API Gateway:** After bootstrap, `apiClient` sets its base URL to that `api` value (`config.api`, stored in `localStorage.api_path`) and sends **all** subsequent calls straight to the API Gateway endpoint — including `secure-config`, `auth/*`, `database/*`, and every data operation. These never traverse the web front.
 
 The **VAMS CLI works the same way**: `vamscli setup` fetches `/api/amplify-config` from the base URL you provide, extracts the API Gateway URL, and issues all later commands directly against API Gateway.
@@ -175,7 +175,7 @@ The **VAMS CLI works the same way**: `vamscli setup` fetches `/api/amplify-confi
 ```mermaid
 graph LR
     subgraph "Base domain (CloudFront / ALB)"
-        AC["GET /api/amplify-config<br/>(bootstrap only)"]
+        AC["GET /api/amplify-config<br/>GET /api/version<br/>(bootstrap only)"]
     end
     subgraph "Amazon API Gateway (execute-api)"
         REST["secure-config, auth/*,<br/>database/*, all data APIs"]
@@ -185,7 +185,7 @@ graph LR
 ```
 
 :::info[Why this matters for ALB deployments and CORS]
-Under an ALB deployment the front does **not** proxy `/api/*` — it issues an HTTP redirect to the API Gateway host. Because only the bootstrap `amplify-config` request uses the front, only that one endpoint is fetched cross-origin (front origin → API Gateway host) and needs an `Access-Control-Allow-Origin` header on its response. All other calls go directly to API Gateway from the start, where the REST API's CORS (the OPTIONS preflight MOCK method and per-response CORS headers) applies uniformly. This keeps the fronting layer thin and avoids routing bulk API traffic (and CORS preflights) through the ALB redirect.
+Under an ALB deployment the front does **not** proxy `/api/*` — it issues an HTTP redirect to the API Gateway host. Because only the `amplify-config` and `version` requests use the front, only those two endpoints are fetched cross-origin (front origin → API Gateway host) and need an `Access-Control-Allow-Origin` header on their responses. All other calls go directly to API Gateway from the start, where the REST API's CORS (the OPTIONS preflight MOCK method and per-response CORS headers) applies uniformly. This keeps the fronting layer thin and avoids routing bulk API traffic (and CORS preflights) through the ALB redirect.
 :::
 
 ### The Return Tuple Pattern

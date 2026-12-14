@@ -19,7 +19,7 @@ import os
 import re
 import sys
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urldefrag, urljoin, urlsplit
 
 import requests
 
@@ -34,6 +34,14 @@ from .remote_auth import (
 from .vamscli_import import ensure_vamscli_importable
 
 HTTP_TIMEOUT = (5, 15)
+# Redirects one settings read follows. An Application Load Balancer web URL answers /api* with one
+# redirect to the API Gateway URL; the bound keeps a misconfigured front from chaining further.
+MAX_REDIRECTS = 3
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_DISCOVERY_PATH = "/.well-known/openid-configuration"
+_ISSUER_NEXT_STEP = (
+    "pass --issuer with the issuer that signs the IdP's access tokens (the deployment's lambdaAuthorizorJWTIssuerUrl)"
+)
 DEFAULT_OUTPUT = "vams-mcp-remote-auth.json"
 DEFAULT_COGNITO_SCOPES = ("openid", "email", "profile")
 # A Cognito app client id: word characters and '+', at most 128 (the service's own pattern).
@@ -53,20 +61,61 @@ def _require_secure_url(url: str) -> None:
         raise SetupError(f"'{url}' cannot be read: it must be {BASE_URL_RULE}")
 
 
+def _redirect_target(current: str, response: requests.Response, origin: SplitResult) -> str:
+    """The absolute URL a redirect from ``current`` names, once it passes the rule the first URL passed.
+
+    A hop to plain http is accepted only when the first URL is itself http and the hop stays on its
+    host, as ``vamscli setup`` does for the same read.
+    """
+    from vamscli.commands.setup import BASE_URL_RULE, validate_base_url
+
+    location = (response.headers.get("Location") or "").strip()
+    if not location:
+        raise SetupError(f"{current} answered HTTP {response.status_code} with no Location to follow")
+    target = urldefrag(urljoin(current, location)).url
+    hop = urlsplit(target)
+    if hop.scheme.lower() == "http" and not (origin.scheme.lower() == "http" and hop.hostname == origin.hostname):
+        raise SetupError(f"{current} redirected to plain http ({target}); use the deployment's https URL")
+    if not validate_base_url(target):
+        raise SetupError(f"{current} redirected to '{target}', which cannot be read: it must be {BASE_URL_RULE}")
+    return target
+
+
 def _get_json(url: str) -> Dict[str, Any]:
+    """GET a JSON object from ``url``, following at most ``MAX_REDIRECTS`` redirects.
+
+    Each redirect is followed here rather than by ``requests``, so every hop is checked before it is
+    read. No credentials or extra headers are sent on any hop.
+    """
     _require_secure_url(url)
-    try:
-        response = requests.get(url, timeout=HTTP_TIMEOUT, allow_redirects=False)
-    except requests.RequestException as exc:
-        raise SetupError(f"could not reach {url}: {type(exc).__name__}")
+    origin = urlsplit(url)
+    visited = {urldefrag(url).url}
+    current = url
+    redirects = 0
+    while True:
+        where = current if current == url else f"{current} (redirected from {url})"
+        try:
+            response = requests.get(current, timeout=HTTP_TIMEOUT, allow_redirects=False)
+        except requests.RequestException as exc:
+            raise SetupError(f"could not reach {where}: {type(exc).__name__}")
+        if response.status_code not in _REDIRECT_STATUSES:
+            break
+        if redirects == MAX_REDIRECTS:
+            raise SetupError(f"{where} answered HTTP {response.status_code}: more than {MAX_REDIRECTS} redirects")
+        target = _redirect_target(current, response, origin)
+        if target in visited:
+            raise SetupError(f"{current} redirected to {target}, which was already read: a redirect loop")
+        visited.add(target)
+        current = target
+        redirects += 1
     if response.status_code != 200:
-        raise SetupError(f"{url} answered HTTP {response.status_code}")
+        raise SetupError(f"{where} answered HTTP {response.status_code}")
     try:
         data = response.json()
     except ValueError:
-        raise SetupError(f"{url} did not return JSON")
+        raise SetupError(f"{where} did not return JSON")
     if not isinstance(data, dict):
-        raise SetupError(f"{url} did not return a JSON object")
+        raise SetupError(f"{where} did not return a JSON object")
     return data
 
 
@@ -104,24 +153,59 @@ def _discovery_url(base: str, published: Optional[str] = None) -> str:
     return f"{base.rstrip('/')}/.well-known/openid-configuration"
 
 
+def _expected_issuer(url: str, base: str) -> str:
+    """The issuer a discovery document read from ``url`` must name (OpenID Connect Discovery 1.0, section 4.3).
+
+    It is the URL the standard path was appended to; a published discovery URL with another path is read
+    for ``base``. A trailing slash is not significant: the standard path replaces it.
+    """
+    if url.endswith(_DISCOVERY_PATH):
+        return url[: -len(_DISCOVERY_PATH)].rstrip("/")
+    return base.rstrip("/")
+
+
 def _discovery(
     issuer: str, explicit: Optional[str] = None, fallback_issuer: Optional[str] = None,
-    errors: Optional[List[str]] = None,
+    errors: Optional[List[str]] = None, next_step: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Read the discovery document from ``issuer`` (the published path applies), else from ``fallback_issuer``.
 
-    Each read that fails adds its reason to ``errors`` when a list is given.
+    A document counts only when it names a ``jwks_uri`` and either the issuer it was read for or the
+    operator's ``fallback_issuer`` (an IdP whose issuer URL serves no document names it from the provider
+    URL); otherwise the next URL is tried. A document that names another issuer is refused when no URL
+    gives a valid one, with ``next_step`` appended. Each read that fails adds its reason to ``errors``
+    when a list is given.
     """
-    urls = [_discovery_url(issuer, explicit)]
+    candidates = [(_discovery_url(issuer, explicit), issuer)]
     if fallback_issuer:
-        urls.append(_discovery_url(fallback_issuer))
-    for url in dict.fromkeys(urls):
+        candidates.append((_discovery_url(fallback_issuer), fallback_issuer))
+    operator_issuer = fallback_issuer.rstrip("/") if fallback_issuer else None
+    mismatches: List[str] = []
+    for url, base in dict.fromkeys(candidates):
         try:
-            return _get_json(url)
+            document = _get_json(url)
         except SetupError as exc:
-            if errors is not None:
-                errors.append(str(exc))
-            continue
+            reason = str(exc)
+        else:
+            expected, named = _expected_issuer(url, base), _set(document.get("issuer"))
+            accepted = list(dict.fromkeys(value for value in (expected, operator_issuer) if value))
+            if not _set(document.get("jwks_uri")):
+                reason = f"{url} names no jwks_uri"
+            elif not named:
+                reason = f"{url} names no issuer"
+            elif named.rstrip("/") not in accepted:
+                reason = f"{url} names the issuer '{named}', not {' or '.join(repr(value) for value in accepted)}"
+                mismatches.append(reason)
+            else:
+                return document
+        if errors is not None:
+            errors.append(reason)
+    if mismatches:
+        message = (
+            f"the OpenID Connect discovery document is refused: {'; '.join(mismatches)}. A discovery document "
+            "must name the issuer it is read for"
+        )
+        raise SetupError(f"{message}; {next_step}" if next_step else message)
     return None
 
 
@@ -207,12 +291,12 @@ def build_settings(args: argparse.Namespace, amplify: Dict[str, Any]) -> RemoteA
         discovery_errors: List[str] = []
         document = _discovery(
             provider_url, _set(amplify.get("externalOAuthIdpDiscoveryEndpoint")), fallback_issuer=args.issuer,
-            errors=discovery_errors,
+            errors=discovery_errors, next_step=_ISSUER_NEXT_STEP,
         )
         if document is None:
             raise SetupError(
                 f"the external IdP's OpenID Connect discovery document could not be read "
-                f"({'; '.join(discovery_errors)}); pass --issuer with the issuer that signs the IdP's access tokens"
+                f"({'; '.join(discovery_errors)}); {_ISSUER_NEXT_STEP}"
             )
         issuer = args.issuer or _set(document.get("issuer"))
         jwks_uri = _set(document.get("jwks_uri"))

@@ -246,12 +246,12 @@ class TestKeySource:
             assert pagingToken.read_optional_token("") is None
 
 
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only  # pragma: allowlist secret - test fixture, a placeholder secret ARN in the all-zero account, not a credential
 
 
 def _secret_client(monkeypatch, side_effect=None):
     """A Secrets Manager client stand-in installed for the process; the key is read from it on first use."""
-    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None)
+    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None, failure=None)
     monkeypatch.setenv(pagingToken.SECRET_ARN_ENV, SECRET_ARN)
     client = MagicMock()
     if side_effect is not None:
@@ -290,8 +290,29 @@ class TestOneKeyReadPerProcess:
                 _issue()
             assert pagingToken._state["key"] is None
             assert SECRET_ARN not in str(failed.value) and "AccessDenied" not in str(failed.value)
+            monkeypatch.setattr(pagingToken, "KEY_FAILURE_RETRY_SECONDS", 0.0)
             assert _read(_issue()) == CURSOR
         # The second issue succeeded, so the failed read was not cached; and nothing read more.
+        assert client.get_secret_value.call_count <= 2
+
+    def test_a_failed_read_makes_reads_in_the_next_seconds_fail_at_once(self, monkeypatch):
+        client = _secret_client(monkeypatch, side_effect=RuntimeError("ConnectTimeoutError"))
+        with patch("boto3.client", return_value=client):
+            for _ in range(4):
+                with pytest.raises(pagingToken.PagingTokenUnavailableError) as failed:
+                    _issue()
+                assert str(failed.value) == "could not read the paging token key: RuntimeError"
+        assert client.get_secret_value.call_count <= 1
+
+    def test_the_failure_window_ends_and_a_later_read_succeeds(self, monkeypatch):
+        client = _secret_client(monkeypatch, side_effect=[RuntimeError("x"), {"SecretString": "k" * 64}])
+        clock = [1000.0]
+        monkeypatch.setattr(pagingToken.time, "monotonic", lambda: clock[0])
+        with patch("boto3.client", return_value=client):
+            with pytest.raises(pagingToken.PagingTokenUnavailableError):
+                _issue()
+            clock[0] += pagingToken.KEY_FAILURE_RETRY_SECONDS + 0.1
+            assert _read(_issue()) == CURSOR
         assert client.get_secret_value.call_count <= 2
 
     def test_the_client_uses_the_standard_retry_mode(self, monkeypatch):
@@ -300,6 +321,48 @@ class TestOneKeyReadPerProcess:
             _issue()
         config = make_client.call_args.kwargs["config"]
         assert config.retries["mode"] == "standard"
+        assert config.retries["max_attempts"] == 2
+        assert config.connect_timeout == 2
+
+
+class TestKeyReadDeadline:
+    def test_a_read_slower_than_the_deadline_fails_closed_within_the_deadline(self, monkeypatch):
+        import threading
+        import time as real_time
+
+        release = threading.Event()
+
+        def slow(**_kwargs):
+            release.wait(10)  # stands for a connect attempt per resolved address with no route
+            return {"SecretString": "k" * 64}
+
+        client = _secret_client(monkeypatch, side_effect=slow)
+        monkeypatch.setattr(pagingToken, "KEY_READ_DEADLINE_SECONDS", 0.2)
+        started = real_time.monotonic()
+        try:
+            with patch("boto3.client", return_value=client):
+                with pytest.raises(pagingToken.PagingTokenUnavailableError) as failed:
+                    _issue()
+        finally:
+            release.set()
+        assert real_time.monotonic() - started < 2
+        assert str(failed.value) == "could not read the paging token key: DeadlineExceeded"
+        assert pagingToken._state["key"] is None
+
+    def test_a_timed_out_read_is_not_repeated_inside_the_failure_window(self, monkeypatch):
+        import threading
+
+        release = threading.Event()
+        client = _secret_client(monkeypatch, side_effect=lambda **_k: release.wait(10))
+        monkeypatch.setattr(pagingToken, "KEY_READ_DEADLINE_SECONDS", 0.1)
+        try:
+            with patch("boto3.client", return_value=client):
+                for _ in range(3):
+                    with pytest.raises(pagingToken.PagingTokenUnavailableError):
+                        _issue()
+        finally:
+            release.set()
+        assert client.get_secret_value.call_count <= 1
 
 
 def test_seal_and_open_time_per_token(capsys):
@@ -320,3 +383,36 @@ def test_seal_and_open_time_per_token(capsys):
         print(f"\n[paging token timing] seal {seal_us:.1f} us/token, open {open_us:.1f} us/token, "
               f"token length {len(tokens[0])} chars, n={n}")
     assert seal_us < 2000 and open_us < 2000
+
+
+class TestReadFailureLabel:
+    @staticmethod
+    def _fail(monkeypatch, error):
+        client = _secret_client(monkeypatch, side_effect=error)
+        with patch("boto3.client", return_value=client):
+            with pytest.raises(pagingToken.PagingTokenUnavailableError) as failed:
+                _issue()
+        return str(failed.value)
+
+    @staticmethod
+    def _client_error(code, message="denied for " + SECRET_ARN):
+        from botocore.exceptions import ClientError
+
+        return ClientError({"Error": {"Code": code, "Message": message}, "ResponseMetadata": {"RequestId": "req-123"}},
+                           "GetSecretValue")
+
+    @pytest.mark.parametrize("code", ["AccessDeniedException", "ResourceNotFoundException"])
+    def test_the_aws_error_code_is_named(self, monkeypatch, code):
+        message = self._fail(monkeypatch, self._client_error(code))
+        assert message == f"could not read the paging token key: ClientError ({code})"
+        assert SECRET_ARN not in message and "denied for" not in message and "req-123" not in message
+
+    def test_an_unsafe_code_becomes_unknown(self, monkeypatch):
+        for code in ["Bad Code\n{x}", "a" * 65, "", None, 5]:
+            message = self._fail(monkeypatch, self._client_error(code))
+            assert message == "could not read the paging token key: ClientError (Unknown)"
+
+    def test_a_non_client_error_keeps_its_class_name(self, monkeypatch):
+        message = self._fail(monkeypatch, TimeoutError("timed out talking to " + SECRET_ARN))
+        assert message == "could not read the paging token key: TimeoutError"
+        assert SECRET_ARN not in message

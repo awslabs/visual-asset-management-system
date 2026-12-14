@@ -58,7 +58,7 @@ from common.assetLocations import (
     relative_path_in,
     resolve_owner,
 )
-from common.s3MetadataKeys import ASSET_ID_METADATA_KEY, DATABASE_ID_METADATA_KEY
+from common.s3MetadataKeys import ASSET_ID_METADATA_KEY, DATABASE_ID_METADATA_KEY, decode_metadata
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -503,7 +503,8 @@ def _attribute(readers: '_Readers', bucket_name: str, object_key: str, *, asset_
     if resolution.status != RESOLVED_TOO_DEEP and index_ready(asset_table_name or asset_table.name):
         return NOT_ATTRIBUTED_RESULT
 
-    stamp = read_stamp() if read_stamp else None
+    # A non-ASCII asset ID is stored encoded (encode_metadata); the stamp is read as text
+    stamp = decode_metadata(read_stamp()) if read_stamp else None
     if stamp:
         stamped_database_id = stamp.get(DATABASE_ID_METADATA_KEY)
         stamped_asset_id = stamp.get(ASSET_ID_METADATA_KEY)

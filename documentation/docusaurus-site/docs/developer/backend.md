@@ -391,7 +391,7 @@ your_table.update_item(
 
 ### Pagination Pattern
 
-VAMS listings return an opaque `NextToken` built by `common.pagingToken`, which every listing uses. The token is sealed (AES-256-GCM, per-deployment key), tied to the caller and the request, and expires after 24 hours:
+VAMS listings return an opaque `NextToken` built by `common.pagingToken`, which the asset, database, bucket, metadata schema, pipeline, workflow, workflow trigger, workflow execution, role, user role, subscription, tag, tag type and compliance listings, the compliance sweep and Evaluate All, and the asset export use; the asset comment listing returns no `NextToken` and reads `startingToken` through the same helper, so it refuses any token; other listings, for example asset files, asset versions, asset history, pipeline templates, execution details, Download as Zip jobs, API keys, constraints, metadata, compliance schema bindings, audit log search and Cognito users, keep their own token formats. A new listing uses `common.pagingToken`. The token is sealed (AES-256-GCM, per-deployment key), tied to the caller and the request, and expires after 24 hours:
 
 ```python
 from common.pagingToken import bind_request, issue_token, read_token
@@ -485,7 +485,7 @@ System-owned key names, path prefixes, and file-name patterns are defined once i
 
 | Module                    | Defines                                                                                                                                                                             |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `s3MetadataKeys.py`       | S3 object user-metadata keys (`assetid`, `databaseid`, `vams-*` status and change-provenance keys)                                                                                  |
+| `s3MetadataKeys.py`       | S3 object user-metadata keys (`assetid`, `databaseid`, `vams-*` status and change-provenance keys); stores a non-ASCII value as an RFC 2047 encoded word and decodes it on read     |
 | `s3PathPatterns.py`       | Reserved S3 prefix folders, the `.previewFile.` marker, allowed preview extensions, write prefixes, and `select_newest_preview_file` (the preview attached when a file has several) |
 | `dynamoDbMetadataKeys.py` | Special DynamoDB metadata keys (`REINDEX_METADATA_RECORD`) and internal field prefixes (`VAMS_`, `_`)                                                                               |
 

@@ -453,9 +453,9 @@ GET /database/{databaseId}/workflows/{workflowId}/triggers
 | --------------- | ------ | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `maxItems`      | number | No       | `100`   | Maximum number of triggers to return. Clamped to 500 — a larger request is served a 500-row page and the remainder as a token. |
 | `pageSize`      | number | No       | `100`   | Number of triggers per page, clamped to `maxItems`.                                                                            |
-| `startingToken` | string | No       | `null`  | Continuation token from a previous response's `NextToken`.                                                                     |
+| `startingToken` | string | No       | `null`  | The previous response's `NextToken`, unmodified, to get the triggers after it.                                                 |
 
-`NextToken` is present only while more triggers remain; page until it is absent. A page bounded by `pageSize` can hold no triggers and still carry a token, so an empty page is not the end of the listing.
+`NextToken` is present only while more triggers remain; page until it is absent. A page bounded by `pageSize` can hold no triggers and still carry a token, so an empty page is not the end of the listing. The token is opaque, works only for the user it was issued to on the same workflow's listing, and expires 24 hours after it was issued.
 
 The single-workflow response ([Get a workflow](#get-a-workflow)) embeds the same triggers as an unpaged `triggers` array, which is the shape to read for a workflow whose trigger set is small.
 
@@ -485,19 +485,19 @@ The single-workflow response ([Get a workflow](#get-a-workflow)) embeds the same
                 "dateModified": "2026-03-15T10:30:00Z"
             }
         ],
-        "NextToken": "eyJ..."
+        "NextToken": "v1.8KqzN0pW..."
     }
 }
 ```
 
 #### Error responses
 
-| Status | Description             |
-| ------ | ----------------------- |
-| `400`  | Invalid path parameters |
-| `403`  | Not authorized          |
-| `404`  | Workflow not found      |
-| `500`  | Internal server error   |
+| Status | Description                                                                                                                                                              |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid path parameters, or `Invalid pagination token`: a token from before the upgrade, from another user or another workflow's listing, edited, or older than 24 hours |
+| `403`  | Not authorized                                                                                                                                                           |
+| `404`  | Workflow not found                                                                                                                                                       |
+| `500`  | Internal server error                                                                                                                                                    |
 
 ### Get a trigger
 

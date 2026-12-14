@@ -5,7 +5,7 @@
 
 /**
  * Where the core documentation may name the EDH Workstations add-on's internals. The add-on's pages
- * are the seven in `docs/developer/edh-workstations/`; a core page names the identifiers below only in
+ * are the seven in `docs/developer/addon/edh-workstations/`; a core page names the identifiers below only in
  * a registry that lists every add-on or on a page a documentation rule requires them on.
  * infra/test/docs/coreDocsAddonPlacement.test.ts applies this descriptor to every core page.
  */
@@ -14,7 +14,7 @@ import type { AddonDocsAllowance } from "../../../docs/support/addonDocsPlacemen
 
 export const addon = "EDH Workstations";
 
-export const pageDir = "developer/edh-workstations";
+export const pageDir = "developer/addon/edh-workstations";
 
 export const identifiers: RegExp[] = [
     // API routes and source paths: /addon/edh/..., handlers/addon/edh/, web/src/addons/edh/.

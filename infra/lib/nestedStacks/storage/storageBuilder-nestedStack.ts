@@ -493,6 +493,23 @@ export function storageResourcesBuilder(
                     enabled: true,
                     abortIncompleteMultipartUploadAfter: Duration.days(7),
                 },
+                // Staged uploads (temp-uploads/<upload tag>/<final key>) that were never finalized: an
+                // upload's record is completable for 7 days and an accepted large file is copied
+                // from its staged object within that window, so the expiry leaves a wide margin. The
+                // bucket is versioned, so the expiry only writes a delete marker: the noncurrent
+                // expiry reclaims the storage and the expired delete markers go with it. The prefix
+                // is a reserved folder no asset can use.
+                {
+                    enabled: true,
+                    prefix: Config.UPLOAD_STAGING_PREFIX,
+                    expiration: Duration.days(30),
+                    noncurrentVersionExpiration: Duration.days(1),
+                },
+                {
+                    enabled: true,
+                    prefix: Config.UPLOAD_STAGING_PREFIX,
+                    expiredObjectDeleteMarker: true,
+                },
             ],
             serverAccessLogsBucket: accessLogsBucket,
             serverAccessLogsPrefix: "asset-bucket-logs/",
@@ -2407,6 +2424,24 @@ export function storageResourcesBuilder(
             name: "roleName",
             type: dynamodb.AttributeType.STRING,
         },
+    });
+
+    // User listing GSI. Every user-role row carries a constant partition attribute
+    // (allListPartition = "userRole") and a per-user sort attribute (userListKey =
+    // "<createdOn>#<userId>", the same on all of a user's rows), so GET /user-roles is a single
+    // QUERY per page. A row written without them is left out of the index; the listing Lambda
+    // adds the attributes to such rows (backend/common/userRoleListing.py).
+    userRolesStorageTable.addGlobalSecondaryIndex({
+        indexName: "UserRolesByCreatedOnGSI",
+        partitionKey: {
+            name: "allListPartition",
+            type: dynamodb.AttributeType.STRING,
+        },
+        sortKey: {
+            name: "userListKey",
+            type: dynamodb.AttributeType.STRING,
+        },
+        projectionType: dynamodb.ProjectionType.ALL,
     });
 
     const userStorageTable = new dynamodb.Table(scope, "UserStorageTable", {

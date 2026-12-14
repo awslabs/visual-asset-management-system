@@ -159,9 +159,62 @@ common_tag_scope_early = import_module_from_path_early(
 )
 sys.modules['common.tagScope'] = common_tag_scope_early
 
+# tagScope imports models.common, which binds `log_errors` from the REAL customLogging.auditLogging
+# here, before tests/conftest.py installs the suite's no-op mock of that module (tests/mocks/
+# customLogging). Bind the mock's `log_errors` instead: otherwise every error response a handler test
+# builds writes through the real module's CloudWatch Logs client.
+sys.modules['models.common'].log_errors = import_module_from_path_early(
+    'customLogging.auditLogging',
+    os.path.join(os.path.dirname(__file__), 'tests', 'mocks', 'customLogging', 'auditLogging.py')
+).log_errors
+
 # Set up mock imports
 import pytest
 from unittest.mock import MagicMock
+
+import botocore.client
+import botocore.exceptions
+
+from tests import cloudWatchLogsGuard
+
+# No test sends a CloudWatch Logs request: one that no stub answered is refused before it leaves the
+# host (tests/cloudWatchLogsGuard.py), and the test that sent it fails.
+cloudWatchLogsGuard.install()
+
+
+@pytest.fixture(autouse=True)
+def _no_unstubbed_cloudwatch_logs_request():
+    first = len(cloudWatchLogsGuard.refused_requests)
+    yield
+    refused = cloudWatchLogsGuard.refused_requests[first:]
+    if refused:
+        pytest.fail("the test sent CloudWatch Logs requests that no stub answered (refused, not sent): "
+                    + "; ".join(refused), pytrace=False)
+
+
+# The workflow error handler and the execution service read a run's log through their module-level
+# Logs client (FilterLogEvents), on paths many workflow and compliance tests reach without stubbing it.
+# Unless a test patches it, that client answers as for a missing log group, which both modules treat
+# as non-critical.
+_EXECUTION_LOG_READING_MODULES = (
+    'backend.backend.handlers.workflows.sfn.handleExecutionError',
+    'backend.backend.handlers.workflows.executionService',
+)
+
+
+def _no_execution_log_group(**kwargs):
+    raise botocore.exceptions.ClientError(
+        {"Error": {"Code": "ResourceNotFoundException", "Message": "The specified log group does not exist."}},
+        "FilterLogEvents")
+
+
+@pytest.fixture(autouse=True)
+def _execution_log_reads_find_no_log_group(monkeypatch):
+    for name in _EXECUTION_LOG_READING_MODULES:
+        client = getattr(sys.modules.get(name), 'logs_client', None)
+        if isinstance(client, botocore.client.BaseClient):
+            monkeypatch.setattr(client, 'filter_log_events', _no_execution_log_group)
+    yield
 
 @pytest.fixture(autouse=True)
 def setup_mock_imports():
@@ -354,6 +407,15 @@ def setup_mock_imports():
     )
     sys.modules['common.indexing.fileEnumeration'] = file_enumeration_module
     indexing_pkg_module.fileEnumeration = file_enumeration_module
+
+    # openSearchDocumentWrites sends the indexers' single-document writes through an injected client
+    # and imports opensearchpy only inside its functions, so load the REAL module by path.
+    document_writes_module = import_module_from_path(
+        'common.indexing.openSearchDocumentWrites',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'indexing', 'openSearchDocumentWrites.py')
+    )
+    sys.modules['common.indexing.openSearchDocumentWrites'] = document_writes_module
+    indexing_pkg_module.openSearchDocumentWrites = document_writes_module
 
     # databaseAccess is the search routes' database pre-filter. The real module builds DynamoDB
     # clients and binds CasbinEnforcer at import, so the default here is the mock stand-in; tests of

@@ -99,7 +99,8 @@ def test_the_unknown_list_refusal_names_the_causes_and_fits_the_task_failure_cau
 
 def test_both_isaaclab_copies_hold_a_path_to_one_file_of_the_asset_to_the_same_rule():
     assert _function(_COPIES[1], "run_asset_file_path_problem") == _function(_COPIES[0], "run_asset_file_path_problem")
-    for name in ("_RUN_ASSET_FILE_PATH_FORBIDDEN", "_RUN_ASSET_FILE_PATH_SCHEME", "MAX_STAGE_ASSET_PATH_LENGTH"):
+    for name in ("_RUN_ASSET_FILE_PATH_FORBIDDEN", "_RUN_ASSET_FILE_PATH_SCHEME", "_RUN_ASSET_FILE_PATH_ENCODED",
+                 "MAX_STAGE_ASSET_PATH_LENGTH"):
         assert _constant(_COPIES[1], name) == _constant(_COPIES[0], name), name
 
 

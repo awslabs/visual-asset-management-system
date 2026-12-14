@@ -108,22 +108,40 @@ export const DRACO_DECODER_FILES = {
 
 /**
  * The reason a loader's error callback was given. Three's loaders pass an Error; DRACOLoader passes
- * its worker's message object, `{ type: "error", id, error: "<reason>" }`.
+ * its worker's message object, `{ type: "error", id, error: "<reason>" }`. Always returns text and
+ * never throws, so the load's promise settles whatever value the callback receives.
  */
 export function loaderErrorReason(error: unknown): string {
-    if (error instanceof Error) {
-        return error.message || String(error);
-    }
-    if (error && typeof error === "object") {
-        const { error: reason, message } = error as { error?: unknown; message?: unknown };
-        if (typeof reason === "string" && reason) {
-            return reason;
+    try {
+        if (error instanceof Error) {
+            return typeof error.message === "string" && error.message
+                ? error.message
+                : String(error);
         }
-        if (typeof message === "string" && message) {
-            return message;
+        if (error && typeof error === "object") {
+            const { error: reason, message } = error as { error?: unknown; message?: unknown };
+            if (typeof reason === "string" && reason) {
+                return reason;
+            }
+            const nested =
+                reason && typeof reason === "object"
+                    ? (reason as { message?: unknown }).message
+                    : undefined;
+            if (typeof nested === "string" && nested) {
+                return nested;
+            }
+            if (typeof message === "string" && message) {
+                return message;
+            }
+            const json = JSON.stringify(error);
+            if (json && json !== "{}") {
+                return json;
+            }
         }
+        return String(error);
+    } catch {
+        return "unknown error";
     }
-    return String(error);
 }
 
 /**

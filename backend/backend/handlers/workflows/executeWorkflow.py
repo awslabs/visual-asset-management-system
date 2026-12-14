@@ -40,7 +40,7 @@ from boto3.dynamodb.conditions import Key
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 
-from common.validators import validate
+from common.validators import has_dot_dot_segment, validate
 from common.assetLocations import (
     derive_location, folder_listing_prefix, in_folder, is_folder_location, layout_fields,
     normalize_base_prefix, normalize_location, object_key_for_request, relative_path_in,
@@ -2171,12 +2171,12 @@ def _render_output_path_extension(extension, manifest, execution_context, metada
             f"template tags it repeats.")
     unescaped = _unescape_rendered_path(rendered)
     normalized = ope.normalize_output_path_extension(unescaped)
-    segments = [s for s in normalized.split("/") if s]
     # Checked on the RAW rendered text, not the normalized one: normalization collapses duplicate
     # separators, so a URI-valued tag's "s3://bucket/key" silently becomes "s3:/bucket/key" and no
     # longer looks wrong. A scheme in an output path prefix is always an authoring mistake.
     looks_like_uri = "://" in unescaped
-    invalid = (".." in segments or "\\" in normalized
+    # has_dot_dot_segment is the segment rule the output completion applies to each file key.
+    invalid = (has_dot_dot_segment(normalized) or "\\" in normalized
                or any(ord(c) < 0x20 for c in normalized)
                # A JSON-kind tag renders braces/brackets/quotes, which would become literal
                # characters in every output key.
@@ -2412,6 +2412,8 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         metadata_envelope, step_metadata_gates.get(1), execution_id, run_bucket, 1,
         metadata_location, run_prefix=run_prefix)
 
+    first_resolved_config = resolved_configs.get(er.pipeline_composite_key(
+        pipeline_records[0].get("databaseId", ""), pipeline_records[0].get("pipelineId", ""))) or {}
     verdicts = quarantine_verdicts or {}
     # output_extension is the caller's output base path, normalized to a single leading + trailing
     # slash and defaulting to "/" (asset root). Its {{dynamicTag}} placeholders are substituted below,
@@ -2447,6 +2449,9 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
                                            if (database_id, asset_id) in verdicts
                                            else quarantine_blocks_asset(database_id, asset_id)),
             warn=logger.warning),
+        # Whether pipeline 1's configuration is a caller-supplied override body, from its resolution; left
+        # out when the resolution does not say, which a pipeline reads as not known.
+        custom_template_override_used=first_resolved_config.get("customTemplateOverrideUsed"),
     )
     # A system-pipeline run hands its pipeline the server-only context in a reserved manifest key of its
     # own, never inside systemConfig. Every other run's manifest is unchanged (no key at all).

@@ -64,17 +64,20 @@ empty segment right after the location, never ``x``, and a record form without t
 for a path with exactly one (``legacy_form``).
 """
 
+import base64
+import binascii
 import bisect
 import hashlib
 import itertools
 import json
 import logging
 import os
+import re
 import time
 from datetime import datetime, timezone
 from typing import Callable, Dict, FrozenSet, Iterator, List, NamedTuple, Optional, Set, Tuple
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ParamValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +196,56 @@ COUNTERS = ('scanned', 'candidates', 'skipped-complete', 'would-convert', 'conve
             'auxiliary-moved', 'move-versions', 'move-bytes', 'vectors-moved', 'vectors-dropped', 'vectors-left',
             'search-reindexed',
             'search-stale') + tuple(f"mode:{m}" for m in CONVERSION_MODES) + LAYOUT_REFUSALS + FAILURE_OUTCOMES
+
+
+#######################
+# Object metadata values (mirror of backend common/s3MetadataKeys.py)
+#######################
+
+# S3 user metadata must be ASCII and botocore refuses any other character before sending (ParamValidationError),
+# while an asset ID and a file path can hold other characters. A non-ASCII value is sent as one RFC 2047 encoded
+# word; Amazon S3 returns it as one Q word or several B words, which decode_metadata_value reads back as text.
+_ENCODED_WORD = re.compile(r"=\?([A-Za-z0-9_.:-]+)\?(?:([Bb])\?([A-Za-z0-9+/]*={0,2})|([Qq])\?([!->@-~]*))\?=")
+_ENCODED_WORDS = re.compile(rf"{_ENCODED_WORD.pattern}(?:[ \t]+{_ENCODED_WORD.pattern})*")
+_Q_STRAY_EQUALS = re.compile(r"=(?![0-9A-Fa-f]{2})")
+
+
+def _encoded_word_bytes(word) -> bytes:
+    if word.group(2):
+        return base64.b64decode(word.group(3), validate=True)
+    if _Q_STRAY_EQUALS.search(word.group(5)):
+        raise ValueError("malformed Q escape")
+    return binascii.a2b_qp(word.group(5).encode("ascii"), header=True)
+
+
+def decode_metadata_value(value):
+    """The text an S3 user metadata value carries: a run of well-formed B or Q encoded words of non-ASCII text is
+    decoded; any other value is returned as it is."""
+    if not isinstance(value, str) or not _ENCODED_WORDS.fullmatch(value):
+        return value
+    try:
+        runs = []
+        for word in _ENCODED_WORD.finditer(value):
+            charset, data = word.group(1).lower(), _encoded_word_bytes(word)
+            if runs and runs[-1][0] == charset:
+                runs[-1][1] += data
+            else:
+                runs.append([charset, data])
+        text = "".join(data.decode(charset) for charset, data in runs)
+    except (ValueError, UnicodeDecodeError, LookupError):
+        return value
+    return value if text.isascii() else text
+
+
+def encode_metadata_value(value):
+    """``value`` in the form S3 user metadata can carry: unchanged when it is ASCII and not encoded, otherwise one
+    RFC 2047 B word of its UTF-8 bytes (a value already encoded is decoded first)."""
+    if not isinstance(value, str):
+        return value
+    text = decode_metadata_value(value)
+    if text.isascii():
+        return text
+    return "=?UTF-8?B?" + base64.b64encode(text.encode("utf-8")).decode("ascii") + "?="
 
 
 #######################
@@ -461,7 +514,10 @@ def _query_all(dynamodb_client, table: str, key_name: str, value: str, index: Op
     return list(_paginate(dynamodb_client.query, **kwargs))
 
 
-def _error_code(error: ClientError) -> str:
+def _error_code(error: Exception) -> str:
+    """The S3 or DynamoDB error code of a ClientError; the class name of an error botocore raised before sending."""
+    if not isinstance(error, ClientError):
+        return type(error).__name__
     return str(error.response.get('Error', {}).get('Code', ''))
 
 
@@ -1473,6 +1529,8 @@ class RecordMover:
 #######################
 
 def _copy_metadata(head: Dict, database_id: str, asset_id: str, path: str, source_version: str) -> Dict[str, str]:
+    """The metadata of a copy: the source's, with the relocation provenance, every value in the form S3 user
+    metadata can carry (a non-ASCII asset ID or file path is sent encoded, encode_metadata_value)."""
     metadata = dict(head.get('Metadata') or {})
     metadata.update({
         CHANGE_SOURCE_METADATA_KEY: CHANGE_SOURCE_FILE_RELOCATE,
@@ -1482,7 +1540,7 @@ def _copy_metadata(head: Dict, database_id: str, asset_id: str, path: str, sourc
         CHANGE_FILE_PATH_FROM_METADATA_KEY: path,
         CHANGE_FILE_VERSION_FROM_METADATA_KEY: source_version,
     })
-    return metadata
+    return {key: encode_metadata_value(value) for key, value in metadata.items()}
 
 
 def copied_versions(s3_client, bucket: str, target_key: str, sources: Set[str]) -> Tuple[Dict[str, str], List[str]]:
@@ -1774,7 +1832,8 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
                 outcome, mapping = move_object(s3_client, bucket, source, destination, database_id,
                                                candidate.asset_id, path, source in archived, on_upload,
                                                lambda: kept.append(True))
-            except ClientError as e:
+            except (ClientError, ParamValidationError) as e:
+                # A refusal by S3 or by botocore before the request is sent (ParamValidationError)
                 _stop_move(dynamodb_client, s3_client, asset_table, candidate, bucket, file_key, target, mover.key_map,
                            e, counts, report, base)
                 return
@@ -1827,7 +1886,7 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
 
 
 def _stop_move(dynamodb_client, s3_client, asset_table: str, candidate: Candidate, bucket: str, file_key: str,
-               target: str, key_map: Dict[str, str], error: ClientError, counts: Dict[str, int],
+               target: str, key_map: Dict[str, str], error: Exception, counts: Dict[str, int],
                report: Callable[[Dict], None], base: Dict) -> None:
     """A copy of a move was refused. When no copy of the step is at any target yet, the row gets its file
     location back and the move is reported refused; otherwise the row stays pending on ``target`` and the
@@ -1843,10 +1902,12 @@ def _stop_move(dynamodb_client, s3_client, asset_table: str, candidate: Candidat
         resumed = candidate.conversion.get('state') == STATE_PENDING
         stored_from = (candidate.conversion.get('storedFrom') or file_key) if resumed else candidate.stored
         if revert_flip(dynamodb_client, asset_table, candidate, bucket, target, stored_from, file_key) == 'reverted':
+            fix = ("Grant the move's S3 and AWS KMS permissions" if isinstance(error, ClientError) else
+                   "The request was refused before it was sent; fix its cause")
             report(dict(base, part='objects', action='failed', detail=(
                 f"the copy was refused ({code}) before any version was copied; the row has its file location "
-                f"{stored_from} back and no conversion record, so the asset stays single-file. Grant the move's "
-                "S3 and AWS KMS permissions and run the step again")))
+                f"{stored_from} back and no conversion record, so the asset stays single-file. {fix} and run the "
+                "step again")))
             return
         counts['changed'] += 1
         report(dict(base, part='objects', action='failed', detail=(
@@ -1946,7 +2007,7 @@ def run_file_to_folder(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, *, 
                 write(dict(finding, action='converting' if plan.outcome != 'resume' else 'resuming'))
                 try:
                     _execute(dynamodb_client, s3_client, cfg, context, candidate, plan, counts, write, base)
-                except ClientError as e:
+                except (ClientError, ParamValidationError) as e:
                     counts['errors'] += 1
                     counts['pending'] += 1
                     write(dict(base, action='failed', detail=str(e)))

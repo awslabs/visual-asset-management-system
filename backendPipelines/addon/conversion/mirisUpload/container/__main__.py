@@ -486,7 +486,7 @@ def run_miris_upload(client, *, name, tags, upload_local, upload_filename, conte
 
 
 def release_files_or_exit(lambda_client, function_name, *, database_id, asset_id, bucket, keys,
-                          versions, executing_user) -> None:
+                          versions, executing_user, workflow_execution_id="") -> None:
     """Ask VAMS to release the files the upload holds, and exit before anything is packaged or sent
     to Miris unless it does.
 
@@ -508,9 +508,15 @@ def release_files_or_exit(lambda_client, function_name, *, database_id, asset_id
             "databaseId": database_id,
             "assetId": asset_id,
             "bucket": bucket,
-            # The version each file was read at, as read: "null" names the object written before
-            # the bucket was versioned, which a newer upload does not replace; "" (none recorded)
-            # checks the current object.
+            # The workflow execution the run belongs to: VAMS checks the run's user and asset
+            # against the execution it recorded when the run started.
+            "workflowExecutionId": workflow_execution_id,
+            # The version each file was read at, as read: "null" is the version an object keeps when
+            # it was written while the bucket was unversioned or its versioning was suspended, and ""
+            # (none recorded) checks the current object. In an unversioned bucket, or one whose
+            # versioning is suspended, a new upload replaces the object under the same version, so the
+            # release checks the object current at the release, as the core download route does for a
+            # file at no version.
             "files": [{"key": keys[rel], "versionId": versions.get(rel) or ""}
                       for rel in sorted(keys)],
         },
@@ -752,7 +758,8 @@ def main():
         os.environ.get(FILE_RELEASE_FUNCTION_ENV, ""),
         database_id=database_id, asset_id=asset_id, bucket=asset_bucket,
         keys={rel: key_of[rel] for rel in tree}, versions=versions,
-        executing_user=stage.get("executingUserName") or "")
+        executing_user=stage.get("executingUserName") or "",
+        workflow_execution_id=stage.get("workflowExecutionId") or "")
 
     # Resolve the single self-contained artifact to upload to Miris.
     if root_extension == ".usdz":

@@ -86,6 +86,7 @@ SHIPPED_CRITERION_VALUES = [
     '/database',
     '/database/',
     '/databases',
+    '/databases/',
     '/database/[^/]+/assets/[^/]+/download',
     '/database/[^/]+/assets/[^/]+/export',
     '/download/zip',

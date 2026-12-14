@@ -17,6 +17,7 @@ import {
     convertFloat64Attributes,
     isCadSupportError,
     isSupportedThreeFormat,
+    loaderErrorReason,
     loadFile,
     loadPLY,
     PLY_DEFAULT_COLOR,
@@ -461,6 +462,19 @@ describe("loadFile glTF Draco decoding (#924)", () => {
         );
     });
 
+    it("settles when a later error callback gets a value with no text form", async () => {
+        // Three calls the error callback from a later task, where a throw would escape the
+        // promise and leave the viewer loading.
+        parse.mockImplementation((_b, _p, _onLoad, onError) =>
+            setTimeout(() => onError(Object.create(null)), 0)
+        );
+
+        await expect(loadFile(new ArrayBuffer(8), "glb", "corrupt.glb")).rejects.toThrow(
+            "Failed to load GLTF: unknown error"
+        );
+        expect(dracoLoaders[0].dispose).toHaveBeenCalledTimes(1);
+    });
+
     it("[control] still loads a glTF when the bundle has no DRACOLoader", async () => {
         delete (window as any).THREEBundle.DRACOLoader;
 
@@ -468,6 +482,65 @@ describe("loadFile glTF Draco decoding (#924)", () => {
 
         expect(result.object.name).toBe("gltf");
         expect(gltfLoaders[0].dracoLoader).toBeNull();
+    });
+});
+
+describe("loaderErrorReason", () => {
+    it.each([
+        ["an Error", new Error("boom"), "boom"],
+        ["the worker message", { type: "error", id: 1, error: "decoder reason" }, "decoder reason"],
+        [
+            "an object with a message",
+            { message: "Unsupported geometry type." },
+            "Unsupported geometry type.",
+        ],
+        ["a string", "truncated buffer", "truncated buffer"],
+        ["null", null, "null"],
+        ["undefined", undefined, "undefined"],
+        ["a number", 42, "42"],
+        ["an object with neither field", { type: "error", id: 1 }, '{"type":"error","id":1}'],
+        [
+            "a nested error object",
+            { type: "error", id: 1, error: { message: "nested reason" } },
+            "nested reason",
+        ],
+        ["a numeric message", { message: 42 }, '{"message":42}'],
+        ["an empty Error", new Error(""), "Error"],
+    ])("names %s as text", (_name, value, expected) => {
+        expect(loaderErrorReason(value)).toBe(expected);
+    });
+
+    it("never returns an object for an Error whose message is not text", () => {
+        const error = new Error("x");
+        (error as any).message = { not: "text" };
+
+        expect(typeof loaderErrorReason(error)).toBe("string");
+    });
+
+    it.each([
+        ["a null-prototype object", () => Object.create(null)],
+        [
+            "an object whose toString throws",
+            () => ({
+                toString() {
+                    throw new Error("no text");
+                },
+            }),
+        ],
+        [
+            "an object whose error getter throws",
+            () =>
+                Object.defineProperty({}, "error", {
+                    enumerable: true,
+                    get() {
+                        throw new Error("getter");
+                    },
+                }),
+        ],
+    ])("does not throw for %s", (_name, make) => {
+        const value = make();
+        expect(() => loaderErrorReason(value)).not.toThrow();
+        expect(loaderErrorReason(value)).toBe("unknown error");
     });
 });
 

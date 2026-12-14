@@ -217,7 +217,7 @@ def invoke_gate(resolved, asset_location, manual, miris_asset_name, task_token, 
 
 def execute_pipeline(resolved, asset_location, claim_fingerprint, miris_asset_name,
                      external_task_token, executing_userName, executing_requestContext,
-                     manual=False, root_file="", nested_locations_uri=""):
+                     manual=False, root_file="", nested_locations_uri="", workflow_execution_id=""):
     """Invoke openPipeline with the full pipeline payload."""
     asset_bucket, asset_root = asset_location
     message_payload = {
@@ -248,6 +248,8 @@ def execute_pipeline(resolved, asset_location, claim_fingerprint, miris_asset_na
         # The object listing the assets stored inside the asset root, whose files the container
         # leaves out; "" when there are none.
         "nestedLocationsS3Uri": nested_locations_uri,
+        # The workflow execution the run belongs to; the file release checks the run against it.
+        "workflowExecutionId": workflow_execution_id,
     }
 
     logger.info("Invoking openPipeline")
@@ -339,6 +341,7 @@ def lambda_handler(event, context):
             manual,
             root_file,
             nested_uri,
+            data.get("workflowExecutionId", "") or "",
         )
         return {"statusCode": 200, "body": "Success"}
     except Exception as e:

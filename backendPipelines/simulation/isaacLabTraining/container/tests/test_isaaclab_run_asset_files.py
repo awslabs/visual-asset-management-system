@@ -139,11 +139,21 @@ class TestTheBlockIsCheckedAsWritten:
         ("checkpoints\\model_1.pt", "must not hold '?', '#', backslashes"),
         ("checkpoints/\x01model_1.pt", "control characters"),
         ("a/" * 512 + "m.pt", "must be at most 1024 characters"),
+        ("x/%2e%2e/robots/ckpt/model_9.pt", "encoded path syntax"),
+        ("robots%2Fckpt/model_9.pt", "encoded path syntax"),
+        ("checkpoints%5cmodel_1.pt", "encoded path syntax"),
     ])
     def test_a_path_in_the_asset_that_is_not_a_plain_file_path_is_refused(self, relative, reason):
         error, reads = _check(_job_config(policy=ROOT_URI + relative), manifest=_manifest(nested=[]))
         assert str(error).startswith("policyS3Uri must") and reason in str(error), str(error)
         assert reads == []
+
+    @pytest.mark.parametrize("field", ["policyS3Uri", "customEnvironmentS3Uri"])
+    def test_an_explicit_address_of_another_asset_in_the_bucket_is_refused(self, field):
+        address = "s3://asset-bucket/xother999/checkpoints/model_1.pt"
+        config = _job_config(policy=address) if field == "policyS3Uri" else _job_config(environment=address)
+        error, reads = _check(config)
+        assert f"{field} must name a file of the run's own asset" in str(error) and reads == []
 
     def test_a_field_written_with_a_different_root_spelling_is_refused(self):
         error, _ = _check(_job_config(policy=f"s3://{BUCKET}//{ROOT}checkpoints/model_1.pt"))

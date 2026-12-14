@@ -33,9 +33,15 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY,
     VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION,
     VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY,
+    METADATA_REFUSED_MESSAGE,
+    S3_USER_METADATA_LIMIT_BYTES,
+    UserMetadataTooLargeError,
     change_fields_from_metadata,
+    is_metadata_refusal,
     normalize_history_file_path,
     replace_metadata_copy_args,
+    encode_metadata,
+    user_metadata_size,
 )
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
@@ -1220,12 +1226,12 @@ def create_zero_byte_file(bucket_name: str, key: str, upload_id: str, database_i
             # Grant the bucket owner full control so a zero-byte file written into a
             # cross-account asset bucket is owned/readable by that account.
             ACL='bucket-owner-full-control',
-            Metadata={
+            Metadata=encode_metadata({
                 DATABASE_ID_METADATA_KEY: database_id,
                 ASSET_ID_METADATA_KEY: asset_id,
                 UPLOAD_ID_METADATA_KEY: upload_id,
                 **build_upload_change_metadata(user_id),
-            }
+            })
         )
         logger.info(f"Created zero-byte file: {key}")
         return True
@@ -1686,6 +1692,24 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
     now = utc_now()
     expires_at = int((now + timedelta(days=UPLOAD_EXPIRATION_DAYS)).timestamp())
     
+    # The staged objects' user metadata is the same for every file. It is encoded for storage (a non-ASCII
+    # asset or user ID is stored encoded) and its size checked here, before any multipart upload exists,
+    # together with the final copy's (copy_s3_object: no upload id, a 32-character write token instead).
+    staged_metadata = encode_metadata({
+        DATABASE_ID_METADATA_KEY: databaseId,
+        ASSET_ID_METADATA_KEY: assetId,
+        UPLOAD_ID_METADATA_KEY: uploadId,  # Store the overall uploadId in S3 metadata
+        **build_upload_change_metadata(user_id),
+    })
+    final_metadata = encode_metadata({
+        DATABASE_ID_METADATA_KEY: databaseId,
+        ASSET_ID_METADATA_KEY: assetId,
+        **build_upload_change_metadata(user_id),
+        VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY: uuid.uuid4().hex,
+    })
+    if max(user_metadata_size(staged_metadata), user_metadata_size(final_metadata)) > S3_USER_METADATA_LIMIT_BYTES:
+        raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
+
     # Process files
     file_responses = []
     total_parts = 0
@@ -1715,12 +1739,7 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
                 # cross-account asset bucket is owned/readable by that account. The
                 # ACL is set on the multipart upload; completed parts inherit it.
                 ACL='bucket-owner-full-control',
-                Metadata={
-                    DATABASE_ID_METADATA_KEY: databaseId,
-                    ASSET_ID_METADATA_KEY: assetId,
-                    UPLOAD_ID_METADATA_KEY: uploadId,  # Store the overall uploadId in S3 metadata
-                    **build_upload_change_metadata(user_id),
-                }
+                Metadata=staged_metadata,
             )
             s3_upload_id = resp['UploadId']
             
@@ -3431,6 +3450,10 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except UserMetadataTooLargeError as v:
+        # A ValueError, so ahead of that branch: a metadata refusal answers the one message
+        logger.exception(f"Object metadata refused: {type(v).__name__}")
+        return validation_error(body={'message': METADATA_REFUSED_MESSAGE}, event=event)
     except ValueError as v:
         logger.exception(f"Value error: {v}")
         return validation_error(body={'message': str(v)}, event=event)
@@ -3452,5 +3475,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         else:
             return general_error(body={'message': str(v)}, event=event)
     except Exception as e:
+        if is_metadata_refusal(e):
+            logger.exception(f"Object metadata refused: {type(e).__name__}")
+            return validation_error(body={'message': METADATA_REFUSED_MESSAGE}, event=event)
         logger.exception(f"Internal error: {e}")
         return internal_error(event=event)

@@ -72,6 +72,7 @@ from botocore.config import Config
 from common.s3MetadataKeys import (
     ASSET_ID_METADATA_KEY,
     DATABASE_ID_METADATA_KEY,
+    decode_metadata,
 )
 from common.s3 import region_routing_s3_client
 from common.dynamoDbMetadataKeys import REINDEX_METADATA_RECORD_KEY
@@ -1266,10 +1267,11 @@ class ReindexUtility:
                         file_path = None
 
                         if not asset_id or not database_id:
-                            metadata = s3_client.head_object(
+                            # Read as text: a non-ASCII asset ID is stored encoded (encode_metadata)
+                            metadata = decode_metadata(s3_client.head_object(
                                 Bucket=bucket_name,
                                 Key=obj['Key']
-                            ).get('Metadata', {})
+                            ).get('Metadata', {}))
 
                             # Try both lowercase and original case for metadata keys
                             stamped_asset_id = metadata.get(ASSET_ID_METADATA_KEY) or metadata.get('assetId')

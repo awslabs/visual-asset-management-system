@@ -1021,9 +1021,12 @@ export class ApiBuilder2NestedStack extends NestedStack {
             {
                 id: "AwsSolutions-IAM5",
                 reason:
-                    "Workflow state machines and executions are named at run time (a vams- prefix or " +
-                    "the deployment name), so only a name pattern is possible. Scoped to this " +
-                    "account, Region and partition.",
+                    "Intentionally broad: Step Functions state machine and execution ARNs are granted by " +
+                    "name pattern (a vams- prefix, the deployment name, generated pipeline names), " +
+                    "because workflow and pipeline state machines are named at run time. The breadth is " +
+                    "intentional so the policy also applies to pipelines outside VAMS's own workflows. " +
+                    "It stays scoped to this account, Region and partition; tighter per-workflow " +
+                    "scoping is planned for a later revision.",
                 appliesTo: [
                     {
                         regex: "/^Resource::arn:[A-Za-z0-9-]+:states:[A-Za-z0-9-]+:[A-Za-z0-9-]+:(stateMachine|execution):(\\*[A-Za-z0-9_-]+\\*|vams-\\*)$/g",
@@ -1033,9 +1036,12 @@ export class ApiBuilder2NestedStack extends NestedStack {
             {
                 id: "AwsSolutions-IAM5",
                 reason:
-                    "Execution log reads: log groups are named by deployment or by the AWS service " +
-                    "that writes them (Batch, SageMaker, Step Functions vended logs), so a name " +
-                    "pattern is the finest scope. Scoped to this account, Region and partition.",
+                    "Intentionally broad: execution log reads are granted by log-group name pattern " +
+                    "because log groups are named by the deployment or by the AWS service that writes " +
+                    "them (Batch, SageMaker, Step Functions vended logs). The breadth is intentional so " +
+                    "the policy also applies to pipelines outside VAMS's own workflows. It stays scoped " +
+                    "to this account, Region and partition; tighter per-workflow scoping is planned for " +
+                    "a later revision.",
                 appliesTo: [
                     {
                         regex: "/^Resource::arn:[A-Za-z0-9-]+:logs:[A-Za-z0-9-]+:[A-Za-z0-9-]+:log-group:(\\*[A-Za-z0-9_-]+\\*|\\/aws\\/batch\\/job|\\/aws\\/sagemaker\\/TrainingJobs|\\/aws\\/vendedlogs\\/(Pipelines\\/|VAMS[sS]tate[mM]achine-)\\*)(:\\*)?$/g",
@@ -1045,8 +1051,11 @@ export class ApiBuilder2NestedStack extends NestedStack {
             {
                 id: "AwsSolutions-IAM5",
                 reason:
-                    "Auto-provisioned pipeline Lambdas are named at run time with a vams- prefix or " +
-                    "the deployment name. Scoped to this account, Region and partition.",
+                    "Intentionally broad: pipeline Lambda ARNs are granted by name pattern (a vams- " +
+                    "prefix or the deployment name) because auto-provisioned pipeline Lambdas are named " +
+                    "at run time. The breadth is intentional so the policy also applies to pipelines " +
+                    "outside VAMS's own workflows. It stays scoped to this account, Region and " +
+                    "partition; tighter per-workflow scoping is planned for a later revision.",
                 appliesTo: [
                     {
                         regex: "/^Resource::arn:[A-Za-z0-9-]+:lambda:[A-Za-z0-9-]+:[A-Za-z0-9-]+:function:(\\*[A-Za-z0-9_-]+\\*|vams-\\*)$/g",
@@ -1056,9 +1065,12 @@ export class ApiBuilder2NestedStack extends NestedStack {
             {
                 id: "AwsSolutions-IAM5",
                 reason:
-                    "batch:TerminateJob acts on a job ARN, and Batch job ids carry no deployment " +
-                    "prefix to scope on. Scoped to this account, Region and partition; the handler " +
-                    "passes only an id read from a registration row on the execution being ended.",
+                    "batch:TerminateJob is granted on job ARNs (job/*) in this account and Region. Batch " +
+                    "job ids are bare UUIDs with no deployment prefix, so no narrower job name exists. " +
+                    "The breadth is intentional so the policy also applies to pipelines outside VAMS's " +
+                    "own workflows; tighter per-workflow scoping is planned for a later revision. The " +
+                    "handler passes only an id read from a registration row on the execution being " +
+                    "ended.",
                 appliesTo: [
                     {
                         regex: "/^Resource::arn:[A-Za-z0-9-]+:batch:[A-Za-z0-9-]+:[A-Za-z0-9-]+:job\\/\\*$/g",

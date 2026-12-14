@@ -30,7 +30,9 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY,
     VAMS_CHANGE_SOURCE_UPLOAD,
     VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION,
+    decode_metadata,
     replace_metadata_copy_args,
+    encode_metadata,
 )
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
@@ -185,7 +187,8 @@ def is_large_file_already_stored(file_info: Dict[str, Any], sent_timestamp_ms: i
             return False
         raise
 
-    stored_metadata = head.get('Metadata') or {}
+    # Compared as text: a non-ASCII asset ID or user ID is stored encoded (encode_metadata)
+    stored_metadata = decode_metadata(head.get('Metadata'))
     expected_metadata = {
         DATABASE_ID_METADATA_KEY: file_info.get('databaseId'),
         ASSET_ID_METADATA_KEY: file_info.get('assetId'),
@@ -309,12 +312,12 @@ def create_zero_byte_file(bucket_name: str, key: str, upload_id: str, database_i
             # Grant the bucket owner full control so a zero-byte file written into a
             # cross-account asset bucket is owned/readable by that account.
             ACL='bucket-owner-full-control',
-            Metadata={
+            Metadata=encode_metadata({
                 DATABASE_ID_METADATA_KEY: database_id,
                 ASSET_ID_METADATA_KEY: asset_id,
                 UPLOAD_ID_METADATA_KEY: upload_id,
                 **(change_metadata or build_upload_change_metadata(None))
-            }
+            })
         )
         logger.info(f"Created zero-byte file: {key}")
         return True
