@@ -30,7 +30,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from common.catalogPaths import canonical_relative_key
+from common import assetLocations
+from common.catalogPaths import asset_root_key, canonical_relative_key
 from common.responseBudget import fits, wire_bytes
 from customLogging.logger import safeLogger
 from models.addon.assetDataCatalog import (
@@ -459,6 +460,16 @@ def resolve_in_place_path(path: Any, asset_row: Dict[str, Any], registration: Di
     return key if isinstance(key, str) and is_canonical_relative_key(key) else None
 
 
+def _held_by_nested(nested: Any, asset_row: Optional[Dict[str, Any]], registration: Optional[Dict[str, Any]],
+                    relative_key: str) -> bool:
+    """Whether the object an asset-relative path names is held by a location nested in the asset. Without the asset
+    row or its registration the path cannot be placed, and it counts as held (closed)."""
+    if asset_row is None or registration is None:
+        return True
+    object_key = assetLocations.object_key_for_path(asset_root_key(asset_row, registration), relative_key)
+    return object_key is None or nested.holder(object_key) is not None
+
+
 def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool],
                  asset_rows: Dict[Tuple[str, str], Optional[Dict[str, Any]]],
                  registration_by_asset: Dict[Tuple[str, str], Dict[str, Any]],
@@ -503,6 +514,10 @@ def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool]
             continue
         if not isinstance(key, str) or not is_canonical_relative_key(key):
             continue
+        if nested is not None and record.get("assetId") is not None and _held_by_nested(
+                nested, asset_rows.get((row_db, row_asset_id)), registration_by_asset.get((row_db, row_asset_id)),
+                key):
+            continue  # a stale row naming a file an asset nested in this one now holds
         identity = (row_db, row_asset_id, key, version)
         if identity in seen:
             continue
