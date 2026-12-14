@@ -3284,6 +3284,15 @@ around every test by an autouse fixture in `tests/conftest.py`; a new cache ther
 it. Fix an order-dependent test rather than skipping it. Details:
 `backend/tests/CLAUDE.md`, "Running in parallel".
 
+#### **No Test Sends a CloudWatch Logs Request**
+
+`tests/cloudWatchLogsGuard.py`, installed by the root `backend/conftest.py`, refuses every CloudWatch Logs
+request that neither moto nor a `Stubber` answered, at `botocore.endpoint.Endpoint._send`, and an autouse
+fixture fails the test that sent it. Stub the Logs client the code path uses. Unless a test patches it, the
+`logs_client` of `handleExecutionError.py` and `executionService.py` answers `FilterLogEvents` as for a missing
+log group. The early `common.tagScope` load binds `models.common.log_errors` to the mock audit module. Other
+services are not guarded yet. Details: `backend/tests/CLAUDE.md`, "Root `conftest.py`".
+
 #### **Mark a Temporary Test with `@pytest.mark.temporary`**
 
 A test written to prove one specific change landed — a deleted file, a removed test seam, a dead branch —
