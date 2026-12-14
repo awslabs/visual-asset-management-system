@@ -92,20 +92,23 @@ def test_the_row_bound_is_read_from_the_footer_before_any_row(monkeypatch):
     module = load_local("fileIndex")
     monkeypatch.setattr(module, "FILE_INDEX_ROWS_LIMIT", 2)
     s3 = _S3(_previous(module, ["/a", "/b"]))
-    with pytest.raises(module.FileIndexTooLarge):
+    with pytest.raises(module.FileIndexTooLarge) as raised:
         module.merge_file_index_streaming(s3, "b", "old/", LOC, [], [], [{"relative_key": "/c"}], {})
     assert s3.puts == []
+    assert (raised.value.reason, raised.value.bound, raised.value.limit) == ("fileIndexTooLarge", "rows", 2)
 
 
 def test_the_byte_bound_stops_the_download(monkeypatch):
     module = load_local("fileIndex")
     monkeypatch.setattr(module, "FILE_INDEX_READ_BYTES_LIMIT", 10)
-    with pytest.raises(module.FileIndexTooLarge):
+    with pytest.raises(module.FileIndexTooLarge) as raised:
         module.merge_file_index_streaming(_S3(_previous(module, ["/a"])), "b", "old/", LOC, [], [], [], {})
+    assert (raised.value.reason, raised.value.bound, raised.value.limit) == ("fileIndexTooLarge", "bytes", 10)
 
 
 def test_the_bounds():
     module = load_local("fileIndex")
     assert module.FILE_INDEX_ROWS_LIMIT == 4_000_000
     assert module.FILE_INDEX_READ_BYTES_LIMIT == 1024 ** 3
+    assert module.FileIndexTooLarge.reason == load_local("catalogConstants").REASON_FILE_INDEX_TOO_LARGE
     assert module.STREAM_BATCH_ROWS == 65536

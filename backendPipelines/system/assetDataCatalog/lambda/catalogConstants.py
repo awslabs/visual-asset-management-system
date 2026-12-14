@@ -125,6 +125,9 @@ REASON_FARGATE_JOB_FAILED = "fargateJobFailed"
 REASON_FARGATE_RESULT_MISSING = "fargateResultMissing"
 REASON_MAP_RESULT_UNREADABLE = "mapResultUnreadable"
 REASON_SCHEMA_INCOMPATIBLE = "schemaIncompatible"
+# The commit refused to merge file_index: the previous part (or the merge) passes FILE_INDEX_READ_BYTES_LIMIT or
+# FILE_INDEX_ROWS_LIMIT. The run fails with this reason (Task 39: DataCatalogCommitFailed); nothing is merged.
+REASON_FILE_INDEX_TOO_LARGE = "fileIndexTooLarge"
 # An inPlace CSV file whose header, named by the inference rules, no longer gives the table's columns in order:
 # never final (the failed-file marker plans it again), since a schema edit or a corrected file fixes it.
 REASON_IN_PLACE_HEADER_MISMATCH = "inPlaceHeaderMismatch"

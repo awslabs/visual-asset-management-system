@@ -18,6 +18,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from botocore.exceptions import ClientError
 
+from catalogConstants import REASON_FILE_INDEX_TOO_LARGE
 from catalogExtract import arrow_type, converter
 from catalogInference import PARQUET_THRIFT_CONTAINER_LIMIT, PARQUET_THRIFT_STRING_LIMIT
 from catalogWrites import WriteRecord, put_stamped_object
@@ -48,7 +49,16 @@ _CONVERT = [converter(parse_hive_type(kind)) for _, kind in FILE_INDEX_COLUMNS]
 
 class FileIndexTooLarge(Exception):
     """The previous or merged ``file_index`` passes ``FILE_INDEX_READ_BYTES_LIMIT`` or ``FILE_INDEX_ROWS_LIMIT``.
-    Task 39 records it as the run's ``DataCatalogCommitFailed`` with this cause; it is never an out-of-memory end."""
+    ``reason`` is ``fileIndexTooLarge``; ``bound`` names the limit (``rows`` or ``bytes``) and ``limit`` its value,
+    so the run's outcome can name the documented ceiling. Task 39 records it as the run's
+    ``DataCatalogCommitFailed`` with this reason; it is never an out-of-memory end."""
+
+    reason = REASON_FILE_INDEX_TOO_LARGE
+
+    def __init__(self, key: str, bound: str = "rows"):
+        self.key, self.bound = key, bound
+        self.limit = FILE_INDEX_ROWS_LIMIT if bound == "rows" else FILE_INDEX_READ_BYTES_LIMIT
+        super().__init__(f"{key}: file_index passes the {bound} limit ({self.limit})")
 
 
 def read_file_index_table(s3: Any, bucket: str, location: Optional[str]) -> Optional[pa.Table]:
@@ -76,7 +86,7 @@ def read_file_index_table(s3: Any, bucket: str, location: Optional[str]) -> Opti
                     break
                 total += len(chunk)
                 if total > FILE_INDEX_READ_BYTES_LIMIT:
-                    raise FileIndexTooLarge(key)
+                    raise FileIndexTooLarge(key, "bytes")
                 sink.write(chunk)
         parquet_file = pq.ParquetFile(path, thrift_string_size_limit=PARQUET_THRIFT_STRING_LIMIT,
                                       thrift_container_size_limit=PARQUET_THRIFT_CONTAINER_LIMIT)
@@ -177,7 +187,7 @@ def _download(s3: Any, bucket: str, key: str, path: str) -> bool:
                 break
             total += len(chunk)
             if total > FILE_INDEX_READ_BYTES_LIMIT:
-                raise FileIndexTooLarge(key)
+                raise FileIndexTooLarge(key, "bytes")
             sink.write(chunk)
     return True
 
