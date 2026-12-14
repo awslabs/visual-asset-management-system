@@ -24,6 +24,12 @@ The add-on uses the AWS Glue Data Catalog in IAM-only mode. Accounts where AWS L
 -   [Catalog Pipeline](catalog-pipeline.md)
 -   [MCP Tools](mcp-tools.md)
 
+## Run folders
+
+A table the pipeline owns (extracted tables and `file_index`) changes folder only when a commit rebuilds it; new files are appended into the current folder. A superseded folder is deleted `query.maxQueryRuntimeSeconds` + 60 seconds after the swap, about 11 minutes by default, so a file unarchived after that is extracted again rather than pointed at its old parts.
+
+A run's outputs manifest lists at most 10,000 of the objects it wrote; the rest are counted in `directWritesOmitted`.
+
 ## Audit
 
 Each route that answers records one audit action, with the entity type shown:

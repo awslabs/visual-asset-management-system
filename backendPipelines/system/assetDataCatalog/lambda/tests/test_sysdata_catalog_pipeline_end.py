@@ -77,3 +77,36 @@ def test_the_token_is_never_logged():
     m.lambda_handler({"externalSfnTaskToken": "tok-secret", "error": {"Error": "E", "Cause": "c"}}, None)
     m.lambda_handler({"externalSfnTaskToken": "tok-secret", "outcome": {"status": "committed"}}, None)
     assert "tok-secret" not in " ".join(str(c) for c in m.logger.method_calls)
+
+
+def test_a_caught_error_releases_the_claims_before_the_token():
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    order = []
+    m.sfn = MagicMock()
+    m.sfn.send_task_failure.side_effect = lambda **k: order.append("token")
+    m.catalogClaims = MagicMock()
+    m.catalogClaims.release_run_claims.side_effect = lambda *a: order.append(("release",) + a[1:]) or 2
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                      "workflowExecutionId": "exec-1", "error": {"Error": "E", "Cause": "c"}}, None)
+    assert order == [("release", "db1", "a1", "exec-1"), "token"]
+
+
+def test_a_failed_release_still_reports_the_token():
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m.sfn = MagicMock()
+    m.catalogClaims = MagicMock()
+    m.catalogClaims.release_run_claims.side_effect = ClientError({"Error": {"Code": "ProvisionedThroughputExceeded",
+                                                                           "Message": "x"}}, "Query")
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                      "workflowExecutionId": "exec-1", "error": {"Error": "E", "Cause": "c"}}, None)
+    m.sfn.send_task_failure.assert_called_once()
+
+
+def test_a_recorded_outcome_releases_nothing():
+    m = load_handler("pipelineEnd", {"DATASET_CATALOG_STATE_STORAGE_TABLE_NAME": "state-table"})
+    m.sfn = MagicMock()
+    m.catalogClaims = MagicMock()
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                      "workflowExecutionId": "exec-1", "outcome": {"status": "failed", "error": "x"}}, None)
+    m.catalogClaims.release_run_claims.assert_not_called()
+    m.sfn.send_task_success.assert_called_once()

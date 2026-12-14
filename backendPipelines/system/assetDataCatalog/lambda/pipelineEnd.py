@@ -6,12 +6,19 @@
 A caught error (``state["error"]`` with ``Error`` and ``Cause``) is a failure of the run. A failure the machine
 recorded in ``state["outcome"]`` (a gate refusal such as a folder conflict) is a success of the task: the run
 ended normally and wrote its reason to the catalog state and the report, so the workflow does not retry it.
+
+On a caught error the step first releases every extraction claim the run holds (carry-forward hard requirement 3),
+so a retry can take the files at once instead of after ``CLAIM_TTL_SECONDS``. A release that fails is logged and
+the token is still reported: the claims then expire, or the reconcile sweep releases them. A run that ends
+``TIMED_OUT`` or ``ABORTED`` never reaches this step; the sweep releases its claims.
 """
 
 import json
+import os
 
 from botocore.exceptions import ClientError
 
+import catalogClaims
 import catalogClients
 import executionLogKeys
 from customLogging.logger import safeLogger
@@ -19,6 +26,8 @@ from customLogging.logger import safeLogger
 logger = safeLogger(service="PipelineEnd-AssetDataCatalog")
 
 sfn = catalogClients.client("stepfunctions")
+STATE_TABLE_NAME = os.environ.get("DATASET_CATALOG_STATE_STORAGE_TABLE_NAME", "")
+state_table = catalogClients.table(STATE_TABLE_NAME) if STATE_TABLE_NAME else None
 
 GENERIC_CAUSE = "See AWS cloudwatch logs for error cause."
 # A token the workflow already ended (a timeout, an earlier report) raises one of these; the outcome is recorded
@@ -36,6 +45,19 @@ def _report(call, **kwargs):
         raise
 
 
+def _release_claims(state) -> None:
+    execution = state.get("workflowExecutionId") or (state.get("run") or {}).get("executionId")
+    database_id, asset_id = state.get("databaseId"), state.get("assetId")
+    if state_table is None or not execution or not database_id or not asset_id:
+        logger.warning("The run's claims cannot be released here; they expire or the sweep releases them")
+        return
+    try:
+        released = catalogClaims.release_run_claims(state_table, database_id, asset_id, execution)
+        logger.info("Released the run's claims", released=released)
+    except Exception as error:  # never keeps the token from being reported
+        logger.warning("Releasing the run's claims failed", errorType=type(error).__name__)
+
+
 def lambda_handler(state, context):
     executionLogKeys.bind_execution_ids(logger, state)
     # Identifiers only: the state carries externalSfnTaskToken, so it is never rendered whole.
@@ -45,6 +67,8 @@ def lambda_handler(state, context):
                 outcomeStatus=outcome.get("status", ""), hasError="error" in state, stateKeys=sorted(state))
     token = state.get("externalSfnTaskToken", "") or ""
     error = state.get("error")
+    if error:
+        _release_claims(state)
     if not token:
         logger.warning("The state carries no task token; nothing to report")
         return state
