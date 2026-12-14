@@ -224,7 +224,11 @@ def validate_results(results: Iterable[Dict[str, Any]], plan_items: Iterable[Dic
     seen = set()
     rejected = 0
     for result in results:
+        # A key or a version that is not a string (a list or a dict is unhashable) names no planned file: the result
+        # is rejected as one item and never reaches a lookup (review M1).
         ids = (result.get("relativeFileKey"), result.get("versionId")) if isinstance(result, dict) else (None, None)
+        if not all(isinstance(part, str) for part in ids):
+            ids = (None, None)
         plan_item = by_key.get(ids)
         try:
             if ids in seen:
@@ -306,6 +310,12 @@ def validate_committed_rows(rows: Dict[str, Any], asset_key: str, location_prefi
         check_table_input(row.get("glueTableInput"), asset_key, name, location_prefix, optional=True)
         if row.get("glueTableName") != glueRegistration.glue_table_name(asset_key, name):
             raise ResultInvalid("intent TABLE# glue name")
+
+
+def validate_table_names(names: Any) -> None:
+    """Raise ``ResultInvalid`` unless ``names`` is a list of logical table names (the intent's ``deleteTables``)."""
+    if not isinstance(names, list) or any(not isinstance(name, str) or not _TABLE.fullmatch(name) for name in names):
+        raise ResultInvalid("intent table names")
 
 
 def check_table_input(table_input: Any, asset_key: str, name: str, location_prefix: str,

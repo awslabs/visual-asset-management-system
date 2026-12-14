@@ -364,6 +364,25 @@ describe("CommitTask retries a held lease", () => {
                 },
             ])
         );
+        // The replay retrier (live smoke E, D5): a step after the guard that raised is run again, bounded, and the
+        // retrier names an error only the handler raises (never a timeout or States.ALL).
+        expect(commit.Retry).toEqual(
+            expect.arrayContaining([
+                {
+                    ErrorEquals: ["CommitReplayPending"],
+                    IntervalSeconds: 10,
+                    BackoffRate: 2,
+                    MaxAttempts: 2,
+                },
+            ])
+        );
+        const replayAt = commit.Retry.findIndex((r: any) =>
+            r.ErrorEquals.includes("CommitReplayPending")
+        );
+        const leaseAt = commit.Retry.findIndex((r: any) =>
+            r.ErrorEquals.includes("CommitLeaseHeld")
+        );
+        expect(replayAt).toBeGreaterThan(leaseAt);
         expect(commit.Parameters.Payload["state.$"]).toBe("$");
         expect(commit.Parameters.Payload["retryCount.$"]).toBe("$$.State.RetryCount");
         // The only Lambda task whose payload is not $.
@@ -745,6 +764,9 @@ describe("the item cap bounds the Map below the machine timeout", () => {
         // No slack: the worst case is inside the machine timeout.
         expect(w.total).toBeLessThanOrEqual(def.TimeoutSeconds);
         expect([w.lambdaItems, w.fargateItems]).toEqual([130, 0]);
+        // Each of the commit's two replays does a few calls the ASL sum does not count (it counts the waits): at
+        // 120 s each they still fit inside the machine timeout with the cap's 13 waves.
+        expect(w.total + 2 * 120).toBeLessThanOrEqual(def.TimeoutSeconds);
         // Control: one more wave would not fit.
         expect(w.total + 1048).toBeGreaterThan(def.TimeoutSeconds);
         // Every Lambda state has the short service-error retrier, not CDK's default of 6 attempts.

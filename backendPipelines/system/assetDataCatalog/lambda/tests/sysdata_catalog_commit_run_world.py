@@ -58,6 +58,7 @@ class FakeGlue:
         # The shared file_index table's own Location, as the add-on stack creates it. Glue refuses to add a partition
         # to a table without a Location (live smoke D1), and so does this fake.
         self.file_index_location: Optional[str] = "s3://results-bucket/file_index/"
+        self.file_index_exists = True
 
     def named(self, name):
         return [kwargs for called, kwargs in self.calls if called == name]
@@ -104,10 +105,29 @@ class FakeGlue:
         del self.tables[kwargs["Name"]]
         return {}
 
+    # The shared file_index table has two partition keys (database key, asset key) and, in a deployment, a Location.
+    # Glue refuses a partition call on a table without a Location, and a value list of another length (review L4).
+    def _check_partition_call(self, operation, value_lists):
+        if not self.file_index_location or not self.file_index_exists:
+            raise client_error("InvalidInputException" if self.file_index_exists else "EntityNotFoundException",
+                               operation)
+        for values in value_lists:
+            if len(values) != 2:
+                raise client_error("InvalidInputException", operation)
+
+    def update_partition(self, **kwargs):
+        self._hit("update_partition", kwargs)
+        self._check_partition_call("UpdatePartition", [kwargs.get("PartitionValueList", [])])
+        return {}
+
+    def create_partition(self, **kwargs):
+        self._hit("create_partition", kwargs)
+        self._check_partition_call("CreatePartition", [kwargs["PartitionInput"]["Values"]])
+        return {}
+
     def batch_create_partition(self, **kwargs):
         self._hit("batch_create_partition", kwargs)
-        if not self.file_index_location:
-            raise client_error("InvalidInputException", "BatchCreatePartition")
+        self._check_partition_call("BatchCreatePartition", [p["Values"] for p in kwargs["PartitionInputList"]])
         errors = []
         for partition in kwargs["PartitionInputList"]:
             values = tuple(partition["Values"])
@@ -119,6 +139,7 @@ class FakeGlue:
 
     def batch_update_partition(self, **kwargs):
         self._hit("batch_update_partition", kwargs)
+        self._check_partition_call("BatchUpdatePartition", [e["PartitionValueList"] for e in kwargs["Entries"]])
         errors = []
         for entry in kwargs["Entries"]:
             values = tuple(entry["PartitionValueList"])

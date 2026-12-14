@@ -198,6 +198,12 @@ def _get_table(glue: Any, database_name: str, table_name: str) -> Optional[Dict[
         raise _mapped(error)
 
 
+def table_exists(glue: Any, database_name: str, table_name: str) -> bool:
+    """Whether Glue holds the table now (``GetTable``). A stored ``TABLE#`` row is not proof: a table deleted out of
+    band, or a database deleted with the add-on (spec 11.4), leaves the row behind (live smoke E, D6)."""
+    return _get_table(glue, database_name, table_name) is not None
+
+
 def register_table(glue: Any, database_name: str, table_input: Dict[str, Any], exists: Optional[bool] = None) -> None:
     """``CreateTable``, or ``UpdateTable`` (``SkipArchive``, the ``VersionId`` just read) for a table that exists.
     ``exists`` is the caller's knowledge (a ``TABLE#`` row): ``True`` goes straight to the update, ``None`` and

@@ -91,6 +91,53 @@ def commit_asset_record(state_table: Any, database_id: str, asset_id: str, gener
         raise
 
 
+# The ASSET attributes the guarded update sets or removes (and so the only ones an undo may write back).
+UNDO_ATTRIBUTES = frozenset({"state", "lastCatalogExecutionId", "lastCatalogGeneration", "lastCatalogCompletedAt",
+                             "dateModified", "schemaHash", "schemaSource", "schemaVersionId", "failureReason",
+                             "failedFilesUncounted", "coverageCheckDue", "pendingWholeAssetRunId",
+                             "pendingWholeAssetReason", "pendingSince", "plannedAt", "pendingReprocessRunId",
+                             "pendingReprocessSince"})
+
+
+def undo_asset_record(state_table: Any, database_id: str, asset_id: str, execution_id: str,
+                      before: Dict[str, Any]) -> bool:
+    """Take back the claim of ``execution_id``'s guarded update (live smoke E, D5): the attributes the guard set go
+    back to the values it replaced (``before["set"]``) or are removed (``before["absent"]``), the run's ``openRuns``
+    entry (``before["openRun"]``) is put back so the reconcile sweep still finds the run's folders, and
+    ``coverageCheckDue`` makes the next check look at the asset again. The generation is NOT lowered: it is a counter
+    other writers test, and a lower value could match a stale reader's guard. Conditional on the stamp being this
+    execution's, so a repeat finds nothing to do (``False``)."""
+    touched = set(before.get("set") or {}) | set(before.get("absent") or [])
+    entry = before.get("openRun")
+    if touched - UNDO_ATTRIBUTES or not isinstance(entry, dict) or entry.get("executionId") != execution_id:
+        raise ValueError("the undo record names an attribute or a run the guard does not change")
+    names: Dict[str, str] = {"#stamp": "lastCatalogExecutionId", "#runs": "openRuns", "#due": "coverageCheckDue"}
+    values: Dict[str, Any] = {":me": execution_id, ":t": True, ":empty": [], ":entry": [before["openRun"]]}
+    sets = ["#due = :t", "#runs = list_append(if_not_exists(#runs, :empty), :entry)"]
+    removes: List[str] = []
+    for index, (attribute, value) in enumerate(sorted((before.get("set") or {}).items())):
+        if attribute in ("coverageCheckDue", "openRuns"):
+            continue
+        names[f"#s{index}"] = attribute
+        values[f":s{index}"] = value
+        sets.append(f"#s{index} = :s{index}")
+    for index, attribute in enumerate(sorted(before.get("absent") or [])):
+        if attribute in ("coverageCheckDue", "openRuns"):
+            continue
+        names[f"#r{index}"] = attribute
+        removes.append(f"#r{index}")
+    expression = "SET " + ", ".join(sets) + (" REMOVE " + ", ".join(removes) if removes else "")
+    try:
+        state_table.update_item(Key=catalogState.asset_record_key(database_id, asset_id), UpdateExpression=expression,
+                                ConditionExpression="#stamp = :me", ExpressionAttributeNames=names,
+                                ExpressionAttributeValues=values)
+        return True
+    except ClientError as error:
+        if _condition_failed(error):
+            return False
+        raise
+
+
 def already_committed(record: Optional[Dict[str, Any]], execution_id: str, generation_at_start: int = 0) -> bool:
     """True when an earlier attempt of this execution's commit already applied its guarded update (spec 7.8): the
     guard sets ``lastCatalogExecutionId`` to the execution and ``lastCatalogGeneration`` to the generation it left,
