@@ -90,10 +90,23 @@ def test_a9_a_nested_lookup_that_fails_is_a_503_not_an_empty_answer(world, monke
     assert response["statusCode"] == 503 and body_of(response) == {"message": "Service unavailable"}
 
 
-def test_a9_file_index_rows_need_no_nested_lookup(world, monkeypatch):
-    file_index_query(world, [[D, A, "/a.csv", "v1"]])
-    monkeypatch.setattr(svc, "nested_locations_of_asset", lambda *a, **k: pytest.fail("not for file_index rows"))
-    assert len(body_of(world.run(a9(Q1)))["files"]) == 1
+def test_a9_drops_a_stale_file_index_row_a_nested_asset_now_holds(world):
+    nested_asset(world)
+    file_index_query(world, [[D, A, "/sub/b1/secret.csv", "v1"], [D, A, "/sub/b1x/near.csv", "v1"],
+                             [D, A, "/own.csv", "v1"]])
+    assert [f["relativeFileKey"] for f in body_of(world.run(a9(Q1)))["files"]] == ["/sub/b1x/near.csv", "/own.csv"]
+
+
+def test_a9_extract_table_rows_get_the_same_nested_check(world):
+    nested_asset(world)
+    world.finished_query(rows=[["/sub/b1/x.mcap", "v1"], ["/runs/a.mcap", "v1"]], mode="files",
+                         aliases=("c2", "c3"), types=("varchar",) * 2, columns=FILE_COLUMNS[2:])
+    assert [f["relativeFileKey"] for f in body_of(world.run(a9(Q1)))["files"]] == ["/runs/a.mcap"]
+
+
+def test_a9_file_index_rows_without_a_nested_asset_are_all_kept(world):
+    file_index_query(world, [[D, A, "/a.csv", "v1"], [D, A, "/sub/b1/x.csv", "v1"]])
+    assert len(body_of(world.run(a9(Q1)))["files"]) == 2
 
 
 def test_a8_in_place_files_rows_in_a_nested_location_are_dropped(world):
@@ -104,7 +117,7 @@ def test_a8_in_place_files_rows_in_a_nested_location_are_dropped(world):
     body = body_of(world.run(a8(Q1)))
     # A8 keeps a row only when the asset can name its file, as A9 does: the nested path, the unreadable cell and
     # the path in another bucket are dropped.
-    assert len(body["rows"]) == 1 and body["warnings"] == ["truncated:rows"]
+    assert len(body["rows"]) == 1 and body["warnings"] == []  # no warning: the page says nothing about them
 
 
 def test_a8_in_place_files_rows_with_no_nested_asset_are_kept(world):
@@ -399,3 +412,70 @@ def test_the_nested_rules_of_round_2_still_hold(world):
     in_place_query(world, ["s3://vams-assets/a1/sub/b1/secret.csv", "s3://vams-assets/a1/own.csv"])
     assert [f["relativeFileKey"] for f in body_of(world.run(a9(Q1)))["files"]] == ["/own.csv"]
     assert len(body_of(world.run(a8(Q1)))["rows"]) == 1
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Round 4: a foreign folder answers exactly as an empty one (M-A), wrapped reads (L-1)
+# --------------------------------------------------------------------------------------------------------------
+
+def _in_place_files(world, query_id, paths, page_cap=1000):
+    return world.finished_query(query_id, rows=[[p] for p in paths], mode="files", aliases=("h2",),
+                                types=("varchar",), columns=[], hidden={"path": "h2"}, page_cap=page_cap)
+
+
+@pytest.mark.parametrize("page_cap,page_size", [(1000, 200), (4, 3), (3, 1000)])
+def test_a8_and_a9_answer_a_foreign_folder_exactly_as_an_empty_table(world, page_cap, page_size):
+    """Whole bodies, every field: rows, warnings, NextToken, truncated, columns (and a9's files and NextToken), also
+    when the foreign folder spans several Athena pages."""
+    world.asset("b1", assetLocation={"Key": "b1/"})
+    _in_place_files(world, Q1, [f"s3://vams-assets/b1/f{i}.csv" for i in range(25)], page_cap)
+    _in_place_files(world, Q2, [], page_cap)
+    foreign8, empty8 = world.run(a8(Q1, page_size=page_size)), world.run(a8(Q2, page_size=page_size))
+    assert foreign8["statusCode"] == empty8["statusCode"] == 200
+    assert body_of(foreign8) == body_of(empty8) == {"columns": [], "rows": [], "NextToken": None, "truncated": False,
+                                                    "warnings": []}
+    foreign9, empty9 = world.run(a9(Q1, page_size=page_size)), world.run(a9(Q2, page_size=page_size))
+    assert body_of(foreign9) == body_of(empty9) == {"files": [], "NextToken": None}
+
+
+def test_a_page_after_the_foreign_rows_is_still_found(world):
+    """The walk goes on until a page has rows: the asset's own files after many foreign paths are served."""
+    paths = [f"s3://vams-assets/b1/f{i}.csv" for i in range(6)] + ["s3://vams-assets/a1/own.csv"]
+    _in_place_files(world, Q1, paths, page_cap=3)
+    assert len(body_of(world.run(a8(Q1, page_size=2)))["rows"]) == 1
+    assert [f["relativeFileKey"] for f in body_of(world.run(a9(Q1, page_size=2)))["files"]] == ["/own.csv"]
+
+
+def test_past_the_walk_bound_the_token_stands(world, monkeypatch):
+    monkeypatch.setattr(svc, "MAX_EMPTY_PAGE_WALKS", 2)
+    _in_place_files(world, Q1, [f"s3://vams-assets/b1/f{i}.csv" for i in range(40)], page_cap=3)
+    body = body_of(world.run(a8(Q1, page_size=1000)))
+    assert body["rows"] == [] and body["NextToken"]
+    assert len(world.athena.results_calls) == 3
+
+
+def test_the_walk_stops_when_the_budget_has_no_room(world, monkeypatch):
+    monkeypatch.setattr(svc, "EMPTY_PAGE_WALK_MARGIN_SECONDS", 1000.0)
+    _in_place_files(world, Q1, [f"s3://vams-assets/b1/f{i}.csv" for i in range(10)], page_cap=3)
+    body = body_of(world.run(a8(Q1, page_size=1000)))
+    assert body["rows"] == [] and body["NextToken"] and len(world.athena.results_calls) == 1
+
+
+def test_other_queries_are_not_walked(world):
+    """A rows-mode page with no kept rows (every row dropped by the page filter) is returned as it is."""
+    db_rows_query(world, [["1", D, "ghost"]] * 3, page_cap=2)
+    body = body_of(world.run(a8(Q1, page_size=1000)))
+    assert body["rows"] == [] and body["NextToken"] and len(world.athena.results_calls) == 1
+
+
+@pytest.mark.parametrize("target", ["get_asset_record", "asset_bucket_details"])
+def test_a_failed_asset_or_bucket_read_in_the_page_filter_is_a_503(world, monkeypatch, target):
+    _in_place_files(world, Q1, ["s3://vams-assets/a1/x.csv"])
+
+    def broken(*args, **kwargs):
+        raise client_error("ProvisionedThroughputExceededException", "Read")
+
+    monkeypatch.setattr(svc, target, broken)
+    for request in (a8(Q1), a9(Q1)):
+        response = world.run(request)
+        assert response["statusCode"] == 503 and body_of(response) == {"message": "Service unavailable"}

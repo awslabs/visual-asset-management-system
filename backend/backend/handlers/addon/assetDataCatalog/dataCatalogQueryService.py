@@ -933,6 +933,24 @@ def _nested_locations_of(asset_row: Dict[str, Any], bucket_name: str):
         raise UpstreamUnavailable("nested") from error
 
 
+def _asset_row_of(database_id: str, asset_id: str) -> Optional[Dict[str, Any]]:
+    """The live asset row; a read that fails is a 503, not a 500."""
+    try:
+        return get_asset_record(asset_table, database_id, asset_id)
+    except _AWS_ERRORS as error:
+        logger.warning("The asset row could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("asset") from error
+
+
+def _bucket_details_of(asset_row: Dict[str, Any]) -> Dict[str, Any]:
+    """The asset's bucket registration (the core 409 for one that is not connected); a failed read is a 503."""
+    try:
+        return asset_bucket_details(asset_row, buckets_table=buckets_table)
+    except _AWS_ERRORS as error:
+        logger.warning("The bucket registration could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("bucket") from error
+
+
 def _resolve_asset_table(database_id: str, asset_id: str, asset_key_text: str, logical_table: str,
                          row: Dict[str, Any], details: Dict[str, Any]) -> ResolvedTable:
     """The ``TABLE#`` row of the asset names the Glue table; a table with no row, or one Glue no longer holds, is
@@ -1423,16 +1441,22 @@ def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> re
         dropped = page.dropped
         if record.get("assetId") is not None and (record.get("hidden") or {}).get("path"):
             # An in-place files query: keep a row only when the asset can name its file, as A9 does.
-            asset_row = get_asset_record(asset_table, record["databaseId"], record["assetId"])
+            asset_row = _asset_row_of(record["databaseId"], record["assetId"])
             if not asset_row:
                 return [False] * len(rows), True, page.quarantine_dropped
             try:
-                registration = asset_bucket_details(asset_row, buckets_table=buckets_table)
+                registration = _bucket_details_of(asset_row)
             except BucketNotConnectedError:
                 registration = None  # results are still served; the rows of such a query name no file
             nested = _nested_locations_of(asset_row, registration["bucketName"]) if registration else None
             by_path = results.in_place_path_mask(record, rows, asset_row, registration, nested)
-            dropped = dropped or any(keep and not ok for keep, ok in zip(mask, by_path))
+            # No warning for these drops: a table over another asset's folder must answer exactly as an empty
+            # table does, so the page says nothing about files the caller cannot name. Logged, ids and a count only.
+            unnamed = sum(1 for keep, ok in zip(mask, by_path) if keep and not ok)
+            if unnamed:
+                unnamed_query_id = record["queryId"]
+                logger.info("Rows of an in-place files query name files the asset cannot name",
+                            extra={"queryId": unnamed_query_id, "rows": unnamed})
             mask = [keep and ok for keep, ok in zip(mask, by_path)]
         return mask, dropped, page.quarantine_dropped
 
@@ -1455,10 +1479,10 @@ def _finished_record(event: Dict[str, Any], claims_and_roles: Dict[str, Any], qu
         if quarantined_among(record["databaseId"], [record["assetId"]]):
             raise QuarantineBlockedResponse(record["databaseId"], record["assetId"], QUARANTINE_QUERY_BLOCK_MESSAGE)
         if resolve:
-            asset_row = get_asset_record(asset_table, record["databaseId"], record["assetId"])
+            asset_row = _asset_row_of(record["databaseId"], record["assetId"])
             if not asset_row:
                 return None, None, None, _query_not_found(event)
-            registration = asset_bucket_details(asset_row, buckets_table=buckets_table)
+            registration = _bucket_details_of(asset_row)
     observed = _observe(record, None, deadline)
     if observed.get("status") != STATUS_SUCCEEDED:
         raise DataCatalogQueryBodyError(results.RESULTS_NOT_READY_MESSAGE)
@@ -1477,6 +1501,22 @@ def _read_page(record: Dict[str, Any], starting_token: Optional[str], page_size:
         raise UpstreamUnavailable("athena") from error
 
 
+# An in-place files query over a table registered over another asset's folder returns rows the caller cannot name, so
+# its pages come back empty. A page with no rows that still carries a token would tell the caller how many objects
+# the folder holds (the token chain is as long as the folder), so the handler keeps reading, inside the request's
+# budget, until a page has rows or the chain ends, and answers as an empty table does. Past the bound (or the budget)
+# the token is returned as it stands: the caller then learns only that the folder holds more than the bound.
+MAX_EMPTY_PAGE_WALKS = 8
+EMPTY_PAGE_WALK_MARGIN_SECONDS = 3.5
+
+
+def _walk_has_room(record: Dict[str, Any], deadline: _Deadline) -> bool:
+    """Whether to read one more page on behalf of an empty one: only for an in-place files query over one asset, and
+    only while the request's budget leaves room for another Athena read."""
+    return (record.get("assetId") is not None and bool((record.get("hidden") or {}).get("path"))
+            and deadline.remaining() > EMPTY_PAGE_WALK_MARGIN_SECONDS)
+
+
 def _results_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str,
                    deadline: _Deadline) -> APIGatewayProxyResponseV2:
     request = _parse_results_request(event)
@@ -1486,7 +1526,13 @@ def _results_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], quer
         return refusal
     page = _read_page(record, request.startingToken, request.pageSize)
     counted = _with_row_counts(record, deadline)
-    body = results.results_response(counted, page, post_filter=_page_filter(counted, claims_and_roles))
+    page_filter = _page_filter(counted, claims_and_roles)
+    body = results.results_response(counted, page, post_filter=page_filter)
+    for _ in range(MAX_EMPTY_PAGE_WALKS):
+        if body["rows"] or not body["NextToken"] or not _walk_has_room(counted, deadline):
+            break
+        page = _read_page(counted, body["NextToken"], request.pageSize)
+        body = results.results_response(counted, page, post_filter=page_filter)
     log_action(event, "dataCatalogQueryResultsGet", entity_id=query_id, database_id=record["databaseId"],
                asset_id=record.get("assetId"),
                request_parameters={"queryId": query_id, "pageSize": request.pageSize,
@@ -1507,10 +1553,16 @@ def _resolve_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], quer
     identity = (record["databaseId"], record.get("assetId"))
     asset_rows = {identity: asset_row} if asset_row is not None else {}
     registrations = {identity: registration} if registration is not None else {}
-    nested = (_nested_locations_of(asset_row, registration["bucketName"])
-              if registration is not None and (record.get("hidden") or {}).get("path") else None)
+    nested = _nested_locations_of(asset_row, registration["bucketName"]) if registration is not None else None
     resolved = results.resolve_rows(record, page, keep, asset_rows, registrations, nested)
     body = results.resolve_response(record, page, resolved)
+    for _ in range(MAX_EMPTY_PAGE_WALKS):
+        if body["files"] or not body["NextToken"] or not _walk_has_room(record, deadline):
+            break
+        page = _read_page(record, body["NextToken"], request.pageSize)
+        keep = _page_filter(record, claims_and_roles)(page.rows)[0] if page.rows else []
+        resolved = results.resolve_rows(record, page, keep, asset_rows, registrations, nested)
+        body = results.resolve_response(record, page, resolved)
     log_action(event, "dataCatalogQueryResolve", entity_id=query_id, database_id=record["databaseId"],
                asset_id=record.get("assetId"),
                request_parameters={"queryId": query_id, "pageSize": request.pageSize,
