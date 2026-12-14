@@ -127,7 +127,9 @@ review when synthesis succeeds but the permissions changed.
     part of Lambda function, SQS queue and S3 bucket names to the type's length limit
     (`vams-core-<base>-us-east--PopulateS3AssetBucketsTa-sq5S6my4FoCa`). Lambda functions and S3 buckets keep the first
     25 characters of the stack name and SQS queues the first 33 (the whole `<stack name>-*` when the name is shorter);
-    DynamoDB tables, SNS topics and log groups keep it whole (`<stack name>-*`); state machines are `<logical id>-*`.
+    DynamoDB tables, SNS topics and log groups keep it whole (`<stack name>-*`); state machines are `<logical id>-*`;
+    a generated secret name is the first 27 characters of the logical id plus `*` (a literal `Name` keeps its value,
+    plus the 6 character suffix Secrets Manager adds).
     The rule table is in `resolver.py` (`GENERATED_NAME_FLOOR`) and a test checks every name of a deployed stack tree.
     Two deployments whose base names share their first characters up to the cut (about 15 characters of the base name)
     can match each other's functions and buckets: give them base names that differ early. A `<stack name>-*` pattern

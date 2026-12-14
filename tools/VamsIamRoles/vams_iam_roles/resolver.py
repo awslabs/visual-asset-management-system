@@ -94,6 +94,7 @@ NAME_PROPERTY = {
     "AWS::Events::EventBus": "Name",
     "AWS::CodeBuild::Project": "Name",
     "AWS::BedrockAgentCore::Runtime": "AgentRuntimeName",
+    "AWS::SecretsManager::Secret": "Name",
 }
 
 
@@ -204,6 +205,24 @@ def _agent_runtime_arn(c: _Ctx) -> str | None:
     return _arn(c, "bedrock-agentcore", f"runtime/{c.literal}-" + "?" * 10)
 
 
+# CloudFormation names a generated secret `<logical id cut to 27 characters>-<12 random characters>` (seen on a live
+# stack: `ImageTo3dPipelineImageTo3dH-C63izihcTS2K` for a longer logical id), and Secrets Manager appends `-` and 6
+# characters to the name inside the ARN. The pattern keeps at most the first SECRET_LOGICAL_KEEP characters of the
+# logical id (without the 8 character CDK hash, which may be cut away); a shorter id stays whole. A literal `Name`
+# property is kept as is, followed by the 6 character suffix.
+SECRET_LOGICAL_KEEP = 27
+
+
+def secret_name_pattern(logical_id: str | None) -> str:
+    """The pattern every generated name of the secret with this logical id matches."""
+    return re.sub(r"[0-9A-F]{8}$", "", logical_id or "")[:SECRET_LOGICAL_KEEP] + "*"
+
+
+def _secret_arn(c: _Ctx) -> str:
+    name = f"{c.literal}-??????" if c.literal is not None else secret_name_pattern(c.logical_id)
+    return _arn(c, "secretsmanager", f"secret:{name}")
+
+
 # (CloudFormation type, attribute) -> builder. A builder returns the ARN (or bare name or id), or None when the
 # template does not give it what it needs (the reference is then an error).
 REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str | None]] = {
@@ -227,9 +246,7 @@ REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str | None]] = {
     ("AWS::Cognito::UserPool", "Arn"): lambda c: _arn(c, "cognito-idp", f"userpool/{c.region}_*"),
     ("AWS::EC2::Subnet", "Ref"): lambda c: "subnet-*",
     ("AWS::ECR::Repository", "Arn"): lambda c: _arn(c, "ecr", "repository/*"),
-    ("AWS::SecretsManager::Secret", "Ref"): lambda c: _arn(
-        c, "secretsmanager", "secret:" + re.sub(r"[0-9A-F]{8}$", "", c.logical_id or "") + "*"
-    ),
+    ("AWS::SecretsManager::Secret", "Ref"): _secret_arn,  # `Ref` is the full secret ARN
     ("AWS::WAFv2::WebACL", "Arn"): lambda c: _arn(c, "wafv2", "*/webacl/*"),
     ("AWS::CloudFormation::Stack", "Ref"): lambda c: _arn(c, "cloudformation", f"stack/{c.anchor}/*"),
     ("AWS::CodeBuild::Project", "Ref"): _codebuild_name,  # the project NAME, not an ARN
