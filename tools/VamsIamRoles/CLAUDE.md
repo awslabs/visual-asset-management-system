@@ -64,6 +64,9 @@ tools/VamsIamRoles/
     helpers.py              # in-process CLI runner, synthetic bundle writer
     test_generated_names.py # generated physical names vs the corpus of a deployed stack tree (fixtures/corpus/)
     test_ref_returns.py     # what `Ref` returns per type (CodeBuild: the name, not an ARN); finalize narrows CodeBuild names
+    test_plan_efs.py        # EFS file system and access point references (#2758): real synth statements, accepted shape, near misses, finalize
+    test_plan_agentcore.py  # AgentCore runtime ARN reference (#2758)
+    test_plan_ecs_runtask.py# the ecs:RunTask task definition token (#2758)
     test_trust.py           # trust guard cases, incl. the wildcard Cognito audience
     test_plan.py            # golden files, determinism, the six first-setup defects, options, formats
     test_diff_cli.py        # diff exit codes, --json, log redaction, usage errors
@@ -96,9 +99,10 @@ tools/VamsIamRoles/
     `STACK_ID_READ_ACTION_RE`), and `infra/test/security/iamRoleBundleSynth.test.ts` fails when a synth's report prints
     one in any other form. The same test runs `plan` on the discovery and the mapped synth of each of its cells and fails
     on a non-zero exit (Python 3.12 or later: `VAMS_IAM_ROLES_PYTHON`, else python3.13, python3.12 or python3; skipped
-    locally when none is found, a failure on CI). A cell's `planGaps` names the roles whose statements hold a reference
-    `plan` has no rule for yet: `plan` must name exactly those roles, then exit 0 on both synths with their statements
-    removed (their trust and every other role still checked). Closing a gap means removing its role there. The `[object Object]` form of older reports is scoped the same way as
+    locally when none is found, a failure on CI). The every-pipeline cell plans with exit 0 too: EFS file system and access
+    point ids (`fs-*`, `fsap-*`), the AgentCore runtime ARN (`runtime/<literal name>-??????????`; a runtime without a literal
+    name is an error) and the `ecs:RunTask` six-token resource (`Resolver._token_resource` branch 5: the action `ecs:RunTask`
+    alone, the literal `Family` of the one task definition next to the role) each have a rule. The `[object Object]` form of older reports is scoped the same way as
     `AWS::StackId`, for CloudFormation reads named in full only. The stack names come from the manifest keys and must be
     CloudFormation stack names (`bundle.STACK_NAME_RE`, exit 2).
 4.  **The trust guard is not optional** and has no switch to turn it off. It accepts only IAM role ARNs of the plan's account and partition as AWS principals, service principal names of the plan's partition as Service principals (`service_principal_ok`: lower-case DNS labels and the partition's suffix from `SERVICE_PRINCIPAL_SUFFIXES`, which follows the principal column of `infra/lib/helper/const.ts`), the partition's own Cognito host as the federated principal with its `aud` under plain `StringEquals` (IAM reads condition key names without regard to case, so the guard checks the value under every spelling of the `aud` key and the fake's oracle reads them all), Effect Allow, and the `sts:AssumeRole` family of actions. Any change to `trust.py` needs a test for the case
