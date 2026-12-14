@@ -471,6 +471,14 @@ export const AWS_REGION_NAME_PATTERN = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
 export const EXTERNAL_BUCKET_ARN_PATTERN =
     /^arn:[a-z-]+:s3:::(?!\d{1,3}(\.\d{1,3}){3}$)(?!.*(\.\.|\.-|-\.))[A-Za-z0-9][A-Za-z0-9._-]{1,61}[A-Za-z0-9]$/;
 
+/**
+ * Characters an asset bucket registration's `baseAssetsPrefix` may not hold. The prefix is written verbatim
+ * into IAM resource ARNs (the catalog folder and schema-file grants, the bucket object grants), where `*` and
+ * `?` are wildcards and `${...}` is a policy variable (`${aws:username}`, and the `${*}`, `${?}`, `${$}`
+ * escapes), and control characters cannot be listed in a policy. Exported for unit testing.
+ */
+export const REGISTRATION_PREFIX_FORBIDDEN = /[*?]|\$\{|[\u0000-\u001f\u007f]/;
+
 // Partitions in which VAMS creates a Regional API Gateway custom domain name for the REST API
 // (`app.api.apiGatewayRest.customDomain`). Amazon API Gateway offers Regional custom domain names in
 // the commercial and AWS GovCloud (US) partitions; any other partition is rejected until its support
@@ -6205,14 +6213,6 @@ export function assertExternalBucketArnShape(bucketArn: unknown): void {
         );
     }
 }
-
-/**
- * Characters an asset bucket registration's `baseAssetsPrefix` may not hold. The prefix is written verbatim
- * into IAM resource ARNs (the catalog folder and schema-file grants, the bucket object grants), where `*` and
- * `?` are wildcards and `${...}` is a policy variable (`${aws:username}`, and the `${*}`, `${?}`, `${$}`
- * escapes), and control characters cannot be listed in a policy. Exported for unit testing.
- */
-export const REGISTRATION_PREFIX_FORBIDDEN = /[*?]|\$\{|[\u0000-\u001f\u007f]/;
 
 /**
  * Throws a Configuration Error naming `baseAssetsPrefix` when the prefix is not a string or holds a character
