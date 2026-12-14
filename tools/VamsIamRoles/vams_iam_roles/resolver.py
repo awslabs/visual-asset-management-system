@@ -4,7 +4,8 @@ The report writes a resource as a construct reference `(<construct path>.<attrib
 values as CDK tokens `${Token[TOKEN.n]}`. Neither is valid IAM, and the token numbers change on every
 synth. The resolver turns each reference into an ARN from a table keyed by CloudFormation resource type
 and attribute (REF_TABLE), reads names from the synthesized templates, and resolves the three token
-kinds the VAMS constructs produce from the statement around them. Anything else is a hard error: there
+kinds the VAMS constructs produce from the statement around them, and the `AWS::StackId` pseudo parameter
+token from the stack that holds the role. Anything else is a hard error: there
 is no `*<name>*` fallback. An unknown type and attribute pair is an error too, so a new construct
 type is added to the table together with a golden test.
 """
@@ -22,6 +23,16 @@ from .errors import UnresolvedError
 from .trust import COGNITO_AUDIENCE_KEYS, placeholder_audience
 
 TOKEN_RE = re.compile(r"\$\{Token\[[^\]]+\]\}")
+# A pseudo parameter the report leaves as a token: it renders AWS::AccountId, AWS::Partition and AWS::Region as
+# (ACCOUNT), (PARTITION) and (REGION), and any other (AWS::StackId, AWS::StackName, AWS::URLSuffix) as its token.
+PSEUDO_TOKEN_RE = re.compile(r"\$\{Token\[AWS\.([A-Za-z]+)\.[0-9]+\]\}")
+# Every token in the `AWS.` namespace, whatever follows the name: each one goes to `_pseudo_resource`, so a pseudo
+# parameter is never resolved by the rules for other CDK tokens; only the exact form above can resolve there.
+PSEUDO_TOKEN_ANY_RE = re.compile(r"\$\{Token\[AWS\.([A-Za-z0-9]*)[^\]]*\]\}")
+# The pseudo parameter tokens the resolver turns into ARNs (infra/test/security/iamRoleBundleSynth.test.ts reads it).
+RESOLVED_PSEUDO_TOKENS = ("StackId",)
+# The actions `AWS::StackId` is resolved for: CloudFormation reads, named in full (no wildcard).
+STACK_ID_READ_ACTION_RE = re.compile(r"cloudformation:(?:describe|list|get)[a-z]+", re.ASCII)
 REF_RE = re.compile(r"\(([^()\s\"]+)\.([A-Za-z:]+)\)")
 # (service, ARN resource type) pairs whose name token may be replaced by `*` (see Resolver._token_resource).
 POSITIONAL_TOKEN_TYPES = frozenset({("batch", "job-queue"), ("batch", "job-definition")})
@@ -418,6 +429,36 @@ class Resolver:
         self._errors.append(f"{where}: unresolved CDK token in a resource of {actions[0] if actions else '?'}")
         return None
 
+    def _pseudo_resource(self, role_path: str, value: str, actions: list, named_actions: bool, managed: bool, where: str) -> str | None:
+        """Resolve a Resource value that carries a pseudo parameter token; None drops the value.
+
+        `AWS::StackId` alone, in a statement of the role's own policy whose `Action` (and no `NotAction`) names only
+        CloudFormation read actions (`Describe*`, `List*`, `Get*`, each in full), is the ID of the stack whose template
+        holds the role: the top-level stack itself, or a nested stack of it (`<stack name>-*`). Anything else, or a role
+        whose stack is not certain, is an error.
+        """
+        name = PSEUDO_TOKEN_ANY_RE.search(value).group(1)
+        stack_id_form = (
+            name in RESOLVED_PSEUDO_TOKENS
+            and PSEUDO_TOKEN_RE.fullmatch(value) is not None
+            and not managed
+            and named_actions
+            and bool(actions)
+            and all(isinstance(a, str) and a.lower().startswith("cloudformation:") for a in actions)
+        )
+        if stack_id_form and all(STACK_ID_READ_ACTION_RE.fullmatch(a.lower()) for a in actions):
+            holding = self.bundle.holding_stack(role_path)
+            if holding is not None:
+                c = self._ctx(role_path)
+                return _arn(c, "cloudformation", f"stack/{c.stack if holding == 'top' else c.anchor}/*")
+            self._errors.append(f"{where}: the stack that holds the role is not certain from the templates and the construct tree, so AWS::StackId is not resolved")
+            return None
+        if stack_id_form:
+            self._errors.append(f"{where}: AWS::{name} is resolved only for CloudFormation read actions named in full (Describe*, List*, Get*)")
+            return None
+        self._errors.append(f"{where}: unresolved AWS::{name} pseudo parameter in a resource of {actions[0] if actions else '?'}")
+        return None
+
     def _batch_literal_name(self, role_path: str, kind: str) -> str | None:
         """The literal name of the one Batch job definition or queue built next to this role, else None.
 
@@ -450,7 +491,7 @@ class Resolver:
 
     # ---- statements ----------------------------------------------------------------------------------
 
-    def _statement(self, role_path: str, index: int, stmt: dict, siblings: list) -> dict | None:
+    def _statement(self, role_path: str, index: int, stmt: dict, siblings: list, managed: bool = False) -> dict | None:
         where = f"{role_path} statement {index}"
         stmt = copy.deepcopy(stmt)
         actions = stmt.get("Action", stmt.get("NotAction", []))
@@ -459,13 +500,25 @@ class Resolver:
             resources = stmt["Resource"] if isinstance(stmt["Resource"], list) else [stmt["Resource"]]
             kept = []
             for value in resources:
-                if value == OBJECT_PLACEHOLDER and actions and all(a.lower().startswith("cloudformation:") for a in actions):
+                if (
+                    value == OBJECT_PLACEHOLDER
+                    and "Action" in stmt
+                    and "NotAction" not in stmt
+                    and actions
+                    and all(isinstance(a, str) and STACK_ID_READ_ACTION_RE.fullmatch(a.lower()) for a in actions)
+                ):
                     # The report prints the id of a nested stack as a JavaScript object. It stands for
                     # a stack of this deployment: the generated nested stack names start with the root stack name.
+                    # Only for CloudFormation reads named in full, as for the AWS::StackId token; any other
+                    # statement keeps the object text and is refused below.
                     stack = self.bundle.stack_for(role_path)
                     anchor, _lower = self._anchor(stack.name)
                     kept.append(f"arn:{self.partition}:cloudformation:{stack.region}:{stack.account}:stack/{anchor}/*")
                     self.notes.append((role_path, index, "object-placeholder", "a nested stack id that the report prints as an object was scoped to the stacks of this deployment"))
+                elif isinstance(value, str) and PSEUDO_TOKEN_ANY_RE.search(value):
+                    replaced = self._pseudo_resource(role_path, value, actions, "Action" in stmt and "NotAction" not in stmt, managed, where)
+                    if replaced is not None:
+                        kept.append(replaced)
                 elif isinstance(value, str) and TOKEN_RE.search(value):
                     replaced = self._token_resource(role_path, value, resources, actions, siblings, where)
                     if replaced is not None:
@@ -514,7 +567,7 @@ class Resolver:
         raw = role.identity_statements + role.managed_statements
         out = []
         for index, stmt in enumerate(raw):
-            resolved = self._statement(role.path, index, stmt, raw)
+            resolved = self._statement(role.path, index, stmt, raw, managed=index >= len(role.identity_statements))
             if resolved is not None:
                 out.append(resolved)
         return merge_statements(out)

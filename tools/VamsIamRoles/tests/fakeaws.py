@@ -1,15 +1,81 @@
 """An in-memory stand-in for the AWS services the tool calls. No network, no boto3, no credentials.
 
-It stores documents the way IAM returns them (decoded), keeps a log of every call, and runs the trust guard on every
-trust document that is written, so a test can prove that no wide or foreign trust was ever sent, not even temporarily.
+It stores documents the way IAM returns them (decoded), keeps a log of every call, and checks every trust document
+that is written against its own statement of the IAM rule (`rule_violations`, which shares no code with the tool's
+trust guard), so a test can prove that no wide or foreign trust was ever sent, not even temporarily.
 """
 
 from __future__ import annotations
 
 import datetime
 import json
+import re
 
-from vams_iam_roles.trust import trust_problems
+# The service principals the VAMS roles and the tests use. Anything else under Service counts as a violation here,
+# whatever the tool's own guard says about it.
+ORACLE_SERVICES = {
+    "lambda", "states", "apigateway", "cognito-idp", "cloudtrail", "codebuild", "ecs-tasks", "ec2", "vpc-flow-logs",
+    "batch", "events", "scheduler", "sagemaker", "logs", "eks", "pipes", "firehose", "glue", "bedrock",
+}
+ORACLE_COGNITO = {"aws": "cognito-identity.amazonaws.com", "aws-us-gov": "cognito-identity-us-gov.amazonaws.com", "aws-eusc": "cognito-identity.amazonaws.com"}
+ORACLE_ACTIONS = {"sts:assumerole", "sts:assumerolewithwebidentity", "sts:tagsession", "sts:setsourceidentity"}
+ORACLE_ZERO_POOL = "00000000-0000-0000-0000-000000000000"
+
+
+def rule_violations(doc, account: str, partition: str, own_pools) -> list:
+    """The owner's rule for a role trust, written out on its own: a listed service principal of the partition, an exact
+    role ARN of this account and partition, or the partition's Cognito identity host with StringEquals aud equal to the
+    placeholder or a pool of the deployment's own stacks. Nothing else."""
+    found = []
+    statements = doc.get("Statement") if isinstance(doc, dict) else None
+    if not isinstance(statements, list) or not statements:
+        return ["no statement list"]
+    role_arn = re.compile(r"arn:" + re.escape(partition) + r":iam::" + account + r":role/[A-Za-z0-9+=,.@_/-]+")
+    for st in statements:
+        if not isinstance(st, dict) or st.get("Effect") != "Allow" or "NotPrincipal" in st or "NotAction" in st:
+            found.append(f"statement shape {st!r}")
+            continue
+        actions = st.get("Action") if isinstance(st.get("Action"), list) else [st.get("Action")]
+        if not actions or any(not isinstance(a, str) or a.lower() not in ORACLE_ACTIONS for a in actions):
+            found.append(f"action {actions!r}")
+        principal = st.get("Principal")
+        if not isinstance(principal, dict) or not principal or set(principal) - {"Service", "AWS", "Federated"}:
+            found.append(f"principal {principal!r}")
+            continue
+        federated = False
+        for kind, raw in principal.items():
+            values = raw if isinstance(raw, list) else [raw]
+            if not values:
+                found.append(f"empty {kind}")
+            for v in values:
+                if kind == "Service":
+                    ok = isinstance(v, str) and v.endswith(".amazonaws.com") and v[: -len(".amazonaws.com")] in ORACLE_SERVICES and partition in ORACLE_COGNITO
+                elif kind == "AWS":
+                    ok = isinstance(v, str) and role_arn.fullmatch(v) is not None and "*" not in v and "?" not in v
+                else:
+                    ok = isinstance(v, str) and v == ORACLE_COGNITO.get(partition)
+                    federated = federated or ok
+                if not ok:
+                    found.append(f"{kind} {v!r}")
+        condition = st.get("Condition") or {}
+        if federated:
+            # Condition key names are case-insensitive in IAM: every spelling of the aud key, under any operator, counts.
+            key = f"{ORACLE_COGNITO[partition]}:aud"
+            spelled = [(op, k, v) for op, pairs in (condition.items() if isinstance(condition, dict) else []) if isinstance(pairs, dict) for k, v in pairs.items() if k.lower() == key]
+            auds = [a for _op, _k, v in spelled for a in (v if isinstance(v, list) else [v])]
+            if not spelled or any(op != "StringEquals" for op, _k, _v in spelled) or any(not isinstance(a, str) or not (a.endswith(":" + ORACLE_ZERO_POOL) or a in own_pools) for a in auds):
+                found.append(f"aud {spelled!r}")
+        for op, pairs in (condition.items() if isinstance(condition, dict) else []):
+            for key, raw in (pairs.items() if isinstance(pairs, dict) else []):
+                for v in raw if isinstance(raw, list) else [raw]:
+                    text = str(v)
+                    if key.lower() in ("aws:sourceaccount", "aws:principalaccount") and text != account:
+                        found.append(f"{key} {text}")
+                    if text.startswith("arn:") and (text.split(":")[1:2] != [partition] or text.split(":")[4:5] != [account]):
+                        found.append(f"{key} {text}")
+                    if ("*" in text or "?" in text) and not (key.lower() == "aws:sourcearn" and op in ("ArnLike", "StringLike") and text.startswith(f"arn:{partition}:")):
+                        found.append(f"{key} {text}")
+    return found
 
 WRITE_CALLS = {
     "create_role",
@@ -48,13 +114,31 @@ class Pager:
         yield {self.key: items[half:]}
 
 
+class EntitiesPager:
+    """ListEntitiesForPolicy: the roles that have the policy attached, and the users and groups a test attached it to."""
+
+    def __init__(self, iam):
+        self.iam = iam
+
+    def paginate(self, PolicyArn):
+        self.iam._log("list_entities_for_policy", PolicyArn=PolicyArn)
+        roles = [{"RoleName": n} for n, r in sorted(self.iam.roles.items()) if PolicyArn in r["attached"]]
+        users = [{"UserName": n} for n in sorted(self.iam.policy_users.get(PolicyArn, ()))]
+        groups = [{"GroupName": n} for n in sorted(self.iam.policy_groups.get(PolicyArn, ()))]
+        yield {"PolicyRoles": roles, "PolicyUsers": [], "PolicyGroups": []}  # two pages, so a missing paginator loop shows
+        yield {"PolicyRoles": [], "PolicyUsers": users, "PolicyGroups": groups}
+
+
 class FakeIam:
     def __init__(self, account: str, partition: str, guard_trust: bool = True):
         self.account, self.partition = account, partition
         self.roles: dict = {}
         self.policies: dict = {}  # arn -> {"versions": [(id, doc)], "default": id}
+        self.policy_users: dict = {}  # policy arn -> IAM user names it is attached to
+        self.policy_groups: dict = {}  # policy arn -> IAM group names it is attached to
         self.calls: list = []
         self.sent_trust: list = []
+        self.violations: list = []  # one entry per trust document sent that the oracle refuses
         self.guard_trust = guard_trust
         self.role_quota = 1000
         self.trust_quota = 2048
@@ -84,11 +168,13 @@ class FakeIam:
 
     def _check_trust(self, doc):
         self.sent_trust.append(doc)
+        problems = rule_violations(doc, self.account, self.partition, set(self.own_pools))
+        if problems:
+            self.violations.append(problems)
         if self.guard_trust:
-            problems = trust_problems(doc, self.account, self.partition, tuple(self.known_pools))
-            assert not problems, f"a trust document that fails the guard was sent: {problems}"
+            assert not problems, f"a trust document the IAM rule forbids was sent: {problems}"
 
-    known_pools: tuple = ()
+    own_pools: tuple = ()  # the identity pools of the deployment's own stacks (the World sets them from its CloudFormation)
 
     def _arn(self, name):
         return f"arn:{self.partition}:iam::{self.account}:role/{name}"
@@ -115,6 +201,8 @@ class FakeIam:
             "list_role_policies": (lambda RoleName: sorted(self.roles[RoleName]["inline"]), "PolicyNames"),
             "list_roles": (lambda: [{"RoleName": n, "AssumeRolePolicyDocument": r["trust"]} for n, r in sorted(self.roles.items())], "Roles"),
         }
+        if name == "list_entities_for_policy":
+            return EntitiesPager(self)
         fn, key = table[name]
         return Pager(lambda **kw: (self._log(name, **kw) or fn(**kw)), key)
 
@@ -264,12 +352,15 @@ class FakeAnalyzer:
 class World:
     """All fake services of one account, and the factory the CLI uses."""
 
-    def __init__(self, account="111111111111", partition="aws", pools=(), cfn=None, analyzer=None):
+    def __init__(self, account="111111111111", partition="aws", pools=(), cfn=None, analyzer=None, own_stacks=None):
+        """`own_stacks` names the stacks of the deployment under test when `cfn` also holds another deployment's stacks;
+        by default every stack in `cfn` belongs to it."""
         self.iam = FakeIam(account, partition)
         self.sts = FakeSts(account, partition)
         self.cognito = FakeCognito(pools)
-        self.iam.known_pools = self.cognito.pools
         self.cfn = FakeCfn(cfn or {})
+        mine = {name: items for name, items in self.cfn.resources.items() if own_stacks is None or name in own_stacks}
+        self.iam.own_pools = tuple(pid for items in mine.values() for t, _lid, pid in items if t == "AWS::Cognito::IdentityPool")
         self.analyzer = analyzer or FakeAnalyzer()
         self.regions: list = []
 

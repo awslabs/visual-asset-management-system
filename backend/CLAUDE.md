@@ -255,6 +255,7 @@ backend/
 │   │   │                                           #   every publish to an asset topic (sendEmail, compliance notices);
 │   │   │                                           #   refused ones leave the topic, on an error nothing is sent
 │   │   │                                           #   (non-mailbox values always checked; unlisted email endpoints swept when every address is known; other protocols never touched; page cap)
+│   │   ├── boundedCall.py                          # call_with_deadline: a total wall-clock deadline over one blocking call (Secrets Manager key reads)
 │   │   ├── snsSubject.py                           # SNS Subject rules for every publisher: whitespace/control runs
 │   │   │                                           #   fold to one space, 99 UTF-16 units, cut on whole characters
 │   │   ├── indexing/documentIds.py                 # OpenSearch doc ids + vector fileVersionKey / segment keys
@@ -1563,7 +1564,7 @@ A request `body` is masked whether it arrives as a dict or as a JSON string — 
 -   `general_error(body={'message': ...}, event=event)` → 400
 -   `authorization_error()` → 403
 -   `internal_error(event=event)` → 500
--   `service_unavailable(body={'message': ...}, event=event)` → 503 — a dependency cannot answer right now (throttling, a timeout, an OpenSearch domain that cannot be reached). The body is a generic try-again message; the cause stays in the log.
+-   `service_unavailable(body={'message': ...}, event=event)` → 503 — a dependency cannot answer right now (throttling, a timeout, an OpenSearch domain that cannot be reached). The body is a generic try-again message; the cause stays in the log. `retry_after_seconds=N` adds a `Retry-After` header for a wait the caller can name (the user-role listing answers 10 while it is prepared); the web `apiClient` (`retryUnavailable`) and `APIClient.list_user_roles` ask again after it, a bounded number of times.
 -   `VAMSGeneralErrorResponse(...)` — exception class raised by business logic; caught in the handler `try/except` and re-emitted via `general_error(body={'message': str(v)}, event=event)`.
 
 Pass `event=event` where accepted so the audit-logging hook can capture the caller. All responses follow `APIGatewayProxyResponseV2`: `isBase64Encoded=False`, `statusCode`, `headers` (`Content-Type: application/json`, `Cache-Control: no-cache, no-store`), and a JSON-string `body`.

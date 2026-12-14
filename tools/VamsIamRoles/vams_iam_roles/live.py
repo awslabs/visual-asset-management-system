@@ -15,7 +15,7 @@ from typing import Any, Callable
 from .aws import is_missing, paged
 from .canon import canonical, compact_json, same_doc
 from .diff import atoms
-from .errors import TrustGuardError
+from .errors import InputError, TrustGuardError
 from .trust import COGNITO_AUDIENCE_KEYS, PLACEHOLDER_RE, trust_problems
 
 MAX_POLICY_VERSIONS = 5
@@ -23,10 +23,65 @@ MAX_POLICY_VERSIONS = 5
 OWNER_TAG_KEY = "vams-iam-roles-owner"
 
 
+# The other stacks VAMS puts next to the core stack `<name>-core-<base>`: `<name>-<kind>-<base>`, and
+# `<name>-xregion-<base>-<Region>` for a cross-Region bucket notification stack (infra/bin/infra.ts, infra/lib/*-stack.ts).
+DEPLOYMENT_STACK_KINDS = ("origin-verify", "waf", "waf-regional")
+CROSS_REGION_STACK_KIND = "xregion"
+
+
+def _is_core_like(name: str) -> bool:
+    return "-core-" in name or name.startswith("vams-core")
+
+
+def _core_of(name: str, others: list[str]) -> bool:
+    """Whether `name` reads as `<name>-core-<base>` for a split that makes every other stack one of that deployment's."""
+    start = 0
+    while (cut := name.find("-core-", start)) > 0:
+        prefix, base = name[:cut], name[cut + len("-core-"):]
+        if all(
+            other in {f"{prefix}-{kind}-{base}" for kind in DEPLOYMENT_STACK_KINDS}
+            or (other.startswith(f"{prefix}-{CROSS_REGION_STACK_KIND}-{base}-") and len(other) > len(f"{prefix}-{CROSS_REGION_STACK_KIND}-{base}-"))
+            for other in others
+        ):
+            return True
+        start = cut + 1
+    return False
+
+
+def deployment_stack(plan: dict) -> str:
+    """The stack that names the deployment: the core stack (the one `inspect` reports first), else the first stack name.
+
+    Every plan of one deployment holds it (the unmapped, mapped, finalized and narrowed plans, and a plan made after a
+    switch that adds or removes another stack), and two deployments in one account never share it. Refused: a plan that
+    lists more than one core stack (a VAMS deployment has one, and the other stacks it lists are named after it; several
+    names that contain `-core-` are accepted only when exactly one of them is the core stack of all the others), a plan
+    whose roles are in a stack it does not list, and a plan whose core stack holds none of its roles. A plan whose stack
+    list and role paths were both rewritten to another deployment's is not told apart here; the review file lists the
+    stacks.
+    """
+    names = sorted(str(s.get("name", "")) for s in plan["generatedFrom"].get("stacks", []) if isinstance(s, dict))
+    holding = {str(r.get("path", "")).split("/", 1)[0] for r in plan.get("roles", []) if isinstance(r, dict)}
+    unlisted = sorted(holding - set(names))
+    if unlisted:
+        raise InputError(f"the plan's roles are in stack(s) the plan does not list ({', '.join(unlisted)}); plan again from the synth of this deployment")
+    core = [name for name in names if _is_core_like(name)]
+    if not core:
+        return names[0] if names else ""
+    if len(core) == 1:
+        found = core
+    else:
+        found = [name for name in names if _core_of(name, [other for other in names if other != name])]
+        if len(found) != 1:
+            raise InputError(f"the plan lists more than one core stack ({', '.join(core)}): a VAMS deployment has one; plan again from the synth of this deployment")
+    if holding and found[0] not in holding:
+        raise InputError(f"the plan's core stack {found[0]} holds none of its roles; plan again from the synth of this deployment")
+    return found[0]
+
+
 def owner_tag_value(plan: dict) -> str:
-    """Names the deployment a role belongs to: account, partition and name prefix, hashed (no new information in IAM)."""
+    """Names the deployment a role belongs to: account, partition, name prefix and core stack name, hashed (no new information in IAM)."""
     generated = plan["generatedFrom"]
-    text = f"{generated['account']}:{generated['partition']}:{plan['options'].get('namePrefix', '')}"
+    text = f"{generated['account']}:{generated['partition']}:{plan['options'].get('namePrefix', '')}:{deployment_stack(plan)}"
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 

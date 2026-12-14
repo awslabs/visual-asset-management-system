@@ -1852,7 +1852,7 @@ Every state machine VAMS creates takes `logs: stateMachineLogs(logGroup)` from `
 
 ### Seeded Defaults Carry a Fixed Timestamp
 
-The default role, constraint and system user seeds carry `AUTH_DEFAULTS_SEED_TIMESTAMP` (`lib/helper/seedCustomResource.ts`) and never the synth time, so the template changes only when a shipped default changes and a deploy no longer writes the defaults over an administrator's edits (mirrors `infra/CLAUDE.md` anti-pattern 17). When you change a seeded default, set the constant to the date of the change and update the pinned hash in `test/auth/authDefaultsSeedDeterministic.test.ts`.
+The default role, constraint and system user seeds carry `AUTH_DEFAULTS_SEED_TIMESTAMP` (`lib/helper/seedCustomResource.ts`) and never the synth time, so the template changes only when a shipped default changes and a deploy no longer writes the defaults over an administrator's edits (mirrors `infra/CLAUDE.md` anti-pattern 17). When you change a seeded default, set the constant to the date of the change and update the pinned hash in `test/auth/authDefaultsSeedDeterministic.test.ts`. The two seeded user-role rows take their listing key (`userListKey`) from `SEED_USER_LIST_KEY_TIME` in the same file, which never changes and is not tied to the timestamp: the seed writes its row without reading the user's other rows, so a moved key would list the user twice (`test/auth/seedUserListKey.test.ts` pins it).
 
 ### Deploy-Time SDK Calls (`vamsAwsCustomResource`)
 

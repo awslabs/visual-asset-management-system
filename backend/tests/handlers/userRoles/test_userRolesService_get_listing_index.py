@@ -56,6 +56,7 @@ class _FakeTable:
             self.rows[(row["userId"], row["roleName"])] = dict(row)
         self.index_enabled = index_enabled
         self.index_queries = 0
+        self.seed_queries = 0
         self.index_rows_returned = 0
         self.scans = 0
         self.full_scans = 0
@@ -98,8 +99,14 @@ class _FakeTable:
         if kw.get("IndexName"):
             if not self.index_enabled:
                 raise _client_error("ValidationException")
-            self.index_queries += 1
             rows = [r for r in self._index_rows() if r["allListPartition"] == values[":p"]]
+            if ":s" in values:
+                # The seeded users' rows (`_seeded_users`), counted apart from the page reads.
+                assert "begins_with(#k, :s)" in kw["KeyConditionExpression"]
+                self.seed_queries += 1
+                rows = [r for r in rows if r["userListKey"].startswith(values[":s"])]
+                return {"Items": [{"userId": {"S": r["userId"]}} for r in rows]}
+            self.index_queries += 1
             if ":c" in values:
                 rows = [r for r in rows if r["userListKey"] > values[":c"]]
             limit = kw.get("Limit", self.index_page_rows)
@@ -118,13 +125,15 @@ class _FakeTable:
     def scan(self, **kw):
         self._check_expression_names(kw, "FilterExpression", "ProjectionExpression")
         self.scans += 1
-        assert kw.get("FilterExpression") == "attribute_not_exists(#k)"
+        assert "FilterExpression" not in kw
+        assert kw.get("ProjectionExpression") == "userId, #k, #p"
         rows = sorted(self.rows.values(), key=lambda r: (r["userId"], r["roleName"]))
         start = kw.get("ExclusiveStartKey")
         start = (start["userId"]["S"], start["roleName"]["S"]) if start else None
         limit = min(kw.get("Limit", self.scan_page_rows), self.scan_page_rows)
         page, last = self._page(rows, lambda r: (r["userId"], r["roleName"]), limit, start)
-        items = [{"userId": {"S": r["userId"]}} for r in page if "userListKey" not in r]
+        items = [{"userId": {"S": r["userId"]},
+                  **{a: {"S": r[a]} for a in ("userListKey", "allListPartition") if a in r}} for r in page]
         out = {"Items": items, "ScannedCount": len(page)}
         if last:
             out["LastEvaluatedKey"] = {"userId": {"S": last[0]}, "roleName": {"S": last[1]}}
@@ -440,6 +449,23 @@ class TestRowsNotYetInTheIndex:
         assert "Items" not in body
         assert table.full_scans == 0 and table.index_queries == 0
         assert all(r.get("userListKey") for r in table.rows.values()), "the request did not heal"
+
+    def test_the_heal_window_answer_names_when_to_retry(self):
+        """The 503 carries a Retry-After header (readable cross-origin) and a message naming the wait."""
+        table = _FakeTable([_row(f"u-{n:04d}", "viewer", "2026-01-01T00:00:00", indexed=False) for n in range(300)])
+        _Enforcer.denied = frozenset()
+        _Enforcer.decided = []
+        with patch.object(userRolesService, "USER_LIST_HEALED_SCAN_MAX_ROWS", 100), \
+                patch.object(userRolesService, "dynamodb_client", table), \
+                patch.object(userRolesService, "user_roles_table_name", "user-roles"), \
+                patch.object(userRolesService, "request_to_claims", _claims_of), \
+                patch.object(userRolesService, "CasbinEnforcer", _Enforcer):
+            response = userRolesService.lambda_handler(_event(1000, None), MagicMock())
+
+        assert response["statusCode"] == 503
+        assert response["headers"]["Retry-After"] == "10"
+        assert "Retry-After" in response["headers"]["Access-Control-Expose-Headers"]
+        assert "10 seconds" in json.loads(response["body"])["message"]
 
     def test_no_request_during_the_heal_window_returns_a_partial_listing(self):
         users = 120
