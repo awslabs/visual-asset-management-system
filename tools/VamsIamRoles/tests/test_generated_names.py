@@ -170,13 +170,13 @@ class RuleTests(CorpusPlanCase):
         self.assertNotIn('stateMachine:*"', text)
 
 
-SECRETS = [e for e in CORPUS if e["type"] == "AWS::SecretsManager::Secret"]
+NAMED_ENTRIES = [e for e in CORPUS if e["type"] == "AWS::SecretsManager::Secret"]
 
 
 class SecretNameTests(CorpusPlanCase):
     """CloudFormation cuts a generated secret name to 27 logical id characters (issue #2773)."""
 
-    def secret_patterns(self, logical: str, properties: dict | None = None) -> list[str]:
+    def name_patterns(self, logical: str, properties: dict | None = None) -> list[str]:
         path = f"{ROOT}/Nested/{logical}"
         report_role = role(f"{ROOT}/Role", [{"Effect": "Allow", "Action": "secretsmanager:PutSecretValue", "Resource": f"({path}.Ref)"}])
         resource = {"Type": "AWS::SecretsManager::Secret", "id": logical}
@@ -189,24 +189,24 @@ class SecretNameTests(CorpusPlanCase):
         return [r for e in load(out)["roles"] for s in e["statements"] for r in ([s["Resource"]] if isinstance(s["Resource"], str) else s["Resource"])]
 
     def test_the_real_generated_secret_names_match(self):
-        self.assertEqual(len(SECRETS), 2)
-        for entry in SECRETS:
-            patterns = self.secret_patterns(entry["logicalId"])
+        self.assertEqual(len(NAMED_ENTRIES), 2)
+        for entry in NAMED_ENTRIES:
+            patterns = self.name_patterns(entry["logicalId"])
             self.assertTrue(any(iam_match(p, entry["physicalId"]) for p in patterns), (entry["physicalId"], patterns))
 
     def test_the_whole_logical_id_pattern_of_the_old_tool_fails_on_them(self):
-        for entry in SECRETS:
+        for entry in NAMED_ENTRIES:
             old = f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:" + re.sub(r"[0-9A-F]{8}$", "", entry["logicalId"]) + "*"
             self.assertFalse(iam_match(old, entry["physicalId"]), old)
 
     def test_the_pattern_keeps_27_characters_and_a_short_id_whole(self):
-        self.assertEqual(self.secret_patterns("ImageTo3dPipelineImageTo3dHfTokenSecret0F1E2D3C"), [f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:ImageTo3dPipelineImageTo3dH*"])
-        self.assertEqual(self.secret_patterns("PagingTokenSecretABCD1234"), [f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:PagingTokenSecret*"])
-        self.assertEqual(self.secret_patterns("A" * 27 + "0F1E2D3C"), [f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:{'A' * 27}*"])
+        self.assertEqual(self.name_patterns("ImageTo3dPipelineImageTo3dHfTokenSecret0F1E2D3C"), [f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:ImageTo3dPipelineImageTo3dH*"])
+        self.assertEqual(self.name_patterns("PagingTokenSecretABCD1234"), [f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:PagingTokenSecret*"])
+        self.assertEqual(self.name_patterns("A" * 27 + "0F1E2D3C"), [f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:{'A' * 27}*"])
 
     def test_near_misses_stay_refused(self):
-        entry = SECRETS[0]
-        patterns = self.secret_patterns(entry["logicalId"])
+        entry = NAMED_ENTRIES[0]
+        patterns = self.name_patterns(entry["logicalId"])
         name = entry["physicalId"].rsplit(":", 1)[-1]
         for other in (
             f"arn:aws:secretsmanager:us-east-1:222222222222:secret:{name}",  # another account
@@ -219,7 +219,7 @@ class SecretNameTests(CorpusPlanCase):
             self.assertFalse(any(iam_match(p, other) for p in patterns), other)
 
     def test_a_literal_name_is_kept(self):
-        patterns = self.secret_patterns("TokenSecretABCD1234", {"Name": "vams/hf-token"})
+        patterns = self.name_patterns("TokenSecretABCD1234", {"Name": "vams/hf-token"})
         self.assertEqual(patterns, [f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:vams/hf-token-??????"])
         self.assertTrue(iam_match(patterns[0], f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:vams/hf-token-a1B2c3"))
         self.assertFalse(iam_match(patterns[0], f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:vams/hf-token2-a1B2c3"))
