@@ -4,8 +4,8 @@
 """Executable signature check at upload completion.
 
 VAMS stores every upload as application/octet-stream, so the blocked MIME list cannot refuse an
-upload. common.s3.validateS3AssetExtensionsAndContentType(..., sniff_header=True) reads the first bytes
-of each object and refuses PE, ELF, Mach-O, Java class and shebang headers.
+upload. common.s3.uploadHeaderIsExecutable reads the first bytes of one object and refuses DOS/PE, ELF,
+Mach-O and Java class headers. A script with a shebang line is accepted.
 
 tests/conftest.py replaces ``common.s3`` with a stand-in, so the functions are loaded from source into a
 private namespace, as in tests/common/test_s3_blocklist_trailing_dot.py.
@@ -15,6 +15,7 @@ import os
 from unittest.mock import MagicMock
 
 import pytest
+from botocore.exceptions import ClientError
 
 _MODULE_PATH = os.path.join(
     os.path.dirname(__file__), "..", "..", "backend", "common", "s3.py"
@@ -23,19 +24,14 @@ _MODULE_PATH = os.path.join(
 PE_HEADER = b"MZ" + b"\x90" * 58 + (128).to_bytes(4, "little") + b"\x00" * 64
 
 
-def _load(client, objects):
+def _load(client):
     with open(_MODULE_PATH, encoding="utf-8") as f:
         source = f.read()
     start = source.index("# Leading bytes of native executables")
-    end = source.index("\n\n# Response overrides signed", start)
-    namespace = {
-        "logger": MagicMock(),
-        "s3_asset_client": client,
-        "list_all_objects": lambda bucket, prefix: objects,
-        "validateUnallowedFileExtensionAndContentType": lambda key, content_type: True,
-    }
+    end = source.index("\ndef validateS3AssetExtensionsAndContentType(", start)
+    namespace = {"logger": MagicMock(), "s3_asset_client": client}
     exec(compile(source[start:end], _MODULE_PATH, "exec"), namespace)
-    return namespace
+    return namespace["uploadHeaderIsExecutable"]
 
 
 def _client(body, length=None):
@@ -54,15 +50,16 @@ def _client(body, length=None):
         b"\x7fELF\x02\x01\x01" + b"\x00" * 57,
         b"\xcf\xfa\xed\xfe" + b"\x00" * 60,
         b"\xfe\xed\xfa\xce" + b"\x00" * 60,
+        b"\xfe\xed\xfa\xcf" + b"\x00" * 60,
+        b"\xce\xfa\xed\xfe" + b"\x00" * 60,
         b"\xca\xfe\xba\xbe" + b"\x00" * 60,
-        b"#!/bin/sh\necho hi\n",
+        b"\xca\xfe\xba\xbf" + b"\x00" * 60,
         PE_HEADER,
     ],
 )
 def test_executable_header_is_refused(header):
     client = _client(header)
-    ns = _load(client, [{"Key": "temp/a.dat"}])
-    assert ns["validateS3AssetExtensionsAndContentType"]("b", "temp/a.dat", sniff_header=True) is False
+    assert _load(client)("b", "temp/a.dat") is True
     client.get_object.assert_called_once_with(Bucket="b", Key="temp/a.dat", Range="bytes=0-63")
 
 
@@ -72,24 +69,37 @@ def test_executable_header_is_refused(header):
         b"MZ is the start of this text file, not a PE header" + b"." * 40,
         b"\x89PNG\r\n\x1a\n" + b"\x00" * 60,
         b"plain text\n",
+        b"#!/bin/sh\necho hi\n",
+        b"#!/usr/bin/env python3\nprint(1)\n",
         b"MZ" + b"\x00" * 58 + (4).to_bytes(4, "little"),
         b"MZ short",
     ],
 )
 def test_allowed_content_passes(body):
-    ns = _load(_client(body), [{"Key": "temp/a.dat"}])
-    assert ns["validateS3AssetExtensionsAndContentType"]("b", "temp/a.dat", sniff_header=True) is True
+    assert _load(_client(body))("b", "temp/a.dat") is False
 
 
 def test_zero_byte_object_is_not_read():
     client = _client(b"", length=0)
-    ns = _load(client, [{"Key": "temp/a.dat"}])
-    assert ns["validateS3AssetExtensionsAndContentType"]("b", "temp/a.dat", sniff_header=True) is True
+    assert _load(client)("b", "temp/a.dat") is False
     client.get_object.assert_not_called()
 
 
-def test_default_does_not_read_the_object():
-    client = _client(b"\x7fELF" + b"\x00" * 60)
-    ns = _load(client, [{"Key": "temp/a.dat"}])
-    assert ns["validateS3AssetExtensionsAndContentType"]("b", "temp/a.dat") is True
+def test_a_failed_ranged_read_refuses_the_file():
+    client = _client(b"plain")
+    client.get_object.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+    assert _load(client)("b", "temp/a.dat") is True
+
+
+def test_a_failed_head_refuses_the_file():
+    client = _client(b"plain")
+    client.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
+    assert _load(client)("b", "temp/a.dat") is True
     client.get_object.assert_not_called()
+
+
+def test_only_the_named_key_is_read_never_a_sibling():
+    client = _client(b"plain")
+    _load(client)("b", "temp/a")
+    assert client.head_object.call_args.kwargs["Key"] == "temp/a"
+    client.list_objects_v2.assert_not_called()

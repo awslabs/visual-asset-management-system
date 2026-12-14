@@ -470,6 +470,14 @@ def validateUnallowedFileExtensionAndContentType(keyPath, contentType):
     return True
 
 
+UPLOAD_EXECUTABLE_REFUSAL = "File content is an executable"
+
+
+def uploadHeaderIsExecutable(bucket, key):
+    """Mock: never an executable header."""
+    return False
+
+
 def is_object_version_archived(bucket, key, version_id=None, client=None):
     """Mock: head-based archive check using the provided client.
 
@@ -508,7 +516,7 @@ def is_object_version_archived(bucket, key, version_id=None, client=None):
         return False
 
 
-def validateS3AssetExtensionsAndContentType(bucket, prefixKey, sniff_header=False):
+def validateS3AssetExtensionsAndContentType(bucket, prefixKey):
     """Mock: always returns True (valid)."""
     return True
 

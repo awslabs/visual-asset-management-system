@@ -74,6 +74,8 @@ from customLogging.auditLogging import audited_handler, log_action, log_file_upl
 from botocore.exceptions import ClientError
 from common.s3 import (
     validateS3AssetExtensionsAndContentType,
+    uploadHeaderIsExecutable,
+    UPLOAD_EXECUTABLE_REFUSAL,
     validateUnallowedFileExtensionAndContentType,
     list_all_objects,
     is_object_version_archived,
@@ -2026,6 +2028,18 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
                     has_failures = True
                     continue
                 
+                # Executable header check, before the size routing so an output handed to the large
+                # object copy engine is read too.
+                if uploadHeaderIsExecutable(source_bucket, file.tempKey):
+                    file_results.append(FileCompletionResult(
+                        relativeKey=file.relativeKey,
+                        uploadIdS3="external",
+                        success=False,
+                        error=UPLOAD_EXECUTABLE_REFUSAL
+                    ))
+                    has_failures = True
+                    continue
+
                 # Check if file should be processed asynchronously based on size
                 process_async = False
                 try:
@@ -2138,7 +2152,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
                 continue
             
             # Validate file content type (the temp file is in the source bucket).
-            if not validateS3AssetExtensionsAndContentType(source_bucket, file.tempKey, sniff_header=True):
+            if not validateS3AssetExtensionsAndContentType(source_bucket, file.tempKey):
                 file_results.append(FileCompletionResult(
                     relativeKey=file.relativeKey,
                     uploadIdS3="external",
@@ -2928,7 +2942,32 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
             }
             
             # Validate file content type
-            if not validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key, sniff_header=True):
+            executable_header = False
+            if validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key):
+                executable_header = uploadHeaderIsExecutable(bucket_name, temp_s3_key)
+            if executable_header:
+                delete_s3_object(bucket_name, temp_s3_key)
+                log_file_upload(
+                    event,
+                    databaseId,
+                    assetId,
+                    file.relativeKey,
+                    True,  # Upload denied
+                    UPLOAD_EXECUTABLE_REFUSAL,
+                    {
+                        "uploadId": uploadId,
+                        "uploadType": uploadType
+                    }
+                )
+                file_results.append(FileCompletionResult(
+                    relativeKey=file.relativeKey,
+                    uploadIdS3=file.uploadIdS3,
+                    success=False,
+                    error=UPLOAD_EXECUTABLE_REFUSAL
+                ))
+                has_failures = True
+                continue
+            if not validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key):
                 # Delete the uploaded file
                 delete_s3_object(bucket_name, temp_s3_key)
                 

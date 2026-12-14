@@ -1385,31 +1385,53 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
             return False
     return True
 
-# Leading bytes of native executables and scripts that the blocked extension list names. A stored
-# object is always typed application/octet-stream by VAMS, so the blocked MIME list cannot refuse an
-# upload; this reads the first bytes instead. shortcut: signatures only, no archive or document
-# inspection; extend the tuple when the extension list gains a binary format.
+# Leading bytes of native executables. A stored object is always typed application/octet-stream by
+# VAMS, so the blocked MIME list cannot refuse an upload; upload completion reads the first bytes
+# instead. shortcut: binary signatures only, no scripts, archives or documents; extend the tuple when
+# the extension list gains a binary format.
 EXECUTABLE_SIGNATURE_READ_BYTES = 64
+UPLOAD_EXECUTABLE_REFUSAL = "File content is an executable"
 EXECUTABLE_SIGNATURES = (
     b"\x7fELF",
     b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
-    b"\xca\xfe\xba\xbe",
-    b"#!",
+    b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf",
 )
 
 
 def hasExecutableSignature(header: bytes) -> bool:
-    """True when the leading bytes of an object are a PE, ELF, Mach-O, Java class or shebang header."""
+    """True when the leading bytes of an object are a DOS/PE, ELF, Mach-O or Java class header."""
     if header.startswith(EXECUTABLE_SIGNATURES):
         return True
-    # DOS/PE: "MZ" plus an e_lfanew offset (bytes 60-63) that points past the DOS header, so a text
-    # file that merely begins with the letters MZ is not refused.
+    # DOS stub: "MZ" plus an e_lfanew offset (bytes 60-63) that points past the DOS header to a
+    # PE, NE or LE header, so a text file that merely begins with the letters MZ is not refused.
     if header[:2] == b"MZ" and len(header) >= EXECUTABLE_SIGNATURE_READ_BYTES:
         return 64 <= int.from_bytes(header[60:64], "little") <= 0x10000
     return False
 
 
-def validateS3AssetExtensionsAndContentType(bucket: str, prefixKey: str, sniff_header: bool = False):
+def uploadHeaderIsExecutable(bucket: str, key: str) -> bool:
+    """True when the object at exactly this key starts with an executable header.
+
+    One ranged read of a non-empty object. Fails closed: an object that cannot be read is reported
+    as executable, so an upload is never accepted unchecked.
+    """
+    try:
+        head = s3_asset_client.head_object(Bucket=bucket, Key=key)
+        if head.get('ContentLength', 1) <= 0:
+            return False
+        header = s3_asset_client.get_object(
+            Bucket=bucket, Key=key, Range=f"bytes=0-{EXECUTABLE_SIGNATURE_READ_BYTES - 1}"
+        )['Body'].read()
+    except Exception as e:
+        logger.error(f"Could not read the header of upload {key}: {e}")
+        return True
+    if hasExecutableSignature(header):
+        logger.error(f"Executable file signature detected in upload: {key}")
+        return True
+    return False
+
+
+def validateS3AssetExtensionsAndContentType(bucket: str, prefixKey: str):
     #Get list of all objects in a particular S3 key/prefix, paging to exhaustion so every object
     #under the prefix is inspected (a single page would leave objects past the first 1,000
     #unvalidated while callers still ingest them).
@@ -1423,14 +1445,6 @@ def validateS3AssetExtensionsAndContentType(bucket: str, prefixKey: str, sniff_h
         respHeader = s3_asset_client.head_object(Bucket=bucket, Key=obj['Key'])
         if not validateUnallowedFileExtensionAndContentType(obj['Key'], respHeader['ContentType']):
             return False
-        # Upload completion only: one ranged read of the first bytes of a non-empty object.
-        if sniff_header and respHeader.get('ContentLength', 1) > 0:
-            header = s3_asset_client.get_object(
-                Bucket=bucket, Key=obj['Key'], Range=f"bytes=0-{EXECUTABLE_SIGNATURE_READ_BYTES - 1}"
-            )['Body'].read()
-            if hasExecutableSignature(header):
-                logger.error(f"Executable file signature detected in upload: {obj['Key']}")
-                return False
     return True
 
 

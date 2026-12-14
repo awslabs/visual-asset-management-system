@@ -18,7 +18,7 @@ from customLogging.auditLogging import log_file_upload, audited_handler
 from common.dynamodb import to_update_expr
 from common.assetLocations import contains, held_objects, legacy_location_in_key
 from common.fileAttribution import nested_locations_for_asset_type
-from common.s3 import validateS3AssetExtensionsAndContentType, list_all_objects, is_object_version_archived, region_routing_s3_client, region_routing_s3_resource, register_bucket_region
+from common.s3 import validateS3AssetExtensionsAndContentType, uploadHeaderIsExecutable, list_all_objects, is_object_version_archived, region_routing_s3_client, region_routing_s3_resource, register_bucket_region
 from common.assetProvenance import asset_change_provenance
 from common.s3MetadataKeys import (
     ASSET_ID_METADATA_KEY,
@@ -925,7 +925,11 @@ def validate_and_move_large_file(file_info: Dict[str, Any], correlation_ids: Dic
         logger.info(f"Validating and moving file {relative_key} from {temp_s3_key} to {final_s3_key}")
 
         # Validate file content type and check for malicious executables (in the source bucket).
-        if not validateS3AssetExtensionsAndContentType(source_bucket, temp_s3_key, sniff_header=True):
+        if uploadHeaderIsExecutable(source_bucket, temp_s3_key):
+            logger.error(f"File {relative_key} refused: file content is an executable")
+            delete_s3_object(source_bucket, temp_s3_key)
+            return False
+        if not validateS3AssetExtensionsAndContentType(source_bucket, temp_s3_key):
             logger.error(f"File {relative_key} contains a potentially malicious executable type object")
             # Delete the uploaded file
             delete_s3_object(source_bucket, temp_s3_key)
