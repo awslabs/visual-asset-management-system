@@ -30,6 +30,9 @@ REVIEWED = {
     "system/assetDataCatalog/lambda/catalogExtract.py":
         "lists only a catalogued source file's own parts under a catalog/tables/ folder (a reuse item); it reads "
         "the planned file by its key and lists no asset data files, which the plan step already filtered",
+    "system/assetDataCatalog/lambda/guardedCommit.py":
+        "lists the versions of one exact key the plan already chose (the superseded-item check), filtered to that "
+        "key, and the versions under a catalog/tables/ folder; it lists no asset data folder",
 }
 
 
