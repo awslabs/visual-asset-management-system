@@ -243,3 +243,23 @@ def test_release_run_claims_deletes_only_this_runs_claims(world):
     assert world.states.get_item(Key={"databaseId:assetId": "db1:a1", "recordKey": "FILE#x#v"}).get("Item")
     with pytest.raises(ValueError):
         claims.release_run_claims(world.states, "db1", "a1", "")
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "Known gap, owned by plan Task 40 (live smoke, P10a round 3): pipelineEnd does not call "
+    "catalogClaims.release_run_claims on $.error yet, so a failed run's claims stay until a later run takes them "
+    "over (terminal holder) or CLAIM_TTL_SECONDS passes. Task 40 adds the call and dynamodb:Query/DeleteItem on "
+    "the state table to pipelineEnd's role; this test then passes and the marker must go (strict)."))
+def test_a_failed_run_releases_its_claims_at_pipeline_end(world, monkeypatch):
+    from unittest.mock import MagicMock
+    world.hold("exec-1", key="/a.csv")
+    world.hold("exec-1", key="/b.csv")
+    end = load_handler("pipelineEnd", ENV)
+    end.sfn = MagicMock()
+    if hasattr(end, "state_table"):
+        end.state_table = world.states
+    end.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                        "workflowExecutionId": "exec-1", "error": {"Error": "States.TaskFailed", "Cause": "x"}},
+                       None)
+    end.sfn.send_task_failure.assert_called_once()
+    assert world.claim("/a.csv") is None and world.claim("/b.csv") is None
