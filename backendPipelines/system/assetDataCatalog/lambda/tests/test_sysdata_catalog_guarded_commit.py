@@ -483,9 +483,9 @@ def test_no_change_keeps_the_generation(make):
     world.committed_table("imu", keys=("/o1.csv",))
     world.committed_file_index()
     world.asset_record(schemaHash=SH, schemaVersionId="sv1")
-    calls = len(world.glue.calls)
     result = world.commit()
-    assert result["commit"]["outcome"] == "noChange" and len(world.glue.calls) == calls
+    # Glue is read (the tables are checked to be there, live smoke E D6) and written to only when one is missing.
+    assert result["commit"]["outcome"] == "noChange" and {c for c, _ in world.glue.calls} == {"get_table"}
     assert world.record()["generation"] == 7
     assert [r["executionId"] for r in world.record()["openRuns"]] == ["exec-1"]
 

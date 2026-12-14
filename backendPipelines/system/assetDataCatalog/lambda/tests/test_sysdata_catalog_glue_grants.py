@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 """Every Glue call in this pipeline has a grant on the commit role (P10b live smoke D2). The calls are read from the
-code (``glue.<method>(``), each mapped to its IAM action plus the actions Glue also authorises for it, and compared
+code (a Glue method called on any receiver: ``glue.``, ``self.glue.``, ``client.``), each mapped to its IAM action plus the actions Glue also authorises for it, and compared
 with the action lists the CDK grants. A new Glue call without its grant fails here, before a deploy does."""
 
 import os
@@ -18,7 +18,10 @@ FUNCTIONS = os.path.join(REPO_ROOT, "infra", "lib", "nestedStacks", "addon", "as
                          "catalogPipelineFunctions.ts")
 # Glue authorises these besides the action a call is named for; equal to CATALOG_GLUE_DEPENDENT_ACTIONS in the CDK.
 DEPENDENT = {"BatchUpdatePartition": ["UpdatePartition"], "BatchDeletePartition": ["DeletePartition"]}
-CALL = re.compile(r"\bglue\.([a-z][a-z_]+)\(")
+# Any receiver, so a client held as ``self.glue`` or ``client`` is found too (review L5); a helper such as
+# ``glueRegistration.delete_table(`` names the call it makes and is matched by the same rule.
+CALL = re.compile(r"\.((?:get|create|update|delete|batch_create|batch_update|batch_delete|batch_get)"
+                  r"_(?:table|partition)s?)\(")
 
 
 def iam_action(method: str) -> str:
@@ -58,6 +61,12 @@ def test_every_glue_call_and_its_dependents_are_granted():
 def test_the_dependent_map_equals_the_cdk_one():
     _, mapping = granted_actions()
     assert mapping == DEPENDENT
+
+
+def test_a_call_on_any_receiver_is_found():
+    """Review L5: only ``glue.<method>(`` was found before."""
+    sample = "self.glue.get_table(x)\nclient.batch_update_partition(y)\nglue.create_table(z)\nstate.update_item(q)"
+    assert CALL.findall(sample) == ["get_table", "batch_update_partition", "create_table"]
 
 
 def test_a_call_without_a_grant_would_fail():

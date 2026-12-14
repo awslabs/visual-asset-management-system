@@ -16,7 +16,7 @@ The add-on's two tables, `DatasetCatalogStateStorageTable` and `DatasetQueryStor
 
 ## Pre-uninstall steps
 
-Turning the add-on off deletes the Glue database, the `file_index` table, every registered partition and every per-asset table the catalog pipeline registered (they live in that database). The `catalog/` objects stay in the asset buckets, and enabling the add-on again starts with an empty file index. The retained results bucket keeps its bucket policy (the TLS-only deny), so it still refuses non-TLS requests until you delete it.
+Turning the add-on off deletes the Glue database, the `file_index` table, every registered partition and every per-asset table the catalog pipeline registered (they live in that database). The `catalog/` objects stay in the asset buckets, and enabling the add-on again starts with an empty file index. The asset's state records stay, and the next run of each asset registers its tables in Glue again from them (a run that changes nothing does too), so the tables answer queries again after that run; until it has run, queries answer `Unknown table` although the asset's status is `ready`. The retained results bucket keeps its bucket policy (the TLS-only deny), so it still refuses non-TLS requests until you delete it.
 
 Each earlier disable of the add-on left one retained query results bucket. Find them by the `aws:cloudformation:logical-id` tag, which starts with `AssetDataCatalogQueryResultsBucket`, and delete the ones the current stack does not own. The bucket the current stack owns goes with the other retained buckets in [Uninstall VAMS](../../deployment/uninstall.md), Step 2.
 
