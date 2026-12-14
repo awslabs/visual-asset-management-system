@@ -74,7 +74,9 @@ _STORED_WARNING_PREFIXES = ("approximate:",)
 _INTEGER_TYPES = frozenset({"bigint", "integer", "int", "smallint", "tinyint"})
 _FLOAT_TYPES = frozenset({"double", "real", "float"})
 _TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)\Z")
-_INTEGER_TEXT = re.compile(r"-?\d+\Z")
+# ASCII digits only, and no longer than any integer Athena returns (a bigint is at most 20 characters): a longer
+# text is kept as text, so ``int()`` never meets Python's 4,300-digit limit or a Unicode digit.
+_INTEGER_TEXT = re.compile(r"-?[0-9]{1,40}\Z")
 
 # Estimated bytes one cell of a type adds to a fetched row (used only to size ``MaxResults``).
 _NARROW_CELL_BYTES = 40
@@ -106,7 +108,10 @@ def convert_value(text: Optional[str], athena_type: str) -> Any:
     if base in _INTEGER_TYPES:
         if _INTEGER_TEXT.match(text) is None:
             return text
-        number = int(text)
+        try:
+            number = int(text)
+        except ValueError:
+            return text
         return number if abs(number) <= MAX_SAFE_INTEGER else text
     if base in _FLOAT_TYPES:
         try:
@@ -153,6 +158,9 @@ class ResultsPage:
     athena_token: Optional[str] = None
     skip: int = 0
     cell_types: List[str] = field(default_factory=list)
+    # Rows (indexes into ``rows``) with a cell cut at ``MAX_CELL_CHARS``: A9 never resolves such a row, because a cut
+    # path or key names another file.
+    cut_rows: frozenset = frozenset()
 
     def resume_at(self, consumed: int) -> PagingToken:
         return PagingToken(1, self.query_id, self.chunk, self.athena_token, self.skip + consumed)
@@ -192,6 +200,32 @@ def _results_exist(athena: Any, execution_id: str) -> bool:
         raise
 
 
+# A read that did not answer in time, or that Athena failed on its side, is repeated ONCE with the same token and half
+# the rows: ``GetQueryResults`` is a read, so the repeat is safe, and a page that is too wide to come back inside the
+# client's read timeout comes back smaller instead of failing on every try. The service's deadline gate refuses the
+# repeat when the request's budget is spent (then the caller gets a 503 as before), so the worst case of a request
+# does not change.
+_RETRYABLE_CODES = frozenset({"InternalServerException", "InternalFailure", "ServiceUnavailable"})
+
+
+def _retryable(error: BaseException) -> bool:
+    if isinstance(error, ClientError):
+        return _error_code(error) in _RETRYABLE_CODES
+    return isinstance(error, BotoCoreError)
+
+
+def _get_results(athena: Any, request: Dict[str, Any], least_rows: int) -> Dict[str, Any]:
+    try:
+        return athena.get_query_results(**request)
+    except (ClientError, BotoCoreError) as error:
+        if not _retryable(error):
+            raise
+        logger.warning("A results read failed and is repeated once", extra={"errorType": _error_code(error)})
+        # Never below the rows the skip count has to step over, or the repeat would return rows already served.
+        repeat = dict(request, MaxResults=max(least_rows, request["MaxResults"] // 2))
+        return athena.get_query_results(**repeat)
+
+
 def read_results_page(athena: Any, record: Dict[str, Any], token: Optional[PagingToken], page_size: int
                       ) -> ResultsPage:
     """One page of a finished query's results (spec 9.5). Makes one ``GetQueryResults`` call."""
@@ -212,7 +246,7 @@ def read_results_page(athena: Any, record: Dict[str, Any], token: Optional[Pagin
     if athena_token is not None:
         request["NextToken"] = athena_token
     try:
-        response = athena.get_query_results(**request)
+        response = _get_results(athena, request, skip + header_rows + 1)
     except (ClientError, BotoCoreError) as error:
         if _error_code(error) == "InvalidRequestException":
             # Athena gives one answer for a token that is not the execution's own and for results that expired
@@ -243,7 +277,7 @@ def read_results_page(athena: Any, record: Dict[str, Any], token: Optional[Pagin
     if not types:  # no metadata: the stored types of the visible columns, text for the rest
         types = [str((column or {}).get("type") or "") for column in (record.get("columns") or [])]
     rows: List[List[Any]] = []
-    cut = False
+    cut_rows = set()
     for raw in taken:
         cells = _cell_texts(raw)
         converted: List[Any] = []
@@ -251,11 +285,11 @@ def read_results_page(athena: Any, record: Dict[str, Any], token: Optional[Pagin
             value = convert_value(text, types[index] if index < len(types) else "")
             if isinstance(value, str) and len(value) > MAX_CELL_CHARS:
                 value = value[:MAX_CELL_CHARS]
-                cut = True
+                cut_rows.add(len(rows))
             converted.append(value)
         rows.append(converted)
-    return ResultsPage(rows, following, [WARNING_TRUNCATED_CELLS] if cut else [], query_id, chunk, athena_token,
-                       skip, types)
+    return ResultsPage(rows, following, [WARNING_TRUNCATED_CELLS] if cut_rows else [], query_id, chunk,
+                       athena_token, skip, types, frozenset(cut_rows))
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -410,17 +444,20 @@ def row_asset(record: Dict[str, Any], row: List[Any]) -> Tuple[Optional[str], Op
 
 def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool],
                  asset_rows: Dict[Tuple[str, str], Optional[Dict[str, Any]]],
-                 registration_by_asset: Dict[Tuple[str, str], Dict[str, Any]]
-                 ) -> List[Tuple[int, Dict[str, Any]]]:
+                 registration_by_asset: Dict[Tuple[str, str], Dict[str, Any]],
+                 nested: Any = None) -> List[Tuple[int, Dict[str, Any]]]:
     """``(row index, identity)`` for each row of the page that resolves to a file, in order and distinct. A row that
     does not resolve (outside the asset's location, an empty segment or a dot segment in the path, a missing cell,
-    an asset that is not the record's) is left out and never guessed."""
+    an asset that is not the record's, a cell that was cut at 2,048 characters, a file a nested asset holds) is left
+    out and never guessed. ``nested`` is the asset's ``NestedLocations``: a path in a table that reads files in place
+    is the outer asset's only when no asset nested in it holds the key, the rule the download route applies, and the
+    file is left out without a trace in the answer, as a missing one is."""
     aliases = record.get("aliases") or []
     hidden = record.get("hidden") or {}
     seen = set()
     resolved: List[Tuple[int, Dict[str, Any]]] = []
     for index, row in enumerate(page.rows):
-        if not keep[index]:
+        if not keep[index] or index in page.cut_rows:
             continue
         row_db, row_asset_id = row_asset(record, row)
         if not row_db or not row_asset_id:
@@ -447,6 +484,8 @@ def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool]
             object_key = path_to_key(path, registration["bucketName"])
             if object_key is None:
                 continue
+            if nested is not None and nested.holder(object_key) is not None:
+                continue
             key = canonical_relative_key(asset_row, object_key, registration)
         else:
             continue
@@ -463,10 +502,10 @@ def resolve_rows(record: Dict[str, Any], page: ResultsPage, keep: Sequence[bool]
 
 def resolve_page(record: Dict[str, Any], page: ResultsPage, asset_rows: Dict[Tuple[str, str], Any],
                  registration_by_asset: Dict[Tuple[str, str], Dict[str, Any]],
-                 keep: Optional[Sequence[bool]] = None) -> List[Dict[str, Any]]:
+                 keep: Optional[Sequence[bool]] = None, nested: Any = None) -> List[Dict[str, Any]]:
     """The distinct file identities of a page (A9), in order."""
     mask = list(keep) if keep is not None else [True] * len(page.rows)
-    return [item for _, item in resolve_rows(record, page, mask, asset_rows, registration_by_asset)]
+    return [item for _, item in resolve_rows(record, page, mask, asset_rows, registration_by_asset, nested)]
 
 
 def resolve_response(record: Dict[str, Any], page: ResultsPage, resolved: List[Tuple[int, Dict[str, Any]]]
@@ -484,3 +523,35 @@ def resolve_response(record: Dict[str, Any], page: ResultsPage, resolved: List[T
     envelope["NextToken"] = resume(cut_at) if cut_at is not None else (
         encode_paging_token(page.next_token) if page.next_token is not None else None)
     return envelope
+
+
+_S3_PATH = re.compile(r"s3://([^/]+)/(.*)\Z", re.DOTALL)
+MAX_PATH_BUCKETS = 3
+
+
+def nested_path_mask(record: Dict[str, Any], rows: Sequence[List[Any]],
+                     nested_for_bucket: Callable[[str], Any]) -> List[bool]:
+    """For the rows of an in-place FILES query over one asset: whether each row's path lies outside every location
+    nested in the asset (True keeps the row). A row with no readable path, or in a bucket beyond the first
+    ``MAX_PATH_BUCKETS``, is dropped (closed). ``nested_for_bucket(bucket)`` returns that bucket's
+    ``NestedLocations`` of the asset. Rows of a query with no path column are all kept."""
+    aliases = record.get("aliases") or []
+    path_alias = (record.get("hidden") or {}).get("path")
+    if not path_alias:
+        return [True] * len(rows)
+    lookups: Dict[str, Any] = {}
+    mask: List[bool] = []
+    for row in rows:
+        path = _cell_at(row, aliases, path_alias)
+        matched = _S3_PATH.match(path) if isinstance(path, str) else None
+        if matched is None:
+            mask.append(False)
+            continue
+        bucket = matched.group(1)
+        if bucket not in lookups:
+            if len(lookups) >= MAX_PATH_BUCKETS:
+                mask.append(False)
+                continue
+            lookups[bucket] = nested_for_bucket(bucket)
+        mask.append(lookups[bucket].holder(matched.group(2)) is None)
+    return mask

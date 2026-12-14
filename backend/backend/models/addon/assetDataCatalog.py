@@ -123,6 +123,8 @@ DATA_CATALOG_ERROR_MESSAGES: Dict[str, str] = {
 }
 DATA_CATALOG_RUNTIME_CAP_MESSAGE = "The query exceeded the maximum runtime."
 DATA_CATALOG_QUERY_FAILED_MESSAGE = "The query failed."
+NESTED_ASSET_LOCATION_MESSAGE = (
+    "This table reads a folder that another asset also holds, so it cannot be queried.")
 RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE = "path has an empty folder name (emptySegment)"
 RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE = "relativeFileKey names no file in this asset"
 

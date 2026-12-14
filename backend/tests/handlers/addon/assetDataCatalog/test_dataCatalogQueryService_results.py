@@ -561,7 +561,7 @@ def test_expired_results_answer_the_query_404(world):
 @pytest.mark.parametrize("code", ["TooManyRequestsException", "InternalServerException"])
 def test_athena_failures_answer_503_without_raw_text(world, code):
     world.finished_query(rows=[["1"]])
-    world.athena.inject["results"] = [client_error(code, "GetQueryResults")]
+    world.athena.inject["results"] = [client_error(code, "GetQueryResults")] * 2  # the repeat fails too
     response = world.run(a8(Q1))
     assert response["statusCode"] == 503 and body_of(response) == {"message": "Service unavailable"}
     assert "secret-bucket" not in response["body"] and "vams-assets" not in response["body"]
@@ -595,7 +595,8 @@ def test_a8_records_its_read(world):
     world.run(a8(Q1, token=first["NextToken"], page_size=2))
     calls = [c for c in world.audit.call_args_list if c.args[1] == "dataCatalogQueryResultsGet"]
     assert len(calls) == 2
-    assert calls[0].kwargs == {"entity_id": Q1, "request_parameters": {"queryId": Q1, "pageSize": 2, "continued": False},
+    assert calls[0].kwargs == {"entity_id": Q1, "database_id": D, "asset_id": A,
+                               "request_parameters": {"queryId": Q1, "pageSize": 2, "continued": False},
                                "item_count": 2}
     assert calls[1].kwargs["request_parameters"]["continued"] is True
     assert first["NextToken"] not in json.dumps([[c.args[1:], c.kwargs] for c in calls], default=str)
@@ -605,7 +606,8 @@ def test_a9_records_its_read(world):
     file_index_query(world, [[D, A, f"/{i}.csv", "v"] for i in range(3)])
     world.run(a9(Q1, page_size=2))
     call = [c for c in world.audit.call_args_list if c.args[1] == "dataCatalogQueryResolve"][0]
-    assert call.kwargs == {"entity_id": Q1, "request_parameters": {"queryId": Q1, "pageSize": 2, "continued": False},
+    assert call.kwargs == {"entity_id": Q1, "database_id": D, "asset_id": A,
+                           "request_parameters": {"queryId": Q1, "pageSize": 2, "continued": False},
                            "item_count": 2}
 
 
@@ -616,7 +618,7 @@ def test_a8_a9_errors_record_no_action_in_the_handler(world):
     world.enforcer.tier2 = False
     world.run(a8(Q1))  # 403
     world.enforcer.tier2 = True
-    world.athena.inject["results"] = [client_error("InternalServerException", "GetQueryResults")]
+    world.athena.inject["results"] = [client_error("InternalServerException", "GetQueryResults")] * 2
     world.run(a8(Q1))  # 503
     world.run(a9(Q1))  # 400 not a files query
     assert world.audit.call_args_list == []

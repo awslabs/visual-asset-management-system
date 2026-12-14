@@ -66,6 +66,7 @@ from common.catalogPaths import CatalogPathError, catalog_key
 from common.compliance.quarantineGuard import QuarantineBlockedResponse, quarantine_refusal
 from common.dynamodb import batch_get_items, get_asset_record
 from common.eventLogSummary import event_log_summary
+from common.fileAttribution import nested_locations_of_asset
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import s3_client_for_bucket
 from common.validators import validate
@@ -86,6 +87,7 @@ from models.addon.assetDataCatalog import (
     ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE,
     FILE_INDEX_TABLE,
     MAX_WARNINGS,
+    NESTED_ASSET_LOCATION_MESSAGE,
     DataCatalogQueryBodyError,
     DataCatalogQueryCancelResponseModel,
     DataCatalogQueryRequestModel,
@@ -408,6 +410,11 @@ _ASSET_TABLE_NAME = asset_table.name
 
 
 UpstreamUnavailable = slots.UpstreamUnavailable  # a dependency could not answer within the request's budget: 503
+
+
+class _NestedAssetLocation(Exception):
+    """A table that reads files in place covers a folder that another asset's location lies in: the rows would
+    include that asset's data, so the table is not queried (400 ``DATA_CATALOG_QUERY_INVALID``)."""
 
 
 class _StartRefused(Exception):
@@ -914,6 +921,18 @@ def _live_time_columns(row: Dict[str, Any], details: Dict[str, Any], logical_tab
     return frozenset()
 
 
+def _nested_locations_of(asset_row: Dict[str, Any], bucket_name: str):
+    """The locations of other assets nested in the asset's location: the files they hold are theirs. The lookup the
+    download route makes (``nested_locations_of_asset``: the location index, once it is ready), through the gated
+    clients. A read that fails is a 503, never an empty answer."""
+    try:
+        return nested_locations_of_asset(asset_table, buckets_table, asset_row, bucket_name,
+                                         asset_table_name=_ASSET_TABLE_NAME)
+    except _AWS_ERRORS as error:
+        logger.warning("The nested locations of an asset could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("nested") from error
+
+
 def _resolve_asset_table(database_id: str, asset_id: str, asset_key_text: str, logical_table: str,
                          row: Dict[str, Any], details: Dict[str, Any]) -> ResolvedTable:
     """The ``TABLE#`` row of the asset names the Glue table; a table with no row, or one Glue no longer holds, is
@@ -1171,6 +1190,10 @@ def _start_asset_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
     scope_result = build_asset_scope(database_id, asset_id, generation=_generation(state_record))
     deadline.check()
     table = _resolve_asset_table(database_id, asset_id, scope_result.scope.asset_key, request.table, row, details)
+    if table.source != ABSENT_SOURCE and _nested_locations_of(row, details["bucketName"]):
+        # A table that reads a folder in place reads every object under it, those of an asset nested in this one
+        # included, and the compiled scope has no way to leave a prefix out. Refused before a slot is taken.
+        raise _NestedAssetLocation()
     compiled = compile_query(request, table, scope_result.scope, reuse_max_age_minutes=RESULT_REUSE_MAX_AGE_MINUTES)
     warnings = _dedupe(warnings + list(scope_result.warnings) + list(compiled.warnings))
     return _launch(
@@ -1396,7 +1419,18 @@ def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> re
         page = authorize_page(record, candidates, claims_and_roles, asset_table=asset_table,
                               asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb, strip_hidden=False)
         kept = {row["_i"] for row in page.rows}
-        return [index in kept for index in range(len(rows))], page.dropped, page.quarantine_dropped
+        mask = [index in kept for index in range(len(rows))]
+        dropped = page.dropped
+        if record.get("assetId") is not None and (record.get("hidden") or {}).get("path"):
+            # An in-place files query: a path in a location nested in the asset is another asset's file.
+            asset_row = get_asset_record(asset_table, record["databaseId"], record["assetId"])
+            if not asset_row:
+                return [False] * len(rows), True, page.quarantine_dropped
+            by_path = results.nested_path_mask(
+                record, rows, lambda bucket: _nested_locations_of(asset_row, bucket))
+            dropped = dropped or any(keep and not ok for keep, ok in zip(mask, by_path))
+            mask = [keep and ok for keep, ok in zip(mask, by_path)]
+        return mask, dropped, page.quarantine_dropped
 
     return run
 
@@ -1449,7 +1483,8 @@ def _results_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], quer
     page = _read_page(record, request.startingToken, request.pageSize)
     counted = _with_row_counts(record, deadline)
     body = results.results_response(counted, page, post_filter=_page_filter(counted, claims_and_roles))
-    log_action(event, "dataCatalogQueryResultsGet", entity_id=query_id,
+    log_action(event, "dataCatalogQueryResultsGet", entity_id=query_id, database_id=record["databaseId"],
+               asset_id=record.get("assetId"),
                request_parameters={"queryId": query_id, "pageSize": request.pageSize,
                                    "continued": request.startingToken is not None},
                item_count=len(body["rows"]))
@@ -1468,9 +1503,12 @@ def _resolve_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], quer
     identity = (record["databaseId"], record.get("assetId"))
     asset_rows = {identity: asset_row} if asset_row is not None else {}
     registrations = {identity: registration} if registration is not None else {}
-    resolved = results.resolve_rows(record, page, keep, asset_rows, registrations)
+    nested = (_nested_locations_of(asset_row, registration["bucketName"])
+              if registration is not None and (record.get("hidden") or {}).get("path") else None)
+    resolved = results.resolve_rows(record, page, keep, asset_rows, registrations, nested)
     body = results.resolve_response(record, page, resolved)
-    log_action(event, "dataCatalogQueryResolve", entity_id=query_id,
+    log_action(event, "dataCatalogQueryResolve", entity_id=query_id, database_id=record["databaseId"],
+               asset_id=record.get("assetId"),
                request_parameters={"queryId": query_id, "pageSize": request.pageSize,
                                    "continued": request.startingToken is not None},
                item_count=len(body["files"]))
@@ -1555,6 +1593,10 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
                   "code": ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE}, event=event)
     except DataCatalogScopeForbidden:
         return authorization_error(event=event)
+    except _NestedAssetLocation:
+        return validation_error(
+            body={"message": NESTED_ASSET_LOCATION_MESSAGE, "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
+            event=event)
     except _StartRefused:
         return _concurrency_refusal()
     except _StartFailed:

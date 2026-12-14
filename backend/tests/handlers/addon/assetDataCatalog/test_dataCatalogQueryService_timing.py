@@ -240,6 +240,32 @@ def test_a8_database_scope_and_a9_return_inside_the_bound(harness, failure, fact
 
 
 @pytest.mark.parametrize("failure,factor", list(itertools.product(FAILURES, FACTORS)))
+def test_a8_with_a_repeated_results_read_returns_inside_the_bound(harness, failure, factor):
+    """The first results read times out and is repeated once; every other call takes its worst time as well."""
+    harness.finished_query(rows=[["1"], ["2"]])
+    harness.athena.inject["results"] = [ReadTimeoutError(endpoint_url="https://athena.example")]
+    response, elapsed = _run(harness, a8("1" * 32), factor=factor, timeouts=_timeouts(failure))
+    _assert_within_model(elapsed, "A8 repeated read")
+    assert response["statusCode"] in (200, 503)
+
+
+@pytest.mark.parametrize("failure,factor", list(itertools.product(FAILURES, FACTORS)))
+def test_a9_in_place_with_the_nested_lookup_returns_inside_the_bound(harness, failure, factor, monkeypatch):
+    harness.finished_query(rows=[[f"s3://vams-assets/a1/{i}.csv"] for i in range(40)], mode="files",
+                           aliases=("h2",), types=("varchar",), columns=[], hidden={"path": "h2"})
+
+    def nested(table, buckets, asset, bucket_name, **kwargs):
+        table.get_item(Key={"databaseId": asset["databaseId"], "assetId": asset["assetId"]})  # a gated read
+        from common.assetLocations import NestedLocations
+        return NestedLocations("a1/")
+
+    monkeypatch.setattr(svc, "nested_locations_of_asset", nested)
+    response, elapsed = _run(harness, a9("1" * 32), factor=factor, timeouts=_timeouts(failure))
+    _assert_within_model(elapsed, "A9 in place")
+    assert response["statusCode"] in (200, 503)
+
+
+@pytest.mark.parametrize("failure,factor", list(itertools.product(FAILURES, FACTORS)))
 def test_a_start_that_takes_over_an_expired_slot_returns_inside_the_bound(harness, failure, factor, monkeypatch):
     monkeypatch.setattr(svc, "MAX_CONCURRENT_QUERIES", 1)
     monkeypatch.setattr(svc, "MAX_CONCURRENT_QUERIES_PER_USER", 1)

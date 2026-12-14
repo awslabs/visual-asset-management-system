@@ -1442,7 +1442,7 @@ Query parameters: `startingToken` (optional, the `NextToken` of the previous pag
 }
 ```
 
-An integer above 2^53 - 1 in magnitude, a non-finite double and a decimal are strings. A query that has not succeeded answers `400 DATA_CATALOG_QUERY_INVALID` ("Query results are available only after the query succeeds"), a token that is not valid for this query answers `400 DATA_CATALOG_QUERY_INVALID` ("Invalid paging token"), and results that expired answer the `404 DATA_CATALOG_QUERY_NOT_FOUND` of an unknown query. While the compliance quarantine block is on, an asset query whose asset is quarantined answers `400 {"message": "Asset is quarantined and cannot be queried"}` with no `code`. A page can be shorter than `pageSize`; read until `NextToken` is `null`.
+An integer above 2^53 - 1 in magnitude, a non-finite double and a decimal are strings. A query that has not succeeded answers `400 DATA_CATALOG_QUERY_INVALID` ("Query results are available only after the query succeeds"), a token that is not valid for this query answers `400 DATA_CATALOG_QUERY_INVALID` ("Invalid paging token"), and results that expired answer the `404 DATA_CATALOG_QUERY_NOT_FOUND` of an unknown query. While the compliance quarantine block is on, an asset query whose asset is quarantined answers `400 {"message": "Asset is quarantined and cannot be queried"}` with no `code`. A page can be shorter than `pageSize`; read until `NextToken` is `null`. `warnings` can also hold `approximate:*` (for example `approximate:countDistinct`), carried from the start of the query. A database **aggregate** is returned as computed when the query started and is not filtered page by page: until the query record expires (`query.resultsRetentionDays` days after the start, 7 by default) it can include assets that were quarantined, archived or denied to the caller after it ran.
 
 ### POST /addon/data-catalog/queries/{queryId}/resolve
 
@@ -1462,7 +1462,7 @@ For a `files`-mode query. The body is optional: `{"startingToken": "<token>", "p
 }
 ```
 
-`versionId` is `null` for a file read in place, meaning the latest version. Any other mode answers `400 DATA_CATALOG_QUERY_INVALID` ("Only a files-mode query can be resolved"). An asset query whose asset is in a disconnected or retired bucket answers the `409` of the other asset routes.
+`versionId` is `null` for a file read in place, meaning the latest version. A key held by an asset nested inside the query's asset, and a path or key longer than 2,048 characters, are left out of the answer. Any other mode answers `400 DATA_CATALOG_QUERY_INVALID` ("Only a files-mode query can be resolved"). An asset query whose asset is in a disconnected or retired bucket answers the `409` of the other asset routes.
 
 ### Read-only roles
 

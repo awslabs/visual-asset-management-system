@@ -209,3 +209,46 @@ def test_a8_a_page_read_after_the_policy_narrowed_leaves_out_the_assets_it_no_lo
     with as_user(world, ONLY_TYPE_X):
         second = body_of(world.run(a8(Q1, token=first["NextToken"], page_size=5)))
     assert [row[2] for row in second["rows"]] == ["/x2.csv"] and second["warnings"] == ["truncated:rows"]
+
+
+def _nested_from_rows(world, monkeypatch):
+    from common.assetLocations import nested_locations_in_rows
+    from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryService as svc
+
+    def from_rows(table, buckets, asset, bucket_name, location=None, **kwargs):
+        stored = ((asset or {}).get("assetLocation") or {}).get("Key")
+        return nested_locations_in_rows(world.assets.scan()["Items"], location or stored,
+                                        owner=(asset["databaseId"], asset["assetId"]))
+
+    monkeypatch.setattr(svc, "nested_locations_of_asset", from_rows)
+
+
+def test_a9_never_names_a_file_of_an_asset_nested_in_the_callers_asset(world, monkeypatch):
+    """The caller may read a1 and not b1 (stored inside a1's folder). The real policy decides the caller's access to
+    each asset; the nested rule decides whose file a key is, whatever the caller may read."""
+    _nested_from_rows(world, monkeypatch)
+    world.asset("b1", assetType="typeZ", assetLocation={"Key": "a1/sub/b1/"})
+    world.finished_query(rows=[["s3://vams-assets/a1/sub/b1/secret.csv"], ["s3://vams-assets/a1/own.csv"]],
+                         mode="files", aliases=("h2",), types=("varchar",), columns=[], hidden={"path": "h2"},
+                         user=USER_ID)
+    with as_user(world, ONLY_TYPE_X):
+        files = body_of(world.run(a9(Q1)))["files"]
+    assert [(f["assetId"], f["relativeFileKey"]) for f in files] == [(A, "/own.csv")]
+    with as_user(world, [ALLOW_ALL]):  # even a caller who may read both assets gets the key under its own asset only
+        files = body_of(world.run(a9(Q1)))["files"]
+    assert [(f["assetId"], f["relativeFileKey"]) for f in files] == [(A, "/own.csv")]
+
+
+def test_a4_refuses_an_in_place_table_over_a_nested_asset_under_the_real_policy(world, monkeypatch):
+    _nested_from_rows(world, monkeypatch)
+    world.table(A, "raw", source="inPlace")
+    world.asset("b1", assetType="typeZ", assetLocation={"Key": "a1/sub/b1/"})
+    body = {"table": "raw", "select": [{"kind": "column", "ref": {"column": "i"}}], "limit": 10}
+    with as_user(world, ONLY_TYPE_X):
+        response = world.run(a4(body))
+    assert response["statusCode"] == 400
+    assert body_of(response)["code"] == "DATA_CATALOG_QUERY_INVALID"
+    assert "another asset also holds" in body_of(response)["message"]
+    assert world.athena.started == []
+    with as_user(world, NOT_THE_ASSET):  # a caller without access still gets the generic 403, not this answer
+        assert world.run(a4(body))["statusCode"] == 403
