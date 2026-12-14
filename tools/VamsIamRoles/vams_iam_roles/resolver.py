@@ -217,6 +217,12 @@ REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str]] = {
     ("AWS::Batch::JobQueue", "Ref"): lambda c: _arn(c, "batch", "job-queue/*"),
     ("AWS::Batch::JobQueue", "JobQueueArn"): lambda c: _arn(c, "batch", "job-queue/*"),
     ("AWS::CloudFront::Distribution", "Ref"): lambda c: "*",  # an id inside a larger string; see WHOLE_VALUE_REF
+    # EFS: `Ref` is the id (`fs-<hex>`, `fsap-<hex>`), `Arn` of a file system is `...:file-system/<id>`. CloudFormation
+    # generates every id, so the pattern is the id prefix. `finalize` puts the exact id of a file system in its place
+    # (TYPE_WIDE_REFS); an access point id sits in a Condition value, which `finalize` does not rewrite, so it stays `fsap-*`.
+    ("AWS::EFS::FileSystem", "Arn"): lambda c: _arn(c, "elasticfilesystem", "file-system/fs-*"),
+    ("AWS::EFS::FileSystem", "Ref"): lambda c: "fs-*",  # an id inside a larger string
+    ("AWS::EFS::AccessPoint", "Ref"): lambda c: "fsap-*",  # an id inside a larger string
 }
 
 # A reference that is the whole value stands for the resource itself, not a part of an ARN.
@@ -241,6 +247,8 @@ TYPE_WIDE_REFS = frozenset(
         ("AWS::Batch::JobQueue", "Ref"),
         ("AWS::Batch::JobQueue", "JobQueueArn"),
         ("AWS::EC2::Subnet", "Ref"),
+        ("AWS::EFS::FileSystem", "Arn"),
+        ("AWS::EFS::FileSystem", "Ref"),
     }
 )
 
@@ -349,8 +357,9 @@ class Resolver:
         if len(short) == 1 and result.count("*") == 1:
             # the id is the `*`: the fragment is the whole value, and `finalize` puts the id in place of the `*`
             self._record_type_wide(role_path, short[0][0], short[0][1], result)
-            record = self.type_wide[role_path][(result, short[0][0])]
-            record["idInFragment"] = True
+            record = self.type_wide.get(role_path, {}).get((result, short[0][0]))
+            if record is not None:  # a type that is not in TYPE_WIDE_REFS (an access point id) records nothing
+                record["idInFragment"] = True
         return result
 
     def _intrinsic(self, value: Any, role_path: str) -> Any:
@@ -672,7 +681,7 @@ def merge_statements(statements: list[dict]) -> list[dict]:
 _RESOURCE_PART = re.compile(r"^arn:[^:]*:[^:]*:[^:]*:[^:]*:(.*)$")
 # The part of an ARN after the account that covers every resource of a type: `collection/*`, `*`,
 # `*/webacl/*`, `userpool/<region>_*`, `subnet/subnet-*`, `pipeline/*/execution/*`.
-_TYPE_WIDE = re.compile(r"^(?:[\w.-]+[:/]\*|\*|\*/[\w-]+/\*|userpool/[a-z0-9-]+_\*|subnet/subnet-\*|[\w-]+/\*/[\w-]+/\*)$")
+_TYPE_WIDE = re.compile(r"^(?:[\w.-]+[:/]\*|\*|\*/[\w-]+/\*|userpool/[a-z0-9-]+_\*|subnet/subnet-\*|file-system/fs-\*|access-point/fsap-\*|[\w-]+/\*/[\w-]+/\*)$")
 
 
 def statement_findings(statements: list[dict]) -> list[Finding]:
