@@ -156,15 +156,15 @@ Each table of an asset is registered in the add-on's Glue database under a name 
 
 After the S3 side is ready the commit registers the tables and swaps the `file_index` partition, then commits the asset's record in one conditional write. The write succeeds only while the asset is `enabling` or `enabled`, at the generation the commit read, and while the run's own entry is in the record's open runs (matched by its execution id), so a deregistration, a capability toggle or a stale run cannot commit. It sets the new generation, the schema's hash, source and version, the last run and its time, and the failure reason; it removes the run's open-run entry and clears the pending markers that name this run's id. Then the commit writes the files' catalog rows (and deletes the rows of their older versions), the tables' rows, the failed-file markers, deletes the run's claims and its single-file reprocess marker, releases the lease, and sends the delayed clean-up message. A retried commit that finds its record already committed (the last run is its own execution and the generation moved on) only repeats these row writes, from the intent it saved under `catalog-commit/` before the guarded write.
 
-- A refused write is read again and the commit is repeated against the new state, up to three times. A stale Glue table version (`ConcurrentModificationException`) counts as a refused write.
-- An asset deregistered while the run worked ends the run as `superseded`: what the run registered is deleted, and the run is not a failure.
-- When the three attempts are used up, the commit puts every table it moved back on its committed folder and the `file_index` partition back on its committed Location, and rebuilds each table it had appended to, without this run's parts, into a fresh folder. It then marks the asset for the coverage check and fails with `DataCatalogCommitConflict`; the coverage check launches the files this run did not commit.
-- An error after the run's first append or first Location change (a Glue error on the `file_index` swap, a failed write) runs the same restore before the run fails with `DataCatalogCommitFailed`. A restore that itself fails, and a crash or timeout of the step, leave the run in `appendPendingRunIds` for the reconcile sweep, and every Location still names a folder that holds data.
-- A table Glue refuses for its table quota is reported `failed` (`glueTableQuotaExceeded`) and a table whose folder is no longer exclusive is reported `deregistered` (`inPlaceLocationNotExclusive`); the other tables commit and stay queryable, and the run succeeds with `DataCatalogTableRegistrationFailed` on the asset. When every table the run touched is incompatible with its data (`schemaIncompatible`), the run fails with `DataCatalogSchemaIncompatible`. A Glue Data Catalog the role cannot use fails the run with `DataCatalogGlueCatalogAccessDenied`.
-- A file whose pinned version is no longer the key's latest when the commit runs is counted `skippedSuperseded` and gets no row: the run for the newer version catalogs it.
-- Files another run held (`skippedClaimed`) and files left for a later run mark the asset for the coverage check; the commit never clears that mark.
-- A recorded failure releases the run's claims at once; its open-run entry stays until the reconcile sweep deletes the run's unregistered folders.
-- The commit retries a held lease 12 times (about 43 minutes); the last retry ends the run with `DataCatalogCommitConflict` and writes nothing.
+-   A refused write is read again and the commit is repeated against the new state, up to three times. A stale Glue table version (`ConcurrentModificationException`) counts as a refused write.
+-   An asset deregistered while the run worked ends the run as `superseded`: what the run registered is deleted, and the run is not a failure.
+-   When the three attempts are used up, the commit puts every table it moved back on its committed folder and the `file_index` partition back on its committed Location, and rebuilds each table it had appended to, without this run's parts, into a fresh folder. It then marks the asset for the coverage check and fails with `DataCatalogCommitConflict`; the coverage check launches the files this run did not commit.
+-   An error after the run's first append or first Location change (a Glue error on the `file_index` swap, a failed write) runs the same restore before the run fails with `DataCatalogCommitFailed`. A restore that itself fails, and a crash or timeout of the step, leave the run in `appendPendingRunIds` for the reconcile sweep, and every Location still names a folder that holds data.
+-   A table Glue refuses for its table quota is reported `failed` (`glueTableQuotaExceeded`) and a table whose folder is no longer exclusive is reported `deregistered` (`inPlaceLocationNotExclusive`); the other tables commit and stay queryable, and the run succeeds with `DataCatalogTableRegistrationFailed` on the asset. When every table the run touched is incompatible with its data (`schemaIncompatible`), the run fails with `DataCatalogSchemaIncompatible`. A Glue Data Catalog the role cannot use fails the run with `DataCatalogGlueCatalogAccessDenied`.
+-   A file whose pinned version is no longer the key's latest when the commit runs is counted `skippedSuperseded` and gets no row: the run for the newer version catalogs it.
+-   Files another run held (`skippedClaimed`) and files left for a later run mark the asset for the coverage check; the commit never clears that mark.
+-   A recorded failure releases the run's claims at once; its open-run entry stays until the reconcile sweep deletes the run's unregistered folders.
+-   The commit retries a held lease 12 times (about 43 minutes); the last retry ends the run with `DataCatalogCommitConflict` and writes nothing.
 
 A superseded run folder is deleted `query.maxQueryRuntimeSeconds` + 60 seconds after the swap (about 11 minutes by default), from a delayed message the commit sends to the asset sync queue; the reconcile sweep is the backstop.
 
@@ -184,12 +184,12 @@ The asset's catalog status (route A1) is derived from its catalog-state record, 
 
 WriteReportTask writes `data-catalog-catalog-report.json` (schema version 1) to the run's results path. Its fields, in order: `workflowExecutionId`, `databaseId`, `assetId`, `reason` (the launcher's reason, or `direct`), `input` (the file path and version, `/` for a whole-asset run), `runKey`, `generation` (`before`, and `after` for a committed run), `outcome` (`committed`, `superseded`, `failed` or `noChange`), `schema`, `tables`, `files`, `carryOverCopies`, `writesOmitted`, `outputsManifestOmitted`, `durationMs`, `skipped`, `writes` and `deletes`. The counts come before the three arrays, so they survive when the results file is stored only in part.
 
-- `files` counts `considered`, `extracted`, `reused`, `checked`, `indexOnly`, `skippedAlreadyCatalogued`, `skippedClaimed`, `skippedTooLarge`, `skippedSuperseded` (a newer version arrived before the commit) and `failed`.
-- `tables` lists each table the run touched by its own name (never a Glue or bucket name) with its `source`, `action` (`updated`, `failed` or `deregistered`), `rows` and `reason`: a table that failed (`glueTableQuotaExceeded`) or was deregistered (`schemaIncompatible`, `inPlaceLocationNotExclusive`) is listed with its reason.
-- `skipped` lists at most 1,000 entries: every skipped and failed file with its version and reason, then the files whose path has an empty folder name (`emptySegment`, no version, not counted in `files`), then the files left for a later run. A file that ended with `extractTimeout` carries `"recommendation": "useFargateExtractor"` while the Fargate extractor is off. Degenerate files (empty, ragged, truncated) are listed here and the run still succeeds.
-- `writes` lists up to 50,000 objects the run wrote, in the outputs manifest's order, with the rest counted in `writesOmitted`.
-- A run whose bucket registration is disconnected writes a `noChange` report with the one entry `{"relativeFileKey": "/", "reason": "bucketNotConnected"}`, an empty outputs manifest and no status file; it is a success with nothing done.
-- A run that ends with a recorded failure also writes `execution.status.json` (`FAILED` with one of the thirteen catalog codes and a cause of at most 1,024 characters), and the code becomes the asset's failure reason. A run that commits keeps the failure reason the commit set (`DataCatalogTableRegistrationFailed` when a table failed).
+-   `files` counts `considered`, `extracted`, `reused`, `checked`, `indexOnly`, `skippedAlreadyCatalogued`, `skippedClaimed`, `skippedTooLarge`, `skippedSuperseded` (a newer version arrived before the commit) and `failed`.
+-   `tables` lists each table the run touched by its own name (never a Glue or bucket name) with its `source`, `action` (`updated`, `failed` or `deregistered`), `rows` and `reason`: a table that failed (`glueTableQuotaExceeded`) or was deregistered (`schemaIncompatible`, `inPlaceLocationNotExclusive`) is listed with its reason.
+-   `skipped` lists at most 1,000 entries: every skipped and failed file with its version and reason, then the files whose path has an empty folder name (`emptySegment`, no version, not counted in `files`), then the files left for a later run. A file that ended with `extractTimeout` carries `"recommendation": "useFargateExtractor"` while the Fargate extractor is off. Degenerate files (empty, ragged, truncated) are listed here and the run still succeeds.
+-   `writes` lists up to 50,000 objects the run wrote, in the outputs manifest's order, with the rest counted in `writesOmitted`.
+-   A run whose bucket registration is disconnected writes a `noChange` report with the one entry `{"relativeFileKey": "/", "reason": "bucketNotConnected"}`, an empty outputs manifest and no status file; it is a success with nothing done.
+-   A run that ends with a recorded failure also writes `execution.status.json` (`FAILED` with one of the thirteen catalog codes and a cause of at most 1,024 characters), and the code becomes the asset's failure reason. A run that commits keeps the failure reason the commit set (`DataCatalogTableRegistrationFailed` when a table failed).
 
 ## Outputs manifest
 
@@ -201,11 +201,11 @@ Core's process-output step records each manifest entry as a `directWrite` file o
 
 ## Abort, retry and idempotency
 
-- A stopped run leaves Glue at the previous folders unless it had already moved a Location; its claims stay until the reconcile sweep or the claim expiry releases them, and its run folder is deleted by the sweep. A run that ends with a caught error releases its claims in the pipeline end step.
-- A retried extraction overwrites its parts in the run's unregistered folder; the commit deletes the earlier versions, and the write list names the last.
-- A commit retried after its guarded write applied finishes the row writes only: it neither increments the generation again nor copies a part twice.
-- A second launch of a file version that is already catalogued is a `noChange` run that writes no part.
-- A new run after a failure has a new run key, and files with catalog rows are skipped, so it is incremental.
+-   A stopped run leaves Glue at the previous folders unless it had already moved a Location; its claims stay until the reconcile sweep or the claim expiry releases them, and its run folder is deleted by the sweep. A run that ends with a caught error releases its claims in the pipeline end step.
+-   A retried extraction overwrites its parts in the run's unregistered folder; the commit deletes the earlier versions, and the write list names the last.
+-   A commit retried after its guarded write applied finishes the row writes only: it neither increments the generation again nor copies a part twice.
+-   A second launch of a file version that is already catalogued is a `noChange` run that writes no part.
+-   A new run after a failure has a new run key, and files with catalog rows are skipped, so it is incremental.
 
 ## Renames, deletes and versions
 

@@ -984,7 +984,9 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
         );
         const called = new Set(
             [...source.matchAll(/glue\.([a-z_]+)\(/g)].map((m) =>
-                m[1].replace(/(^|_)([a-z])/g, (_x: string, _u: string, c: string) => c.toUpperCase())
+                m[1].replace(/(^|_)([a-z])/g, (_x: string, _u: string, c: string) =>
+                    c.toUpperCase()
+                )
             )
         );
         expect([...called].map((c) => `glue:${c}`).sort()).toEqual(glue);
@@ -1012,7 +1014,9 @@ describe("the commit, report and end roles hold exactly their handlers' calls (T
         const sts = fnStatements(commercial, "writeReport.lambda_handler");
         const dynamo = [...actions(sts)].filter((a) => a.startsWith("dynamodb:"));
         expect(dynamo).toEqual(["dynamodb:UpdateItem"]);
-        expect(has(sts, "dynamodb:UpdateItem", isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+        expect(has(sts, "dynamodb:UpdateItem", isTable("DatasetCatalogStateStorageTable"))).toBe(
+            true
+        );
         const auxPuts = sts.filter(
             (st) =>
                 st.actions.includes("s3:PutObject") &&
