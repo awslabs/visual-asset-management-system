@@ -962,6 +962,75 @@ describe("the Fargate job role", () => {
     });
 });
 
+describe("the commit, report and end roles hold exactly their handlers' calls (Tasks 39 and 40)", () => {
+    test("commit: the seven Glue calls glueRegistration.py makes, on the add-on database only", () => {
+        const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
+        const glue = [...actions(sts)].filter((a) => a.startsWith("glue:")).sort();
+        expect(glue).toEqual(
+            [
+                "glue:BatchCreatePartition",
+                "glue:BatchDeletePartition",
+                "glue:BatchUpdatePartition",
+                "glue:CreateTable",
+                "glue:DeleteTable",
+                "glue:GetTable",
+                "glue:UpdateTable",
+            ].sort()
+        );
+        // The source reads no Glue action the role does not hold, and holds none it does not call.
+        const source = fs.readFileSync(
+            path.join(REPO, "backendPipelines/system/assetDataCatalog/lambda/glueRegistration.py"),
+            "utf-8"
+        );
+        const called = new Set(
+            [...source.matchAll(/glue\.([a-z_]+)\(/g)].map((m) =>
+                m[1].replace(/(^|_)([a-z])/g, (_x: string, _u: string, c: string) => c.toUpperCase())
+            )
+        );
+        expect([...called].map((c) => `glue:${c}`).sort()).toEqual(glue);
+    });
+
+    test("commit: lists only the catalog runs' prefix of the auxiliary bucket, and reads no asset row", () => {
+        const sts = fnStatements(commercial, "commitCatalog.lambda_handler");
+        const lists = sts.filter(
+            (st) =>
+                st.actions.includes("s3:ListBucket") &&
+                JSON.stringify(st.raw).includes("AssetAuxiliary")
+        );
+        expect(lists).toHaveLength(1);
+        expect(lists[0].raw.Condition.StringLike["s3:prefix"]).toEqual([
+            "pipelines/system-asset-data-catalog/*/*",
+        ]);
+        expect(has(sts, "dynamodb:GetItem", isTable("AssetStorageTable"))).toBe(false);
+        expect(has(sts, "dynamodb:Query", isTable("S3AssetBuckets"))).toBe(false);
+        for (const a of ["dynamodb:BatchWriteItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]) {
+            expect(has(sts, a, isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+        }
+    });
+
+    test("report: one UpdateItem on the catalog state, reads under pipelines/, writes only the results", () => {
+        const sts = fnStatements(commercial, "writeReport.lambda_handler");
+        const dynamo = [...actions(sts)].filter((a) => a.startsWith("dynamodb:"));
+        expect(dynamo).toEqual(["dynamodb:UpdateItem"]);
+        expect(has(sts, "dynamodb:UpdateItem", isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+        const auxPuts = sts.filter(
+            (st) =>
+                st.actions.includes("s3:PutObject") &&
+                JSON.stringify(st.raw).includes("AssetAuxiliary")
+        );
+        expect(auxPuts).toEqual([]);
+    });
+
+    test("pipelineEnd: the claim release (Query and DeleteItem on the catalog state) and nothing more", () => {
+        const sts = fnStatements(commercial, "pipelineEnd.lambda_handler");
+        const dynamo = [...actions(sts)].filter((a) => a.startsWith("dynamodb:")).sort();
+        expect(dynamo).toEqual(["dynamodb:DeleteItem", "dynamodb:Query"]);
+        for (const st of sts.filter((x) => x.actions.some((a) => a.startsWith("dynamodb:")))) {
+            expect(st.resources.every(isTable("DatasetCatalogStateStorageTable"))).toBe(true);
+        }
+    });
+});
+
 describe("the roles that parse untrusted files (P10a review H2)", () => {
     const PARSERS = ["extractFile.lambda_handler", "collectFargateResult.lambda_handler"];
     test("hold no DynamoDB action and reach only their own run objects in the auxiliary bucket", () => {
@@ -1041,12 +1110,15 @@ describe("the roles that parse untrusted files (P10a review H2)", () => {
 describe("the Fargate job carries the names its modules read at import", () => {
     test("every os.environ[...] read of a module the container runs is set on the job definition", () => {
         const dir = path.join(REPO, "backendPipelines/system/assetDataCatalog/lambda");
-        // The zip-only entry modules never run in the image's batch mode.
+        // The zip-only entry modules never run in the image's batch mode, and neither does the commit handler
+        // (an image function whose asset sync queue URL is set on its own function only; fargateExtract.py imports
+        // none of these).
         const ZIP_ONLY = new Set([
             "vamsExecuteAssetDataCatalogPipeline.py",
             "openPipeline.py",
             "pipelineEnd.py",
             "catalogImageBuildWait.py",
+            "commitCatalog.py",
         ]);
         const required = new Set<string>();
         for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".py") && !ZIP_ONLY.has(n))) {

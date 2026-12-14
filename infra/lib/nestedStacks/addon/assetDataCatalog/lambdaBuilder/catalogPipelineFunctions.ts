@@ -59,18 +59,18 @@ export const CATALOG_CHILD_STEP_TIMEOUT = Duration.seconds(60);
 export const STATE_TIMEOUT_MARGIN_SECONDS = 30;
 
 /**
- * The Glue actions of the commit step (spec 3.5 "Catalog pipeline Lambdas": table and partition get, create,
- * update, batch and delete on the add-on database; Task 39 registers tables and swaps `file_index` partitions).
+ * The Glue actions of the commit step: exactly the calls `glueRegistration.py` makes (Task 39 registers tables and
+ * swaps `file_index` partitions), on the add-on database and its tables only. Each action and its resource types
+ * come from the AWS Service Reference for Glue; `planning/feature-2530-dc-p10b-commit-report/evidence/iam-derivation.md`
+ * records the derivation.
  */
 export const CATALOG_COMMIT_GLUE_ACTIONS = [
-    "GetDatabase",
+    // glueRegistration.py: register_table, swap_table_location, delete_table (spec 7.6 step 1).
     "GetTable",
-    "GetTables",
     "CreateTable",
     "UpdateTable",
     "DeleteTable",
-    "GetPartition",
-    "GetPartitions",
+    // swap_file_index_partition, delete_partition (spec 7.6 step 2; the superseded path).
     "BatchCreatePartition",
     "BatchUpdatePartition",
     "BatchDeletePartition",
@@ -518,6 +518,15 @@ export function buildCatalogPipelineEndFunction(
     fun.addToRolePolicy(
         taskTokenStatement(fun, ["states:SendTaskSuccess", "states:SendTaskFailure"])
     );
+    // catalogClaims.release_run_claims on $.error: a Query of the asset's CLAIM# records and a conditional
+    // DeleteItem of each one the run holds (carry-forward hard requirement 3).
+    fun.addToRolePolicy(
+        dynamoStatement(
+            ["dynamodb:Query", "dynamodb:DeleteItem"],
+            [props.storageResources.dynamo.datasetCatalogStateStorageTable.tableArn]
+        )
+    );
+    grantCatalogKms(fun, props.kmsKey, ["dynamodb"]);
     finishCatalogFunction(fun);
     return fun;
 }
@@ -670,13 +679,23 @@ export function buildCatalogStepFunctions(
         region,
         DATA_CATALOG_CATALOG_WRITE_NAG_REASON
     );
-    // The steps that parse no user file keep the catalog-state and run-prefix grants Tasks 39 and 40 need.
-    for (const fn of [commit, report]) {
-        fn.addToRolePolicy(dynamoStatement(CATALOG_STATE_READ_WRITE, [state]));
-        fn.addToRolePolicy(dynamoStatement(["dynamodb:GetItem"], [asset]));
-        fn.addToRolePolicy(dynamoStatement(["dynamodb:Query"], [buckets]));
-        grantAuxiliaryPipelines(fn, aux, ["s3:GetObject", "s3:PutObject"]);
-    }
+    // The commit (commitCatalog.py, guardedCommit.py, catalogCommit.py, catalogClaims.py, commitLease.py): every
+    // catalog-state call (BatchWriteItem from the row writes' batch writer), and the run's objects under
+    // pipelines/: the plan, the Map results (listed, so ListBucket on that prefix), the intent and the write list.
+    commit.addToRolePolicy(dynamoStatement(CATALOG_STATE_READ_WRITE, [state]));
+    grantAuxiliaryPipelines(commit, aux, ["s3:GetObject", "s3:PutObject"]);
+    commit.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["s3:ListBucket"],
+            resources: [aux.bucketArn],
+            conditions: { StringLike: { "s3:prefix": [CATALOG_AUX_RUN_PREFIX + "*"] } },
+        })
+    );
+    // The report (writeReport.py): reads the commit's write list and skips and the plan's listing skips under
+    // pipelines/, and records a failure code on the ASSET record (one conditional UpdateItem).
+    report.addToRolePolicy(dynamoStatement(["dynamodb:UpdateItem"], [state]));
+    grantAuxiliaryPipelines(report, aux, ["s3:GetObject"]);
     // claimAndRoute (catalogClaims.take_claim): the conditional claim put and the holder reads, and the Fargate
     // item object. No Query, UpdateItem or delete: releasing a run's claims is pipelineEnd's and the sweep's.
     // dynamodb:LeadingKeys cannot narrow it further: the partition key is the asset's databaseId:assetId, a

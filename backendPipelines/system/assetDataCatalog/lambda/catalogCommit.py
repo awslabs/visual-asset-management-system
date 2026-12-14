@@ -162,6 +162,21 @@ def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[st
                    table_rows: Dict[str, Dict[str, Any]], repeat: bool = False,
                    conditional_copy_supported: bool = False, removed_keys: Iterable[str] = (),
                    max_workers: int = compaction.COPY_CONCURRENCY) -> CommitPlan:
+    """Prepare the commit (see the module text). An error raised part-way carries what the run had already done
+    as ``partial_plan``: the appends already copied into a current Location are what the caller compensates."""
+    plan = CommitPlan()
+    try:
+        return _prepare_commit(plan, clients, run, schema, items, record, file_rows, table_rows, repeat,
+                               conditional_copy_supported, removed_keys, max_workers)
+    except Exception as error:
+        error.partial_plan = plan
+        raise
+
+
+def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[str, Any],
+                    items: List[Dict[str, Any]], record: Dict[str, Any],
+                    file_rows: Dict[str, List[Dict[str, Any]]], table_rows: Dict[str, Dict[str, Any]], repeat: bool,
+                    conditional_copy_supported: bool, removed_keys: Iterable[str], max_workers: int) -> CommitPlan:
     s3, state = clients["s3"], clients["state"]
     bucket, root, run_key = run["bucketName"], run["assetRoot"], run["runKey"]
     database_id = run.get("databaseId") or record.get("databaseId")
@@ -191,7 +206,6 @@ def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[st
     removed_sources = {dataCatalogKeys.source_key(key) for key in removed}
     touched = sorted((set(parts_by_table) | set(column_changes)) - deregistered - {catalogLayout.FILE_INDEX_TABLE})
 
-    plan = CommitPlan()
     current_keys: Optional[Set[str]] = None
     for name in touched:
         table_row = table_rows.get(name)
@@ -206,6 +220,7 @@ def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[st
                   "new": len(staged),
                   "existing": existing, "column_change": column_changes.get(name)}
         path = appendTables.decide_table_path(table_row, change, conditional_copy_supported)
+        switched = False
         staged = compaction.compact_source_parts(s3, bucket, run_folder, staged, stamp)
         if path == appendTables.APPEND:
             if staged and not plan.first_append_done:
@@ -215,13 +230,15 @@ def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[st
                                                conditional_copy_supported, max_workers=max_workers)
             if not result.switched_to_rebuild:
                 plan.tables.append({"table": name, "path": appendTables.APPEND, "newLocation": previous,
-                                    "previousLocation": previous, "writes": result.copied})
+                                    "previousLocation": previous, "writes": result.copied,
+                                    "existingParts": existing})
                 plan.appended_tables.append(name)
                 plan.write_list.extend(result.copied)
                 # Earlier versions a retried merge left in the staging folder go too (never registered).
                 _purge(s3, bucket, run_folder, [], execution_id)
                 continue
             path = appendTables.REBUILD
+            switched = True
         # Rebuild: carry over parts with a current row this run neither writes, replaces nor removes (step 2),
         # then remove every version in the new folder the run did not write (step 3).
         if current_keys is None:
@@ -231,7 +248,7 @@ def prepare_commit(clients: Dict[str, Any], run: Dict[str, Any], schema: Dict[st
         writes = staged + carried
         _purge(s3, bucket, run_folder, writes, execution_id)
         plan.tables.append({"table": name, "path": appendTables.REBUILD, "newLocation": run_folder,
-                            "previousLocation": previous, "writes": writes})
+                            "previousLocation": previous, "writes": writes, "switchedFromAppend": switched})
         plan.write_list.extend(writes)
 
     # Step 5: file_index, one part in this run's folder.

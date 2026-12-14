@@ -1,0 +1,52 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The A1 ``catalogStatus`` (spec 7.6 table, first matching row wins), with the P7b marker window: a reprocess
+marker counts only while it is live."""
+
+import pytest
+
+from backend.backend.handlers.addon.assetDataCatalog import dataCatalogState as st
+
+pytestmark = pytest.mark.unit
+
+NOW = 1_800_000_000
+LIVE = st.iso_at(NOW - 60)
+STALE = st.iso_at(NOW - st.REPROCESS_MARKER_TTL_SECONDS - 1)
+
+
+@pytest.mark.parametrize("record, capability, expected", [
+    (None, True, "notEnabled"),
+    (None, False, "notEnabled"),
+    ({"state": "deregistering"}, True, "deregistered"),
+    ({"state": "deregistered"}, True, "deregistered"),
+    ({"state": "enabled", "failureReason": "DataCatalogCommitFailed"}, True, "failed"),
+    ({"state": "enabling"}, True, "building"),
+    ({"state": "enabled", "openRuns": [{"runId": "r1"}]}, True, "building"),
+    ({"state": "enabled", "pendingWholeAssetRunId": "r1"}, True, "building"),
+    ({"state": "enabled", "pendingReprocessRunId": "r2", "pendingReprocessSince": LIVE}, True, "building"),
+    ({"state": "enabled", "openRuns": []}, True, "ready"),
+])
+def test_one_case_per_row(record, capability, expected):
+    assert st.catalog_status(record, capability, now_epoch=NOW) == expected
+
+
+def test_precedence():
+    assert st.catalog_status({"state": "deregistered", "failureReason": "DataCatalogCommitFailed"}, True,
+                             now_epoch=NOW) == "deregistered"
+    assert st.catalog_status({"state": "enabling", "failureReason": "DataCatalogCommitFailed"}, True,
+                             now_epoch=NOW) == "failed"
+
+
+def test_a_stale_or_untimed_reprocess_marker_is_ignored():
+    # The P7b binding addendum (spec 6.5): a marker older than the window, or one without its time, is stale.
+    assert st.catalog_status({"state": "enabled", "pendingReprocessRunId": "r2", "pendingReprocessSince": STALE},
+                             True, now_epoch=NOW) == "ready"
+    assert st.catalog_status({"state": "enabled", "pendingReprocessRunId": "r2"}, True, now_epoch=NOW) == "ready"
+
+
+def test_the_record_a_commit_leaves_for_an_asset_with_no_catalogable_file_is_ready():
+    # Review Focus 3: the commit writes enabled, no failureReason, an empty openRuns, and clears its markers.
+    record = {"state": "enabled", "generation": 1, "openRuns": [], "schemaHash": "h", "schemaSource": "inferred",
+              "lastCatalogExecutionId": "exec-1"}
+    assert st.catalog_status(record, True, now_epoch=NOW) == "ready"
