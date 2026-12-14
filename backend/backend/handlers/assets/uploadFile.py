@@ -2138,7 +2138,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
                 continue
             
             # Validate file content type (the temp file is in the source bucket).
-            if not validateS3AssetExtensionsAndContentType(source_bucket, file.tempKey):
+            if not validateS3AssetExtensionsAndContentType(source_bucket, file.tempKey, sniff_header=True):
                 file_results.append(FileCompletionResult(
                     relativeKey=file.relativeKey,
                     uploadIdS3="external",
@@ -2928,7 +2928,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
             }
             
             # Validate file content type
-            if not validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key):
+            if not validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key, sniff_header=True):
                 # Delete the uploaded file
                 delete_s3_object(bucket_name, temp_s3_key)
                 

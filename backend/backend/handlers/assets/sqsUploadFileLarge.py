@@ -925,7 +925,7 @@ def validate_and_move_large_file(file_info: Dict[str, Any], correlation_ids: Dic
         logger.info(f"Validating and moving file {relative_key} from {temp_s3_key} to {final_s3_key}")
 
         # Validate file content type and check for malicious executables (in the source bucket).
-        if not validateS3AssetExtensionsAndContentType(source_bucket, temp_s3_key):
+        if not validateS3AssetExtensionsAndContentType(source_bucket, temp_s3_key, sniff_header=True):
             logger.error(f"File {relative_key} contains a potentially malicious executable type object")
             # Delete the uploaded file
             delete_s3_object(source_bucket, temp_s3_key)

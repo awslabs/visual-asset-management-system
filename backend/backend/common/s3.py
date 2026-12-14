@@ -1385,7 +1385,31 @@ def validateUnallowedFileExtensionAndContentType(keyPath: str, contentType: str)
             return False
     return True
 
-def validateS3AssetExtensionsAndContentType(bucket: str, prefixKey: str):
+# Leading bytes of native executables and scripts that the blocked extension list names. A stored
+# object is always typed application/octet-stream by VAMS, so the blocked MIME list cannot refuse an
+# upload; this reads the first bytes instead. shortcut: signatures only, no archive or document
+# inspection; extend the tuple when the extension list gains a binary format.
+EXECUTABLE_SIGNATURE_READ_BYTES = 64
+EXECUTABLE_SIGNATURES = (
+    b"\x7fELF",
+    b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+    b"#!",
+)
+
+
+def hasExecutableSignature(header: bytes) -> bool:
+    """True when the leading bytes of an object are a PE, ELF, Mach-O, Java class or shebang header."""
+    if header.startswith(EXECUTABLE_SIGNATURES):
+        return True
+    # DOS/PE: "MZ" plus an e_lfanew offset (bytes 60-63) that points past the DOS header, so a text
+    # file that merely begins with the letters MZ is not refused.
+    if header[:2] == b"MZ" and len(header) >= EXECUTABLE_SIGNATURE_READ_BYTES:
+        return 64 <= int.from_bytes(header[60:64], "little") <= 0x10000
+    return False
+
+
+def validateS3AssetExtensionsAndContentType(bucket: str, prefixKey: str, sniff_header: bool = False):
     #Get list of all objects in a particular S3 key/prefix, paging to exhaustion so every object
     #under the prefix is inspected (a single page would leave objects past the first 1,000
     #unvalidated while callers still ingest them).
@@ -1399,6 +1423,14 @@ def validateS3AssetExtensionsAndContentType(bucket: str, prefixKey: str):
         respHeader = s3_asset_client.head_object(Bucket=bucket, Key=obj['Key'])
         if not validateUnallowedFileExtensionAndContentType(obj['Key'], respHeader['ContentType']):
             return False
+        # Upload completion only: one ranged read of the first bytes of a non-empty object.
+        if sniff_header and respHeader.get('ContentLength', 1) > 0:
+            header = s3_asset_client.get_object(
+                Bucket=bucket, Key=obj['Key'], Range=f"bytes=0-{EXECUTABLE_SIGNATURE_READ_BYTES - 1}"
+            )['Body'].read()
+            if hasExecutableSignature(header):
+                logger.error(f"Executable file signature detected in upload: {obj['Key']}")
+                return False
     return True
 
 
