@@ -69,7 +69,10 @@ def failed_markers(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[s
     overflow: the items over ``FAILED_MARKERS_MAX`` markers per asset, counted by reason (no marker is written for
     them; they are planned normally). An item updates its own marker: one more attempt, one more fresh-retry
     failure when it failed again on a fresh invocation, the reason, the kind, this image's extractor version, the
-    deployment's limits and a new ``expiresAt``."""
+    deployment's limits and a new ``expiresAt``. A previous marker the plan would treat as stale
+    (``catalogFailures.is_stale``: expired, other extractor code, other limits, or the version catalogued since) or
+    that names another schema counts as absent: the counters start again from this failure, so an upgrade or a
+    limit change gives the file its full retries."""
     import time
     now = int(time.time()) if now is None else int(now)
     existing = {r.get("recordKey") for rows in file_rows.values() for r in rows
@@ -92,8 +95,14 @@ def failed_markers(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[s
             continue
         existing.add(record_key)
         prior = previous[0] if previous else {}
+        current_versions = [r.get("versionId") for r in file_rows.get(key, [])
+                            if str(r.get("recordKey", "")).startswith(FILE_RECORD_PREFIX)
+                            and r.get("state", STATE_CURRENT) == STATE_CURRENT]
+        if prior and (prior.get("schemaHash") != schema_hash
+                      or catalogFailures.is_stale(prior, now, version, fingerprint, current_versions)):
+            prior = {}
         attempts = 1 + int(prior.get("failedAttempts") or 0)
-        fresh_retry = int(prior.get("freshRetryFailures") or 0) + (1 if previous and item.get("freshInvocation")
+        fresh_retry = int(prior.get("freshRetryFailures") or 0) + (1 if prior and item.get("freshInvocation")
                                                                     else 0)
         rows.append({"recordKey": record_key, "relativeFileKey": key, "versionId": version_id, "state": "failed",
                      "failureReason": item.get("reason"),

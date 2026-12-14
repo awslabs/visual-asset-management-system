@@ -136,7 +136,9 @@ def test_prepare_commit_builds_the_markers(keys, failures):
              {"status": "skipped", "reason": "fileTooLargeForLambda", "relativeFileKey": "/c.csv", "versionId": "v3"},
              {"status": "skipped", "reason": "emptyFile", "relativeFileKey": "/d.csv", "versionId": "v4"},
              {"status": "ok", "relativeFileKey": "/e.csv", "versionId": "v5"}]
-    file_rows = {"/b.csv": [marker(keys, "/b.csv", version="v2", reason="extractError", attempts=2)]}
+    file_rows = {"/b.csv": [marker(keys, "/b.csv", version="v2", reason="extractError", attempts=2,
+                                   extractorVersion=failures.extractor_version(),
+                                   limitsFingerprint=failures.limits_fingerprint())]}
     rows, overflow = commit.failed_markers(items, file_rows, HASH, now_iso="2026-12-13T00:00:00Z", now=NOW)
     assert overflow == {}
     by_key = {r["relativeFileKey"]: r for r in rows}
@@ -152,6 +154,75 @@ def test_prepare_commit_builds_the_markers(keys, failures):
         assert value["extractorVersion"] == failures.extractor_version()
         assert value["limitsFingerprint"] == failures.limits_fingerprint()
         assert value["schemaHash"] == HASH and value["state"] == "failed"
+
+
+def _fresh_prior(keys, failures, **extra):
+    """A previous marker of /a.csv at v1 the plan would still trust (this code, these limits, not expired)."""
+    value = dict(extractorVersion=failures.extractor_version(), limitsFingerprint=failures.limits_fingerprint())
+    value.update(extra)
+    return marker(keys, "/a.csv", **value)
+
+
+def _again(commit, prior, reason, fresh, extra_rows=()):
+    item = {"status": "failed", "reason": reason, "relativeFileKey": "/a.csv", "versionId": "v1",
+            "freshInvocation": fresh}
+    rows, _ = commit.failed_markers([item], {"/a.csv": [prior, *extra_rows]}, HASH, now_iso="t", now=NOW)
+    return rows[0]
+
+
+def test_a_fresh_prior_marker_carries_its_counters(keys, failures):
+    commit = load_local("catalogCommit")
+    prior = _fresh_prior(keys, failures, reason="extractError", attempts=2)
+    value = _again(commit, prior, "extractError", fresh=False)
+    assert (value["failedAttempts"], value["freshRetryFailures"]) == (3, 0)
+    assert failures.is_final(value) is True
+
+
+# Review round 3 M1: a stale previous marker never carries its counters into the new one.
+STALE = {
+    "other extractor code": {"extractorVersion": "other-code"},
+    "other limits": {"limitsFingerprint": "other-limits"},
+    "expired": {"expiresAt": NOW - 1},
+    "no expiry": {"expiresAt": None},
+    "other schema": {"schemaHash": "cd" * 32},
+}
+
+
+@pytest.mark.parametrize("change", list(STALE.values()), ids=list(STALE))
+def test_a_stale_prior_transient_marker_restarts_the_attempts(keys, failures, change):
+    commit = load_local("catalogCommit")
+    prior = _fresh_prior(keys, failures, reason="extractError", attempts=2, **change)
+    value = _again(commit, prior, "extractError", fresh=True)
+    assert (value["failedAttempts"], value["freshRetryFailures"]) == (1, 0)
+    assert failures.is_final(value) is False
+
+
+@pytest.mark.parametrize("change", list(STALE.values()), ids=list(STALE))
+def test_a_warm_resource_failure_after_an_upgrade_is_not_final(keys, failures, change):
+    """The warm-container case: a resource marker that had gone final on the old code (one fresh-retry failure)
+    fails again on a warm container of the new code; it must get its fresh retry first."""
+    commit = load_local("catalogCommit")
+    prior = _fresh_prior(keys, failures, reason="extractTimeout", attempts=2, fresh_retries=1, **change)
+    value = _again(commit, prior, "extractTimeout", fresh=False)
+    assert (value["failedAttempts"], value["freshRetryFailures"]) == (1, 0)
+    assert failures.is_final(value) is False
+
+
+def test_a_prior_marker_of_a_version_catalogued_since_restarts(keys, failures):
+    commit = load_local("catalogCommit")
+    prior = _fresh_prior(keys, failures, reason="extractError", attempts=2)
+    catalogued = {"recordKey": "FILE#" + "a" * 40 + "#v1", "versionId": "v1", "state": "current"}
+    value = _again(commit, prior, "extractError", fresh=False, extra_rows=[catalogued])
+    assert value["failedAttempts"] == 1
+
+
+def test_the_same_resource_failure_on_a_fresh_retry_becomes_final(keys, failures):
+    commit = load_local("catalogCommit")
+    prior = _fresh_prior(keys, failures, reason="extractTimeout", attempts=1)
+    warm = _again(commit, prior, "extractTimeout", fresh=False)
+    assert (warm["failedAttempts"], warm["freshRetryFailures"], failures.is_final(warm)) == (2, 0, False)
+    cold = _again(commit, prior, "extractTimeout", fresh=True)
+    assert (cold["failedAttempts"], cold["freshRetryFailures"], failures.is_final(cold)) == (2, 1, True)
 
 
 def test_markers_per_asset_are_capped_and_the_rest_counted(keys, failures, monkeypatch):
