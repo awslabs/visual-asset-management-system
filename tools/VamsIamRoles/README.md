@@ -127,7 +127,9 @@ review when synthesis succeeds but the permissions changed.
     part of Lambda function, SQS queue and S3 bucket names to the type's length limit
     (`vams-core-<base>-us-east--PopulateS3AssetBucketsTa-sq5S6my4FoCa`). Lambda functions and S3 buckets keep the first
     25 characters of the stack name and SQS queues the first 33 (the whole `<stack name>-*` when the name is shorter);
-    DynamoDB tables, SNS topics and log groups keep it whole (`<stack name>-*`); state machines are `<logical id>-*`.
+    DynamoDB tables, SNS topics and log groups keep it whole (`<stack name>-*`); state machines are `<logical id>-*`;
+    a generated secret name is the first 27 characters of the logical id plus `*` (a literal `Name` keeps its value,
+    plus the 6 character suffix Secrets Manager adds).
     The rule table is in `resolver.py` (`GENERATED_NAME_FLOOR`) and a test checks every name of a deployed stack tree.
     Two deployments whose base names share their first characters up to the cut (about 15 characters of the base name)
     can match each other's functions and buckets: give them base names that differ early. A `<stack name>-*` pattern
@@ -238,7 +240,9 @@ replaces it only by ARNs that the pattern already matches, so a statement never 
 pattern such as `stateMachine:vams-*` stays, and so does every pattern without a logical id, such as `<stack name>-*`
 and the CloudFormation stack patterns.
 
-A scope for every resource of a type needs a person until `finalize` has run. `finalize` replaces `key/*`, `userpool/<Region>_*`, `domain/*`, `collection/*`, `repository/*`, `guardrail/*`, `distribution/*`, `*/webacl/*`, CodeBuild project, Batch job queue and subnet scopes by the exact ARN of the construct the plan recorded for them (`typeWideRefs` of each role), built from the physical id CloudFormation reports and kept only when the old scope matches it. `validate --approve` and `apply` refuse a statement that gives a KMS, Cognito, OpenSearch, ECR, Bedrock, CloudFront or WAF action such a scope until `validate <plan> --approve --accept-type-wide` has printed it and recorded its SHA-256 (`acceptedTypeWide`, covered by the plan hash). `validate --fail-on-wildcard` counts every review finding of that kind, accepted or not.
+`plan` also resolves four references that earlier versions refused with exit 3, each to a pattern in the deployment's own partition, account and Region: an EFS file system id (`Ref`, `fs-*`) and ARN (`file-system/fs-*`), an EFS access point id (`Ref`, `fsap-*`, written in a condition value), an AgentCore runtime ARN (`runtime/<AgentRuntimeName>-??????????`, plus its `runtime-endpoint/*`; the name must be a literal in the template) and the task definition of the Step Functions `ecs:RunTask` token (`task-definition/<family>:*`, for the action `ecs:RunTask` alone; the family is the literal `Family` of the one task definition built next to the role).
+
+A scope for every resource of a type needs a person until `finalize` has run. `finalize` replaces `key/*`, `userpool/<Region>_*`, `domain/*`, `collection/*`, `repository/*`, `guardrail/*`, `distribution/*`, `*/webacl/*`, CodeBuild project, Batch job queue, subnet and EFS file system scopes by the exact ARN of the construct the plan recorded for them (`typeWideRefs` of each role), built from the physical id CloudFormation reports and kept only when the old scope matches it. `validate --approve` and `apply` refuse a statement that gives a KMS, Cognito, OpenSearch, ECR, Bedrock, CloudFront or WAF action such a scope until `validate <plan> --approve --accept-type-wide` has printed it and recorded its SHA-256 (`acceptedTypeWide`, covered by the plan hash). `validate --fail-on-wildcard` counts every review finding of that kind, accepted or not.
 
 The IAM actions the AWS commands use: `sts:GetCallerIdentity`, `iam:GetAccountSummary`, `iam:GetRole`, `iam:ListRoleTags`,
 `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:GetRolePolicy`, `iam:ListRoles`, `iam:GetPolicy`,
