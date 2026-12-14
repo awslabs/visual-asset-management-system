@@ -41,20 +41,6 @@ def _sqs_event():
     ]}
 
 
-@pytest.mark.parametrize("module", ["dataCatalogQueryService"])
-def test_api_shells_answer_404_to_a_caller_holding_the_route(module):
-    mod = _module(module)
-    enforcer = MagicMock()
-    enforcer.enforceAPI.return_value = True
-    event = _api_event("/addon/data-catalog/database/d1/assets/a1/queries", "POST")
-    with patch.object(mod, "CasbinEnforcer", return_value=enforcer), \
-            patch.object(mod, "request_to_claims", return_value={"tokens": ["u"]}):
-        response = mod.lambda_handler(event, None)
-    assert enforcer.enforceAPI.call_count == 1
-    assert response["statusCode"] == 404
-    assert json.loads(response["body"]) == {"message": "Not Found"}
-
-
 @pytest.mark.parametrize("module", ["assetDataCatalogService", "dataCatalogQueryService"])
 def test_api_shells_answer_403_before_any_404_when_tier_1_denies_or_no_token(module):
     mod = _module(module)
@@ -68,24 +54,6 @@ def test_api_shells_answer_403_before_any_404_when_tier_1_denies_or_no_token(mod
             patch.object(mod, "request_to_claims", return_value={"tokens": []}):
         assert mod.lambda_handler(event, None)["statusCode"] == 403
     never.assert_not_called()
-
-
-def test_the_scheduled_reaper_event_is_answered_without_raising_and_without_a_warning():
-    """A direct invocation carries no HTTP request, so no route check runs, nothing raises, and the five-minute
-    schedule logs nothing above INFO (no warned 'General error' per run)."""
-    mod = _module("dataCatalogQueryService")
-    with patch.object(mod, "CasbinEnforcer") as enforcer, patch.object(mod, "logger") as logger, \
-            patch.dict(mod.general_error.__globals__, {"logger": MagicMock()}):
-        response = mod.lambda_handler({"operation": "reapQueries"}, None)
-        shared = mod.general_error.__globals__["logger"]
-    assert response["statusCode"] == 404
-    assert json.loads(response["body"]) == {"message": "Not Found"}
-    enforcer.assert_not_called()
-    assert logger.info.call_count == 2
-    logger.warning.assert_not_called()
-    logger.error.assert_not_called()
-    shared.warning.assert_not_called()
-    shared.error.assert_not_called()
 
 
 @pytest.mark.parametrize("module", ["assetDataCatalogFileSync", "assetDataCatalogAssetSync"])

@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from boto3.dynamodb.conditions import Key
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from common.addonAssetCapabilities import DATA_CATALOG_INDEXABLE_CAPABILITY_ID
 from common.assetScopeClassification import classify_database_asset_access
@@ -211,7 +211,7 @@ def quarantined_among(database_id: str, asset_ids: Iterable[str]) -> FrozenSet[s
     keys = [{"databaseId": database_id, "assetId": asset_id} for asset_id in ids]
     try:
         rows, unresolved = batch_get_items(quarantineGuard.dynamodb, table_name, keys)
-    except ClientError as error:
+    except (ClientError, BotoCoreError) as error:
         logger.warning("Quarantine state could not be read", extra={"errorType": type(error).__name__})
         raise DataCatalogScopeUnavailable("quarantine state unavailable") from error
     if unresolved:
@@ -234,7 +234,7 @@ def _read_rows(asset_table_name: str, dynamodb, database_id: str, asset_ids: Ite
         return {}
     try:
         rows, unresolved = batch_get_items(dynamodb, asset_table_name, keys)
-    except ClientError as error:
+    except (ClientError, BotoCoreError) as error:
         logger.warning("Asset rows could not be read", extra={"errorType": type(error).__name__})
         raise DataCatalogScopeUnavailable("asset rows unavailable") from error
     if unresolved:
@@ -317,7 +317,7 @@ def _catalog_candidate_pages(catalog_table, database_id: str):
     while True:
         try:
             response = catalog_table.query(**kwargs)
-        except ClientError as error:
+        except (ClientError, BotoCoreError) as error:
             logger.warning("Catalog candidates could not be read", extra={"errorType": type(error).__name__})
             raise DataCatalogScopeUnavailable("catalog state unavailable") from error
         yield [item["assetId"] for item in response.get("Items", []) if "assetId" in item]
@@ -582,7 +582,7 @@ def recheck_stored_scope(query_record: Dict[str, Any], claims_and_roles: Dict[st
         try:
             row = asset_table.get_item(Key={"databaseId": database_id, "assetId": asset_id},
                                        ConsistentRead=True).get("Item")
-        except ClientError as error:
+        except (ClientError, BotoCoreError) as error:
             logger.warning("Asset row could not be read", extra={"errorType": type(error).__name__})
             raise DataCatalogScopeUnavailable("asset row unavailable") from error
         if not authorize_asset(row, database_id, asset_id, "GET", claims_and_roles, enforcer=enforcer):
