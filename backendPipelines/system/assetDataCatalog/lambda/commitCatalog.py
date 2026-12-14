@@ -117,10 +117,6 @@ class CommitReplayPending(Exception):
     from the intent) up to ``REPLAY_MAX_RETRIES`` times."""
 
 
-class CommitUndoRefused(Exception):
-    """The applied commit cannot be taken back safely (appended parts no longer tracked): it is left as it is."""
-
-
 def _json_safe(value: Any) -> Any:
     """A JSON-serialisable copy of a DynamoDB value (numbers come back as ``Decimal``, sets as ``set``)."""
     if isinstance(value, Decimal):
@@ -373,6 +369,8 @@ class _Commit:
                 return replayed
         if record is None or record.get("state") in (STATE_DEREGISTERING, STATE_DEREGISTERED):
             return self._superseded(0, dict(state.get("counts") or {}), [])
+        if record.get(guardedCommit.UNDO_ROWS_ATTRIBUTE):
+            self._heal_undone_rows(record)
 
         document = _read_planning_document(state)
         items = self._read_items()
@@ -503,7 +501,7 @@ class _Commit:
                                                      failed_tables)
                 self._swap_index(plan)
             elif no_change:
-                self._heal_registration()
+                self._heal_registration(entries)
         except glueRegistration.GuardFailed as error:
             logger.warning("A Glue table version was stale; the guard repeats", **glueRegistration.error_fields(error))
             return None
@@ -680,7 +678,7 @@ class _Commit:
     def _glue_has(glue_name: str) -> bool:
         return glueRegistration.table_exists(glue, GLUE_DATABASE_NAME, glue_name)
 
-    def _heal_registration(self) -> None:
+    def _heal_registration(self, entries: List[Dict[str, Any]]) -> None:
         """A run that changes nothing still makes Glue hold what the committed ``TABLE#`` rows say (live smoke E,
         D6): a table Glue lost is registered again from its stored input, and then the ``file_index`` partition,
         which the loss of the database also removed, is written again from its row."""
@@ -694,6 +692,8 @@ class _Commit:
             itemValidation.check_table_input(stored, self.asset_key, name, self.location_prefix)
             glueRegistration.register_table(glue, GLUE_DATABASE_NAME, stored, exists=False)
             self.registered_names.add(name)
+            # The run report names every table registered again (live smoke F, F15), not only the log.
+            entries.append(self._entry(name, {"source": row.get("source")}, guardedCommit.ACTION_UPDATED, 0))
             healed += 1
         index = self.table_rows.get(catalogLayout.FILE_INDEX_TABLE)
         if healed and index and index.get("location"):
@@ -910,18 +910,25 @@ class _Commit:
 
     def _undo_applied(self, intent: Dict[str, Any]) -> Dict[str, Any]:
         """Take the applied commit back: Glue points at the committed locations again (a table the run created is
-        deleted), the TABLE# rows are what they were, the run's FILE# and FAILED# rows are removed, and the guard is
-        undone (``guardedCommit.undo_asset_record``) so the asset claims no run that did not land. Rows the run
-        deleted (superseded ``FILE#`` rows) are not written back: the next run catalogs those files again. Parts a
-        run appended into a table's current folder are left to the sweep through ``appendPendingRunIds``; a commit
-        that appended and is no longer listed there is not undone."""
+        deleted), the guard is undone (``guardedCommit.undo_asset_record``) so the asset claims no run that did not
+        land, and then, best effort, the run's rows are removed and the old ``TABLE#`` rows put back. The guard is
+        undone BEFORE the rows are touched (live smoke F, D7): a write that stays denied cannot keep the claim, and
+        the same write that sets the undo marker names the intent, so the next commit takes the rows back
+        (``_heal_undone_rows``). Rows the run deleted (superseded ``FILE#`` rows) are not written back: the next run
+        catalogs those files again. Parts a run appended into a table's current folder are left to the sweep through
+        ``appendPendingRunIds``; a commit that appended and is no longer listed there is not undone (it is finished
+        forward, ``_undo_refused``). The snapshot the undo restores from is validated like the rows are."""
         before = intent["before"]
-        itemValidation.validate_committed_rows(intent["rows"], self.asset_key, self.location_prefix, self.run_id,
-                                               self.execution_id)
+        try:
+            itemValidation.validate_committed_rows(intent["rows"], self.asset_key, self.location_prefix, self.run_id,
+                                                   self.execution_id)
+            itemValidation.validate_undo_before(before, self.asset_key, self.location_prefix, self.execution_id)
+        except itemValidation.ResultInvalid:
+            return self._undo_refused(intent)
         rows = guardedCommit.CommittedRows(**intent["rows"])
         current = catalogState.get_asset_record(state_table, self.database_id, self.asset_id) or {}
         if intent.get("appendTables") and self.run_id not in (current.get("appendPendingRunIds") or ()):
-            raise CommitUndoRefused("appended parts are no longer tracked for the sweep")
+            return self._undo_refused(intent)
         old_rows = before.get("tables") or {}
         new_names = {row["recordKey"][len("TABLE#"):] for row in rows.table_rows}
         for name in sorted((new_names | set(intent.get("deleteTables") or [])) - {catalogLayout.FILE_INDEX_TABLE}):
@@ -930,23 +937,70 @@ class _Commit:
             if name not in old_rows:
                 glueRegistration.delete_table(glue, GLUE_DATABASE_NAME, glue_name)
             elif stored:
-                itemValidation.check_table_input(stored, self.asset_key, name, self.location_prefix)
                 glueRegistration.register_table(glue, GLUE_DATABASE_NAME, stored, exists=None)
         old_index = old_rows.get(catalogLayout.FILE_INDEX_TABLE)
         if catalogLayout.FILE_INDEX_TABLE in new_names and old_index and old_index.get("location"):
             glueRegistration.swap_file_index_partition(
                 glue, GLUE_DATABASE_NAME, self.db_key, self.asset_key,
                 catalogLayout.location_uri(self.bucket, self.root, old_index["location"]), exists=None)
-        guardedCommit.delete_committed_rows(state_table, self.database_id, self.asset_id, rows)
-        for name, old in sorted(old_rows.items()):
-            if f"TABLE#{name}" in {row["recordKey"] for row in rows.table_rows} or name in rows.deregistered_tables:
-                state_table.put_item(Item=dict(old, **guardedCommit._key(self.database_id, self.asset_id,  # noqa: SLF001
-                                                                         f"TABLE#{name}")))
-        guardedCommit.undo_asset_record(state_table, self.database_id, self.asset_id, self.execution_id, before)
+        guardedCommit.undo_asset_record(state_table, self.database_id, self.asset_id, self.execution_id, before,
+                                        rows_pending=self.aux_uri + INTENT_NAME)
+        try:
+            self._undo_rows(rows, old_rows)
+            guardedCommit.clear_undo_marker(state_table, self.database_id, self.asset_id,
+                                            self.aux_uri + INTENT_NAME)
+        except Exception as error:  # the marker stays: the next commit repeats this step
+            logger.error("The run's rows could not be taken back; the next commit repeats it",
+                         errorType=type(error).__name__)
         logger.error("The commit could not finish and was taken back")
         counts = dict(intent.get("counts") or {})
         return self._failure(ERROR_CATALOG_COMMIT_FAILED, CAUSE_STEP.format(step="finish"),
                              int(intent["generationBefore"]), counts, list(intent.get("skipped") or []))
+
+    def _undo_rows(self, rows: guardedCommit.CommittedRows, old_rows: Dict[str, Any]) -> None:
+        """Remove the rows a taken-back run wrote and put the committed ``TABLE#`` rows back (idempotent)."""
+        guardedCommit.delete_committed_rows(state_table, self.database_id, self.asset_id, rows)
+        replaced = {row["recordKey"] for row in rows.table_rows} | {f"TABLE#{n}" for n in rows.deregistered_tables}
+        for name, old in sorted(old_rows.items()):
+            if f"TABLE#{name}" in replaced:
+                state_table.put_item(Item=dict(old, **guardedCommit._key(self.database_id, self.asset_id,  # noqa: SLF001
+                                                                         f"TABLE#{name}")))
+
+    def _undo_refused(self, intent: Dict[str, Any]) -> Dict[str, Any]:
+        """The commit cannot be taken back safely (untracked appended parts, or a snapshot that breaks the rules): it
+        is finished forward when it can be, else the run ends as a recorded failure with the coverage check due. The
+        error never reaches the machine's catch with the guard applied and no rows."""
+        logger.error("The commit cannot be taken back; finishing it forward")
+        try:
+            return self._finish_applied(intent, catalogState.get_asset_record(state_table, self.database_id,
+                                                                              self.asset_id))
+        except Exception as error:
+            logger.error("Finishing forward failed", errorType=type(error).__name__)
+        try:
+            guardedCommit.set_coverage_check_due(state_table, self.database_id, self.asset_id)
+        except Exception as error:
+            logger.warning("Marking the coverage check failed", errorType=type(error).__name__)
+        return self._failure(ERROR_CATALOG_COMMIT_FAILED, CAUSE_STEP.format(step="finish"),
+                             int(intent.get("generationBefore") or 0), dict(intent.get("counts") or {}),
+                             list(intent.get("skipped") or []))
+
+    def _heal_undone_rows(self, record: Dict[str, Any]) -> None:
+        """A commit taken back earlier left its rows (the undo's row delete failed): remove them now, before this
+        commit writes any, then clear the marker. Best effort: a failure leaves the marker for the next commit."""
+        uri = record.get(guardedCommit.UNDO_ROWS_ATTRIBUTE)
+        try:
+            intent = _get_json(self.aux_bucket, _aux_key(uri))
+            if not isinstance(intent, dict) or not intent.get("before"):
+                raise itemValidation.ResultInvalid("undo marker intent")
+            rows_value = intent["rows"]
+            itemValidation.validate_committed_rows(rows_value, self.asset_key, self.location_prefix,
+                                                   rows_value.get("run_id"), rows_value.get("execution_id"))
+            itemValidation.validate_undo_before(intent["before"], self.asset_key, self.location_prefix,
+                                                rows_value.get("execution_id"))
+            self._undo_rows(guardedCommit.CommittedRows(**rows_value), intent["before"].get("tables") or {})
+            guardedCommit.clear_undo_marker(state_table, self.database_id, self.asset_id, uri)
+        except Exception as error:
+            logger.warning("Taking back an earlier run's rows failed", errorType=type(error).__name__)
 
     def _finish_applied(self, intent: Dict[str, Any], record: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         """Steps after the guard, from the intent: delete the deregistered tables, write the rows, send the delayed
