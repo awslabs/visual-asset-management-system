@@ -12,7 +12,12 @@
  * policy anywhere grants the action without a service condition.
  */
 
-import { scopeServiceLinkedRoleCreation } from "../../lib/helper/serviceLinkedRoleScope";
+import * as cxapi from "aws-cdk-lib/cx-api";
+import * as crypto from "crypto";
+import {
+    EKS_SERVICE_LINKED_ROLE_SERVICE_NAMES,
+    scopeServiceLinkedRoleCreation,
+} from "../../lib/helper/serviceLinkedRoleScope";
 import { SynthResult, synthTemplate, TemplateName, expectAbsent } from "../support/templateSynth";
 
 const TEMPLATES: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
@@ -96,5 +101,50 @@ describe("scopeServiceLinkedRoleCreation", () => {
         expect(() =>
             scopeServiceLinkedRoleCreation({ Statement: [document.Statement[1]] }, ["a"])
         ).toThrow(/iam:CreateServiceLinkedRole/);
+    });
+});
+
+describe("service names", () => {
+    test("are the documented service-linked role service names, whatever the partition", () => {
+        expect(EKS_SERVICE_LINKED_ROLE_SERVICE_NAMES).toEqual([
+            "eks.amazonaws.com",
+            "eks-nodegroup.amazonaws.com",
+        ]);
+    });
+});
+
+describe("with pre-created VAMS stack roles", () => {
+    const CLI_CONTEXT = { [cxapi.PATH_METADATA_ENABLE_CONTEXT]: true };
+    const precreatedName = (constructPath: string): string =>
+        `pc-${crypto.createHash("sha256").update(constructPath).digest("hex").slice(0, 12)}`;
+    const synthCell = (
+        template: TemplateName,
+        generateReportOnly: boolean,
+        precreatedRoles: Record<string, string>
+    ) =>
+        synthTemplate(template, {
+            mutate: (c: any) => {
+                withEks(c);
+                c.app.iamRoleConfig = {
+                    ...(c.app.iamRoleConfig ?? {}),
+                    useCustomVamsStackRoles: true,
+                };
+                c.iamRoleCustomizationJSON = {
+                    vamsStacks: { generateReportOnly, precreatedRoles },
+                };
+            },
+            mutateKey: `eks-slr-scope-precreated-${generateReportOnly}`,
+            context: CLI_CONTEXT,
+            sharedCache: false,
+        });
+
+    test.each(TEMPLATES)("%s synthesizes with every role pre-created", (template) => {
+        const mapping: Record<string, string> = {};
+        for (const role of synthCell(template, true, {}).policyReport?.roles ?? []) {
+            if (role.missing)
+                mapping[role.roleConstructPath] = precreatedName(role.roleConstructPath);
+        }
+        expect(Object.keys(mapping).some((p) => p.includes("CreationRole"))).toBe(true);
+        expect(() => synthCell(template, false, mapping)).not.toThrow();
     });
 });

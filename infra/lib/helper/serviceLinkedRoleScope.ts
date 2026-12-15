@@ -9,6 +9,17 @@ import * as iam from "aws-cdk-lib/aws-iam";
 const CREATE_SLR = "iam:CreateServiceLinkedRole";
 
 /**
+ * The service names of the Amazon EKS and Amazon EKS node group service-linked roles
+ * (AWSServiceRoleForAmazonEKS and AWSServiceRoleForAmazonEKSNodegroup), as the service-linked role
+ * documentation lists them. They are the same in every partition and are not the service principal
+ * names of the partition's endpoint table.
+ */
+export const EKS_SERVICE_LINKED_ROLE_SERVICE_NAMES = [
+    "eks.amazonaws.com",
+    "eks-nodegroup.amazonaws.com",
+];
+
+/**
  * A policy document JSON in which `iam:CreateServiceLinkedRole` is split out of every statement that
  * carries it and granted on its own, limited by `iam:AWSServiceName` to `serviceNames`. The action
  * needs the wildcard resource; the condition is what keeps it to the named services' roles.
