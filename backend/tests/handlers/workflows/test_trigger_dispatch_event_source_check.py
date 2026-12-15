@@ -75,3 +75,18 @@ class TestEnvelopeSourceCheck:
     def test_without_a_configured_prefix_the_check_is_off(self):
         with patch.object(wd, "_event_source_prefix", ""):
             assert len(_objects({"Records": [{"body": json.dumps({"detail": DETAIL})}]})) == 1
+
+
+@pytest.mark.unit
+class TestAccountFromContext:
+    def test_the_account_comes_from_the_invoked_function_arn(self):
+        ctx = types.SimpleNamespace(
+            invoked_function_arn=f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:dispatch")
+        with patch.object(wd, "_own_account_id", ""), \
+             patch.object(wd, "_list_fileupload_triggers", return_value=[{"x": 1}]), \
+             patch.object(wd, "_resolve_asset_relative_key", return_value=("db1", "a1", "/x.glb", "", "")), \
+             patch.object(wd, "_launch_matching_triggers", return_value=1) as dispatch:
+            wd.lambda_handler(_event(PREFIX + ".trigger.fileUpload", account="999988887777"), ctx)
+            assert dispatch.call_count == 0
+            wd.lambda_handler(_event(PREFIX + ".trigger.fileUpload"), ctx)
+            assert dispatch.call_count == 1

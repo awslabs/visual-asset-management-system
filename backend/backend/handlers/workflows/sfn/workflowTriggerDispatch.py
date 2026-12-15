@@ -421,7 +421,8 @@ def _iter_stamped_uploaded_objects(event):
 
     def _from_message(message):
         # message is a dict: an EventBridge event (has 'detail'), an SNS Notification envelope
-        # (Type=Notification + Message), or an S3-notification (Records).
+        # (Type=Notification + Message), or an S3-notification (Records). The source and account
+        # check applies to EventBridge envelopes only.
         if "detail" in message:
             if _is_trusted_envelope(message):
                 yield from _from_detail(message.get("detail") or {})

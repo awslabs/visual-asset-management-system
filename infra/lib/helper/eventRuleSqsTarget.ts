@@ -15,11 +15,9 @@ export interface RuleScopedSqsTargetProps {
 }
 
 /**
- * An EventBridge rule target for an SQS queue whose queue policy lets the EventBridge service
- * principal send only on behalf of the one rule that targets it (aws:SourceArn) in this account
- * (aws:SourceAccount). The CDK `SqsQueue` target adds the service principal with no condition for a
- * queue that has no customer managed key, so a rule in another account could also send to the queue.
- * The queue's key policy grant, when it has a key, carries the same conditions.
+ * An EventBridge rule target for an SQS queue. The queue policy statement lets the EventBridge service
+ * principal send only on behalf of the one rule that targets the queue (aws:SourceArn) in this account
+ * (aws:SourceAccount). The queue's key policy grant, when it has a key, carries the same conditions.
  */
 export class RuleScopedSqsTarget implements events.IRuleTarget {
     constructor(

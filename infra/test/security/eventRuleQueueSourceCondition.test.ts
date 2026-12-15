@@ -6,8 +6,8 @@
 /**
  * The queues the orchestration bus rules deliver to (the file-upload workflow trigger buffer and the
  * vector indexer queue) let the EventBridge service principal send only for the one rule that targets
- * them, in this account. A statement with that principal and no `aws:SourceArn` would let a rule in
- * another account send to the queue.
+ * them, in this account: every events statement on a queue policy carries `aws:SourceArn`, and the two
+ * queues carry `aws:SourceAccount` as well.
  *
  * Checked in every shipped template, with the customer managed key on and off. The vector queue exists
  * only with vector search, so that cell enables it and carries its own positive control.
@@ -110,6 +110,11 @@ describe("EventBridge deliveries to queues are scoped to their rule", () => {
             s.ofType("AWS::Events::Rule").some((r) => r.logicalId.includes("VectorEmbeddingReady"))
         ) {
             expect(vector.length).toBeGreaterThan(0);
+            for (const e of vector) {
+                expect(
+                    JSON.stringify(e.statement.Condition.ArnEquals["aws:SourceArn"])
+                ).toContain("VectorEmbeddingReady");
+            }
         }
     });
 
