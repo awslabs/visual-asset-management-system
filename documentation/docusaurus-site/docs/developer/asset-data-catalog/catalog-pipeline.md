@@ -168,7 +168,13 @@ After the S3 side is ready the commit registers the tables and swaps the `file_i
 -   A recorded failure releases the run's claims at once and stamps its open-run entry `endedAt`; the entry stays until the reconcile sweep deletes the run's unregistered folders, and no longer counts against the 20 runs an asset may have working.
 -   The commit retries a held lease 12 times (about 43 minutes); the last retry ends the run with `DataCatalogCommitConflict` and writes nothing.
 
-A superseded run folder is deleted `query.maxQueryRuntimeSeconds` + 60 seconds after the swap (about 11 minutes by default), from a delayed message the commit sends to the asset sync queue; the consumer of that message and the sweep that backs it up are Task 43 (prune) and Task 44b, so until they ship the folders stay.
+A superseded run folder is deleted `query.maxQueryRuntimeSeconds` + 60 seconds after the swap (about 11 minutes by default), from a delayed message the commit and the prune function send to the asset sync queue. The prune function deletes each folder past the grace, by version, and removes it from the table's `supersededLocations` by its location; the sweep that backs the message up ships separately, so until it does a lost message leaves the folder listed until the next prune.
+
+## Removal path
+
+When a file is archived or deleted, the file subscriber updates or deletes its `FILE#` rows and calls the prune function once per asset and delivery batch. The prune function works from the rows: for every pipeline-owned table and for `file_index` it writes a new run folder holding only the parts whose source file still has a `current` row, points Glue at it, commits the asset's record under the generation guard, and lists the replaced folder in the table's `supersededLocations`. The replaced folder of an archived file is also recorded in that file's `retainedLocations`, so an unarchive inside the grace window can reuse the parts. A guard that is refused swaps Glue back, deletes what the attempt wrote and tries again, three times at most. A failure at any point leaves either an unreferenced run folder or a table that names a folder its row does not; the next prune finishes both. After a prune the asset's file list holds the new run folder and no older one past the grace.
+
+Nothing is removed while the asset's bucket registration is not connected: the prune function answers `bucketNotConnected` and reads and writes nothing. It deletes only objects whose metadata carries the catalog's workflow stamp for the asset, and only inside run folders of the form `catalog/tables/{table}/{run key}/`; a tables folder a user provided is never touched.
 
 ## Catalog status
 

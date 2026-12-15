@@ -360,9 +360,12 @@ describe("asset sync and the sweep carry their exact DynamoDB statements", () =>
             holds(st, "dynamodb:Query", (r) => r.includes(TABLES.buckets) && r.endsWith("/index/*"))
         ).toBe(true);
         expect(holds(st, "dynamodb:GetItem", (r) => onTable(r, "buckets"))).toBe(true);
-        // No execution function is invoked.
+        // No execution function is invoked; the one invoke is the prune function's.
         const invoked = st.filter((x) => x.actions.includes("lambda:InvokeFunction"));
-        expect(invoked).toEqual([]);
+        expect(invoked).toHaveLength(1);
+        expect(invoked[0].resources.every((r) => r.startsWith("${assetDataCatalogPrune"))).toBe(
+            true
+        );
     });
 });
 
@@ -450,10 +453,20 @@ describe("cross-calls and the sweep's self-invoke", () => {
     });
 
     test("only asset sync invokes the abort function; only the sweep invokes the details function", () => {
-        const invokers = (name: FunctionName) =>
+        const allInvokers = (name: FunctionName) =>
             statementsOf(commercial, name)
                 .filter((x) => x.actions.includes("lambda:InvokeFunction"))
                 .flatMap((x) => x.resources);
+        // The prune function is invoked by file sync, asset sync and the sweep (assetDataCatalogPrune.test.ts).
+        const isPrune = (r: string) => r.startsWith("${assetDataCatalogPrune");
+        const invokers = (name: FunctionName) => allInvokers(name).filter((r) => !isPrune(r));
+        for (const name of [
+            "assetDataCatalogFileSync",
+            "assetDataCatalogAssetSync",
+            "assetDataCatalogReconcileSweep",
+        ] as FunctionName[]) {
+            expect(allInvokers(name).filter(isPrune)).toHaveLength(1);
+        }
         // Asset sync: one named function. The sweep: one named function plus itself (the standalone policy).
         expect(invokers("assetDataCatalogAssetSync")).toHaveLength(1);
         const sweepInvokes = invokers("assetDataCatalogReconcileSweep");

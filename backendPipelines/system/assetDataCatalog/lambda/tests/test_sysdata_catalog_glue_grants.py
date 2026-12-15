@@ -28,10 +28,15 @@ def iam_action(method: str) -> str:
     return "".join(part.capitalize() for part in method.split("_"))
 
 
-def calls_in_code():
+PRUNE_MODULE = "prune_handler.py"
+FUNCTION_BUILDER = os.path.join(REPO_ROOT, "infra", "lib", "nestedStacks", "addon", "assetDataCatalog",
+                                "lambdaBuilder", "assetDataCatalogFunctions.ts")
+
+
+def calls_in_code(skip=(PRUNE_MODULE,)):
     found = {}
     for name in sorted(os.listdir(LAMBDA_DIR)):
-        if name.endswith(".py"):
+        if name.endswith(".py") and name not in skip:
             with open(os.path.join(LAMBDA_DIR, name), encoding="utf-8") as handle:
                 for method in CALL.findall(handle.read()):
                     found.setdefault(iam_action(method), set()).add(name)
@@ -56,6 +61,27 @@ def test_every_glue_call_and_its_dependents_are_granted():
     granted, _ = granted_actions()
     needed = set(calls) | {d for c in calls for d in DEPENDENT.get(c, [])}
     assert needed - granted == set(), {action: sorted(calls.get(action, ())) for action in needed - granted}
+
+
+def prune_granted():
+    text = open(FUNCTION_BUILDER, encoding="utf-8").read()
+    granted = set()
+    for constant in ("CATALOG_PRUNE_GLUE_TABLE_ACTIONS", "CATALOG_PRUNE_GLUE_PARTITION_ACTIONS"):
+        body = re.search(constant + r" = \[(.*?)\];", text, re.S).group(1)
+        granted |= set(re.findall(r'"([A-Za-z]+)"', body))
+    return granted
+
+
+def test_every_glue_call_of_prune_is_granted_and_no_other_action_is():
+    """The prune role holds the actions its own calls and the ``glueRegistration`` helpers it uses need, no more."""
+    own = {iam_action(m) for m in CALL.findall(open(os.path.join(LAMBDA_DIR, PRUNE_MODULE), encoding="utf-8").read())}
+    assert {"GetTable", "GetPartition"} <= own  # control
+    # The helpers prune calls: swap_table_location, swap_file_index_partition, delete_table, delete_partition.
+    helpers = {"GetTable", "UpdateTable", "BatchCreatePartition", "BatchUpdatePartition", "DeleteTable",
+               "BatchDeletePartition"}
+    needed = own | helpers
+    needed |= {d for c in needed for d in DEPENDENT.get(c, [])}
+    assert prune_granted() == needed, (sorted(prune_granted() - needed), sorted(needed - prune_granted()))
 
 
 def test_the_dependent_map_equals_the_cdk_one():

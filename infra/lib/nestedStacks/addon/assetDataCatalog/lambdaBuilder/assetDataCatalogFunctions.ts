@@ -37,6 +37,7 @@ import {
     CATALOGED_ASSETS_INDEX,
     storageResources,
 } from "../../../storage/storageBuilder-nestedStack";
+import { ASSET_DATA_CATALOG_FILE_INDEX_TABLE } from "../assetDataCatalogNames";
 import { dataCatalogRecursiveLoop } from "./catalogLauncherFunctions";
 
 /** The AWS services an Asset Data Catalog principal reaches data encrypted with the deployment key through. */
@@ -894,4 +895,172 @@ export function buildCatalogImageFunction(
         environment: props.environment,
     });
     return fn;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The prune function (spec 6.3; plan Task 43)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * The Glue table actions of the prune function: exactly the calls `prune_handler.py` and `glueRegistration.py` make
+ * on the per-asset tables (`GetTable` for the Location and the version to swap against, `UpdateTable` for the swap,
+ * `DeleteTable` for the first build of an abandoned run folder). It creates no table and lists none.
+ */
+export const CATALOG_PRUNE_GLUE_TABLE_ACTIONS = ["GetTable", "UpdateTable", "DeleteTable"];
+/**
+ * The partition actions, on the shared `file_index` table only: `GetPartition` to compare an abandoned folder with
+ * the partition, the batch calls of `swap_file_index_partition` and `delete_partition`, and the actions Glue also
+ * authorises for the batch update and delete (`CATALOG_GLUE_DEPENDENT_ACTIONS`).
+ */
+export const CATALOG_PRUNE_GLUE_PARTITION_ACTIONS = [
+    "GetPartition",
+    "BatchCreatePartition",
+    "BatchUpdatePartition",
+    "BatchDeletePartition",
+    "UpdatePartition",
+    "DeletePartition",
+];
+/** Every Glue action of the prune role (the pipeline test compares this list with the calls in the code). */
+export const CATALOG_PRUNE_GLUE_ACTIONS = [
+    ...CATALOG_PRUNE_GLUE_TABLE_ACTIONS,
+    ...CATALOG_PRUNE_GLUE_PARTITION_ACTIONS,
+];
+
+/** The prune function's catalog-state calls: point reads, the `FILE#` and `TABLE#` queries, and conditional updates. */
+export const CATALOG_PRUNE_STATE_CALLS = [
+    "dynamodb:GetItem",
+    "dynamodb:Query",
+    "dynamodb:UpdateItem",
+];
+
+/** What `buildAssetDataCatalogPruneFunction` takes. */
+export interface CatalogPruneFunctionProps {
+    storageResources: storageResources;
+    vpc: ec2.IVpc;
+    isolatedSubnets: ec2.ISubnet[];
+    kmsKey?: kms.IKey;
+    glueDatabaseName: string;
+    assetSyncQueue: sqs.IQueue;
+    /** The image of one handler; the pipeline's, so the function runs the same build (CodeBuild or local asset). */
+    imageCode?: (handler: string) => lambda.DockerImageCode;
+}
+
+/** The environment variable the three callers read the prune function's name from. */
+export const PRUNE_FUNCTION_NAME_ENV = "ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME";
+
+/**
+ * The prune function: the catalog image with `prune_handler.lambda_handler`, 3,008 MB, 900 s. It sets no
+ * `recursiveLoop` (it does not continue itself, so detection stays on), takes no Parameter Store grant and queries
+ * no asset-table index: the asset row is read by its key and the bucket registration by its hash key.
+ *
+ * Grants are exact statements. Catalog state: get, query and update. Asset table: `GetItem`. Bucket table: `Query`.
+ * Asset buckets: the `catalogWrite` form (reads, lists versions, writes and deletes versions below `catalog/`).
+ * Glue: table calls on `a_*` tables and partition calls on `file_index` only. SQS: `SendMessage` on the asset sync
+ * queue. The deployment key only through DynamoDB, S3 and SQS (`kms:ViaService`).
+ */
+export function buildAssetDataCatalogPruneFunction(
+    scope: Construct,
+    config: Config.Config,
+    props: CatalogPruneFunctionProps
+): lambda.DockerImageFunction {
+    const dynamo = props.storageResources.dynamo;
+    const handler = "prune_handler.lambda_handler";
+    const fn = buildCatalogImageFunction(scope, "assetDataCatalogPrune", {
+        config,
+        vpc: props.vpc,
+        isolatedSubnets: props.isolatedSubnets,
+        handler,
+        code: props.imageCode?.(handler),
+        memorySize: 3008,
+        timeout: Duration.seconds(900),
+        environment: {
+            ...dataCatalogConfigEnvironment(config),
+            DATASET_CATALOG_STATE_STORAGE_TABLE_NAME:
+                dynamo.datasetCatalogStateStorageTable.tableName,
+            ASSET_STORAGE_TABLE_NAME: dynamo.assetStorageTable.tableName,
+            S3_ASSET_BUCKETS_STORAGE_TABLE_NAME: dynamo.s3AssetBucketsStorageTable.tableName,
+            ASSET_DATA_CATALOG_GLUE_DATABASE: props.glueDatabaseName,
+            ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL: props.assetSyncQueue.queueUrl,
+        },
+    });
+
+    grantCatalogAccessToAllAssetBuckets(
+        fn,
+        "catalogWrite",
+        config.env.region,
+        DATA_CATALOG_CATALOG_WRITE_NAG_REASON
+    );
+    fn.addToRolePolicy(
+        dynamoStatement(CATALOG_PRUNE_STATE_CALLS, [
+            dynamo.datasetCatalogStateStorageTable.tableArn,
+        ])
+    );
+    fn.addToRolePolicy(dynamoStatement(["dynamodb:GetItem"], [dynamo.assetStorageTable.tableArn]));
+    fn.addToRolePolicy(
+        dynamoStatement(["dynamodb:Query"], [dynamo.s3AssetBucketsStorageTable.tableArn])
+    );
+    grantPruneGlue(fn, props.glueDatabaseName);
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["sqs:SendMessage"],
+            resources: [props.assetSyncQueue.queueArn],
+        })
+    );
+    grantCatalogKms(fn, props.kmsKey, ["dynamodb", "s3", "sqs"]);
+    suppressCdkNagErrorsByGrantReadWrite(fn);
+    suppressCdkNagLambda(fn);
+    return fn;
+}
+
+/**
+ * The prune role's Glue statements: table calls on the per-asset tables (`table/<db>/a_*`, the prefix
+ * `glue_table_name` gives every name) and partition calls on the shared `file_index` table, so no single statement
+ * can both replace a per-asset table and every asset's partitions.
+ */
+function grantPruneGlue(fn: lambda.Function, databaseName: string): void {
+    const stack = Stack.of(fn);
+    const arn = (resource: string, resourceName?: string) =>
+        stack.formatArn({ service: "glue", resource, resourceName });
+    const base = [arn("catalog"), arn("database", databaseName)];
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_PRUNE_GLUE_TABLE_ACTIONS.map((a) => `glue:${a}`),
+            resources: [...base, arn("table", `${databaseName}/a_*`)],
+        })
+    );
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: CATALOG_PRUNE_GLUE_PARTITION_ACTIONS.map((a) => `glue:${a}`),
+            resources: [
+                ...base,
+                arn("table", `${databaseName}/${ASSET_DATA_CATALOG_FILE_INDEX_TABLE}`),
+            ],
+        })
+    );
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: DATA_CATALOG_GLUE_TABLE_NAG_REASON,
+            appliesTo: [
+                {
+                    regex: `/^Resource::arn:<AWS::Partition>:glue:[^:]+:(?:[^:]+|<AWS::AccountId>):table\\/${databaseName}\\/a_\\*$/g`,
+                },
+            ],
+        },
+    ]);
+}
+
+/** An exact invoke grant on the prune function, and its name in the caller's environment. */
+export function grantPruneInvoke(caller: lambda.Function, prune: lambda.IFunction): void {
+    caller.addEnvironment(PRUNE_FUNCTION_NAME_ENV, prune.functionName);
+    caller.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["lambda:InvokeFunction"],
+            resources: [prune.functionArn],
+        })
+    );
 }

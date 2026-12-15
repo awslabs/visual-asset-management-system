@@ -8,7 +8,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { Annotations, Duration, Stack } from "aws-cdk-lib";
+import { Annotations, CustomResource, Duration, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
@@ -221,6 +221,10 @@ export interface AssetDataCatalogConstructProps {
 export class AssetDataCatalogConstruct extends Construct {
     public readonly stateMachine: sfn.StateMachine;
     public readonly vamsExecuteFunction: lambda.Function;
+    /** The image of one handler (local image asset, or the CodeBuild-built ECR image); the prune function uses it. */
+    public readonly imageCode: (handler: string) => lambda.DockerImageCode;
+    /** The CodeBuild image build, when `catalog.useCodeBuild` is on: every image function depends on it. */
+    public readonly imageBuild?: CustomResource;
 
     constructor(scope: Construct, id: string, props: AssetDataCatalogConstructProps) {
         super(scope, id);
@@ -262,6 +266,9 @@ export class AssetDataCatalogConstruct extends Construct {
                       cmd: [handler],
                       platform: ecrAssets.Platform.LINUX_AMD64,
                   });
+
+        this.imageCode = imageCode;
+        this.imageBuild = codeBuild?.imageBuild;
 
         const functionProps = {
             config,

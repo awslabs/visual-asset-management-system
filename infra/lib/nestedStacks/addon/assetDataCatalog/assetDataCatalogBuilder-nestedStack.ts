@@ -52,11 +52,13 @@ import {
     AssetDataCatalogFunctionProps,
     buildAssetDataCatalogAssetSyncFunction,
     buildAssetDataCatalogFileSyncFunction,
+    buildAssetDataCatalogPruneFunction,
     buildAssetDataCatalogReconcileSweepFunction,
     buildAssetDataCatalogServiceFunction,
     buildDataCatalogQueryServiceFunction,
     grantAssetDataCatalogFunctions,
     grantCatalogQueueConsume,
+    grantPruneInvoke,
 } from "./lambdaBuilder/assetDataCatalogFunctions";
 import { FileIndexPartitionIndexConstruct } from "./customResources/fileIndexPartitionIndex";
 import { FILE_INDEX_COLUMNS, FILE_INDEX_PARTITION_KEYS } from "./fileIndexColumns";
@@ -395,6 +397,24 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             stateMachineLogGroup: this.stateMachineLogGroup,
             fargateExtractLogGroup: this.fargateExtractLogGroup,
         });
+
+        // The prune function (spec 6.3): built after the pipeline so it runs the pipeline's image. File sync, asset
+        // sync and the sweep read its name and may invoke it.
+        const prune = buildAssetDataCatalogPruneFunction(this, config, {
+            storageResources: storage,
+            vpc: props.vpc,
+            isolatedSubnets: props.isolatedSubnets,
+            kmsKey: this.kmsKey,
+            glueDatabaseName: this.glueDatabaseName,
+            assetSyncQueue,
+            imageCode: this.catalogPipeline.imageCode,
+        });
+        if (this.catalogPipeline.imageBuild) {
+            prune.node.addDependency(this.catalogPipeline.imageBuild);
+        }
+        for (const caller of [fileSync, assetSync, sweep]) {
+            grantPruneInvoke(caller, prune);
+        }
 
         grantAssetDataCatalogFunctions(this, {
             config,

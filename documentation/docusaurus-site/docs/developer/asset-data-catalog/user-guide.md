@@ -205,6 +205,8 @@ A change that arrives while a whole-asset run is pending, and before that run ha
 
 A record the subscriber cannot read, because a registration lookup or an S3 read failed, goes back to the queue and is tried again. Removals for one asset are sent to the prune function in one call per delivery batch.
 
+Catalog files count as asset content for compliance. The catalog's own writes carry the workflow stamp and are skipped as workflow output, but the prune function's deletions, or a table you provide yourself and write to, can start a compliance evaluation of the asset in a database whose bound schema evaluates automatically.
+
 ## Troubleshooting a stopped run
 
 A catalog run that was stopped, or that timed out, ends without its pipeline end step. Its files stay claimed for up to 6 hours (the claim expiry), so a run started in that time reports them as `skippedClaimed` and marks the asset for the coverage check. The stopped run no longer counts against the 20 runs an asset may have working after the same 6 hours. The reconcile sweep releases the claims and deletes the run's folders sooner once it runs; to catalog the files at once, start a reprocess after the claim expiry.
