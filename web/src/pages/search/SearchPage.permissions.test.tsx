@@ -164,7 +164,10 @@ const DATABASE_USER_SCOPED_ROUTES: Record<string, any[]> = {
     "own-db": DATABASE_USER_ROUTES,
     "other-db": withoutCreate(DATABASE_USER_ROUTES),
 };
+// A database's page names the database it decided for; the all-databases page keeps the role-wide
+// wording.
 const CREATE_REASON = `Your role does not allow creating ${Synonyms.assets}.`;
+const DATABASE_CREATE_REASON = `Your role does not allow creating ${Synonyms.assets} in this ${Synonyms.database}.`;
 
 async function createReasonOn(entry: string, path: string) {
     mockFetchAllowedApiRoutes.mockImplementation(async (scope?: { databaseId?: string }) =>
@@ -206,7 +209,7 @@ describe("search page Create Asset by database (#943)", () => {
     it("disables Create Asset, with the reason, on a database page whose listing refuses it", async () => {
         expect(
             await createReasonOn("/databases/other-db/assets", "/databases/:databaseId/assets")
-        ).toBe(CREATE_REASON);
+        ).toBe(DATABASE_CREATE_REASON);
         expect(mockFetchAllowedApiRoutes).toHaveBeenCalledWith({ databaseId: "other-db" });
     });
 
@@ -224,6 +227,24 @@ describe("search page Create Asset by database (#943)", () => {
             <MemoryRouter initialEntries={["/databases/own-db/assets"]}>
                 <Routes>
                     <Route path="/databases/:databaseId/assets" element={<SearchPage />} />
+                </Routes>
+            </MemoryRouter>
+        );
+        await waitFor(() =>
+            expect(
+                mockContainerProps[mockContainerProps.length - 1].assetActionDisabledReasons.create
+            ).toBe(DATABASE_CREATE_REASON)
+        );
+    });
+
+    it("keeps the role-wide reason on the all-databases page for a role with no create", async () => {
+        mockFetchAllowedApiRoutes.mockResolvedValue(
+            allowedRoutesResponse(DATABASE_READONLY_ROUTES)
+        );
+        render(
+            <MemoryRouter initialEntries={["/assets"]}>
+                <Routes>
+                    <Route path="/assets" element={<SearchPage />} />
                 </Routes>
             </MemoryRouter>
         );

@@ -34,7 +34,8 @@ import { denyApiRoutes } from "./support/routeDecision";
 const ASSET_ROUTE = "/database/{databaseId}/assets/{assetId}";
 const CREATE_ROUTE = "/assets";
 const EDIT_DENIED_REASON = /does not allow editing this/i;
-const CREATE_DENIED_REASON = /does not allow creating/i;
+// A database's assets page names the database the create was decided for.
+const CREATE_DENIED_REASON = /does not allow creating .+ in this /i;
 const EXECUTE_ROUTE = "/workflows/{workflowDatabaseId}/{workflowId}/execute";
 const FILE_METADATA_ROUTE = "/database/{databaseId}/assets/{assetId}/metadata/file";
 const REVERT_ROUTE = "/database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}";
