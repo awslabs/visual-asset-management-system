@@ -75,10 +75,10 @@ def register(
     @tool_result
     def get_data_catalog_query(query_id: str) -> Dict[str, Any]:
         """Use to read the state of a data catalog query started by query_asset_data_catalog or
-        query_database_data_catalog: its `status` (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED), `scope`, `mode` and, on a failure, `code` and
-        `message`.
-        Poll it until it succeeds, then read the rows with get_data_catalog_query_results. Only the user who
-        started a query can read it; any other id is not found."""
+        query_database_data_catalog: its `status` (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED), `scope`,
+        `mode` and, on a failure, `code` and `message`. Poll it until it succeeds, then read the rows with
+        get_data_catalog_query_results. Only the user who started a query can read it; any other id is not
+        found."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.get_data_catalog_query(query_id)
 
@@ -120,12 +120,13 @@ def register(
     ) -> Dict[str, Any]:
         """Use to read the rows of a succeeded data catalog query. Returns `columns` (name, type), `Items` (rows,
         each a list in column order; integers above 2^53 are strings), `count`, `pages`, `warnings` and
-        `resultTruncated`. `resultTruncated: true` means the query's row limit cut the result, so the rows are
-        not the full answer even when the walk completed. Each `warnings` entry says what the rows leave out:
-        `truncated:cells` (values cut at 2,048 characters), `truncated:rows` (rows of assets that are archived,
-        no longer live, no longer cataloged, or that the caller may not read, were dropped),
-        `excluded:quarantined` (quarantined assets left out), `order:perChunk` (rows ordered within a chunk
-        only). A warning withholds no row the tool returns. The walk stops at `max_items` or `max_pages`,
+        `resultTruncated`. `resultTruncated: true` means the row limit cut the result, or the API could not confirm it
+        did not, so the rows may not be the full answer even when the walk completed. Each `warnings` entry says
+        what the rows leave out: `truncated:assets` (a database-wide query read only the first assets of a
+        scope over the asset cap; the other assets are left out), `truncated:cells` (values cut at 2,048
+        characters), `truncated:rows` (rows of archived, no longer live, uncataloged or unreadable assets were
+        dropped), `excluded:quarantined` (quarantined assets left out), `order:perChunk` (rows ordered within
+        a chunk only). A warning withholds no row the tool returns. The walk stops at `max_items` or `max_pages`,
         whichever comes first, then sets `truncated` and a `note` and returns `NextToken`: pass it back as
         `starting_token` to read on; rows past the bound are not part of the answer."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
@@ -177,17 +178,17 @@ def register(
         def reprocess_asset_data_catalog(
             database_id: str, asset_id: str, relative_file_key: Optional[str] = None
         ) -> Dict[str, Any]:
-            """Use to queue a rebuild of an asset's data catalog, or of one file of it (`relative_file_key`).
-            It starts a catalog pipeline run, which is billed compute, so it is not auto-approved. Returns
-            `runId` and `status: "queued"` or `"alreadyQueued"`; `alreadyQueued` returns the pending run and queues nothing. Read the outcome with
-            get_asset_data_catalog_status."""
+            """Use to queue a rebuild of an asset's data catalog, or of one file of it
+            (`relative_file_key`). It starts a catalog pipeline run, which is billed compute, so it is not
+            auto-approved. Returns `runId` and `status`: `queued`, or `alreadyQueued`, which returns the pending
+            run and queues nothing. Read the outcome with get_asset_data_catalog_status."""
             client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
             return client.api.reprocess_asset_data_catalog(database_id, asset_id, relative_file_key)
 
         @mcp.tool(title="Cancel a data catalog query", annotations=COMPUTE)
         @tool_result
         def cancel_data_catalog_query(query_id: str) -> Dict[str, Any]:
-            """Use to cancel a data catalog query you started and free its query slot. Only the user who started a query can cancel it. Read the
-            outcome with get_data_catalog_query."""
+            """Use to cancel a data catalog query you started and free its query slot. Only the user
+            who started a query can cancel it. Read the outcome with get_data_catalog_query."""
             client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
             return client.api.cancel_data_catalog_query(query_id)

@@ -294,6 +294,10 @@ def test_descriptions(client, tools):
             assert fragment in flat[name], (name, fragment)
     for fragment in ("resultTruncated", "warnings"):
         assert fragment in flat["get_data_catalog_query_results"]
+    # Every warning the API keeps or adds is named, with what it leaves out.
+    for warning in ("truncated:assets", "truncated:cells", "truncated:rows", "excluded:quarantined", "order:perChunk"):
+        assert warning in flat["get_data_catalog_query_results"], warning
+    assert "left out" in flat["get_data_catalog_query_results"].split("truncated:assets")[1].split("truncated:cells")[0]
     for name in (*QUERY_TOOLS, "get_data_catalog_query_results"):
         assert "withholds no row the tool returns" in flat[name], name
     for name in ("get_asset_data_catalog_status", "get_data_catalog_query"):
@@ -368,6 +372,8 @@ def _check_docs_page(text, registered):
         _, tier, _, parameters = rows[f"`{name}`"][0]
         if name in QUERY_TOOLS:
             assert tier == "Read (billed query)", name
+        elif name == "cancel_data_catalog_query":
+            assert tier == "Write (cancels a query)", name
         elif name in WRITE_TOOLS:
             assert tier == "Write (starts compute)", name
         else:
