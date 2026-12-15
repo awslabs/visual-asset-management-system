@@ -67,11 +67,21 @@ describe("SchemaExplorer", () => {
     });
 
     test.each([
-        ["array<string>", ["array<", "string>"]],
+        ["array<string>", ["array<string>"]],
+        ["map<string,array<int>>", ["map<string,array<int>>"]],
         ["map<string,array<bigint>>", ["map<", "string,", "array<", "bigint>>"]],
-        ["struct<a:int,b:string>", ["struct<", "a:int,", "b:string>"]],
+        ["struct<a:int,b:string>", ["struct<a:int,b:string>"]],
         ["bigint", ["bigint"]],
-    ])("type %s wraps only after < or , and never before a closing >", (type, pieces) => {
+        ["a".repeat(24), ["a".repeat(24)]],
+        [
+            "struct<identifier:string,count:bigint>",
+            ["struct<", "identifier:string,", "count:bigint>"],
+        ],
+        [
+            "map<string,array<struct<id:bigint>>>",
+            ["map<", "string,", "array<", "struct<", "id:bigint>>>"],
+        ],
+    ])("type %s wraps only after < or , and only when long", (type, pieces) => {
         const { container } = render(<span>{breakableType(type)}</span>);
         const spans = Array.from(container.querySelectorAll("span > span")) as HTMLElement[];
         expect(spans.map((s) => s.textContent)).toEqual(pieces);
@@ -94,7 +104,7 @@ describe("SchemaExplorer", () => {
             />
         );
         expandAll();
-        const cell = screen.getAllByText("array<")[0];
+        const cell = screen.getAllByText("array<string>")[0];
         expect(cell.style.whiteSpace).toBe("nowrap");
     });
 

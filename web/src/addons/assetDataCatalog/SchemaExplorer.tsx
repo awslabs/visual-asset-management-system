@@ -20,12 +20,18 @@ interface ExplorerRow {
     description?: string | null;
 }
 
+/** Types of at most this many characters stay on one line, with no break points. */
+export const SHORT_TYPE_LENGTH = 24;
+
 /**
- * A type string that wraps only after `<` or `,`. Each piece stays on one line, so a closing `>`
- * never ends up alone: `array<string>` is never split, and `map<string,array<bigint>>` can break
- * after `map<` and after `string,`.
+ * A type string that wraps only after `<` or `,`. A short type (`SHORT_TYPE_LENGTH` characters or
+ * fewer) has no break points, so `array<string>` is never split. A longer type breaks after `<` or
+ * `,` only: each piece stays on one line, so a closing `>` never ends up alone.
  */
 export function breakableType(text: string): React.ReactNode {
+    if (text.length <= SHORT_TYPE_LENGTH) {
+        return <span style={{ whiteSpace: "nowrap" }}>{text}</span>;
+    }
     const pieces = text.match(/[^<,]*[<,]|[^<,]+$/g) ?? [text];
     return pieces.map((piece, i) => (
         <React.Fragment key={i}>

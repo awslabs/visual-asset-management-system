@@ -261,7 +261,7 @@ class _Sweep:
 
     def send_synthetic(self, database_id: str, asset_id: str, reason: str) -> None:
         if os.environ.get("ASSET_DATA_CATALOG_SUBSCRIBERS_ENABLED", "true") == "false":
-            # Nothing reads the asset sync queue while the subscriber mappings are off; a body sent now would wait
+            # Nothing reads the asset sync queue if the subscriber mappings are turned off; a body sent now would wait
             # in the queue (14 days) and be sent again by every pass.
             self.record("syntheticRecord", database_id, asset_id, reason=reason, held=True)
             return
