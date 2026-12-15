@@ -176,8 +176,10 @@ def build_transform_tree_from_export(export_result: Dict[str, Any]) -> Dict[str,
             glb_files = []
             for file in asset.get('files', []):
                 if file.get('fileName', '').lower().endswith('.glb'):
-                    glb_files.append(file)
-            
+                    # The asset id locates the download: the export writes each file to
+                    # <local path>/<asset id>/<relative path>
+                    glb_files.append({**file, 'assetid': asset_id})
+
             if glb_files:
                 glb_map[node_idx] = glb_files
             
@@ -272,6 +274,40 @@ def _copy_glb_nodes(gltf: Dict[str, Any], child_json: Dict[str, Any],
     return [root_idx + node_offset for root_idx in scene_roots]
 
 
+def find_downloaded_glb(temp_dir: str, glb_file_info: Dict[str, Any]) -> str:
+    """
+    Return the local path of a downloaded GLB file.
+
+    The export writes a file to ``<temp_dir>/<asset id>/<relative path>``. A file's
+    ``key`` is not a path under ``temp_dir`` on an asset bucket whose keys start with
+    the database id, so it is only tried after that path, followed by the bare file
+    name (bomassemble copies its GLBs there).
+
+    Raises:
+        GLBCombineError: If the file is in none of those places
+    """
+    asset_id = glb_file_info.get('assetid', '')
+    relative_path = (glb_file_info.get('relativePath') or '').lstrip('/')
+    key = glb_file_info.get('key', '')
+    file_name = glb_file_info.get('fileName', '')
+
+    candidates = []
+    if asset_id and relative_path:
+        candidates.append(os.path.join(temp_dir, asset_id, relative_path))
+    for name in (key, file_name):
+        if name:
+            candidates.append(os.path.join(temp_dir, name))
+
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+
+    raise GLBCombineError(
+        f"GLB file '{relative_path or key or file_name}' of asset '{asset_id}' was not found "
+        f"among the downloaded files in {temp_dir}"
+    )
+
+
 def merge_glb_meshes_into_tree(tree_data: Dict[str, Any], temp_dir: str) -> Tuple[Dict[str, Any], bytes]:
     """
     Merge all GLB meshes into the transform tree.
@@ -289,7 +325,7 @@ def merge_glb_meshes_into_tree(tree_data: Dict[str, Any], temp_dir: str) -> Tupl
         Tuple of (final_gltf_json, combined_binary_data)
         
     Raises:
-        GLBCombineError: If merging fails
+        GLBCombineError: If merging fails, or a GLB file of the tree was not downloaded
     """
     try:
         gltf = tree_data['gltf'].copy()
@@ -303,18 +339,9 @@ def merge_glb_meshes_into_tree(tree_data: Dict[str, Any], temp_dir: str) -> Tupl
             
             # Process each GLB file for this node
             for glb_file_info in glb_files:
-                # Construct path to downloaded GLB file
-                glb_key = glb_file_info.get('key', '')
-                glb_path = os.path.join(temp_dir, glb_key)
-                
-                if not os.path.exists(glb_path):
-                    # Try without asset ID prefix
-                    glb_filename = glb_file_info.get('fileName', '')
-                    glb_path = os.path.join(temp_dir, glb_filename)
-                    
-                    if not os.path.exists(glb_path):
-                        continue  # Skip missing files
-                
+                # A GLB that is not found fails the merge rather than leaving its meshes out
+                glb_path = find_downloaded_glb(temp_dir, glb_file_info)
+
                 # Read GLB file
                 glb_data = read_glb_file(glb_path)
                 child_json = glb_data['json']
@@ -421,7 +448,9 @@ def merge_glb_meshes_into_tree(tree_data: Dict[str, Any], temp_dir: str) -> Tupl
             gltf['buffers'][0]['byteLength'] = len(combined_binary)
         
         return (gltf, combined_binary)
-        
+
+    except GLBCombineError:
+        raise
     except Exception as e:
         raise GLBCombineError(f"Failed to merge GLB meshes: {e}")
 
