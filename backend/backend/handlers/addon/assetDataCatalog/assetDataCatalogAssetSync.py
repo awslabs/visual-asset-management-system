@@ -606,7 +606,8 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
     * ``preflightFailed``: the ``catalog/`` folder holds something foreign; ``failureReason``
       ``DataCatalogFolderConflict``.
     * ``leaseHeld``: a commit or prune holds the lease; the record is reported and redelivered.
-    * ``enabledEmpty``: no table rows and no file to read; the record is ``enabled``, no run.
+    * ``enabledEmpty``: no file to read (no table rows, or an asset unarchived without its files, D11); the record is
+      ``enabled``, no run, and the stored table rows are kept for the run a restored file starts.
     * ``launched`` or ``absorbed``: a whole-asset run was sent (reason ``capabilityEnabled`` for a new asset,
       ``schemaChange`` when ``schema.json`` changed, ``reconcile`` when the stored tables cannot be reused or the
       ``catalog/`` files were archived), or a pending run already covers it. The run's commit sets ``enabled``.
@@ -651,17 +652,25 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
         record = _set_failure_reason(clients, database_id, asset_id, record, None)
 
     table_rows = dataCatalogState.query_table_records(clients.state_table, database_id, asset_id)
-    if not table_rows:
-        nested = fileAttribution.nested_locations_of_asset(clients.asset_table, clients.bucket_table, live_row, bucket)
+    nested = fileAttribution.nested_locations_of_asset(clients.asset_table, clients.bucket_table, live_row, bucket)
+
+    def launch(reason: str) -> str:
+        """A whole-asset run, or, when the asset has no live file to read, ``enabled`` with no run (spec 6.6 step 5).
+        An asset unarchived without its files has its folder marker and files delete-marked: ``executeWorkflow`` would
+        answer 404 for the missing input, which the launcher retries until the dead-letter queue (L-25). The files
+        come back through the file subscriber (a restore is an upload to it), which launches the run."""
         if not _asset_has_files(clients.s3, bucket, asset_root, nested):
             _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED)
             return RESULT_ENABLED_EMPTY
-        return _send_run(clients, database_id, asset_id, "capabilityEnabled")
+        return _send_run(clients, database_id, asset_id, reason)
+
+    if not table_rows:
+        return launch("capabilityEnabled")
 
     schema_key = asset_root + CATALOG_FOLDER + SCHEMA_FILE
     schema_state = _schema_file_state(clients.s3, bucket, schema_key)
     if schema_state != "live":
-        return _send_run(clients, database_id, asset_id, "reconcile")
+        return launch("reconcile")
     key = asset_key(database_id, asset_id)
     location_uri = f"s3://{bucket}/{asset_root}"
     tables: Dict[str, dict] = {}
@@ -676,12 +685,12 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
             if usable is not None:
                 tables[table] = usable
     if index_location is None or len(tables) != len([r for r in table_rows if r.get("recordKey") != "TABLE#file_index"]):
-        return _send_run(clients, database_id, asset_id, "reconcile")
+        return launch("reconcile")
     current_hash = _live_schema_hash(clients.s3, bucket, schema_key)
     if current_hash is None:
-        return _send_run(clients, database_id, asset_id, "reconcile")
+        return launch("reconcile")
     if current_hash != record.get("schemaHash"):
-        return _send_run(clients, database_id, asset_id, "schemaChange")
+        return launch("schemaChange")
 
     if not _reregister(clients, database_id, asset_id, bucket, asset_root, table_rows, tables, index_location):
         return RESULT_LEASE_HELD

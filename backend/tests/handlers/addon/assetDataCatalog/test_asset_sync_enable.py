@@ -55,7 +55,7 @@ class S3:
 
     def __init__(self, world):
         self.world = world
-        self.listing = [page(ROOT, ROOT + "raw/")]
+        self.listing = [page(ROOT, ROOT + "raw/x.csv")]  # a folder marker and one live file
         self.schema_state = "live"
         self.schema_body = json.dumps(SCHEMA).encode()
         self.index_part_current = True
@@ -180,6 +180,7 @@ def test_preflight_validator_is_the_backend_schema_parser(enable):
 
 
 def test_no_tables_and_no_files_enables_without_a_run(enable):
+    enable.script.listing = [page(ROOT, ROOT + "raw/")]
     assert enable.module.reconcile_asset("db1", "a1") == "enabledEmpty"
     assert enable.record()["state"] == "enabled" and enable.record()["generation"] == 2
     assert launches(enable) == []
@@ -451,8 +452,74 @@ def test_another_partition_error_fails_the_reregistration(enable):
 def test_archived_catalog_launches_reconcile(enable):
     seed_catalogued(enable)
     enable.script.schema_state = "archived"
+    enable.script.listing = [page(ROOT + "raw/x.csv")]
     assert enable.module.reconcile_asset("db1", "a1") == "launched"
     assert [reason for reason, _ in launches(enable)] == ["reconcile"] and not enable.glue.create_table.called
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# D11: an asset unarchived without its files (the folder marker and every file stay delete-marked)
+# ---------------------------------------------------------------------------------------------------------------
+
+def test_d11_an_asset_unarchived_without_its_files_is_enabled_empty_and_launches_nothing(enable):
+    seed_catalogued(enable, deregisterCause="archived")
+    enable.script.schema_state = "archived"
+    enable.script.listing = [page()]  # the listing shows no current key: every object is delete-marked
+    assert enable.module.reconcile_asset("db1", "a1") == "enabledEmpty"
+    record = enable.record()
+    assert record["state"] == "enabled" and "deregisterCause" not in record and "failureReason" not in record
+    assert launches(enable) == [] and "pendingWholeAssetRunId" not in record
+    assert not enable.glue.create_table.called
+    # the stored rows stay for the run a restored file starts
+    assert {r["recordKey"] for r in enable.partition()} >= {"TABLE#file_index", "TABLE#imu"}
+
+
+def test_d11_the_enabled_record_is_not_enabled_again_by_a_redelivery(enable):
+    seed_catalogued(enable, deregisterCause="archived")
+    enable.script.schema_state = "archived"
+    enable.script.listing = [page()]
+    enable.module.reconcile_asset("db1", "a1")
+    generation = enable.record()["generation"]
+    assert enable.module.reconcile_asset("db1", "a1") == "unchanged"
+    assert enable.record()["generation"] == generation and launches(enable) == []
+
+
+def test_d11_a_restored_file_makes_the_next_pass_launch_the_run(enable):
+    seed_catalogued(enable, deregisterCause="archived")
+    enable.script.schema_state = "archived"
+    enable.script.listing = [page(ROOT, ROOT + "raw/")]  # only markers: nothing to read
+    assert enable.module.reconcile_asset("db1", "a1") == "enabledEmpty"
+    # a file is restored and the catalog files come back archived: a reconcile body finds a file to read
+    enable.script._pages = None
+    enable.script.listing = [page(ROOT + "raw/x.csv")]
+    enable.state_table.update_item(
+        Key=dataCatalogState.catalog_state_key("db1", "a1", "ASSET"), UpdateExpression="SET catalogInstanceId = :i",
+        ExpressionAttributeValues={":i": "2025-01-01T00:00:00Z"})
+    assert enable.module.reconcile_asset("db1", "a1") == "launched"
+    assert [reason for reason, _ in launches(enable)] == ["reconcile"]
+
+
+@pytest.mark.parametrize("case", ["unusable_row", "unreadable_schema", "schema_changed"])
+def test_d11_every_whole_asset_launch_of_the_rows_branch_checks_for_a_file_first(enable, case):
+    if case == "unusable_row":
+        enable.seed_record(state="deregistered", generation=5, schemaHash=dataCatalogKeys.schema_hash(SCHEMA))
+        enable.seed_table("file_index")
+        enable.seed_table("imu")
+    else:
+        seed_catalogued(enable, schema_hash="0" * 64 if case == "schema_changed" else None)
+        if case == "unreadable_schema":
+            enable.script.schema_body = b"{"
+    enable.script.listing = [page()]
+    assert enable.module.reconcile_asset("db1", "a1") == "enabledEmpty"
+    assert launches(enable) == [] and enable.record()["state"] == "enabled"
+
+
+def test_d11_a_live_file_still_launches_the_reconcile_run(enable):
+    seed_catalogued(enable)
+    enable.script.schema_state = "archived"
+    enable.script.listing = [page(ROOT + "raw/x.csv")]
+    assert enable.module.reconcile_asset("db1", "a1") == "launched"
+    assert [reason for reason, _ in launches(enable)] == ["reconcile"]
 
 
 def test_a_missing_schema_file_launches_reconcile(enable):
