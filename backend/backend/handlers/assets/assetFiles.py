@@ -1489,6 +1489,9 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
 
         return True
     except Exception as e:
+        if raise_metadata_refusal:
+            # A base file's move; a preview move that is refused keeps returning False
+            raise_if_storage_access_denied(e, "a file move")
         if raise_metadata_refusal and is_metadata_refusal(e):
             logger.warning(f"Object metadata refused moving S3 object to {dest_key}: {type(e).__name__}")
             raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
@@ -3702,6 +3705,7 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
                 raise VAMSGeneralErrorResponse("Cannot move or rename archived file. Unarchive it first.")
             else:
                 raise VAMSGeneralErrorResponse("Source file not found.")
+        raise_if_storage_access_denied(e, "a file move source check")
         raise VAMSGeneralErrorResponse("Error checking source file.")
     
     # Check if file is archived (even if it exists)

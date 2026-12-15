@@ -131,6 +131,42 @@ class TestCopy:
 
 
 @pytest.mark.unit
+class TestMove:
+    def test_control_a_readable_move_succeeds(self, af):
+        assert af.move_file("db1", "a1", "/plain.txt", "/moved.txt", CLAIMS).success is True
+
+    def test_a_refused_copy_step_answers_the_fixed_403(self, af, monkeypatch):
+        transfer = MagicMock()
+        transfer.meta.client.copy.side_effect = _denied(operation="CopyObject")
+        monkeypatch.setattr(af, "s3_resource", transfer)
+        with pytest.raises(StorageAccessDeniedError) as refusal:
+            af.move_file("db1", "a1", "/plain.txt", "/moved.txt", CLAIMS)
+        assert refusal.value.status_code == 403
+
+    def test_a_refused_source_check_answers_the_fixed_403(self, af, monkeypatch):
+        client = MagicMock()
+        client.head_object.side_effect = _denied(operation="HeadObject")
+        monkeypatch.setattr(af, "s3_client", client)
+        with pytest.raises(StorageAccessDeniedError):
+            af.move_file("db1", "a1", "/plain.txt", "/moved.txt", CLAIMS)
+
+    def test_a_refused_preview_move_still_returns_false(self, af, monkeypatch):
+        transfer = MagicMock()
+        transfer.meta.client.copy.side_effect = _denied(operation="CopyObject")
+        monkeypatch.setattr(af, "s3_resource", transfer)
+        assert af.move_s3_object(BUCKET, LOCATION + "plain.txt", BUCKET, LOCATION + "p.txt") is False
+
+    def test_an_owner_mismatch_is_not_turned_into_this_answer(self, af, monkeypatch):
+        note_bucket_owner_mismatch()
+        transfer = MagicMock()
+        transfer.meta.client.copy.side_effect = _denied(operation="CopyObject")
+        monkeypatch.setattr(af, "s3_resource", transfer)
+        with pytest.raises(af.VAMSGeneralErrorResponse) as refusal:
+            af.move_file("db1", "a1", "/plain.txt", "/moved.txt", CLAIMS)
+        assert not isinstance(refusal.value, StorageAccessDeniedError)
+
+
+@pytest.mark.unit
 class TestUploadInitialization:
     @staticmethod
     def _event():
