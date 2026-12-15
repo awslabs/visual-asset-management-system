@@ -987,7 +987,7 @@ interface ViewerPluginProps {
     compareFiles?: FileInfo[]; // Compare mode only: ordered entries, index 0 is the base ("left") side
     datasetMode?: boolean; // Rendered in dataset mode: read datasetFiles; fileInfo is unset
     datasetFiles?: FileInfo[]; // Dataset mode only: ordered, fully resolved entries (key keeps its leading /)
-    datasetContext?: DatasetContext; // Dataset mode only: timeRange, fileStartNs (by key), sourceQueryId
+    datasetContext?: DatasetContext; // Dataset mode only: timeRange, fileStartNs (by key), sourceId
 }
 ```
 

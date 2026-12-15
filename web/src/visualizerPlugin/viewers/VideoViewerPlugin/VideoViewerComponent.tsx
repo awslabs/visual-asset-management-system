@@ -3,12 +3,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { downloadAsset } from "../../../services/APIService";
 import { downloadFailureMessage } from "../../core/streamFailure";
 import { FileInfo, ViewerPluginProps } from "../../core/types";
 import { datasetEntryKey, useDatasetUrls } from "../../core/useDatasetUrls";
 import { datasetSeekWindow } from "./datasetSeek";
+
+/** Files whose links are minted together in dataset mode. */
+export const DATASET_LINK_BLOCK = 25;
+/** HTMLMediaElement MediaError.MEDIA_ERR_DECODE. */
+const MEDIA_ERR_DECODE = 3;
+const VIDEO_DECODE_MESSAGE = "This browser cannot decode the video.";
+const VIDEO_UNPLAYABLE_MESSAGE =
+    "The video could not be played. Its link may have expired, or the file may not be playable.";
 
 const centered: React.CSSProperties = {
     display: "flex",
@@ -26,10 +34,18 @@ const centered: React.CSSProperties = {
  */
 const DatasetVideoViewer: React.FC<ViewerPluginProps> = ({ datasetFiles, datasetContext }) => {
     const files: FileInfo[] = datasetFiles ?? [];
-    const urls = useDatasetUrls(files);
+    const [index, setIndex] = useState(0);
+    // Links are minted for the block of files around the opened one, not for the whole dataset:
+    // opening one of 1,500 videos signs and audits DATASET_LINK_BLOCK links, and moving to another
+    // block mints that block.
+    const blockStart = Math.floor(index / DATASET_LINK_BLOCK) * DATASET_LINK_BLOCK;
+    const blockFiles = useMemo(
+        () => (datasetFiles ?? []).slice(blockStart, blockStart + DATASET_LINK_BLOCK),
+        [datasetFiles, blockStart]
+    );
+    const urls = useDatasetUrls(blockFiles);
     const urlsRef = useRef(urls);
     urlsRef.current = urls;
-    const [index, setIndex] = useState(0);
     const [src, setSrc] = useState<string | undefined>(undefined);
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
@@ -65,24 +81,31 @@ const DatasetVideoViewer: React.FC<ViewerPluginProps> = ({ datasetFiles, dataset
             active = false;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentKey, files.length]);
+    }, [currentKey, files.length, blockStart]);
 
     const onMediaError = useCallback(async () => {
         const video = videoRef.current;
         if (!current || !video) return;
+        // Only a failure that looks like a dead link, on a link that is due for renewal or past
+        // its expiry, asks for a new one. A decode error is a problem with the file, and a link
+        // that is not due is not the cause: either shows a file error and mints nothing.
+        const code = video.error?.code;
+        if (code === MEDIA_ERR_DECODE || !urlsRef.current.isDue(current)) {
+            setError(
+                `Failed to load video file\n${
+                    code === MEDIA_ERR_DECODE ? VIDEO_DECODE_MESSAGE : VIDEO_UNPLAYABLE_MESSAGE
+                }`
+            );
+            return;
+        }
         pendingSeek.current = video.currentTime;
         const failed = video.currentSrc || srcRef.current;
         await urlsRef.current.reportExpired(current, failed);
         const url = await urlsRef.current.getUrl(current);
         const status = urlsRef.current.status(current);
         if (!url || url === failed || status.state === "unavailable") {
-            setError(
-                "Failed to load video file" +
-                    (status.state === "unavailable"
-                        ? `
-${status.reason}`
-                        : "")
-            );
+            // Ambiguous: the link may have been refused, or the file may not be playable.
+            setError(`Failed to load video file\n${VIDEO_UNPLAYABLE_MESSAGE}`);
             return;
         }
         srcRef.current = url;

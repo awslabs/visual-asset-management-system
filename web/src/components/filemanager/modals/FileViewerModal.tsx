@@ -8,7 +8,7 @@ import { fileIdentity } from "../../../visualizerPlugin/core/fileIdentity";
 import { Modal, Box, Button, SegmentedControl, SpaceBetween } from "@cloudscape-design/components";
 import { DynamicViewer } from "../../../visualizerPlugin/components/DynamicViewer";
 import { FileInfo } from "../../../visualizerPlugin/core/types";
-import { ViewerMode } from "../../../visualizerPlugin/core/PluginRegistry";
+import { SelectionViewerMode } from "../../../visualizerPlugin/core/PluginRegistry";
 import { seedCompareFromSingleFile } from "../../../visualizerPlugin/core/compareShape";
 import { useViewerRegistryReady } from "../../../visualizerPlugin/core/useViewerRegistryReady";
 import { availableModesForFiles } from "../../../visualizerPlugin/core/viewableExtensions";
@@ -29,13 +29,14 @@ interface FileViewerModalProps {
      *  Defaults to "visualize". The user can still flip modes with the in-modal toggle unless
      *  `allowModeToggle` is false. A requested mode no registered viewer admits for this selection is
      *  replaced by the one that is admitted (see `availableModesForFiles`). */
-    initialMode?: ViewerMode;
+    initialMode?: SelectionViewerMode;
     /** When false, hides the Visualize/Compare toggle and locks the modal to `initialMode`.
      *  Used by callers (e.g. version compare) that only ever want the compare surface. */
     allowModeToggle?: boolean;
 }
 
-const otherMode = (mode: ViewerMode): ViewerMode => (mode === "compare" ? "visualize" : "compare");
+const otherMode = (mode: SelectionViewerMode): SelectionViewerMode =>
+    mode === "compare" ? "visualize" : "compare";
 
 export const FileViewerModal: React.FC<FileViewerModalProps> = ({
     visible,
@@ -48,7 +49,7 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
     allowModeToggle = true,
 }) => {
     const [viewerMode, setViewerMode] = useState("collapse");
-    const [mode, setMode] = useState<ViewerMode>(initialMode);
+    const [mode, setMode] = useState<SelectionViewerMode>(initialMode);
     const registryReady = useViewerRegistryReady();
 
     // Reset viewer mode when modal is opened/closed or files change
@@ -70,10 +71,8 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
     );
     const noViewer = availability !== null && !availability.visualize && !availability.compare;
     // The mode actually rendered: the requested one, unless only the other is admitted.
-    const effectiveMode: ViewerMode =
-        availability &&
-        !availability[mode as "visualize" | "compare"] &&
-        availability[otherMode(mode) as "visualize" | "compare"]
+    const effectiveMode: SelectionViewerMode =
+        availability && !availability[mode] && availability[otherMode(mode)]
             ? otherMode(mode)
             : mode;
     const showModeToggle =
@@ -166,7 +165,9 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
                         >
                             <SegmentedControl
                                 selectedId={effectiveMode}
-                                onChange={({ detail }) => setMode(detail.selectedId as ViewerMode)}
+                                onChange={({ detail }) =>
+                                    setMode(detail.selectedId as SelectionViewerMode)
+                                }
                                 label="Viewer mode"
                                 options={[
                                     { id: "visualize", text: "Visualize" },

@@ -403,4 +403,98 @@ describe("DatasetUrlCache", () => {
             spies.forEach((s) => s.mockRestore());
         }
     });
+
+    describe("failed re-mints", () => {
+        /** The first call mints; the later calls fail with `failure` until `recover` is set. */
+        function flaky(expiresIn: number) {
+            const state = { recover: false };
+            const ok = (_p: string, opts: any) => {
+                generation += 1;
+                const n = generation;
+                return Promise.resolve({
+                    expiresIn,
+                    files: opts.body.keys.map((k: any) => ({
+                        key: k.key,
+                        success: true,
+                        downloadUrl: `https://s3.example${k.key}?gen=${n}`,
+                    })),
+                });
+            };
+            let calls = 0;
+            post.mockImplementation((p: string, o: any) => {
+                calls += 1;
+                if (calls === 1 || state.recover) return ok(p, o);
+                return Promise.reject(new TypeError("Failed to fetch"));
+            });
+            return state;
+        }
+
+        test("a failed timer re-mint keeps the links that are still valid and retries", async () => {
+            const state = flaky(300);
+            const f = file("/a.mp4");
+            const cache = make([f]);
+            expect(await cache.getUrl(f)).toContain("gen=1");
+            await jest.advanceTimersByTimeAsync(240_000);
+            expect(post).toHaveBeenCalledTimes(2);
+            expect(cache.status(f)).toEqual({ state: "ready" });
+            expect(await cache.getUrl(f)).toContain("gen=1");
+            expect(post).toHaveBeenCalledTimes(2);
+            state.recover = true;
+            await jest.advanceTimersByTimeAsync(30_000);
+            expect(post).toHaveBeenCalledTimes(3);
+            expect(cache.status(f)).toEqual({ state: "ready" });
+            expect(await cache.getUrl(f)).toContain("gen=2");
+        });
+
+        test("links that expired while every retry failed show the failure, then recover", async () => {
+            const state = flaky(300);
+            const f1 = file("/a.mp4");
+            const f2 = file("/b.mp4");
+            const cache = make([f1, f2]);
+            await Promise.all([cache.getUrl(f1), cache.getUrl(f2)]);
+            await jest.advanceTimersByTimeAsync(301_000);
+            [f1, f2].forEach((f) =>
+                expect(cache.status(f)).toEqual({
+                    state: "unavailable",
+                    reason: NETWORK_FAILURE_MESSAGE,
+                })
+            );
+            expect(await cache.getUrl(f1)).toBeUndefined();
+            state.recover = true;
+            await jest.advanceTimersByTimeAsync(300_000);
+            expect(cache.status(f1)).toEqual({ state: "ready" });
+        });
+
+        test("backs off between retries: 30 s, then 60 s, capped at 5 minutes", async () => {
+            flaky(86400);
+            const f = file("/a.mp4");
+            const cache = make([f]);
+            await cache.getUrl(f);
+            await jest.advanceTimersByTimeAsync(2_700_000);
+            expect(post).toHaveBeenCalledTimes(2);
+            await jest.advanceTimersByTimeAsync(30_000);
+            expect(post).toHaveBeenCalledTimes(3);
+            await jest.advanceTimersByTimeAsync(59_000);
+            expect(post).toHaveBeenCalledTimes(3);
+            await jest.advanceTimersByTimeAsync(1_000);
+            expect(post).toHaveBeenCalledTimes(4);
+            // 30 -> 60 -> 120 -> 240 -> 300 -> 300
+            await jest.advanceTimersByTimeAsync(120_000 + 240_000 + 300_000);
+            expect(post).toHaveBeenCalledTimes(7);
+            await jest.advanceTimersByTimeAsync(300_000);
+            expect(post).toHaveBeenCalledTimes(8);
+        });
+
+        test("a fetch during the backoff does not mint again", async () => {
+            flaky(86400);
+            const f = file("/a.mp4");
+            const cache = make([f]);
+            await cache.getUrl(f);
+            jest.setSystemTime(Date.now() + 2_701_000);
+            expect(await cache.getUrl(f)).toContain("gen=1");
+            expect(post).toHaveBeenCalledTimes(2);
+            expect(await cache.getUrl(f)).toContain("gen=1");
+            expect(post).toHaveBeenCalledTimes(2);
+        });
+    });
 });

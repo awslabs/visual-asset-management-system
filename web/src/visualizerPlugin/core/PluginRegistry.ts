@@ -63,6 +63,9 @@ export interface ViewerPluginMetadata {
  *  "compare" surfaces only compare-capable viewers. */
 export type ViewerMode = "visualize" | "compare" | "dataset";
 
+/** The modes a file selection toggles between (a dataset is opened by its producer, never toggled). */
+export type SelectionViewerMode = Exclude<ViewerMode, "dataset">;
+
 export class PluginRegistry {
     private static instance: PluginRegistry;
     private plugins: Map<string, ViewerPlugin> = new Map();
