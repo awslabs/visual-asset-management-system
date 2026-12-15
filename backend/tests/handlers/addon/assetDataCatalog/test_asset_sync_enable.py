@@ -31,7 +31,8 @@ LAUNCHER_URL = "https://sqs.us-east-1.amazonaws.com/123456789012/test-launcher"
 
 
 def deliver(world, *bodies):
-    return world.module.lambda_handler(w.event_of(*bodies), MagicMock(aws_request_id="r1"))
+    context = MagicMock(aws_request_id="r1", get_remaining_time_in_millis=MagicMock(return_value=900_000))
+    return world.module.lambda_handler(w.event_of(*bodies), context)
 
 
 def failed_ids(response):
