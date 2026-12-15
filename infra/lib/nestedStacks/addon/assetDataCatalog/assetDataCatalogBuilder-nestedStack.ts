@@ -78,17 +78,16 @@ export interface AssetDataCatalogBuilderNestedStackProps extends cdk.StackProps 
     executionAbortFunctionName: string;
     executionDetailsFunctionName: string;
     /**
-     * Whether the two subscriber mappings (file and asset events) read their queues. The functions are
-     * handler shells until the subscriber slice lands, and a shell reports every record as failed, so the
-     * default stack would dead-letter every event and keep the subscriber DLQ alarms raised. The later
-     * slice that replaces the shells passes `true` (or flips `SUBSCRIBER_MAPPINGS_ENABLED`). The launcher
-     * mapping is always enabled.
+     * Whether the two subscriber mappings (file and asset events) read their queues. Defaults to
+     * `SUBSCRIBER_MAPPINGS_ENABLED` (`true`): with the mappings off, a default deploy catalogs nothing, because
+     * an asset given the capability stays `notEnabled`. Pass `false` to create the mappings disabled. The
+     * launcher mapping is always enabled.
      */
     subscribersEnabled?: boolean;
 }
 
-/** The default of `subscribersEnabled`: off while the subscriber functions are shells. */
-export const SUBSCRIBER_MAPPINGS_ENABLED = false;
+/** The default of `subscribersEnabled`: the subscriber mappings read their queues. */
+export const SUBSCRIBER_MAPPINGS_ENABLED = true;
 
 /** The most concurrent asset sync invocations the queue's mapping starts. */
 export const ASSET_SYNC_MAX_CONCURRENCY = 5;
@@ -381,8 +380,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             environment: {
                 ...commonEnvironment,
                 EXECUTION_DETAILS_FUNCTION_NAME: props.executionDetailsFunctionName,
-                // Nothing reads the asset sync queue while the subscriber mappings are off, so the sweep
-                // sends no reconcile body then (a body would wait in the queue and be sent again).
+                // When the subscriber mappings are off (`subscribersEnabled: false`) nothing reads the asset sync
+                // queue, so the sweep sends no reconcile body (a body would wait in the queue and be sent again).
                 ASSET_DATA_CATALOG_SUBSCRIBERS_ENABLED:
                     props.subscribersEnabled ?? SUBSCRIBER_MAPPINGS_ENABLED ? "true" : "false",
             },
