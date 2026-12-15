@@ -301,6 +301,12 @@ export const RAPID_PIPELINE_EKS_JOB_CHECK_INTERVAL_SECONDS = 10;
 // run leaves.
 export const MODELOPS_STAGED_INPUT_PREFIX = "pipelines/modelops.staged-inputs/";
 
+// The warning getConfig() gives when a restricted partition allows 'unsafe-eval' for the web app.
+const UNSAFE_EVAL_WARNING_TEXT =
+    "Configuration Warning: app.webUi.allowUnsafeEvalFeatures is true in a restricted partition. It adds " +
+    "'unsafe-eval' to the web app's script-src for the viewers restricted to ALLOWUNSAFEEVAL; confirm that the " +
+    "partition's accreditation permits it.";
+
 // The longest lifetime AWS Signature Version 4 allows a presigned URL: 7 days, in seconds. Amazon S3
 // answers AuthorizationQueryParametersError for a URL signed for longer, so a larger
 // app.authProvider.presignedUrlTimeoutSeconds would deploy and then fail every download, and
@@ -3397,6 +3403,12 @@ export function getConfig(app: cdk.App): Config {
                 "downgrades (including removing unsupported EventSourceMapping tags), so leaving it " +
                 "false deploys resources the partition rejects."
         );
+    }
+
+    // 'unsafe-eval' in a restricted partition: a warning, never an error. The operator confirms that
+    // the partition's accreditation permits it.
+    if (config.app.govCloud.enabled === true && config.app.webUi.allowUnsafeEvalFeatures === true) {
+        console.warn(UNSAFE_EVAL_WARNING_TEXT);
     }
 
     //The ISO partitions are accredited for classified workloads, so they additionally require the IL6

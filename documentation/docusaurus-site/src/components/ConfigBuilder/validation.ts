@@ -4038,6 +4038,17 @@ const CORE_RULES: Rule[] = [
             "A deployment that places all Lambdas behind the VPC (useGlobalVpc.enabled and useForAllLambdas both true) cannot use a public OpenSearch Serverless collection. Set openSearch.useServerless.allowPublic to false to place the collection behind a VPC endpoint.",
     },
     {
+        id: "unsafe-eval-restricted-partition-warn",
+        severity: "warning",
+        fieldPaths: ["app.webUi.allowUnsafeEvalFeatures", "app.govCloud.enabled"],
+        appliesWhen: (c) =>
+            g(c, "app.govCloud.enabled") === true &&
+            g(c, "app.webUi.allowUnsafeEvalFeatures") === true,
+        message:
+            "app.webUi.allowUnsafeEvalFeatures is true in a restricted partition. It adds 'unsafe-eval' to the web app's " +
+            "script-src for the viewers restricted to ALLOWUNSAFEEVAL; confirm that the partition's accreditation permits it.",
+    },
+    {
         id: "aoss-public-in-restricted-partition-warn",
         severity: "warning",
         fieldPaths: ["app.openSearch.useServerless.allowPublic", "app.govCloud.enabled"],
