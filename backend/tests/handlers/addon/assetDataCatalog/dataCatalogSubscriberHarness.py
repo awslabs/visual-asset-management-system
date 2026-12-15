@@ -271,22 +271,36 @@ def route(record, **ctx_overrides):
     return routing.route_s3(record, routing.RouteContext(**fields))
 
 
-def _sqs_message(index: int, body: str) -> dict:
-    return {"messageId": f"m{index}", "eventSource": "aws:sqs", "body": body}
+_SENT_TIMESTAMPS = iter(range(1794045600000, 1794045600000 + 10**6))
 
 
-def invoke_file_sync(s3_records, records_per_message=1, extra_messages=()) -> dict:
-    file_sync = _mod("assetDataCatalogFileSync")
+def _sqs_message(index: int, body: str, sent_timestamp: str) -> dict:
+    return {"messageId": f"m{index}", "eventSource": "aws:sqs", "body": body,
+            "attributes": {"SentTimestamp": sent_timestamp}}
+
+
+def file_sync_event(s3_records, records_per_message=1, extra_messages=()) -> dict:
+    """One SQS event as ``invoke_file_sync`` builds it. Every call gives its messages new ``SentTimestamp`` values,
+    as separate sends; deliver the same event dict twice to model a redelivery."""
     messages = []
     for start in range(0, len(s3_records), records_per_message):
         chunk = s3_records[start:start + records_per_message]
         notification = {"Type": "Notification", "Message": json.dumps({"Records": chunk})}
-        messages.append(_sqs_message(len(messages), json.dumps(notification)))
+        messages.append(_sqs_message(len(messages), json.dumps(notification), str(next(_SENT_TIMESTAMPS))))
     for body in extra_messages:
-        messages.append(_sqs_message(len(messages), body))
+        messages.append(_sqs_message(len(messages), body, str(next(_SENT_TIMESTAMPS))))
+    return {"Records": messages}
+
+
+def deliver(event: dict) -> dict:
+    file_sync = _mod("assetDataCatalogFileSync")
     context = SimpleNamespace(function_name="assetDataCatalogFileSync", aws_request_id="r1",
                               get_remaining_time_in_millis=lambda: 900000)
-    return file_sync.lambda_handler({"Records": messages}, context)
+    return file_sync.lambda_handler(event, context)
+
+
+def invoke_file_sync(s3_records, records_per_message=1, extra_messages=()) -> dict:
+    return deliver(file_sync_event(s3_records, records_per_message, extra_messages))
 
 
 def stream_message(event_name, table_name, keys) -> str:

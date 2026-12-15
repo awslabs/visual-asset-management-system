@@ -203,6 +203,10 @@ More than 20 single-file launches for one asset in a 60-second window become one
 
 A change that arrives while a whole-asset run is pending, and before that run has listed the asset, is absorbed by it: nothing is launched for it and it does not count in the window. The files a folder import finds are absorbed the same way, and an imported file whose current version the catalog already holds starts no run (`importAlreadyCataloged`).
 
+When the burst window is full and the pending whole-asset run has already listed the asset, the file is launched on its own: it is never left out of every run. A message that is delivered again does not count twice. Within one delivery batch the events run in event-time order, and the state of a key is read again just before a removal is applied, so a removal that was overtaken by a restore or a re-upload changes nothing (`removalSupersededByLive`). A key with more than 50 pages of delete markers fails its record instead of holding the function.
+
+A record that bucket sync bound to an asset the asset table does not show yet is tried again, up to the queue's three receives, and then reaches the dead-letter queue. A first upload to an asset with no binding that arrives before the asset is visible is dropped as `unboundKey`; the reconcile sweep is the repair. A permanent delete of an older version of a file that stays live starts one extra single-file launch for the current version, which the launcher drops as a duplicate.
+
 A record the subscriber cannot read, because a registration lookup or an S3 read failed, goes back to the queue and is tried again. Removals for one asset are sent to the prune function in one call per delivery batch.
 
 ## Troubleshooting a stopped run

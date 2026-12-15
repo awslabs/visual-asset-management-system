@@ -54,6 +54,9 @@ class LaunchContext:
     state_table: Any
     now: float
     sent_run_ids: Set[str] = field(default_factory=set)
+    # Identifies the queue message being handled (messageId and SentTimestamp), the same on every redelivery.
+    # Empty: launches are counted every time.
+    delivery_key: str = ""
 
 
 def build_launch_message(database_id: str, asset_id: str, relative_file_key: str, version_id: str, run_id: str,
@@ -80,16 +83,41 @@ def launch_single_file(ctx: LaunchContext, database_id: str, asset_id: str, rela
     run_id = dataCatalogKeys.single_file_run_id(database_id, asset_id, relative_file_key, version_id)
     if run_id in ctx.sent_run_ids:
         return DUPLICATE
-    count = increment_burst_window(ctx.state_table, database_id, asset_id, ctx.now,
-                                   burst_weight(change_source, change_workflow_id))
+    count = _count_launch(ctx, record, database_id, asset_id, run_id, burst_weight(change_source, change_workflow_id))
     if count > DATA_CATALOG_BURST_COALESCE_THRESHOLD:
-        dataCatalogState.send_whole_asset_run(ctx.state_table, ctx.sqs_client, ctx.queue_url, database_id, asset_id,
-                                              REASON_COALESCED, utc_iso(ctx.now))
-        return COALESCED
+        outcome = dataCatalogState.send_whole_asset_run(ctx.state_table, ctx.sqs_client, ctx.queue_url, database_id,
+                                                        asset_id, REASON_COALESCED, utc_iso(ctx.now))
+        if outcome in (dataCatalogState.SENT, dataCatalogState.SENT_UNRECORDED):
+            return COALESCED
+        # The whole-asset run is already pending. It absorbs this file only while it has not listed the asset;
+        # after that the file would be in no run, so it is launched on its own.
+        if _absorbed_by_pending_run(dataCatalogState.get_asset_record(ctx.state_table, database_id, asset_id),
+                                    event_time):
+            return ABSORBED
     send_launch_message(ctx, build_launch_message(database_id, asset_id, relative_file_key, version_id, run_id,
                                                   reason))
     ctx.sent_run_ids.add(run_id)
     return SENT
+
+
+def _count_launch(ctx: LaunchContext, record: Optional[dict], database_id: str, asset_id: str, run_id: str,
+                  weight: int) -> int:
+    """Add one launch to the window, once per queue message. A redelivered message finds its marker (a short-lived
+    ``BURST#`` record) and adds nothing; the count it returns is the window's current one. The marker is written
+    before the add, so a failure between the two under-counts a launch, never over-counts it."""
+    if ctx.delivery_key:
+        marker = dataCatalogState.catalog_state_key(database_id, asset_id, f"BURST#{ctx.delivery_key}#{run_id}")
+        try:
+            ctx.state_table.put_item(
+                Item={**marker, "expiresAt": int(ctx.now) + 2 * DATA_CATALOG_BURST_WINDOW_SECONDS},
+                ConditionExpression="attribute_not_exists(recordKey)")
+        except ClientError as error:
+            if not _condition_failed(error):
+                raise
+            started = int((record or {}).get("singleFileWindowStart") or 0)
+            fresh = started > int(ctx.now) - DATA_CATALOG_BURST_WINDOW_SECONDS
+            return int((record or {}).get("singleFileWindowCount") or 0) if fresh else 0
+    return increment_burst_window(ctx.state_table, database_id, asset_id, ctx.now, weight)
 
 
 def burst_weight(change_source: str, change_workflow_id: str) -> int:
