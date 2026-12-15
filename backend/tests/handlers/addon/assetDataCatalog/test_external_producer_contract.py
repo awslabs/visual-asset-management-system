@@ -124,3 +124,34 @@ def test_pc11_catalog_runs_carry_the_add_on_system_trigger(data_catalog_env):
     assert catalogLaunch.ASSET_DATA_CATALOG_SYSTEM_TRIGGER == "System-AssetDataCatalog"
     assert systemPipelines.is_system_trigger(catalogLaunch.ASSET_DATA_CATALOG_SYSTEM_TRIGGER)
     assert not systemPipelines.is_system_trigger("File-Upload")           # control: a public stored value
+
+
+DATA_CATALOGUED = "dataCatalogued"
+
+
+def test_pc02_bucket_sync_create_names_no_capability_list():
+    """`create_new_asset` builds its request without `assetCapabilities` and calls `create_asset`, so the create
+    path resolves the database's default list (the F1 ruling). The source is read, not imported, because the
+    handler's imports need the Lambda layout."""
+    import ast
+    import pathlib
+    source = (pathlib.Path(__file__).parents[4] / "backend" / "handlers" / "indexing" / "sqsBucketSync.py").read_text()
+    [function] = [n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == "create_new_asset"]
+    calls = [n for n in ast.walk(function) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+    [request] = [c for c in calls if c.func.id == "CreateAssetRequestModel"]
+    assert "assetCapabilities" not in {k.arg for k in request.keywords}
+    assert any(c.func.id == "create_asset" for c in calls)
+
+
+@pytest.mark.parametrize("default,expected", [([DATA_CATALOGUED], [DATA_CATALOGUED]), ([], [])])
+def test_pc02_unlisted_create_stores_the_database_default(monkeypatch, default, expected):
+    import common.assetCapabilities as caps
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("VAMS_AVAILABLE_ASSET_CAPABILITIES", DATA_CATALOGUED)
+    database = {"databaseId": "db1", "allowedAssetCapabilities": [DATA_CATALOGUED],
+                "defaultAssetCapabilities": default}
+    bucket = {"bucketRegion": "us-east-1", "isVersioningEnabled": True}
+    facts = {"location": "a1/", "isStored": True, "isDerived": True, "indexReady": True,
+             "hasLocationAttributes": True, "coOwners": [], "pendingMove": False}
+    assert caps.resolve_create_capabilities(None, database, bucket, True, expected_root="a1/",
+                                            location_facts=facts) == expected
