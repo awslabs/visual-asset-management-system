@@ -274,3 +274,17 @@ Every action the sweep performs is recorded as the audit action `assetDataCatalo
 A catalog run that was stopped, or that timed out, ends without its pipeline end step. Its files stay claimed for up to 6 hours (the claim expiry), so a run started in that time reports them as `skippedClaimed` and marks the asset for the coverage check. The stopped run no longer counts against the 20 runs an asset may have working after the same 6 hours. The reconcile sweep releases the claims and deletes the run's folders sooner once it runs; to catalog the files at once, start a reprocess after the claim expiry.
 
 An abort that reaches a catalog run after it finished leaves the workflow execution shown as aborted while the catalog holds the run's commit; the asset's Data Catalog status and its tables show what was committed.
+
+## Web interface
+
+### The Data tab
+
+An asset that carries the Data Catalog capability shows a **Data** tab on its page. The tab is left out when the add-on is off, when the signed-in role has no access to the status route, and when the asset does not carry the capability.
+
+The status header shows the catalog status (Not enabled, Building, Ready, Failed or Removed), the generation, the time of the last build in your local time, the schema source and a link to the last catalog run. A failed build shows its reason in plain words. A catalog that is ready with no data table shows "No data tables" and still lists the file index, so an asset with only unreadable files is not shown as an error.
+
+**Reprocess** queues a catalog run for the asset. It is offered to a role whose permissions allow it and is greyed out, with the reason on hover, for any other. A reprocess already waiting is reported as such. If the request gets no reply, the tab says a reprocess may have been queued and reads the status once. While the catalog is building, the tab reads the status after 1, 2, 4 and 8 seconds, then every 10 seconds, for up to 2 minutes, and then offers **Refresh**. A failed read keeps the last status on screen with "Could not refresh". For an asset whose storage bucket is not connected the tab shows the status it last read and the reason in place of Reprocess, and does not poll.
+
+### The database page
+
+**Query this database** opens `/#/databases/<database id>/data-catalog`. The link shows only to a role that may open the page, and the page can also be opened by its URL. It has no navigation entry. With the add-on off the URL is not found. A role without the Data Catalog schema route sees a no-access panel and the page sends no Data Catalog request.

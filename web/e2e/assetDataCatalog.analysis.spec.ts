@@ -1,0 +1,74 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * The Asset Data Catalog database page (the page "Query this database" opens).
+ *
+ * The spec creates no data and asserts no data-specific value: it needs one database the role may
+ * open and the add-on's switch on, and skips with the reason when either is missing, so it never
+ * fails on a clean deployment or a fork.
+ */
+
+import { expect, test } from "@playwright/test";
+import {
+    allowedApiRoutes,
+    cachedFeaturesEnabled,
+    gotoFresh,
+    pageAllowed,
+    routeAllowed,
+    tableRows,
+} from "./support/fixtures";
+import { denyApiRoutes } from "./support/routeDecision";
+
+const SCHEMA_ROUTE = "/addon/data-catalog/database/{databaseId}/schema";
+
+async function firstDatabaseId(page: import("@playwright/test").Page): Promise<string | null> {
+    await gotoFresh(page, "/#/databases");
+    const rows = tableRows(page);
+    await rows
+        .first()
+        .waitFor({ timeout: 30_000 })
+        .catch(() => undefined);
+    if ((await rows.count()) === 0) return null;
+    const text = (await rows.first().innerText()).split(/\s+/)[0];
+    return text || null;
+}
+
+test.describe("Asset Data Catalog database page", () => {
+    test.beforeEach(async ({ page }) => {
+        const features = await cachedFeaturesEnabled(page);
+        test.skip(
+            !features.includes("ASSET_DATA_CATALOG_ADDON"),
+            "The Asset Data Catalog add-on is not enabled on this deployment"
+        );
+    });
+
+    test("opens with its heading and lists file_index", async ({ page }) => {
+        const routes = await allowedApiRoutes(page);
+        test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
+        test.skip(
+            !routeAllowed(routes!, "GET", SCHEMA_ROUTE),
+            "This role has no Data Catalog schema route"
+        );
+        const id = await firstDatabaseId(page);
+        test.skip(!id, "No database is listed for this role");
+
+        await gotoFresh(page, `/#/databases/${encodeURIComponent(id!)}/data-catalog`);
+        test.skip(!(await pageAllowed(page, /data/i)), "This role may not open the page");
+        await expect(page.getByRole("heading", { name: /data/i }).first()).toBeVisible();
+        await expect(page.getByText("file_index").first()).toBeVisible({ timeout: 30_000 });
+    });
+
+    test("a role without the schema route gets the no-access panel", async ({ page }) => {
+        const id = await firstDatabaseId(page);
+        test.skip(!id, "No database is listed for this role");
+        const requests: string[] = [];
+        page.on("request", (request) => requests.push(request.url()));
+        await denyApiRoutes(page, [{ method: "GET", path: SCHEMA_ROUTE }]);
+        await gotoFresh(page, `/#/databases/${encodeURIComponent(id!)}/data-catalog`);
+        await expect(page.getByTestId("data-catalog-no-access")).toBeVisible({ timeout: 30_000 });
+        expect(requests.filter((url) => url.includes("/addon/data-catalog/"))).toEqual([]);
+    });
+});

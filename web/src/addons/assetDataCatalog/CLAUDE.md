@@ -8,25 +8,39 @@ Auto-loaded when working within `web/src/addons/assetDataCatalog/`. The web half
 
 This section records the add-on's files in this directory, one line each.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `api/assetDataCatalogAPIService.ts`: the A1-A9 calls; the only file that imports `apiClient`. Each call resolves to `[true, body]` or `[false, DataCatalogApiFailure]`.
+-   `constants.ts`: the switch reading, `FAILURE_REASON_TEXT`, poll timing, `DATA_CATALOG_API_ROUTES`, the web route and the messages.
+-   `dataCatalogStatusCache.ts`: the A1 body cache, the once-per-session route listing and the tab predicate.
+-   `DataCatalogTab.tsx`: the asset page's Data tab (status header, Reprocess, polling, empty state).
+-   `AnalysisPanel.tsx`: the table list the tab and the page both host. It adds no outer padding.
+-   `RefreshFailedLine.tsx`: the "Could not refresh" line of a failed read.
+-   `pages/DatabaseAnalysisPage.tsx`: the database page, opened from "Query this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
+
+Every Cloudscape import is a subpath import (`@cloudscape-design/components/<name>`). User-visible text that names an asset or a database composes `Synonyms`.
 
 ## Lane Entries
 
 This section records each core lane file the add-on fills and the entry it adds there.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `web/src/addons/addonAssetTabs.ts`: the `assetDataCatalog` entry (label "Data"), loaded with `lazyWithRetry(..., { storage: null })`, visible through `isDataCatalogTabVisible`.
+-   `web/src/addons/addonRoutes.tsx`: `/databases/:databaseId/data-catalog` with `active` `#/databases/` and `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON`. There is no navigation entry: the page needs a database id and is reached from "Query this database" or by URL.
 
 ## Feature Switches
 
 This section records the `ASSET_DATA_CATALOG_ADDON` switch and what the web app gates on it.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+The three gates:
+
+-   The tab predicate reads the switch from the cached config (`isAssetDataCatalogFeatureEnabled`), then the API's route listing (no status request for a role without `GET` on the status route), then the A1 answer (`capabilityEnabled`).
+-   The database page is mounted by its route restriction, which `AppRoutes` applies from `useFeaturesEnabled()`. With the switch off its URL reaches the not-found panel and Create Constraint does not offer it.
+-   Route gates, all decided by the API: `DATA_CATALOG_API_ROUTES` through `useAllowedRoutes` and `routeDisabledReason` (Reprocess here; Run, Cancel and Open files in Task 56b), the route listing for the tab predicate and the database page's no-access panel, and `useWebRouteAllowed` for the "Query this database" link only. The listing reports a route only when the grant matches the `{param}` template. The web app derives no permission.
+-   Disconnected bucket: under `BucketDisconnectedContext` the tab shows `BUCKET_DISCONNECTED_REASON` in place of Reprocess and does not poll; a 409 is shown as the API's own message.
 
 ## API Layer
 
 This section records the service module in `api/` and the routes it calls.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+`api/assetDataCatalogAPIService.ts` holds the calls. A4 and A6 pass `retryOnThrottle: false`; A1, A7, A8 and A9 take the caller's `AbortSignal`, which polling and cancel use. A read that got no reply shows `NETWORK_FAILURE_MESSAGE`; a start (Reprocess here) says the outcome is unknown (`REPROCESS_OUTCOME_UNKNOWN_MESSAGE`) and reads the status once. A1 bodies are cached per asset for the life of the page (`dataCatalogStatusCache.ts`). A failed poll keeps the last status and shows `RefreshFailedLine`. An action outcome is announced with `useToast().notify` (an error with `duration: 0`) and a failure's text also stays inline.
 
 ## Content Security Policy
 
@@ -38,4 +52,7 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 
 This section records where the add-on's tests live and the invariant each pins.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `api/assetDataCatalogAPIService.test.ts`: paths, options, failure mapping.
+-   `constants.test.ts`: the route templates, poll delays, and `FAILURE_REASON_TEXT` against the codes in `backendPipelines/system/assetDataCatalog/lambda/catalogConstants.py`.
+-   `dataCatalogStatusCache.test.ts`: the tab predicate. `DataCatalogTab.test.tsx`, `pages/DatabaseAnalysisPage.test.tsx`, `lanes.test.tsx`: the tab, the page and the lane entries.
+-   `web/e2e/assetDataCatalog.analysis.spec.ts`: the database page; it creates no data and skips without the switch, a database or the route.

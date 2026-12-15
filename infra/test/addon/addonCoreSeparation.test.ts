@@ -76,6 +76,10 @@ const CORE_AND_ADDON_FILES: Array<{ core: string; addon: string }> = [
         addon: "backend/backend/common/addonResourceNames.py",
     },
     { core: "web/src/routes.tsx", addon: "web/src/addons/addonRoutes.tsx" },
+    {
+        core: "web/src/components/asset/TabbedContainer.tsx",
+        addon: "web/src/addons/addonAssetTabs.ts",
+    },
     { core: "web/src/layout/Navigation.tsx", addon: "web/src/addons/addonNavigation.ts" },
     {
         core: "backend/backend/common/constants.py",
