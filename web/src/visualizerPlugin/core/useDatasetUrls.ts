@@ -29,6 +29,8 @@ export const DATASET_REMINT_FLOOR_SECONDS = 30;
  *  (cogRaster/presignedUrl.ts MAX_REFRESH_MS), since a link stops working when the credentials that
  *  signed it expire. */
 export const DATASET_REMINT_CAP_SECONDS = 2700;
+/** The longest wait between two retries of a failed re-mint. */
+export const DATASET_RETRY_CAP_SECONDS = 300;
 export const DATASET_URL_DENIED_MESSAGE =
     "The link to this file was refused. You may no longer have access to it.";
 export const DATASET_URL_UNAVAILABLE_MESSAGE = "The file could not be prepared for viewing.";
@@ -63,6 +65,12 @@ interface Chunk {
     mintedAt?: number;
     mintCause?: MintCause;
     expiresIn: number;
+    /** When the links held now stop working (the end of the latest mint's `expiresIn`). */
+    validUntil: number;
+    /** Failed timer or fetch re-mints in a row; sets the retry backoff. */
+    retries: number;
+    /** Until this instant a fetch does not retry a failed re-mint on its own. */
+    nextRetryAt: number;
     timer?: ReturnType<typeof setTimeout>;
     inFlight?: Promise<void>;
 }
@@ -110,6 +118,9 @@ export class DatasetUrlCache {
             failures: new Map(),
             denied: new Set(),
             expiresIn: 0,
+            validUntil: 0,
+            retries: 0,
+            nextRetryAt: 0,
         };
         this.chunks.push(chunk);
         files.forEach((f) => this.chunkOf.set(datasetEntryKey(f), chunk));
@@ -186,6 +197,9 @@ export class DatasetUrlCache {
                 chunk.denied.clear();
                 chunk.expiresIn = Number(response?.expiresIn) || 0;
                 chunk.mintedAt = Date.now();
+                chunk.validUntil = chunk.mintedAt + chunk.expiresIn * 1000;
+                chunk.retries = 0;
+                chunk.nextRetryAt = 0;
                 chunk.mintCause = cause;
                 this.schedule(chunk);
             } catch (error) {
@@ -199,8 +213,17 @@ export class DatasetUrlCache {
                     await this.halve(chunk, cause);
                     return;
                 }
+                const reMint = cause === "timer" || cause === "fetch";
+                const stillValid = reMint && chunk.urls.size > 0 && Date.now() < chunk.validUntil;
+                if (stillValid) {
+                    // A failed re-mint does not take away links that still work: they are kept
+                    // until they expire, and the re-mint is retried.
+                    this.retryLater(chunk, true);
+                    return;
+                }
                 this.failChunk(chunk, error);
                 chunk.mintCause = cause;
+                if (reMint) this.retryLater(chunk, false);
             }
         };
         const promise: Promise<void> = run().finally(() => {
@@ -224,6 +247,9 @@ export class DatasetUrlCache {
             failures: new Map(),
             denied: new Set(),
             expiresIn: 0,
+            validUntil: 0,
+            retries: 0,
+            nextRetryAt: 0,
         });
         const first = make(chunk.files.slice(0, half));
         const second = make(chunk.files.slice(half));
@@ -231,6 +257,25 @@ export class DatasetUrlCache {
         first.files.forEach((f) => this.chunkOf.set(datasetEntryKey(f), first));
         second.files.forEach((f) => this.chunkOf.set(datasetEntryKey(f), second));
         await Promise.all([this.mint(first, cause), this.mint(second, cause)]);
+    }
+
+    /** Retries a failed re-mint after 30 s, doubling to 5 minutes; while the held links are still
+     *  valid the retry never waits past their expiry. */
+    private retryLater(chunk: Chunk, keptLinks: boolean): void {
+        if (chunk.timer !== undefined) clearTimeout(chunk.timer);
+        if (this.disposed) return;
+        chunk.retries += 1;
+        let delay =
+            Math.min(
+                DATASET_REMINT_FLOOR_SECONDS * 2 ** (chunk.retries - 1),
+                DATASET_RETRY_CAP_SECONDS
+            ) * 1000;
+        if (keptLinks) delay = Math.max(1000, Math.min(delay, chunk.validUntil - Date.now()));
+        chunk.nextRetryAt = Date.now() + delay;
+        chunk.timer = setTimeout(() => {
+            chunk.timer = undefined;
+            void this.mint(chunk, "timer");
+        }, delay);
     }
 
     private schedule(chunk: Chunk): void {
@@ -261,7 +306,11 @@ export class DatasetUrlCache {
             await chunk.inFlight;
         } else if (chunk.mintedAt === undefined) {
             await this.mint(chunk, "initial");
-        } else if (chunk.failures.size === 0 && this.isStale(chunk)) {
+        } else if (
+            chunk.failures.size === 0 &&
+            this.isStale(chunk) &&
+            (Date.now() >= chunk.nextRetryAt || Date.now() >= chunk.validUntil)
+        ) {
             await this.mint(chunk, "fetch");
         }
         chunk = this.chunkFor(file);
@@ -289,6 +338,14 @@ export class DatasetUrlCache {
             return;
         }
         await this.mint(chunk, "expired");
+    }
+
+    /** True when the file's link is due for a re-mint or past its expiry: the only time a failed
+     *  playback is plausibly an expired link rather than a file problem. */
+    isDue(file: FileInfo): boolean {
+        const chunk = this.chunkOf.get(datasetEntryKey(file));
+        if (!chunk || chunk.mintedAt === undefined) return false;
+        return this.isStale(chunk) || Date.now() >= chunk.validUntil;
     }
 
     status(file: FileInfo): DatasetFileStatus {
@@ -328,7 +385,7 @@ export class DatasetUrlCache {
  */
 export function useDatasetUrls(
     files: FileInfo[]
-): Pick<DatasetUrlCache, "getUrl" | "reportExpired" | "status"> & { version: number } {
+): Pick<DatasetUrlCache, "getUrl" | "reportExpired" | "status" | "isDue"> & { version: number } {
     const signature = files.map(datasetEntryKey).join("\u0001");
     // eslint-disable-next-line react-hooks/exhaustive-deps
     const cache = useMemo(() => new DatasetUrlCache(files), [signature]);
@@ -348,6 +405,7 @@ export function useDatasetUrls(
             reportExpired: (file: FileInfo, failedUrl?: string) =>
                 cache.reportExpired(file, failedUrl),
             status: (file: FileInfo) => cache.status(file),
+            isDue: (file: FileInfo) => cache.isDue(file),
             version,
         }),
         [cache, version]

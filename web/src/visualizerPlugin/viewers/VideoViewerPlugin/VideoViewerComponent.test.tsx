@@ -23,8 +23,7 @@ import {
     QUARANTINE_REFUSAL_STATUS,
     QUARANTINE_REFUSED_DOWNLOAD,
 } from "../../core/quarantineRefusal.testdata";
-import { DATASET_URL_DENIED_MESSAGE } from "../../core/useDatasetUrls";
-import VideoViewerComponent from "./VideoViewerComponent";
+import VideoViewerComponent, { DATASET_LINK_BLOCK } from "./VideoViewerComponent";
 
 const post = apiClient.post as jest.Mock;
 const download = downloadAsset as jest.Mock;
@@ -68,6 +67,15 @@ const dataset = (extra: any = {}) =>
 
 const videoEl = () => document.querySelector("video") as HTMLVideoElement;
 
+/** Moves the clock forward without running timers, so the minted link is due for renewal. */
+const ageLinks = (seconds: number) => {
+    const real = Date.now();
+    jest.spyOn(Date, "now").mockReturnValue(real + seconds * 1000);
+};
+
+const failWith = (code: number) =>
+    Object.defineProperty(videoEl(), "error", { configurable: true, value: { code } });
+
 beforeEach(() => {
     jest.spyOn(console, "log").mockImplementation(() => undefined);
     jest.spyOn(console, "error").mockImplementation(() => undefined);
@@ -105,6 +113,7 @@ describe("VideoViewerComponent dataset mode", () => {
         await waitFor(() => expect(videoEl()).not.toBeNull());
         expect(videoEl().src).toContain("gen=1");
         videoEl().currentTime = 12.5;
+        ageLinks(31);
         await act(async () => {
             fireEvent.error(videoEl());
         });
@@ -142,9 +151,10 @@ describe("VideoViewerComponent dataset mode", () => {
         expect(videoEl().currentTime).toBe(0);
     });
 
-    it("a second error on the re-minted link shows the failure and the denial reason", async () => {
+    it("a second error on the re-minted link shows the failure and a neutral reason", async () => {
         dataset();
         await waitFor(() => expect(videoEl()).not.toBeNull());
+        ageLinks(31);
         await act(async () => {
             fireEvent.error(videoEl());
         });
@@ -153,8 +163,47 @@ describe("VideoViewerComponent dataset mode", () => {
             fireEvent.error(videoEl());
         });
         expect(await screen.findByText(/Failed to load video file/)).toBeInTheDocument();
-        expect(screen.getByText(new RegExp(DATASET_URL_DENIED_MESSAGE))).toBeInTheDocument();
+        expect(screen.getByText(/may not be playable/)).toBeInTheDocument();
+        expect(screen.queryByText(/no longer have access/)).toBeNull();
         expect(post).toHaveBeenCalledTimes(2);
+    });
+
+    it("a decode error shows a file error and mints nothing", async () => {
+        dataset();
+        await waitFor(() => expect(videoEl()).not.toBeNull());
+        ageLinks(31);
+        failWith(3);
+        await act(async () => {
+            fireEvent.error(videoEl());
+        });
+        expect(await screen.findByText(/Failed to load video file/)).toBeInTheDocument();
+        expect(screen.getByText(/cannot decode the video/)).toBeInTheDocument();
+        expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("an error on a link that is not due for renewal shows a file error and mints nothing", async () => {
+        dataset();
+        await waitFor(() => expect(videoEl()).not.toBeNull());
+        failWith(4);
+        await act(async () => {
+            fireEvent.error(videoEl());
+        });
+        expect(await screen.findByText(/Failed to load video file/)).toBeInTheDocument();
+        expect(screen.getByText(/may not be playable/)).toBeInTheDocument();
+        expect(post).toHaveBeenCalledTimes(1);
+    });
+
+    it("mints a block of links around the opened file, not the whole dataset", async () => {
+        const many = Array.from({ length: 60 }, (_, i) => ({
+            ...clip,
+            filename: `c${i}.mp4`,
+            key: `/c${i}.mp4`,
+        }));
+        dataset({ datasetFiles: many });
+        await waitFor(() => expect(videoEl()).not.toBeNull());
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(post.mock.calls[0][1].body.keys).toHaveLength(DATASET_LINK_BLOCK);
+        expect(post.mock.calls[0][1].body.keys[0].key).toBe("/c0.mp4");
     });
 
     it("shows a refused mint as the API answered", async () => {

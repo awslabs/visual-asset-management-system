@@ -381,7 +381,7 @@ describe("DynamicViewer dataset mode", () => {
 
     it("asks the registry for dataset viewers and hands the resolved files over", async () => {
         registry().getCompatibleViewers.mockReturnValue([VIDEO]);
-        const context = { sourceQueryId: "q1" };
+        const context = { sourceId: "q1" };
         render(dataset([bare("a.mp4"), file("b.mp4")], context));
         await waitFor(() => expect(screen.getByText("viewer:video-viewer")).toBeInTheDocument());
         expect(registry().getCompatibleViewers).toHaveBeenCalledWith(

@@ -62,7 +62,8 @@ export interface DatasetContext {
     timeRange?: { startNs: string; endNs: string };
     /** Start time of each file in nanoseconds since the epoch, keyed by FileInfo.key. */
     fileStartNs?: Record<string, string>;
-    sourceQueryId?: string;
+    /** An opaque id of whatever produced the dataset; core never reads it. */
+    sourceId?: string;
 }
 
 export interface CompareModeConfig {

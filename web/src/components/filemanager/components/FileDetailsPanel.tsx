@@ -47,7 +47,7 @@ import FileMetadata from "../../metadata/FileMetadata";
 import "./FileDetailsPanel.css";
 import { isSelfPreviewable, previewFileFormats } from "../../../common/constants/fileFormats";
 import { FileInfo } from "../../../visualizerPlugin/core/types";
-import { ViewerMode } from "../../../visualizerPlugin/core/PluginRegistry";
+import { SelectionViewerMode } from "../../../visualizerPlugin/core/PluginRegistry";
 import Synonyms from "../../../synonyms";
 import { EYE_ICON_SVG } from "../../../visualizerPlugin/components/EyeIconSvg";
 import {
@@ -481,7 +481,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     const [showFileViewerModal, setShowFileViewerModal] = useState(false);
     const [modalFiles, setModalFiles] = useState<FileInfo[]>([]);
     // Which surface the viewer modal opens on: the eye opens Visualize, the compare icon Compare.
-    const [modalInitialMode, setModalInitialMode] = useState<ViewerMode>("visualize");
+    const [modalInitialMode, setModalInitialMode] = useState<SelectionViewerMode>("visualize");
     const [showRenameFileModal, setShowRenameFileModal] = useState(false);
 
     // Helper function to get files for the modal
@@ -546,7 +546,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     };
 
     // Add handler for file viewer modal with debugging
-    const handleFileViewerModal = (initialMode: ViewerMode = "visualize") => {
+    const handleFileViewerModal = (initialMode: SelectionViewerMode = "visualize") => {
         console.log("handleFileViewerModal called - current state:", {
             isMultiSelect,
             selectedItems: selectedItems.length,
