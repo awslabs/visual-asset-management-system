@@ -6,7 +6,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { FILE_INDEX_COLUMNS } from "./dslTypes";
-import SchemaExplorer, { breakable } from "./SchemaExplorer";
+import SchemaExplorer, { breakable, breakableType } from "./SchemaExplorer";
 
 const readings = {
     table: "readings",
@@ -66,6 +66,38 @@ describe("SchemaExplorer", () => {
         expect(container.textContent).toBe("a_b.c");
     });
 
+    test.each([
+        ["array<string>", ["array<", "string>"]],
+        ["map<string,array<bigint>>", ["map<", "string,", "array<", "bigint>>"]],
+        ["struct<a:int,b:string>", ["struct<", "a:int,", "b:string>"]],
+        ["bigint", ["bigint"]],
+    ])("type %s wraps only after < or , and never before a closing >", (type, pieces) => {
+        const { container } = render(<span>{breakableType(type)}</span>);
+        const spans = Array.from(container.querySelectorAll("span > span")) as HTMLElement[];
+        expect(spans.map((s) => s.textContent)).toEqual(pieces);
+        expect(container.querySelectorAll("wbr")).toHaveLength(pieces.length - 1);
+        spans.forEach((s) => expect(s.style.whiteSpace).toBe("nowrap"));
+        // No piece starts with a closing bracket: a break never leaves `>` alone on a line.
+        spans.forEach((s) => expect(s.textContent?.startsWith(">")).toBe(false));
+        expect(container.textContent).toBe(type);
+    });
+
+    test("the Type cell uses the type wrapping", () => {
+        render(
+            <SchemaExplorer
+                tables={[
+                    {
+                        table: "t",
+                        columns: [{ name: "table_names", type: "array<string>", nullable: true }],
+                    },
+                ]}
+            />
+        );
+        expandAll();
+        const cell = screen.getAllByText("array<")[0];
+        expect(cell.style.whiteSpace).toBe("nowrap");
+    });
+
     test("the Nullable header has a minimum width so it does not break mid-word", () => {
         render(<SchemaExplorer tables={[readings]} />);
         expandAll();
@@ -80,7 +112,8 @@ describe("SchemaExplorer", () => {
         expandAll();
         expect(screen.getByText("nested.a")).toBeTruthy();
         expect(screen.getByText("nested.a.b")).toBeTruthy();
-        expect(screen.getByText("array<map<string,int>>")).toBeTruthy();
+        const cells = Array.from(document.querySelectorAll("td")).map((td) => td.textContent);
+        expect(cells).toContain("array<map<string,int>>");
     });
 
     test("offers no column sorting", () => {

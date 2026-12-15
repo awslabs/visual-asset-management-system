@@ -20,7 +20,21 @@ interface ExplorerRow {
     description?: string | null;
 }
 
-/** The rows of one table: each column, then each struct field under it (to the type depth limit). */
+/**
+ * A type string that wraps only after `<` or `,`. Each piece stays on one line, so a closing `>`
+ * never ends up alone: `array<string>` is never split, and `map<string,array<bigint>>` can break
+ * after `map<` and after `string,`.
+ */
+export function breakableType(text: string): React.ReactNode {
+    const pieces = text.match(/[^<,]*[<,]|[^<,]+$/g) ?? [text];
+    return pieces.map((piece, i) => (
+        <React.Fragment key={i}>
+            {i > 0 && <wbr />}
+            <span style={{ whiteSpace: "nowrap" }}>{piece}</span>
+        </React.Fragment>
+    ));
+}
+
 /** Text that may break after an underscore, a dot or a comma, so a long name wraps at a word. */
 export function breakable(text: string): React.ReactNode {
     return (text.match(/[^_.,]+[_.,]*|[_.,]+/g) ?? [text]).map((part, i) => (
@@ -31,6 +45,7 @@ export function breakable(text: string): React.ReactNode {
     ));
 }
 
+/** The rows of one table: each column, then each struct field under it (to the type depth limit). */
 function rowsOf(table: DataCatalogSchemaTable): ExplorerRow[] {
     const byName = new Map(table.columns.map((column) => [column.name, column]));
     return columnPaths(table).map((entry) => {
@@ -107,9 +122,7 @@ export default function SchemaExplorer({
                                     header: "Type",
                                     minWidth: 120,
                                     cell: (row: ExplorerRow) => (
-                                        <span style={{ overflowWrap: "break-word" }}>
-                                            {breakable(row.type)}
-                                        </span>
+                                        <span>{breakableType(row.type)}</span>
                                     ),
                                 },
                                 {
