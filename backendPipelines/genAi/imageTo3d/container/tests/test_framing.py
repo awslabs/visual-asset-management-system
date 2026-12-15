@@ -60,6 +60,22 @@ class TestResizeForeground:
         loose = framing.resize_foreground(_cutout(box=(0, 0, 10, 10)), 0.3)
         assert loose.width > tight.width
 
+    def test_a_frame_over_the_pixel_cap_is_refused_before_it_is_allocated(self):
+        # 8600 x 2000 passes the input check (17 MP) but pads to 10117 x 10117 (102 MP) at 0.85.
+        wide = Image.fromarray(np.full((2000, 8600, 4), 255, dtype=np.uint8))
+        with pytest.raises(framing.FramingError, match="at most 100000000 pixels"):
+            framing.resize_foreground(wide, 0.85)
+
+    def test_a_small_ratio_cannot_inflate_the_frame_past_the_cap(self):
+        with pytest.raises(framing.FramingError, match="at most 100000000 pixels"):
+            framing.resize_foreground(_cutout(size=512, box=(0, 0, 500, 500)), 0.01)
+
+    def test_a_frame_at_the_pixel_cap_is_accepted(self, monkeypatch):
+        import preprocess
+        monkeypatch.setattr(preprocess, "MAX_TOTAL_PIXELS", 100 * 100)
+        framed = framing.resize_foreground(_cutout(size=200, box=(0, 0, 85, 85)), 0.85)
+        assert framed.width * framed.height <= 100 * 100
+
     def test_a_fully_transparent_cutout_is_rejected(self):
         blank = Image.fromarray(np.zeros((64, 64, 4), dtype=np.uint8))
         with pytest.raises(framing.FramingError, match="fully transparent"):
