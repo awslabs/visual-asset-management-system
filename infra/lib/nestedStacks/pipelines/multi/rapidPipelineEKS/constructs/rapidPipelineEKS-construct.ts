@@ -35,6 +35,7 @@ import {
     buildVamsExecuteRapidPipelineEKSFunction,
 } from "../lambdaBuilder/rapidPipelineEKSFunctions";
 import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
+import { limitServiceLinkedRoleCreation } from "../../../../../helper/serviceLinkedRoleScope";
 
 export interface RapidPipelineEKSConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -117,6 +118,24 @@ export class RapidPipelineEKSConstruct extends Construct {
                   ]
                 : undefined,
         });
+
+        // The cluster creation role may create the service-linked roles of Amazon EKS and of its managed
+        // node groups, and no other. The CDK grants iam:CreateServiceLinkedRole on every resource with no
+        // service condition.
+        const creationRolePolicy = cluster.node
+            .findAll()
+            .find(
+                (c) =>
+                    c instanceof iam.Policy && c.node.path.endsWith("/CreationRole/DefaultPolicy")
+            );
+        if (!creationRolePolicy) {
+            throw new Error("The EKS cluster creation role policy was not found");
+        }
+        const eksServicePrincipal = Service("EKS").PrincipalString;
+        limitServiceLinkedRoleCreation(creationRolePolicy as iam.Policy, [
+            eksServicePrincipal,
+            eksServicePrincipal.replace(/^eks\./, "eks-nodegroup."),
+        ]);
 
         // A private Kubernetes API endpoint is reached over the cluster's cross-account network
         // interfaces inside the VPC, so the pipeline Lambdas' security groups have to be admitted on
