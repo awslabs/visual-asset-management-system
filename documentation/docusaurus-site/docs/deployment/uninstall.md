@@ -24,7 +24,7 @@ vams_stack_resources() {
     STACKS="$1"
     while [ -n "${STACKS}" ]; do
         NEXT=""
-        for STACK in ${STACKS}; do
+        for STACK in $(echo "${STACKS}"); do
             LEVEL=$(aws cloudformation list-stack-resources \
                 --stack-name "${STACK}" \
                 --query 'StackResourceSummaries[].[ResourceType,PhysicalResourceId]' \
