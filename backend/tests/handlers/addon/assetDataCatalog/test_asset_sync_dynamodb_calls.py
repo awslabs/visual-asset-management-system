@@ -108,6 +108,8 @@ def _run_every_enable_case(world, monkeypatch):
     module = world.module
     monkeypatch.setenv("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL", enable_cases.LAUNCHER_URL)
     monkeypatch.setattr(module, "run_preflight", MagicMock(return_value=enable_cases.PreflightResult(True, None)))
+    # the coverage diff's own calls are held to the grant by test_coverage_diff_calls_only_the_granted_dynamodb_actions
+    monkeypatch.setattr(module, "run_coverage_diff", MagicMock(return_value=enable_cases.NOTHING_LAUNCHED))
     monkeypatch.setattr(module.assetLocations, "index_ready", lambda *args, **kwargs: True)
     module.assetLocations._nested_cache.clear()
     world.seed_registration()
@@ -193,3 +195,54 @@ def test_enable_reads_registration_and_location_index(recorded, monkeypatch):
     _run_every_enable_case(world, monkeypatch)
     assert ("s3AssetBuckets", "Query") in calls
     assert ("asset/index/AssetLocationGSI", "Query") in calls
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The coverage diff (Task 44a) runs inside asset sync and inside the sweep, so its calls are held to this role.
+# --------------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def diff_recorded(data_catalog_env, prune_stub):
+    from unittest.mock import MagicMock
+
+    from backend.backend.handlers.addon.assetDataCatalog.dataCatalogCoverageDiff import CoverageContext
+    from backend.tests.handlers.addon.assetDataCatalog.dataCatalogSubscriberHarness import launch_ctx
+
+    env = data_catalog_env
+    calls = set()
+    state = Recorder(env.state_table, "catalogState", calls)
+    ctx = CoverageContext(env.s3, state, Recorder(env.asset_table, "asset", calls),
+                          Recorder(env.bucket_table, "s3AssetBuckets", calls), MagicMock(),
+                          "assetDataCatalogPrune", launch_ctx())
+    ctx.launch_ctx.state_table = state
+    return ctx, calls
+
+
+def test_coverage_diff_calls_only_the_granted_dynamodb_actions(diff_recorded, mocker):
+    from backend.backend.handlers.addon.assetDataCatalog.dataCatalogCoverageDiff import run_coverage_diff
+    from backend.tests.handlers.addon.assetDataCatalog import test_dataCatalogCoverageDiff as cases
+    from backend.tests.handlers.addon.assetDataCatalog.dataCatalogSubscriberHarness import (
+        UPLOAD_STAMP, archive_object, put_object, seed_data_catalog_asset, seed_file_record, seed_table_record)
+
+    ctx, calls = diff_recorded
+    # a changed file, a removed one (archived and gone), a row with no part, and a burst past the threshold
+    put_object("a1/a.csv", b"new", UPLOAD_STAMP)
+    seed_file_record("/a.csv", "v0", hints={"sourceSize": 1, "sourceETag": '"old"',
+                                            "sourceLastModified": "2026-11-06T10:00:00Z"})
+    put_object("a1/arch.csv", b"x", UPLOAD_STAMP)
+    archive_object("a1/arch.csv")
+    seed_file_record("/arch.csv", "v1")
+    seed_file_record("/gone.csv", "v1")
+    seed_table_record("t", "aaaaaaaaaaaa")
+    cases.seed_listed_file("/b.csv", "vb", ("t",))
+    seed_data_catalog_asset(coverageCheckDue=True)
+    run_coverage_diff(ctx, "db1", "a1", "a1/")
+    for index in range(21):
+        put_object(f"a1/burst{index:02d}.csv", b"x", UPLOAD_STAMP)
+    run_coverage_diff(ctx, "db1", "a1", "a1/")
+    ungranted = sorted((table, action) for table, action in calls if action not in ASSET_SYNC_GRANTS.get(table, set()))
+    assert not ungranted, f"the coverage diff makes calls the asset sync role is not granted: {ungranted}"
+    # control: the recorder sees all three tables and the location index
+    assert {"catalogState", "asset", "s3AssetBuckets", "asset/index/AssetLocationGSI"} <= {t for t, _a in calls}
+    assert {("catalogState", "Query"), ("catalogState", "UpdateItem"), ("catalogState", "DeleteItem"),
+            ("catalogState", "GetItem")} <= calls

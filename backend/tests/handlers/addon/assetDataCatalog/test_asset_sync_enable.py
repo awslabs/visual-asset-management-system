@@ -18,6 +18,7 @@ from botocore.exceptions import ClientError
 
 from backend.backend.handlers.addon.assetDataCatalog import (  # noqa: F401 - imported at collection, as the shells do
     assetDataCatalogAssetSync, dataCatalogFileRouting, dataCatalogKeys, dataCatalogState)
+from backend.backend.handlers.addon.assetDataCatalog.dataCatalogCoverageDiff import CoverageResult
 from backend.backend.handlers.addon.assetDataCatalog.dataCatalogPreflight import PreflightResult
 from backend.tests.handlers.addon.assetDataCatalog import assetSyncWorld as w
 
@@ -28,6 +29,7 @@ SCHEMA = {"schemaVersion": 1, "tables": [{
     "name": "imu", "source": "extract", "location": "bag/", "format": "mcap", "match": ["bag/*.mcap"],
     "columns": [{"name": "t_ns", "type": "bigint", "nullable": False, "description": "", "role": "eventTime"}]}]}
 LAUNCHER_URL = "https://sqs.us-east-1.amazonaws.com/123456789012/test-launcher"
+NOTHING_LAUNCHED = CoverageResult("ran", 0, False, 0, 0, [], False)
 
 
 def deliver(world, *bodies):
@@ -93,6 +95,7 @@ def enable(asset_sync, monkeypatch):
     world.seed_registration()
     world.seed_asset(bucketId="b1", assetLocation={"Key": ROOT})
     monkeypatch.setattr(world.module, "run_preflight", MagicMock(return_value=PreflightResult(True, None)))
+    monkeypatch.setattr(world.module, "run_coverage_diff", MagicMock(return_value=NOTHING_LAUNCHED))
     world.script = S3(world)
     monkeypatch.setenv("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL", LAUNCHER_URL)
     return world
@@ -358,14 +361,37 @@ def test_unchanged_catalog_reregisters_the_tables_and_the_partition(enable):
     assert descriptor["InputFormat"] == "in" and descriptor["Columns"] == [{"Name": "c", "Type": "string"}]
     record = enable.record()
     assert "commitLeaseOwner" not in record, "the lease is released"
-    assert record["state"] == "enabling" and record["generation"] == 6
+    assert record["state"] == "enabled" and record["generation"] == 7   # enabling (6), then enabled (7)
+    assert launches(enable) == []                                       # SC-04: nothing changed, no run
 
 
-def test_reregistration_sends_one_reconcile_run_to_find_the_differences(enable):
+def test_reregistration_runs_the_coverage_diff_once_on_the_stored_root_and_launches_nothing_itself(enable):
     seed_catalogued(enable)
+    assert enable.module.reconcile_asset("db1", "a1") == "reregistered"
+    [call] = enable.module.run_coverage_diff.call_args_list
+    context = call.args[0]
+    assert call.args[1:] == ("db1", "a1", ROOT)
+    assert context.launch_ctx.queue_url == LAUNCHER_URL and context.prune_function_name == "assetDataCatalogPrune"
+    assert (context.asset_table, context.bucket_table, context.state_table) == (
+        enable.asset_table, enable.bucket_table, enable.state_table)
+    assert launches(enable) == [] and not enable.glue.delete_table.called
+    assert enable.record()["state"] == "enabled"
+
+
+def test_reregistration_diff_runs_after_the_lease_is_released(enable):
+    seed_catalogued(enable)
+    seen = []
+    enable.module.run_coverage_diff.side_effect = lambda *args: seen.append("commitLeaseOwner" in enable.record()) \
+        or NOTHING_LAUNCHED
     enable.module.reconcile_asset("db1", "a1")
-    assert [reason for reason, _ in launches(enable)] == ["reconcile"]
-    assert not enable.glue.delete_table.called
+    assert seen == [False]
+
+
+def test_reregistration_with_a_failing_diff_stays_enabling_and_is_redelivered(enable):
+    seed_catalogued(enable)
+    enable.module.run_coverage_diff.side_effect = RuntimeError("prune is down")
+    assert failed_ids(deliver(enable, w.reconcile_body())) == ["m1"]
+    assert enable.record()["state"] == "enabling" and "commitLeaseOwner" not in enable.record()
 
 
 def test_the_lease_is_taken_before_glue_and_released_after(enable, monkeypatch):
@@ -631,12 +657,11 @@ def test_a_removed_asset_reenabled_clears_the_old_markers(enable):
                     pendingWholeAssetRunId="old", pendingWholeAssetReason="reconcile", pendingSince="2026-11-07T09:00:00Z")
     enable.module.reconcile_asset("db1", "a1")
     record = enable.record()
-    assert record["state"] == "enabling"
+    assert record["state"] == "enabled"
     for attribute in ("deregisterCause", "failureReason"):
         assert attribute not in record
-    # the stale pending run does not absorb the new one
-    assert [reason for reason, _ in launches(enable)] == ["reconcile"]
-    assert record["pendingWholeAssetRunId"] == launches(enable)[0][1]
+    # the stale pending run is gone and no run is needed: the diff found nothing
+    assert "pendingWholeAssetRunId" not in record and launches(enable) == []
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -651,7 +676,27 @@ def test_a_delete_marked_file_index_part_is_restored_by_prune(enable, prune_stub
                                     "generationSeen": None}]
     head = enable.s3.head_object.call_args.kwargs
     assert head["Key"] == ROOT + "catalog/tables/file_index/0123456789ab/part-all-00000.parquet"
-    assert [reason for reason, _ in launches(enable)] == ["reconcile"]
+    assert launches(enable) == [] and enable.module.run_coverage_diff.call_count == 1
+    assert enable.record()["state"] == "enabled"
+
+
+def test_a_restore_that_records_a_whole_asset_run_sends_it_and_skips_the_diff(enable, prune_stub):
+    seed_catalogued(enable)
+    enable.script.index_part_current = False
+    prune_stub.outcome = "pendingRecorded"
+    original = prune_stub.__call__
+
+    def record_the_run(lambda_client, function_name, payload):    # the prune function records it, as it does live
+        enable.state_table.update_item(
+            Key=dataCatalogState.catalog_state_key("db1", "a1", dataCatalogState.ASSET_RECORD_KEY),
+            UpdateExpression="SET pendingWholeAssetRunId = :r, pendingWholeAssetReason = :why, pendingSince = :s",
+            ExpressionAttributeValues={":r": "0a1b2c3d" * 4, ":why": "reconcile", ":s": "2026-01-01T00:00:00Z"})
+        return original(lambda_client, function_name, payload)
+
+    enable.module.dataCatalogFileRouting.invoke_prune = record_the_run
+    assert enable.module.reconcile_asset("db1", "a1") == "reregistered"
+    assert not enable.module.run_coverage_diff.called and [r for r, _ in launches(enable)] == ["reconcile"]
+    assert enable.record()["state"] == "enabling"
 
 
 def test_prune_runs_after_the_lease_is_released(enable, prune_stub):
@@ -710,8 +755,8 @@ def test_new_glue_database_reregisters_an_enabled_asset(enable):
     assert deliver(enable, w.reconcile_body())["batchItemFailures"] == []
     assert enable.glue.create_table.call_count == 1
     record = enable.record()
-    assert record["catalogInstanceId"] == "2026-01-01T00:00:00Z" and record["state"] == "enabling"
-    assert [reason for reason, _ in launches(enable)] == ["reconcile"]
+    assert record["catalogInstanceId"] == "2026-01-01T00:00:00Z" and record["state"] == "enabled"
+    assert launches(enable) == [] and enable.module.run_coverage_diff.call_count == 1
 
 
 def test_the_same_glue_database_changes_nothing(enable):
@@ -749,7 +794,7 @@ def test_readd_during_deregistration_converges(enable, monkeypatch):
 
     monkeypatch.setattr(dataCatalogState, "get_asset_record", read)
     assert enable.module.reconcile_asset("db1", "a1") == "reregistered"
-    assert enable.record()["generation"] == 7 and enable.record()["state"] == "enabling"
+    assert enable.record()["generation"] == 8 and enable.record()["state"] == "enabled"
     assert len(calls) >= 2
 
 

@@ -57,7 +57,8 @@ from common.workflows.triggerMatching import GLOBAL_DATABASE
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
 from customLogging.logger import safeLogger
 
-from . import dataCatalogFileRouting, dataCatalogState
+from . import dataCatalogFileRouting, dataCatalogLaunches, dataCatalogState
+from .dataCatalogCoverageDiff import CoverageContext, run_coverage_diff
 from models.addon.assetDataCatalog import DataCatalogSchemaError, parse_catalog_schema_bytes
 
 from .catalogLaunch import build_abort_event
@@ -612,8 +613,10 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
       ``schemaChange`` when ``schema.json`` changed, ``reconcile`` when the stored tables cannot be reused or the
       ``catalog/`` files were archived), or a pending run already covers it. The run's commit sets ``enabled``.
     * ``reregistered``: the stored Glue tables and the ``file_index`` partition were registered again from the
-      kept rows, and a whole-asset ``reconcile`` run was sent to find what changed while the asset was off. A run
-      over unchanged files extracts nothing. Task 44a's coverage diff replaces that run."""
+      kept rows, and the coverage diff (Task 44a) ran to find what changed while the asset was off: it launches
+      single-file runs (or one coalesced run) for changed files and removes what is gone, so an asset that did not
+      change ends ``enabled`` with no run. When the ``file_index`` part had to be restored and the prune function
+      recorded a whole-asset run instead, that run is sent and its commit sets ``enabled``."""
     instance_id = dataCatalogState.current_catalog_instance_id(
         clients.glue, os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"])
     state = (record or {}).get("state")
@@ -697,8 +700,19 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
     if not _index_part_is_current(clients.s3, bucket, f"{asset_root}{index_location}{FILE_INDEX_PART}"):
         if _restore_index_part(clients, database_id, asset_id):
             return RESULT_REREGISTERED
-    _send_run(clients, database_id, asset_id, "reconcile")
+    # The lease is released: the diff's prune calls take it themselves. Files that changed while the add-on was off
+    # get single-file runs (or one coalesced run); an asset that did not change ends ``enabled`` with no run.
+    run_coverage_diff(_coverage_context(clients), database_id, asset_id, asset_root)
+    _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED)
     return RESULT_REREGISTERED
+
+
+def _coverage_context(clients: AssetSyncClients) -> CoverageContext:
+    return CoverageContext(
+        clients.s3, clients.state_table, clients.asset_table, clients.bucket_table, clients.lambda_client,
+        os.environ["ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME"],
+        dataCatalogLaunches.LaunchContext(clients.sqs, os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"],
+                                          clients.state_table, _now_epoch(), set()))
 
 
 
