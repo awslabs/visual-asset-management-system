@@ -386,11 +386,11 @@ List the VAMS API routes (and the HTTP methods on each) the current user is auth
 vamscli auth routes allowed [OPTIONS]
 ```
 
-| Option              | Type | Required | Description                                                                                        |
-| ------------------- | ---- | -------- | -------------------------------------------------------------------------------------------------- |
-| `-d, --database-id` | TEXT | No       | Decide each route with a `{databaseId}` segment for this database (`GLOBAL` accepted without `-a`) |
-| `-a, --asset-id`    | TEXT | No       | Also decide `{assetId}` segments for this asset; requires `--database-id`                          |
-| `--json-output`     | FLAG | No       | Output raw JSON response (a scoped answer carries `scope`)                                         |
+| Option              | Type | Required | Description                                                                                                             |
+| ------------------- | ---- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `-d, --database-id` | TEXT | No       | Decide each route with a `{databaseId}` segment, and `POST /assets`, for this database (`GLOBAL` accepted without `-a`) |
+| `-a, --asset-id`    | TEXT | No       | Also decide `{assetId}` segments for this asset; requires `--database-id`                                               |
+| `--json-output`     | FLAG | No       | Output raw JSON response (a scoped answer carries `scope`)                                                              |
 
 ```bash
 vamscli auth routes allowed
