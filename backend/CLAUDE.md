@@ -266,7 +266,7 @@ backend/
 │   │   │                                           #   copy_s3_object_repeat_safe (final upload/output copy, #1848)
 │   │   ├── largeObjectCopy.py                      # Large object copy engine: settings, part planner, job/batch rows, exactly-once batch report, cancel, ingestion hold
 │   │   ├── zipDownloads.py                         # Download as Zip: job status machine (conditional terminal writes), keys under vams.preparedDownloads/, request ids, archive names, finalization rules, job-prefix cleanup
-│   │   ├── s3MetadataKeys.py, s3PathPatterns.py    # Canonical S3 keys, .previewFile. patterns + select_newest_preview_file (mirror web/src/common/constants/fileFormats.ts)
+│   │   ├── s3MetadataKeys.py, s3PathPatterns.py    # Canonical S3 keys, .previewFile. patterns + select_newest_preview_file (mirror web/src/common/constants/fileFormats.ts), init markers (is_init_marker)
 │   │   ├── searchAuthzFilter.py                    # Asset GET policy lines -> OpenSearch upper/lower bound filters per search index (pure)
 │   │   ├── dynamoDbMetadataKeys.py                 # Reserved DynamoDB metadata keys
 │   │   ├── assetHistory.py, syncTracking.py        # Best-effort history / outbound-sync writers

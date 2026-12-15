@@ -110,6 +110,11 @@ def file_record_key(relative_file_key: str, version_id: str) -> str:
     return f"FILE#{_sha1_hex(_require_canonical(relative_file_key))}#{_require_version_id(version_id)}"
 
 
+def file_record_prefix(relative_file_key: str) -> str:
+    """The prefix every ``FILE#`` row of one path starts with (``FILE#{sha1(path)}#``), whatever the version."""
+    return f"FILE#{_sha1_hex(_require_canonical(relative_file_key))}#"
+
+
 def claim_record_key(relative_file_key: str, version_id: str, schema_hash: str) -> str:
     if not isinstance(schema_hash, str) or not _SCHEMA_HASH.fullmatch(schema_hash):
         raise ValueError("schema_hash must be 64 lower-case hex characters")

@@ -170,6 +170,41 @@ Two routes serve a query that has `SUCCEEDED`. Both belong to the user who start
 -   **Slow pages.** A results read that does not come back in time, or that Athena fails on its side, is repeated once with the same token and half as many rows (never fewer than the page's skip); a page that is too wide for one read therefore comes back smaller instead of failing every time. The read is repeated only while the request's time budget has room.
 -   **503.** The API answers 503 `Service unavailable` when Athena, DynamoDB or the quarantine state cannot be read in time, or when the assets of a page cannot be decided in full (a page is then never served unfiltered). Repeat the call.
 
+## How file changes reach the catalog
+
+A file subscriber reads the S3 events that bucket sync forwards for catalog-enabled buckets and decides what each one means for the catalog. It looks at what the file is now, not at the event name: a file that is current is launched, a file that was archived has its catalog rows marked archived, and a file whose last version was deleted has its rows removed.
+
+| Change                                                                                                                                   | What the catalog does                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| A file is uploaded, copied, moved, renamed, restored from the archive, reverted, or written by any workflow other than the catalog's own | A single-file run for the file's current version.                                                                                   |
+| A file is archived                                                                                                                       | The file's catalog rows are marked archived. The next whole-asset run leaves them out.                                              |
+| A file's last version is deleted                                                                                                         | The file's catalog rows are removed.                                                                                                |
+| A file is archived or deleted and the asset itself was archived first                                                                    | Nothing. The asset is no longer catalogued, so there is nothing to keep in step.                                                    |
+| `catalog/schema.json` changes                                                                                                            | A whole-asset run, unless the schema's hash equals the one the catalog already holds.                                               |
+| Only the file's metadata changes (for example its primary type)                                                                          | Nothing.                                                                                                                            |
+| The catalog writes under `catalog/` (parts, the file index, `schema.json`)                                                               | Nothing. The catalog's own writes carry the catalog workflow's stamp, so they never start another run.                              |
+| Someone else writes, replaces or deletes a part file in a table's current folder                                                         | The affected source files are launched again (`catalogEdit`), or the file index is restored, or the next reconcile checks coverage. |
+| A file in a table folder you supplied (`catalog/tables/{table}/`) is added, replaced or removed                                          | The file is catalogued as a source file of its own, or its rows are dropped.                                                        |
+
+A key is catalogued under its exact name. A space, `+`, `%`, `#` or a non-ASCII character in a file name or folder name does not change which file the catalog holds, and two names that differ only by such a character stay two files.
+
+These changes are left out, and the subscriber counts each one under its own name in a `dataCatalogMetrics` log line so you can see how often it happens:
+
+-   A file whose path in the asset has an empty folder name (`a//b.csv`, metric `emptySegment`) or a `.` or `..` folder name (`nonCanonicalPath`). These names cannot be told apart from another file's.
+-   A version written by relocating the asset's folder (`relocatedVersion`). The same bytes were already routed at their old key.
+-   A file in a location that more than one asset claims (`ambiguousLocation`).
+-   Every file of a bucket registration that is not connected (`bucketNotConnected`).
+-   Preview companions, folders such as `preview/`, and staged uploads (`pathSkip`).
+-   A file the subscriber cannot place in any asset (`unboundKey`), or whose asset does not have the Data Catalog capability or is not enabled (`assetNotIndexable`).
+
+### Bursts and coalescing
+
+More than 20 single-file launches for one asset in a 60-second window become one whole-asset run (`coalesced`). The window starts at the first launch and restarts when it is older than 60 seconds, so a burst that spans several queue batches is counted as one. A file written by another workflow counts as a whole burst on its own, so a workflow that writes several output files coalesces from its second file. When a file is overwritten many times, only its current version is launched, once for each delivery batch.
+
+A change that arrives while a whole-asset run is pending, and before that run has listed the asset, is absorbed by it: nothing is launched for it and it does not count in the window. The files a folder import finds are absorbed the same way, and an imported file whose current version the catalog already holds starts no run (`importAlreadyCataloged`).
+
+A record the subscriber cannot read, because a registration lookup or an S3 read failed, goes back to the queue and is tried again. Removals for one asset are sent to the prune function in one call per delivery batch.
+
 ## Troubleshooting a stopped run
 
 A catalog run that was stopped, or that timed out, ends without its pipeline end step. Its files stay claimed for up to 6 hours (the claim expiry), so a run started in that time reports them as `skippedClaimed` and marks the asset for the coverage check. The stopped run no longer counts against the 20 runs an asset may have working after the same 6 hours. The reconcile sweep releases the claims and deletes the run's folders sooner once it runs; to catalog the files at once, start a reprocess after the claim expiry.

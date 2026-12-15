@@ -113,6 +113,10 @@ DELIBERATE_DEPARTURES = {
     ("handlers/osVectorSearch/systemWorkflowLauncher.py", "invoke_config"),
     # The same executeWorkflowV2 Invoke, issued per catalog launch message (not idempotent).
     ("handlers/addon/assetDataCatalog/catalogLauncher.py", "invoke_config"),
+    # The file subscriber's prune invoke waits for the callee's run and delivers once per attempt: the queue
+    # redelivers a failed record, and a botocore retry after a read timeout would start a second prune beside the
+    # first.
+    ("handlers/addon/assetDataCatalog/assetDataCatalogFileSync.py", "invoke_config"),
     # The query lifecycle handler answers inside the API's 29 s, so no client may wait for the SDK's 60 s timeouts
     # or five adaptive attempts. Its Athena clients make one attempt with short timeouts (the handler repeats a lost
     # start itself, under the same client token, and answers an Athena TooManyRequestsException as the 429 it is),
