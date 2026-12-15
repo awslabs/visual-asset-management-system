@@ -98,6 +98,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Potree viewer on a file an earlier step wrote** — The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step of the same run wrote, fails the step with a message that the file is not an asset file yet and has no viewer data location, instead of a `not enough values to unpack` error. (issue #2700)
 -   **OpenSearch service-linked role grant limited to its service** — With provisioned Amazon OpenSearch Service, the custom resource role that creates the OpenSearch service-linked role is allowed `iam:CreateServiceLinkedRole` only with `iam:AWSServiceName` set to the OpenSearch service principal; the policy updates in place and the role is created as before.
 -   **File versions actions readable on a laptop screen** — The file versions table's Download, View and Revert To are icon buttons in each row, where at about 1280 px their labels wrapped one letter per line; each is still disabled for the same reasons and still says why. (issue #2322)
+-   **GR00T base model license** — The GR00T fine-tuning pipeline page, `NOTICE.md` and the Notices page name the `nvidia/GR00T-N1.5-3B` license as the NVIDIA License, which allows research or evaluation use only, for the model and the checkpoints fine-tuned from it. (issue #2763)
 
 **Other changes:**
 
