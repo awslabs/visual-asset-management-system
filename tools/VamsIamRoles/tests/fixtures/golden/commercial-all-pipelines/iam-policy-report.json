@@ -105,6 +105,76 @@
       ],
       "identityPolicyStatements": [
         {
+          "Action": "bedrock-agentcore:InvokeAgentRuntime",
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/PipelineBuilder/CadStepAgentBuilderNestedStack/CadStepAgentPipeline/CadStepAgentAgentCore/Runtime.AgentRuntimeArn)",
+            "(vams-core-example-us-east-1/PipelineBuilder/CadStepAgentBuilderNestedStack/CadStepAgentPipeline/CadStepAgentAgentCore/Runtime.AgentRuntimeArn)/runtime-endpoint/*"
+          ]
+        },
+        {
+          "Action": [
+            "ssm:GetParameter",
+            "ssm:GetParameters",
+            "ssm:GetParametersByPath"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames",
+            "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNames/*"
+          ]
+        },
+        {
+          "Action": "ssm:GetParameters",
+          "Effect": "Allow",
+          "Resource": "arn:aws:ssm:us-east-1:111111111111:parameter/vams-example-us-east-1/resourceNamesChunks/*"
+        },
+        {
+          "Action": [
+            "states:SendTaskSuccess",
+            "states:SendTaskFailure"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:states:us-east-1:111111111111:*"
+        },
+        {
+          "Action": [
+            "ec2:AssignPrivateIpAddresses",
+            "ec2:CreateNetworkInterface",
+            "ec2:DeleteNetworkInterface",
+            "ec2:UnassignPrivateIpAddresses"
+          ],
+          "Condition": {
+            "Null": {
+              "lambda:SourceFunctionArn": "false"
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "DenyEniChangesByFunctionCode"
+        }
+      ],
+      "managedPolicyArns": [
+        "arn:(PARTITION):iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+        "arn:(PARTITION):iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+      ],
+      "managedPolicyStatements": [],
+      "missing": true,
+      "roleConstructPath": "vams-core-example-us-east-1/PipelineBuilder/CadStepAgentBuilderNestedStack/CadStepAgentPipeline/invokeAgentRuntime/ServiceRole",
+      "roleName": "missing role"
+    },
+    {
+      "assumeRolePolicy": [
+        {
+          "Action": "sts:AssumeRole",
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "lambda.amazonaws.com"
+          }
+        }
+      ],
+      "identityPolicyStatements": [
+        {
           "Action": "codebuild:StartBuild",
           "Effect": "Allow",
           "Resource": "(vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/CogConvertCodeBuild/CodeBuild-CogConvert/Resource.Arn)"
@@ -494,6 +564,332 @@
       "managedPolicyStatements": [],
       "missing": true,
       "roleConstructPath": "vams-core-example-us-east-1/PipelineBuilder/CogConvertBuilderNestedStack/CogConvertPipeline/pipelineEnd/ServiceRole",
+      "roleName": "missing role"
+    },
+    {
+      "assumeRolePolicy": [
+        {
+          "Action": "sts:AssumeRole",
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "ecs-tasks.amazonaws.com"
+          }
+        }
+      ],
+      "identityPolicyStatements": [
+        {
+          "Action": [
+            "s3:PutObject",
+            "s3:GetObject",
+            "s3:ListBucket",
+            "s3:DeleteObject",
+            "s3:GetObjectVersion"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetBucket/Resource.Arn)",
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetBucket/Resource.Arn)/*"
+          ]
+        },
+        {
+          "Action": [
+            "s3:PutObject",
+            "s3:GetObject",
+            "s3:ListBucket",
+            "s3:DeleteObject"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/PipelineBuilder/CosmosBuilderNestedStack/CosmosCommon/CosmosModelCacheBucket/Resource.Arn)",
+            "(vams-core-example-us-east-1/PipelineBuilder/CosmosBuilderNestedStack/CosmosCommon/CosmosModelCacheBucket/Resource.Arn)/*"
+          ]
+        },
+        {
+          "Action": [
+            "s3:GetObject",
+            "s3:PutObject",
+            "s3:DeleteObject"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource.Arn)",
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource.Arn)/*"
+          ]
+        },
+        {
+          "Action": "s3:ListBucket",
+          "Effect": "Allow",
+          "Resource": "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource.Arn)"
+        },
+        {
+          "Action": [
+            "elasticfilesystem:ClientMount",
+            "elasticfilesystem:ClientWrite",
+            "elasticfilesystem:ClientRootAccess"
+          ],
+          "Effect": "Allow",
+          "Resource": "(vams-core-example-us-east-1/PipelineBuilder/CosmosBuilderNestedStack/CosmosCommon/CosmosModelEfs/Resource.Arn)"
+        }
+      ],
+      "managedPolicyArns": [
+        "arn:(PARTITION):iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy",
+        "arn:(PARTITION):iam::aws:policy/AWSXrayWriteOnlyAccess"
+      ],
+      "managedPolicyStatements": [],
+      "missing": true,
+      "roleConstructPath": "vams-core-example-us-east-1/PipelineBuilder/CosmosBuilderNestedStack/CosmosPredictPipeline/CosmosContainerJobRole",
+      "roleName": "missing role"
+    },
+    {
+      "assumeRolePolicy": [
+        {
+          "Action": "sts:AssumeRole",
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "ecs-tasks.amazonaws.com"
+          }
+        }
+      ],
+      "identityPolicyStatements": [
+        {
+          "Action": [
+            "s3:PutObject",
+            "s3:GetObject",
+            "s3:ListBucket",
+            "s3:GetObjectVersion"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetBucket/Resource.Arn)",
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetBucket/Resource.Arn)/*"
+          ]
+        },
+        {
+          "Action": [
+            "s3:PutObject",
+            "s3:GetObject",
+            "s3:ListBucket"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/PipelineBuilder/ImageTo3dBuilderNestedStack/ImageTo3dCommon/ImageTo3dModelCacheBucket/Resource.Arn)",
+            "(vams-core-example-us-east-1/PipelineBuilder/ImageTo3dBuilderNestedStack/ImageTo3dCommon/ImageTo3dModelCacheBucket/Resource.Arn)/*"
+          ]
+        },
+        {
+          "Action": [
+            "s3:GetObject",
+            "s3:PutObject"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource.Arn)",
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource.Arn)/*"
+          ]
+        },
+        {
+          "Action": "s3:ListBucket",
+          "Effect": "Allow",
+          "Resource": "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource.Arn)"
+        },
+        {
+          "Action": [
+            "elasticfilesystem:ClientMount",
+            "elasticfilesystem:ClientWrite",
+            "elasticfilesystem:ClientRootAccess"
+          ],
+          "Effect": "Allow",
+          "Resource": "(vams-core-example-us-east-1/PipelineBuilder/ImageTo3dBuilderNestedStack/ImageTo3dCommon/ImageTo3dModelEfs/Resource.Arn)"
+        }
+      ],
+      "managedPolicyArns": [
+        "arn:(PARTITION):iam::aws:policy/AWSXrayWriteOnlyAccess"
+      ],
+      "managedPolicyStatements": [],
+      "missing": true,
+      "roleConstructPath": "vams-core-example-us-east-1/PipelineBuilder/ImageTo3dBuilderNestedStack/ImageTo3dPipeline/ImageTo3dContainerJobRole",
+      "roleName": "missing role"
+    },
+    {
+      "assumeRolePolicy": [
+        {
+          "Action": "sts:AssumeRole",
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "ecs-tasks.amazonaws.com"
+          }
+        }
+      ],
+      "identityPolicyStatements": [
+        {
+          "Action": [
+            "s3:GetObject*",
+            "s3:GetBucket*",
+            "s3:List*",
+            "s3:DeleteObject*",
+            "s3:PutObject",
+            "s3:PutObjectLegalHold",
+            "s3:PutObjectRetention",
+            "s3:PutObjectTagging",
+            "s3:PutObjectVersionTagging",
+            "s3:Abort*"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetBucket/Resource.Arn)",
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetBucket/Resource.Arn)/*"
+          ]
+        },
+        {
+          "Action": [
+            "s3:GetObject*",
+            "s3:GetBucket*",
+            "s3:List*",
+            "s3:DeleteObject*",
+            "s3:PutObject",
+            "s3:PutObjectLegalHold",
+            "s3:PutObjectRetention",
+            "s3:PutObjectTagging",
+            "s3:PutObjectVersionTagging",
+            "s3:Abort*"
+          ],
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource.Arn)",
+            "(vams-core-example-us-east-1/StorageResourcesBuilder/AssetAuxiliaryBucket/Resource.Arn)/*"
+          ]
+        },
+        {
+          "Action": [
+            "states:SendTaskSuccess",
+            "states:SendTaskFailure",
+            "states:SendTaskHeartbeat"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:aws:states:us-east-1:111111111111:*"
+        },
+        {
+          "Action": [
+            "elasticfilesystem:ClientMount",
+            "elasticfilesystem:ClientWrite"
+          ],
+          "Condition": {
+            "StringEquals": {
+              "elasticfilesystem:AccessPointArn": "arn:aws:elasticfilesystem:us-east-1:111111111111:access-point/(vams-core-example-us-east-1/PipelineBuilder/IsaacLabTrainingNestedStack/IsaacLabTrainingConstruct/TrainingEfsAccessPoint/Resource.Ref)"
+            }
+          },
+          "Effect": "Allow",
+          "Resource": "arn:aws:elasticfilesystem:us-east-1:111111111111:file-system/(vams-core-example-us-east-1/PipelineBuilder/IsaacLabTrainingNestedStack/IsaacLabTrainingConstruct/TrainingEfs/Resource.Ref)"
+        }
+      ],
+      "managedPolicyArns": [],
+      "managedPolicyStatements": [],
+      "missing": true,
+      "roleConstructPath": "vams-core-example-us-east-1/PipelineBuilder/IsaacLabTrainingNestedStack/IsaacLabTrainingConstruct/BatchJobRole",
+      "roleName": "missing role"
+    },
+    {
+      "assumeRolePolicy": [
+        {
+          "Action": "sts:AssumeRole",
+          "Condition": {
+            "ArnLike": {
+              "aws:SourceArn": {
+                "Fn::Join": [
+                  [],
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition"
+                    },
+                    ":states:us-east-1:111111111111:stateMachine:*"
+                  ]
+                ]
+              }
+            },
+            "StringEquals": {
+              "aws:SourceAccount": "111111111111"
+            }
+          },
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "states.amazonaws.com"
+          }
+        }
+      ],
+      "identityPolicyStatements": [
+        {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/PipelineBuilder/ModelOpsNestedStack/ModelOps/constructPipeline/Resource.Arn)",
+            "(vams-core-example-us-east-1/PipelineBuilder/ModelOpsNestedStack/ModelOps/constructPipeline/Resource.Arn):*"
+          ]
+        },
+        {
+          "Action": "ecs:RunTask",
+          "Effect": "Allow",
+          "Resource": "arn:${Token[TOKEN.7545]}:${Token[TOKEN.7546]}:${Token[TOKEN.7547]}:${Token[TOKEN.7548]}:${Token[TOKEN.7551]}/${Token[TOKEN.7552]}:*"
+        },
+        {
+          "Action": [
+            "ecs:StopTask",
+            "ecs:DescribeTasks"
+          ],
+          "Effect": "Allow",
+          "Resource": "*"
+        },
+        {
+          "Action": "iam:PassRole",
+          "Effect": "Allow",
+          "Resource": "arn:(PARTITION):iam::111111111111:role"
+        },
+        {
+          "Action": [
+            "events:PutTargets",
+            "events:PutRule",
+            "events:DescribeRule"
+          ],
+          "Effect": "Allow",
+          "Resource": "arn:(PARTITION):events:us-east-1:111111111111:rule/StepFunctionsGetEventsForECSTaskRule"
+        },
+        {
+          "Action": "lambda:InvokeFunction",
+          "Effect": "Allow",
+          "Resource": [
+            "(vams-core-example-us-east-1/PipelineBuilder/ModelOpsNestedStack/ModelOps/pipelineEnd/Resource.Arn)",
+            "(vams-core-example-us-east-1/PipelineBuilder/ModelOpsNestedStack/ModelOps/pipelineEnd/Resource.Arn):*"
+          ]
+        },
+        {
+          "Action": [
+            "logs:CreateLogDelivery",
+            "logs:GetLogDelivery",
+            "logs:UpdateLogDelivery",
+            "logs:DeleteLogDelivery",
+            "logs:ListLogDeliveries",
+            "logs:PutResourcePolicy",
+            "logs:DescribeResourcePolicies",
+            "logs:DescribeLogGroups"
+          ],
+          "Effect": "Allow",
+          "Resource": "*"
+        },
+        {
+          "Action": [
+            "xray:PutTraceSegments",
+            "xray:PutTelemetryRecords",
+            "xray:GetSamplingRules",
+            "xray:GetSamplingTargets"
+          ],
+          "Effect": "Allow",
+          "Resource": "*"
+        }
+      ],
+      "managedPolicyArns": [],
+      "managedPolicyStatements": [],
+      "missing": true,
+      "roleConstructPath": "vams-core-example-us-east-1/PipelineBuilder/ModelOpsNestedStack/ModelOps/ModelOpsProcessing-StateMachine/Role",
       "roleName": "missing role"
     },
     {
