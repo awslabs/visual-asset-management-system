@@ -87,11 +87,11 @@ A query is a JSON document in the query DSL, never SQL. The DSL is described in 
 | `--select`            | Comma-separated lowercase column names (1 to 64)                                                          |
 | `--where`             | A clause `<column> <op> <value>`. Repeat it to combine clauses with AND (up to 20)                        |
 | `--mode`              | `rows`, `aggregate` or `files`. `files` lists matching asset files for `query resolve`                    |
-| `--limit`             | Most rows to return (1 to 10000)                                                                          |
+| `--limit`             | Most rows to return (1 to 10000). With `--mode files` the API refuses more than 1,500                     |
 | `--wait`              | Poll until the query ends and show its final status                                                       |
 | `--timeout`           | Seconds `--wait` polls before it stops waiting (default 900). The query keeps running                     |
 
-The `--where` shorthand supports `=`, `!=`, `<`, `<=`, `>`, `>=`. The column name is lowercase. The value is a number, `true`, `false` or a double-quoted string, so write strings as `name = "abc"`. `null`, lists, objects, `NaN` and `Infinity` are refused. Integers keep every digit. Anything else (`in`, `between`, `or`, text matching) goes through `--json-input`.
+The `--where` shorthand supports `=`, `!=`, `<`, `<=`, `>`, `>=`. The column name is lowercase. The value is a number, `true`, `false` or a double-quoted string, so write strings as `name = "abc"`. `null`, lists, objects, `NaN`, `Infinity` and numbers too large to be finite (such as `1e400`) are refused. Integers keep every digit. Anything else (`in`, `between`, `or`, text matching) goes through `--json-input`.
 
 ```bash
 vamscli data-catalog query start -d my-db -a my-asset --table imu --select t,x --where "x > 1" --wait
