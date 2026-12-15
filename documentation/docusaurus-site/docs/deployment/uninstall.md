@@ -16,11 +16,30 @@ Complete the following backup steps before beginning the uninstall process.
 
 Export critical DynamoDB tables to Amazon S3 for archival purposes. VAMS creates DynamoDB tables. At minimum, back up the tables containing your asset, database, and metadata records.
 
+Select the tables from the stack's AWS CloudFormation resources, not by name. AWS CloudFormation generates each table name from the stack name, so a name match also selects the tables of every other deployment whose stack name begins with this one (a stack named `prod1` matches the tables of `prod10`). The `vams_stack_resources` function below prints the physical ID of every resource of one type in a stack and in all of its nested stacks. Later steps use it as well, so define it in the shell you uninstall from:
+
 ```bash
-# List all VAMS DynamoDB tables
-aws dynamodb list-tables \
-    --query "TableNames[?contains(@, '<STACK_NAME>')]" \
-    --output table
+# Print the physical IDs of one resource type in a stack and all of its nested stacks
+vams_stack_resources() {
+    STACKS="$1"
+    while [ -n "${STACKS}" ]; do
+        NEXT=""
+        for STACK in ${STACKS}; do
+            LEVEL=$(aws cloudformation list-stack-resources \
+                --stack-name "${STACK}" \
+                --query 'StackResourceSummaries[].[ResourceType,PhysicalResourceId]' \
+                --output text) || return 1
+            printf '%s\n' "${LEVEL}" \
+                | awk -F '\t' -v type="$2" '$1 == type && $2 != "None" { print $2 }'
+            NEXT="${NEXT} $(printf '%s\n' "${LEVEL}" \
+                | awk -F '\t' '$1 == "AWS::CloudFormation::Stack" && $2 != "None" { print $2 }')"
+        done
+        STACKS=$(echo ${NEXT})
+    done
+}
+
+# List the deployment's DynamoDB tables
+vams_stack_resources "<VAMS_STACK_NAME>" AWS::DynamoDB::Table
 
 # Export a table to S3 using on-demand export
 aws dynamodb export-table-to-point-in-time \
@@ -31,7 +50,7 @@ aws dynamodb export-table-to-point-in-time \
 ```
 
 :::tip[Bulk table export]
-To export all VAMS tables at once, use the following script:
+To export all VAMS tables at once, use the following script, in the shell where `vams_stack_resources` is defined:
 
 ```bash
 STACK_NAME="<YOUR_STACK_NAME>"
@@ -40,9 +59,7 @@ REGION="<YOUR_REGION>"
 ACCOUNT_ID="<YOUR_ACCOUNT_ID>"
 DATE=$(date +%Y%m%d)
 
-for TABLE in $(aws dynamodb list-tables \
-    --query "TableNames[?contains(@, '${STACK_NAME}')]" \
-    --output text); do
+for TABLE in $(vams_stack_resources "${STACK_NAME}" AWS::DynamoDB::Table); do
     echo "Exporting ${TABLE}..."
     aws dynamodb export-table-to-point-in-time \
         --table-arn "arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/${TABLE}" \
@@ -334,19 +351,33 @@ A model cache bucket holds the model weights the GPU pipelines download on first
 
 VAMS DynamoDB tables use a `RETAIN` removal policy, so they and their contents survive stack teardown and require manual deletion. This protects against accidental data loss. Every table is auto-named by AWS CloudFormation, so a retained table never blocks a redeploy with the same configuration name — delete the tables only when you intend to permanently remove the stored data. This includes the five compliance tables (`Compliance{Schema,AssetState,Evaluation,Cascade,Audit}StorageTable`), which follow the same retained, auto-named pattern. The listing includes the vector embeddings table, which is created in every deployment and holds items only after vector search has been enabled (it is kept while the feature is off so that the embeddings survive an off-on cycle); its vector index is part of the table and is deleted with it. The listing also includes the workflow execution locks table (`WorkflowExecutionLocksStorageTable` in the generated name), which holds only short-lived concurrency locks of running executions: nothing in it needs a backup, and a redeploy creates a new, empty one. The large object copy jobs table (`LargeObjectCopyJobsStorageTable`) is the same: it holds the progress of copies into assets, which expire 30 days after they finish, and needs no backup. The zip download requests table (`ZipDownloadRequestsStorageTable`) holds only Download as Zip jobs, which expire after 7 days, and needs no backup either. This includes `AuditLogQueriesStorageTable` (audit search handles, auto-named, seven-day TTL); it holds no audit records and can be deleted by hand. It is created whether or not `app.auditLogging.search.enabled` is `true`.
 
+Select the tables from the AWS CloudFormation record of the deleted stack, as in [Back up DynamoDB tables](#back-up-dynamodb-tables), never by a name match. The record keeps every retained table with its name for 90 days. A deleted stack is addressed by its stack ID: use the stack ID of the `DELETE_COMPLETE` row whose creation time is that of the deployment you are removing, as [Step 4](#step-4-delete-amazon-cloudwatch-log-groups) describes. A redeploy with the same stack name has its own stack ID and its own tables, so they are not in the list:
+
 ```bash
-# List remaining VAMS tables
-aws dynamodb list-tables \
-    --query "TableNames[?contains(@, '<STACK_NAME>')]" \
+# Resolve the stack ID (list-stacks includes stacks deleted within the last 90 days)
+aws cloudformation list-stacks \
+    --query "StackSummaries[?StackName=='<VAMS_STACK_NAME>'].[StackId,StackStatus,CreationTime]" \
     --output text
 
-# Delete each table
-for TABLE in $(aws dynamodb list-tables \
-    --query "TableNames[?contains(@, '<STACK_NAME>')]" \
-    --output text); do
+# List the tables of the deleted stack
+vams_stack_resources "<VAMS_STACK_ID>" AWS::DynamoDB::Table > vams-tables-to-delete.txt \
+    && cat vams-tables-to-delete.txt \
+    || echo "The list is incomplete: fix the error above, then run this command again."
+
+# Delete each table in the list
+for TABLE in $(cat vams-tables-to-delete.txt); do
     echo "Deleting table ${TABLE}..."
     aws dynamodb delete-table --table-name "${TABLE}"
 done
+```
+
+If the stack was deleted more than 90 days ago, find the tables by their `vams:stackname` tag, which VAMS sets to the stack name. The tag is the same on every deployment of that stack name, so compare the list with the tables of any current stack of the same name (`vams_stack_resources "<VAMS_STACK_NAME>" AWS::DynamoDB::Table`) and delete only the tables that are not among them:
+
+```bash
+aws resourcegroupstaggingapi get-resources \
+    --resource-type-filters dynamodb:table \
+    --tag-filters Key=vams:stackname,Values=<VAMS_STACK_NAME> \
+    --query 'ResourceTagMappingList[].ResourceARN' --output text
 ```
 
 ## Step 4: Delete Amazon CloudWatch log groups
@@ -541,13 +572,15 @@ aws ecr delete-repository \
     --force
 ```
 
-Auto-named VAMS repositories carry the stack name in their own name, so list and remove any left behind by a failed teardown as well. They hold only built container images, so removing them destroys no asset data — the next deployment rebuilds each image from source.
+List and remove the auto-named repositories a failed teardown left behind as well. They hold only built container images, so removing them destroys no asset data — the next deployment rebuilds each image from source. Their names carry the stack name, so a name match also selects the repositories of other deployments whose stack name contains this one; read them from the stack's AWS CloudFormation record instead, with `vams_stack_resources` from [Back up DynamoDB tables](#back-up-dynamodb-tables). The stack ID of the deployment's `DELETE_FAILED` row, or of its `DELETE_COMPLETE` row after a retry, addresses the record (see [Step 3](#step-3-delete-dynamodb-tables)). The record also names the four explicitly named repositories:
 
 ```bash
-# List any remaining VAMS pipeline repositories for the deployment
-aws ecr describe-repositories \
-    --query "repositories[?contains(repositoryName, '<BASE_STACK_NAME>')].repositoryName" \
-    --output text
+# List the stack's repositories that still exist
+for REPO in $(vams_stack_resources "<VAMS_STACK_ID>" AWS::ECR::Repository); do
+    aws ecr describe-repositories \
+        --repository-names "${REPO}" \
+        --query 'repositories[].repositoryName' --output text 2>/dev/null
+done
 ```
 
 ## Step 6: Delete AWS Systems Manager parameters
@@ -745,12 +778,16 @@ If you provided an external KMS key via `app.useKmsCmkEncryption.optionalExterna
 
 ## Step 9: Delete the Amazon Cognito user pool
 
-If VAMS was deployed with Amazon Cognito authentication, the user pool may be retained after stack deletion.
+If VAMS was deployed with Amazon Cognito authentication, the user pool is retained after stack deletion, because VAMS leaves it at the AWS CDK default removal policy for a user pool, `RETAIN`. Its ID stays in the AWS CloudFormation record of the deleted stack, so read it from there with `vams_stack_resources` and the stack ID from [Step 3](#step-3-delete-dynamodb-tables), rather than selecting user pools by name.
 
 ```bash
-# List Cognito user pools
-aws cognito-idp list-user-pools --max-results 20 \
-    --query "UserPools[?contains(Name, '<STACK_NAME>')]"
+# Read the user pool ID from the deleted stack's record
+vams_stack_resources "<VAMS_STACK_ID>" AWS::Cognito::UserPool
+
+# Read the user pool's domain prefix, if it has one
+aws cognito-idp describe-user-pool \
+    --user-pool-id <USER_POOL_ID> \
+    --query 'UserPool.Domain' --output text
 
 # Delete the domain first (required before pool deletion)
 aws cognito-idp delete-user-pool-domain \
@@ -768,31 +805,35 @@ If Amazon OpenSearch Service was enabled, delete the collection (Serverless) or 
 
 ### OpenSearch Serverless
 
+The collection, collection group and security policy names do not contain the stack name. Each is a fixed prefix followed by the start of a SHA-1 hash of the stack name, the account ID and a resource label (`generateUniqueNameHash` in `infra/lib/helper/security.ts`), so compute the exact names of the deployment. A redeploy with the same stack name in the same account uses the same names, so run these commands only when no stack of that name exists. On macOS, use `shasum -a 1` in place of `sha1sum`:
+
 ```bash
-# List collections
-aws opensearchserverless list-collections \
-    --query "collectionSummaries[?contains(name, '<STACK_NAME>')]"
+# Compute the deployment's resource names
+vams_name_hash() {
+    printf '%s' "<VAMS_STACK_NAME><ACCOUNT_ID>$1" | sha1sum | cut -c1-"$2"
+}
+COLLECTION="collection$(vams_name_hash AOSSCollection 10)"
+COLLECTION_GROUP="cg$(vams_name_hash AOSSCollectionGroup 24)"
+ENCRYPTION_POLICY="ep$(vams_name_hash OSEncryptionPolicy 20)"
+NETWORK_POLICY="np$(vams_name_hash OSNetworkPolicy 20)"
 
-# Delete the collection
+# Delete the collection, if it remains
+COLLECTION_ID=$(aws opensearchserverless batch-get-collection \
+    --names "${COLLECTION}" \
+    --query 'collectionDetails[].id' --output text)
 aws opensearchserverless delete-collection \
-    --id <COLLECTION_ID>
+    --id "${COLLECTION_ID}"
 
-# Delete the collection group (created with a "cg" name prefix for both CLASSIC and NEXTGEN generations)
-aws opensearchserverless list-collection-groups \
-    --query "collectionGroupSummaries[?contains(name, 'cg')]"
-
+# Delete the collection group once batch-get-collection no longer returns the collection
 aws opensearchserverless delete-collection-group \
-    --name <COLLECTION_GROUP_NAME>
+    --name "${COLLECTION_GROUP}"
 
-# Delete associated security policies and access policies
-aws opensearchserverless list-security-policies --type encryption \
-    --query "securityPolicySummaries[?contains(name, '<STACK_NAME>')]"
+# Delete the security policies
+aws opensearchserverless delete-security-policy \
+    --name "${ENCRYPTION_POLICY}" --type encryption
 
 aws opensearchserverless delete-security-policy \
-    --name <POLICY_NAME> --type encryption
-
-aws opensearchserverless delete-security-policy \
-    --name <POLICY_NAME> --type network
+    --name "${NETWORK_POLICY}" --type network
 ```
 
 :::note
@@ -801,10 +842,11 @@ A collection group is created for every Serverless deployment (its generation is
 
 ### OpenSearch Provisioned
 
+A domain remains only after a failed teardown. Read its name from the stack's AWS CloudFormation record with `vams_stack_resources` and the stack ID from [Step 3](#step-3-delete-dynamodb-tables), rather than selecting domains by name:
+
 ```bash
-# List domains
-aws opensearch list-domain-names \
-    --query "DomainNames[?contains(DomainName, '<STACK_NAME>')]"
+# Read the domain name from the stack's record
+vams_stack_resources "<VAMS_STACK_ID>" AWS::OpenSearchService::Domain
 
 # Delete the domain
 aws opensearch delete-domain \
