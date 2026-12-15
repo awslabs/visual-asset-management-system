@@ -78,6 +78,7 @@ from common.auth.apiEvent import normalize_event
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
 from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_DENIED_MESSAGE, raise_if_storage_access_denied
 from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
@@ -832,6 +833,9 @@ def copy_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
             )
         return True
     except Exception as e:
+        if raise_metadata_refusal:
+            # A base file's copy; a preview copy that is refused keeps returning False
+            raise_if_storage_access_denied(e, "a file copy")
         if raise_metadata_refusal and is_metadata_refusal(e):
             logger.warning(f"Object metadata refused copying S3 object to {dest_key}: {type(e).__name__}")
             raise VAMSGeneralErrorResponse(METADATA_REFUSED_MESSAGE)
@@ -3552,6 +3556,7 @@ def copy_file(databaseId: str, assetId: str, source_path: str, dest_path: str, d
     except ClientError as e:
         if _is_missing_object_error(e):
             raise VAMSGeneralErrorResponse(f"Source file not found.")
+        raise_if_storage_access_denied(e, "a file copy source check")
         raise VAMSGeneralErrorResponse(f"Error checking source file.")
     
     # Check if destination already exists using the helper function
@@ -5148,6 +5153,8 @@ def handle_copy_file(event, context) -> APIGatewayProxyResponseV2:
         return quarantine_refusal(refusal, event)
     except BucketNotConnectedError as v:
         return bucket_not_connected_error(v, event)
+    except StorageAccessDeniedError:
+        return general_error(status_code=403, body={'message': STORAGE_ACCESS_DENIED_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5244,6 +5251,8 @@ def handle_move_file(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except BucketNotConnectedError as v:
         return bucket_not_connected_error(v, event)
+    except StorageAccessDeniedError:
+        return general_error(status_code=403, body={'message': STORAGE_ACCESS_DENIED_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
