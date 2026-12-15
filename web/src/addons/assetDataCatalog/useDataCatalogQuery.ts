@@ -5,6 +5,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "../../features/orchestration/components/ToastProvider";
+import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
+import { onPresignedUrlCacheCleared } from "../../visualizerPlugin/core/presignedUrlCache";
 import Synonyms from "../../synonyms";
 import {
     DATA_CATALOG_BYTES_BUDGET_EXCEEDED,
@@ -40,13 +42,22 @@ export interface DataCatalogQueryState {
     refreshError?: string;
     retryAt?: number;
     canRetry: boolean;
+    /** Status reads stopped (query gone, access ended, or reads kept failing); Refresh reads again. */
+    pollStopped?: boolean;
 }
 
 export const GENERIC_THROTTLE_MESSAGE = "Too many requests. Wait a moment, then try again.";
 export const QUERY_START_OUTCOME_UNKNOWN_MESSAGE =
     "The query request got no reply, so a query may be running. It counts toward the concurrent-query limit until it ends. Wait a moment before running it again.";
+/** The prefix of the history key; the signed-in user's id follows it. */
 export const QUERY_HISTORY_STORAGE_KEY = "vams.assetDataCatalog.queryHistory";
 export const QUERY_HISTORY_LIMIT = 20;
+export const QUERY_GONE_MESSAGE = "This query is no longer available.";
+export const QUERY_ACCESS_ENDED_MESSAGE = "You no longer have access to this query.";
+export const POLL_FAILURE_WINDOW_MS = 5 * 60 * 1000;
+export const POLL_FAILURE_WINDOW_MESSAGE =
+    "The query status could not be read for 5 minutes. Check the connection, then select Refresh.";
+const PERMANENT_FAILURES_BEFORE_STOP = 2;
 export const CANCEL_DENIED_MESSAGE = "You do not have permission to cancel this query";
 const QUERY_FAILED_MESSAGE = "The query failed.";
 
@@ -58,26 +69,47 @@ export interface QueryHistoryEntry {
     startedAt: string;
 }
 
-export function readQueryHistory(): QueryHistoryEntry[] {
+const historyKey = (userId: string) => `${QUERY_HISTORY_STORAGE_KEY}.${userId}`;
+
+/** The signed-in user's history for this browser session; nothing without a user id. */
+export function readQueryHistory(userId: string | undefined): QueryHistoryEntry[] {
+    if (!userId) return [];
     try {
-        const parsed = JSON.parse(window.sessionStorage.getItem(QUERY_HISTORY_STORAGE_KEY) ?? "[]");
+        const parsed = JSON.parse(window.sessionStorage.getItem(historyKey(userId)) ?? "[]");
         return Array.isArray(parsed) ? parsed.slice(0, QUERY_HISTORY_LIMIT) : [];
     } catch {
         return [];
     }
 }
 
-function addQueryHistory(entry: QueryHistoryEntry): void {
+function addQueryHistory(userId: string, entry: QueryHistoryEntry): void {
     try {
         const next = [
             entry,
-            ...readQueryHistory().filter((e) => e.queryId !== entry.queryId),
+            ...readQueryHistory(userId).filter((e) => e.queryId !== entry.queryId),
         ].slice(0, QUERY_HISTORY_LIMIT);
-        window.sessionStorage.setItem(QUERY_HISTORY_STORAGE_KEY, JSON.stringify(next));
+        window.sessionStorage.setItem(historyKey(userId), JSON.stringify(next));
     } catch {
         // Session storage may be unavailable or full; the history is a convenience.
     }
 }
+
+/** Removes every user's history. Runs on sign-out, with the core's cache clear. */
+export function clearQueryHistory(): void {
+    try {
+        const doomed: string[] = [];
+        for (let index = 0; index < window.sessionStorage.length; index++) {
+            const key = window.sessionStorage.key(index);
+            if (key && key.startsWith(QUERY_HISTORY_STORAGE_KEY)) doomed.push(key);
+        }
+        doomed.forEach((key) => window.sessionStorage.removeItem(key));
+    } catch {
+        // Nothing to clear when session storage is unavailable.
+    }
+}
+
+// The core calls this listener on sign-out (clearStoredSession), as it does for the viewers' URLs.
+onPresignedUrlCacheCleared(clearQueryHistory);
 
 const IDLE: DataCatalogQueryState = { phase: "idle", warnings: [], canRetry: false };
 
@@ -86,8 +118,12 @@ export function useDataCatalogQuery(scope: Scope): {
     start(request: DataCatalogQueryRequest): void;
     cancel(): void;
     retry(): void;
+    refresh(): void;
 } {
     const { notify } = useToast();
+    const { userId } = useAllowedRoutes();
+    const userIdRef = useRef(userId);
+    userIdRef.current = userId;
     const [state, setState] = useState<DataCatalogQueryState>(IDLE);
     const stateRef = useRef(state);
     stateRef.current = state;
@@ -101,6 +137,8 @@ export function useDataCatalogQuery(scope: Scope): {
     const pollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const unmounted = useRef(false);
+    const failures = useRef({ consecutive: 0, permanent: 0, since: 0 });
+    const paused = useRef<{ id: number; queryId: string } | undefined>(undefined);
 
     const signal = (): AbortSignal => {
         if (!controller.current || controller.current.signal.aborted) {
@@ -120,17 +158,63 @@ export function useDataCatalogQuery(scope: Scope): {
         };
     }, []);
 
+    // Reads pause while the tab is hidden and resume at once when it is visible again.
+    useEffect(() => {
+        const onVisible = () => {
+            if (document.visibilityState !== "visible" || !paused.current) return;
+            const { id, queryId } = paused.current;
+            paused.current = undefined;
+            if (id === runId.current) poll(id, queryId, 0, 0);
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => document.removeEventListener("visibilitychange", onVisible);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
     const update = useCallback((patch: Partial<DataCatalogQueryState>) => {
         if (unmounted.current) return;
         setState((current) => ({ ...current, ...patch }));
     }, []);
 
-    const announce = (text: string) => notifyRef.current("error", text, { duration: 0 });
-
+    // A failure is announced once, by the panel's assertive live region. Only a start that got no
+    // reply is also toasted: it asks the user to wait, and the toast stays until dismissed.
     const fail = (id: number, phase: "failed" | "blocked", text: string) => {
         if (id !== runId.current) return;
         update({ phase, error: text, canRetry: false });
-        announce(text);
+        if (text === QUERY_START_OUTCOME_UNKNOWN_MESSAGE) {
+            notifyRef.current("error", text, { duration: 0 });
+        }
+    };
+
+    const stopPolling = (text: string) => {
+        update({ error: text, refreshError: undefined, pollStopped: true });
+    };
+
+    /** Counts a failed status read and says whether polling goes on. */
+    const onPollFailure = (failure: DataCatalogApiFailure): boolean => {
+        const counts = failures.current;
+        const now = Date.now();
+        if (counts.consecutive === 0) counts.since = now;
+        counts.consecutive += 1;
+        if (failure.status === 404) {
+            stopPolling(QUERY_GONE_MESSAGE);
+            return false;
+        }
+        if (failure.status === 403 || failure.blocked) {
+            counts.permanent += 1;
+            if (counts.permanent >= PERMANENT_FAILURES_BEFORE_STOP) {
+                stopPolling(failure.blocked ? failure.message : QUERY_ACCESS_ENDED_MESSAGE);
+                return false;
+            }
+        } else {
+            counts.permanent = 0;
+        }
+        if (now - counts.since >= POLL_FAILURE_WINDOW_MS) {
+            stopPolling(POLL_FAILURE_WINDOW_MESSAGE);
+            return false;
+        }
+        update({ refreshError: failure.message });
+        return true;
     };
 
     const poll = (id: number, queryId: string, attempt: number, delay?: number) => {
@@ -139,14 +223,18 @@ export function useDataCatalogQuery(scope: Scope): {
         pollSeq.current += 1;
         const seq = pollSeq.current;
         pollTimer.current = setTimeout(async () => {
+            if (document.visibilityState === "hidden") {
+                paused.current = { id, queryId };
+                return;
+            }
             const sig = signal();
             const [ok, result] = await getDataCatalogQuery(queryId, { signal: sig });
             if (id !== runId.current || seq !== pollSeq.current || sig.aborted) return;
             if (!ok) {
-                update({ refreshError: (result as DataCatalogApiFailure).message });
-                poll(id, queryId, attempt + 1);
+                if (onPollFailure(result as DataCatalogApiFailure)) poll(id, queryId, attempt + 1);
                 return;
             }
+            failures.current = { consecutive: 0, permanent: 0, since: 0 };
             const patch: Partial<DataCatalogQueryState> = {
                 refreshError: undefined,
                 mode: result.mode,
@@ -157,7 +245,6 @@ export function useDataCatalogQuery(scope: Scope): {
             } else if (result.status === "FAILED") {
                 const text = result.message || QUERY_FAILED_MESSAGE;
                 update({ ...patch, phase: "failed", error: text });
-                announce(text);
             } else if (result.status === "CANCELLED") {
                 update({ ...patch, phase: "cancelled", error: result.message || undefined });
             } else {
@@ -222,6 +309,8 @@ export function useDataCatalogQuery(scope: Scope): {
         const id = runId.current;
         clearTimeout(pollTimer.current);
         clearTimeout(retryTimer.current);
+        failures.current = { consecutive: 0, permanent: 0, since: 0 };
+        paused.current = undefined;
         setState({ phase: "starting", request, warnings: [], canRetry: false });
         let body;
         let requestJson: string;
@@ -245,12 +334,14 @@ export function useDataCatalogQuery(scope: Scope): {
                 startFailure(id, result as DataCatalogApiFailure);
                 return;
             }
-            addQueryHistory({
-                queryId: result.queryId,
-                scope: { databaseId: current.databaseId, assetId: current.assetId },
-                requestJson,
-                startedAt: new Date().toISOString(),
-            });
+            if (userIdRef.current) {
+                addQueryHistory(userIdRef.current, {
+                    queryId: result.queryId,
+                    scope: { databaseId: current.databaseId, assetId: current.assetId },
+                    requestJson,
+                    startedAt: new Date().toISOString(),
+                });
+            }
             update({
                 phase: "running",
                 queryId: result.queryId,
@@ -277,7 +368,6 @@ export function useDataCatalogQuery(scope: Scope): {
             const text =
                 failure.blocked || failure.status !== 403 ? failure.message : CANCEL_DENIED_MESSAGE;
             update({ error: text });
-            announce(text);
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
@@ -287,5 +377,15 @@ export function useDataCatalogQuery(scope: Scope): {
         if (request) start(request);
     }, [start]);
 
-    return { state, start, cancel, retry };
+    /** Reads the status again after polling stopped. */
+    const refresh = useCallback(() => {
+        const queryId = stateRef.current.queryId;
+        if (!queryId) return;
+        failures.current = { consecutive: 0, permanent: 0, since: 0 };
+        update({ error: undefined, refreshError: undefined, pollStopped: false });
+        poll(runId.current, queryId, 0, 0);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    return { state, start, cancel, retry, refresh };
 }

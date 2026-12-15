@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { colorBorderDividerDefault } from "@cloudscape-design/design-tokens";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
 import Button from "@cloudscape-design/components/button";
@@ -63,6 +64,36 @@ import type {
     FormProjection,
     FormState,
 } from "./queryForm";
+
+/** Where in the form an issue's request path points, in words. */
+export function issueLocation(path: string): string {
+    const parts = path.split(".");
+    const index = (at: number) => Number(parts[at]) + 1;
+    switch (parts[0]) {
+        case "select":
+            return parts[1] === undefined ? "Columns" : `Column ${index(1)}`;
+        case "groupBy":
+            return "Group by";
+        case "orderBy":
+            return parts[1] === undefined ? "Order" : `Order ${index(1)}`;
+        case "limit":
+            return "Limit";
+        case "table":
+            return "Table";
+        case "where": {
+            const args = parts.filter(
+                (part, at) => at > 0 && /^\d+$/.test(part) && parts[at - 1] === "args"
+            );
+            return args.length
+                ? `Condition ${args.map((a) => Number(a) + 1).join(" > ")}`
+                : "Conditions";
+        }
+        default:
+            return "Request";
+    }
+}
+
+const issueText = (issue: DslIssue): string => `${issueLocation(issue.path)}: ${issue.message}`;
 
 export const BUILDING_NOTICE = "The catalog is building, so results may be incomplete.";
 
@@ -174,6 +205,7 @@ export default function QueryBuilder({
         if (!restore || restoredKey.current === restore.key) return;
         restoredKey.current = restore.key;
         setForm(requestToForm(restore.request, tables));
+        setTouched(true);
         setJsonOverride(null);
         setJsonIssues([]);
         onTableChange(restore.request.table);
@@ -210,7 +242,10 @@ export default function QueryBuilder({
         ),
         isAsset ? ASSET_QUERY_DENIED_MESSAGE : DATABASE_QUERY_DENIED_MESSAGE
     );
-    const runReason = permissionReason ?? (running ? "A query is already running." : undefined);
+    const runReason =
+        permissionReason ??
+        (running ? "A query is already running." : undefined) ??
+        (allIssues.length > 0 ? issueText(allIssues[0]) : undefined);
 
     const columnOptions = columnList.map((entry) => ({
         value: entry.path,
@@ -614,7 +649,7 @@ export default function QueryBuilder({
                 <Box color="text-status-error" data-testid="data-catalog-query-issues">
                     <ul style={{ margin: 0, paddingLeft: "20px" }}>
                         {allIssues.slice(0, 5).map((issue, index) => (
-                            <li key={`${issue.path}-${index}`}>{issue.message}</li>
+                            <li key={`${issue.path}-${index}`}>{issueText(issue)}</li>
                         ))}
                     </ul>
                 </Box>
@@ -624,7 +659,7 @@ export default function QueryBuilder({
                 <Button
                     variant="primary"
                     onClick={() => onSubmit(request)}
-                    disabled={runReason !== undefined || allIssues.length > 0}
+                    disabled={runReason !== undefined}
                     disabledReason={runReason}
                 >
                     Run
@@ -668,9 +703,18 @@ function GroupEditor({
             children: [...group.children, newLeaf(firstColumn, typeOfPath(columns, firstColumn))],
         });
     const addGroup = () => onChange({ ...group, children: [...group.children, emptyGroup()] });
+    // "None of these" with two or more conditions is sent as not(or(...)), one level deeper.
+    const childDepth = depth + (group.op === "not" ? 2 : 1);
     return (
         <div
-            style={isRoot ? undefined : { borderLeft: "2px solid #8d99a8", paddingLeft: "12px" }}
+            style={
+                isRoot
+                    ? undefined
+                    : {
+                          borderLeft: `2px solid ${colorBorderDividerDefault}`,
+                          paddingLeft: "12px",
+                      }
+            }
             data-testid="data-catalog-condition-group"
         >
             <SpaceBetween size="xs">
@@ -688,11 +732,11 @@ function GroupEditor({
                     />
                     <Button
                         onClick={addCondition}
-                        disabled={!firstColumn || depth >= DSL_BOUNDS.maxDepth}
+                        disabled={!firstColumn || childDepth > DSL_BOUNDS.maxDepth}
                     >
                         Add condition
                     </Button>
-                    <Button onClick={addGroup} disabled={depth >= DSL_BOUNDS.maxDepth - 1}>
+                    <Button onClick={addGroup} disabled={childDepth >= DSL_BOUNDS.maxDepth}>
                         Add group
                     </Button>
                     {!isRoot && (
@@ -704,12 +748,17 @@ function GroupEditor({
                         />
                     )}
                 </SpaceBetween>
+                {group.children.length > 0 && childDepth > DSL_BOUNDS.maxDepth && (
+                    <Box color="text-status-error" data-testid="data-catalog-depth-error">
+                        {`These conditions nest more than ${DSL_BOUNDS.maxDepth} levels deep. Remove a group, or change this group's type.`}
+                    </Box>
+                )}
                 {group.children.map((child) =>
                     child.type === "group" ? (
                         <GroupEditor
                             key={child.id}
                             group={child}
-                            depth={depth + 1}
+                            depth={childDepth}
                             columns={columns}
                             columnOptions={columnOptions}
                             onChange={(next) => setChild(child.id, next)}

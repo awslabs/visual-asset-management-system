@@ -58,8 +58,11 @@ export default function DataCatalogPanel({
         { key: number; request: DataCatalogQueryRequest } | undefined
     >();
     const queryScope = { databaseId: scope.databaseId, assetId };
-    const { state, start, cancel, retry } = useDataCatalogQuery(queryScope);
-    const { loading, failed, can } = useAllowedRoutes({ databaseId: scope.databaseId, assetId });
+    const { state, start, cancel, retry, refresh } = useDataCatalogQuery(queryScope);
+    const { loading, failed, can, userId } = useAllowedRoutes({
+        databaseId: scope.databaseId,
+        assetId,
+    });
     const active = state.phase === "starting" || state.phase === "running";
     const cancelReason = routeDisabledReason(
         loading,
@@ -69,13 +72,13 @@ export default function DataCatalogPanel({
     );
     const history = useMemo(
         () =>
-            readQueryHistory().filter(
+            readQueryHistory(userId).filter(
                 (entry) =>
                     entry.scope.databaseId === scope.databaseId && entry.scope.assetId === assetId
             ),
         // The list changes when a query starts: its id enters the history then.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [state.queryId, scope.databaseId, assetId]
+        [state.queryId, scope.databaseId, assetId, userId]
     );
     const restoreEntry = (requestJson: string) => {
         const parsed = parseQueryJson(requestJson);
@@ -155,7 +158,7 @@ export default function DataCatalogPanel({
                         {state.phase === "cancelled" && (
                             <StatusIndicator type="stopped">Cancelled</StatusIndicator>
                         )}
-                        {active && (
+                        {state.phase === "running" && (
                             <Button
                                 onClick={cancel}
                                 disabled={cancelReason !== undefined}
@@ -183,6 +186,13 @@ export default function DataCatalogPanel({
                         <div>
                             <Button onClick={retry} disabled={!state.canRetry}>
                                 Retry
+                            </Button>
+                        </div>
+                    )}
+                    {state.pollStopped && (
+                        <div>
+                            <Button onClick={refresh} iconName="refresh">
+                                Refresh
                             </Button>
                         </div>
                     )}

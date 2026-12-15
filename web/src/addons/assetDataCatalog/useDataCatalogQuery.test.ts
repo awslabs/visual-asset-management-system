@@ -12,9 +12,15 @@ import {
     QUERY_HISTORY_LIMIT,
     QUERY_HISTORY_STORAGE_KEY,
     QUERY_START_OUTCOME_UNKNOWN_MESSAGE,
+    POLL_FAILURE_WINDOW_MESSAGE,
+    POLL_FAILURE_WINDOW_MS,
+    QUERY_ACCESS_ENDED_MESSAGE,
+    QUERY_GONE_MESSAGE,
     readQueryHistory,
     useDataCatalogQuery,
 } from "./useDataCatalogQuery";
+import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
+import { clearPresignedUrlCache } from "../../visualizerPlugin/core/presignedUrlCache";
 import type { DataCatalogQueryRequest } from "./dslTypes";
 
 jest.mock("./api/assetDataCatalogAPIService", () => ({
@@ -24,6 +30,10 @@ jest.mock("./api/assetDataCatalogAPIService", () => ({
     getDataCatalogQuery: jest.fn(),
     cancelDataCatalogQuery: jest.fn(),
 }));
+jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
+    useAllowedRoutes: jest.fn(),
+}));
+const mockRoutes = useAllowedRoutes as jest.Mock;
 const mockNotify = jest.fn();
 jest.mock("../../features/orchestration/components/ToastProvider", () => ({
     useToast: () => ({ notify: mockNotify }),
@@ -72,6 +82,7 @@ beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     window.sessionStorage.clear();
+    mockRoutes.mockReturnValue({ userId: "u1" });
     startAsset.mockResolvedValue(started());
     startDatabase.mockResolvedValue(started());
     getQuery.mockResolvedValue(status("RUNNING"));
@@ -129,7 +140,7 @@ describe("useDataCatalogQuery", () => {
         const { result } = await begin(scope);
         expect(result.current.state.phase).toBe("failed");
         expect(result.current.state.error).toBe(QUERY_START_OUTCOME_UNKNOWN_MESSAGE);
-        expect(readQueryHistory()).toEqual([]);
+        expect(readQueryHistory("u1")).toEqual([]);
         await flush(60000);
         expect(getQuery).not.toHaveBeenCalled();
         expect(mockNotify).toHaveBeenCalledWith("error", QUERY_START_OUTCOME_UNKNOWN_MESSAGE, {
@@ -169,8 +180,8 @@ describe("useDataCatalogQuery", () => {
     test("failures are announced and a throttle is not", async () => {
         startAsset.mockResolvedValue(failure({ status: 400, message: "Bad" }));
         await begin();
-        expect(mockNotify).toHaveBeenCalledTimes(1);
-        expect(mockNotify).toHaveBeenCalledWith("error", "Bad", { duration: 0 });
+        // The panel's live region announces it; no second channel for an ordinary failure.
+        expect(mockNotify).not.toHaveBeenCalled();
         mockNotify.mockClear();
         startAsset.mockResolvedValue(
             failure({ status: 429, code: api.DATA_CATALOG_CONCURRENCY_LIMIT })
@@ -297,7 +308,7 @@ describe("useDataCatalogQuery", () => {
         await flush();
         expect(cancelQuery).toHaveBeenCalledWith("q1", { signal: expect.any(AbortSignal) });
         expect(result.current.state.error).toBe(CANCEL_DENIED_MESSAGE);
-        expect(mockNotify).toHaveBeenCalledWith("error", CANCEL_DENIED_MESSAGE, { duration: 0 });
+        expect(mockNotify).not.toHaveBeenCalled();
     });
 
     test("a WAF block on cancel shows the block message, not the permission sentence", async () => {
@@ -327,13 +338,125 @@ describe("useDataCatalogQuery", () => {
             act(() => result.current.start(request));
             await flush();
         }
-        const history = readQueryHistory();
+        const history = readQueryHistory("u1");
         expect(history).toHaveLength(QUERY_HISTORY_LIMIT);
         expect(history[0].queryId).toBe("q21");
         expect(history[19].queryId).toBe("q2");
-        expect(window.sessionStorage.getItem(QUERY_HISTORY_STORAGE_KEY)).toContain(
+        expect(window.sessionStorage.getItem(`${QUERY_HISTORY_STORAGE_KEY}.u1`)).toContain(
             "1730000000123456789"
         );
-        expect(window.localStorage.getItem(QUERY_HISTORY_STORAGE_KEY)).toBeNull();
+        expect(window.localStorage.getItem(`${QUERY_HISTORY_STORAGE_KEY}.u1`)).toBeNull();
+        expect(readQueryHistory("u2")).toEqual([]);
+        expect(readQueryHistory(undefined)).toEqual([]);
+    });
+
+    test("sign-out clears every user's history (the core's cache-clear listener)", async () => {
+        await begin();
+        window.sessionStorage.setItem(`${QUERY_HISTORY_STORAGE_KEY}.u2`, "[]");
+        window.sessionStorage.setItem("unrelated", "keep");
+        expect(readQueryHistory("u1")).toHaveLength(1);
+        clearPresignedUrlCache();
+        expect(readQueryHistory("u1")).toEqual([]);
+        expect(window.sessionStorage.getItem(`${QUERY_HISTORY_STORAGE_KEY}.u2`)).toBeNull();
+        expect(window.sessionStorage.getItem("unrelated")).toBe("keep");
+    });
+
+    test("no history is kept while the signed-in user is unknown", async () => {
+        mockRoutes.mockReturnValue({ userId: undefined });
+        await begin();
+        expect(window.sessionStorage.length).toBe(0);
+    });
+
+    describe("a status read that keeps failing", () => {
+        const gone = failure({ status: 404, message: "Not found" });
+
+        test("stops at once on 404 with a Refresh action, and Refresh reads again", async () => {
+            const { result } = await begin();
+            getQuery.mockResolvedValue(gone);
+            await flush(1000);
+            expect(result.current.state).toMatchObject({
+                pollStopped: true,
+                error: QUERY_GONE_MESSAGE,
+            });
+            await flush(60000);
+            expect(getQuery).toHaveBeenCalledTimes(1);
+            getQuery.mockResolvedValue(status("SUCCEEDED"));
+            act(() => result.current.refresh());
+            await flush();
+            expect(result.current.state.phase).toBe("succeeded");
+            expect(result.current.state.pollStopped).toBe(false);
+            expect(result.current.state.error).toBeUndefined();
+        });
+
+        test("stops on a second consecutive 403, not on the first", async () => {
+            const { result } = await begin();
+            getQuery.mockResolvedValue(failure({ status: 403, message: "Forbidden" }));
+            await flush(1000);
+            expect(result.current.state.pollStopped).toBeUndefined();
+            expect(result.current.state.refreshError).toBe("Forbidden");
+            await flush(2000);
+            expect(result.current.state).toMatchObject({
+                pollStopped: true,
+                error: QUERY_ACCESS_ENDED_MESSAGE,
+            });
+            await flush(60000);
+            expect(getQuery).toHaveBeenCalledTimes(2);
+        });
+
+        test("a success between two 403s resets the count", async () => {
+            const { result } = await begin();
+            getQuery.mockResolvedValueOnce(failure({ status: 403 }));
+            await flush(1000);
+            getQuery.mockResolvedValueOnce(status("RUNNING"));
+            await flush(2000);
+            getQuery.mockResolvedValueOnce(failure({ status: 403 }));
+            await flush(4000);
+            expect(result.current.state.pollStopped).toBeUndefined();
+        });
+
+        test("stops on a second consecutive WAF block with its message", async () => {
+            const message = "Request blocked by the deployment's AWS WAF web ACL (request ID r-1)";
+            const { result } = await begin();
+            getQuery.mockResolvedValue(failure({ status: 403, blocked: true, message }));
+            await flush(1000);
+            await flush(2000);
+            expect(result.current.state).toMatchObject({ pollStopped: true, error: message });
+        });
+
+        test("stops after about 5 minutes of other failures", async () => {
+            const { result } = await begin();
+            getQuery.mockResolvedValue(failure({ status: 503, message: "Service unavailable" }));
+            for (let elapsed = 0; elapsed < POLL_FAILURE_WINDOW_MS - 20000; elapsed += 1000) {
+                await flush(1000);
+            }
+            expect(result.current.state.pollStopped).toBeUndefined();
+            expect(result.current.state.refreshError).toBe("Service unavailable");
+            for (let elapsed = 0; elapsed < 40000; elapsed += 1000) await flush(1000);
+            expect(result.current.state).toMatchObject({
+                pollStopped: true,
+                error: POLL_FAILURE_WINDOW_MESSAGE,
+            });
+            const calls = getQuery.mock.calls.length;
+            await flush(120000);
+            expect(getQuery).toHaveBeenCalledTimes(calls);
+        });
+    });
+
+    describe("a hidden tab", () => {
+        const setVisibility = (value: "hidden" | "visible") => {
+            Object.defineProperty(document, "visibilityState", { value, configurable: true });
+            document.dispatchEvent(new Event("visibilitychange"));
+        };
+        afterEach(() => setVisibility("visible"));
+
+        test("pauses status reads and resumes when the tab is visible", async () => {
+            await begin();
+            setVisibility("hidden");
+            await flush(60000);
+            expect(getQuery).not.toHaveBeenCalled();
+            setVisibility("visible");
+            await flush();
+            expect(getQuery).toHaveBeenCalledTimes(1);
+        });
     });
 });
