@@ -51,17 +51,18 @@ from common.workflows.triggerMatching import GLOBAL_DATABASE
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
 from customLogging.logger import safeLogger
 
-from . import dataCatalogFileRouting, dataCatalogState
+from . import dataCatalogState
 from .catalogLaunch import build_abort_event
 from .dataCatalogKeys import DATA_CATALOG_INDEXABLE_CAPABILITY_ID, asset_key, db_key
 
 logger = safeLogger(service_name="AssetDataCatalogAssetSync")
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
-# The abort and prune invokes are synchronous. One attempt per delivery: the queue redelivers the record, and both
-# callees are idempotent, so a botocore retry after a read timeout would only start a second call beside the first.
-# The read timeout is above the prune function's own 900 s (the file subscriber's client does the same).
-invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=910, connect_timeout=60)
+# The abort invoke is synchronous (the abort route answers inside the API's 29 s) and the prune invoke is
+# asynchronous (``InvocationType="Event"``, accepted at once). One attempt per delivery: the queue redelivers the
+# record, and both callees are idempotent, so a botocore retry after a read timeout would only start a second call
+# beside the first.
+invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=120, connect_timeout=10)
 
 try:
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
@@ -101,8 +102,18 @@ ABORT_LOOKBACK_SECONDS = 43200
 MAX_SQS_DELAY_SECONDS = 900
 MAX_RECONCILE_ATTEMPTS = 3
 # Distinct executions one pass aborts. A catalog run that this cap leaves running ends at its commit, whose guard
-# (state ``enabling``/``enabled`` and the generation) refuses it once the record is no longer enabled (W4).
+# (state ``enabling``/``enabled`` and the generation) refuses it once the record is no longer enabled (W4). If the
+# asset is enabled again before such a run ends, the generation condition still refuses its commit, because every
+# state put moved the generation on.
 MAX_ABORTS_PER_PASS = 500
+# Input-row pages read for one abort lookup (a page is at most 1 MB).
+MAX_INPUT_PAGES = 100
+# A delayed deleteSuperseded message names a time at most this far ahead. A larger value is a sender bug (for example
+# milliseconds for seconds) and would re-send the message every 900 s for ever, so the record is reported.
+MAX_NOT_BEFORE_AHEAD_SECONDS = 86400
+# The invocation starts no further record with less than this many seconds left; the rest of the batch is reported
+# and redelivered, so one slow deregistration cannot time out records that have not started.
+MIN_SECONDS_TO_START_RECORD = 120
 # Glue pages and partition values per call.
 _PARTITION_BATCH = 25
 _GLUE_PAGE_LIMIT_PAGES = 200
@@ -126,6 +137,10 @@ class ReconcileConflict(RuntimeError):
 class CommitLeaseHeld(RuntimeError):
     """A commit, prune or re-registration holds the asset's lease; the record is reported and redelivered after
     the queue's visibility timeout."""
+
+
+class PruneHandoverFailed(RuntimeError):
+    """The asynchronous prune invoke was not accepted; the record is reported and redelivered."""
 
 
 class AbortFailed(RuntimeError):
@@ -181,9 +196,10 @@ def _valid_asset_id(value: Any) -> bool:
     return isinstance(value, str) and "#" not in value and validate_asset_id("assetId", value)[0]
 
 
-def parse_delete_superseded(body: Any) -> Tuple[str, str, int]:
-    """``(databaseId, assetId, notBefore)`` of a ``deleteSuperseded`` body. Both ids must match the VAMS id pattern
-    and ``notBefore`` must be an integer (not a boolean) of at least 0."""
+def parse_delete_superseded(body: Any, now: Optional[float] = None) -> Tuple[str, str, int]:
+    """``(databaseId, assetId, notBefore)`` of a ``deleteSuperseded`` body. The database id must match the VAMS id
+    pattern, the asset id the asset rule, and ``notBefore`` must be an integer (not a boolean) of at least 0. With
+    ``now`` given, a ``notBefore`` more than ``MAX_NOT_BEFORE_AHEAD_SECONDS`` ahead of it is refused."""
     if not isinstance(body, dict) or body.get("kind") != DELETE_SUPERSEDED_KIND:
         raise InvalidAssetSyncMessage("not a deleteSuperseded body")
     database_id, asset_id, not_before = body.get("databaseId"), body.get("assetId"), body.get("notBefore")
@@ -191,6 +207,8 @@ def parse_delete_superseded(body: Any) -> Tuple[str, str, int]:
         raise InvalidAssetSyncMessage("databaseId or assetId is not a valid id")
     if isinstance(not_before, bool) or not isinstance(not_before, int) or not_before < 0:
         raise InvalidAssetSyncMessage("notBefore is not a non-negative integer")
+    if now is not None and not_before > now + MAX_NOT_BEFORE_AHEAD_SECONDS:
+        raise InvalidAssetSyncMessage("notBefore is too far ahead")
     return database_id, asset_id, not_before
 
 
@@ -270,27 +288,28 @@ def _iso_before(seconds: int) -> str:
 
 def _catalog_execution_ids(clients: AssetSyncClients, database_id: str, asset_id: str,
                            record: Optional[dict]) -> List[str]:
-    """The distinct ids of the catalog runs that may still be working on the asset: the input rows of the catalog
-    workflow started inside the look-back window (``WorkflowExecInputsByAssetGSI``), and the ``openRuns`` entries of
-    the ``ASSET`` record that have not ended."""
+    """The distinct ids of the catalog runs that may still be working on the asset: the ``openRuns`` entries of the
+    ``ASSET`` record that have not ended, then the input rows of the catalog workflow started inside the look-back
+    window (``WorkflowExecInputsByAssetGSI``). The collection stops at one id past ``MAX_ABORTS_PER_PASS`` and
+    after ``MAX_INPUT_PAGES`` pages, so an asset that launches constantly cannot grow it without bound."""
     ids: Dict[str, None] = {}
+    for run in (record or {}).get("openRuns") or []:
+        if isinstance(run, dict) and run.get("executionId") and run.get("endedAt") is None:
+            ids.setdefault(str(run["executionId"]), None)
     kwargs: Dict[str, Any] = {
         "IndexName": "WorkflowExecInputsByAssetGSI",
         "KeyConditionExpression": (Key("databaseId:assetId").eq(f"{database_id}:{asset_id}")
                                    & Key("executionStartDate").gte(_iso_before(ABORT_LOOKBACK_SECONDS))),
     }
-    while True:
+    for _page in range(MAX_INPUT_PAGES):
         response = clients.inputs_table.query(**kwargs)
         for row in response.get("Items", []):
             if (row.get("workflowId") == SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID
                     and row.get("workflowDatabaseId") == GLOBAL_DATABASE and row.get("workflowExecutionId")):
                 ids.setdefault(str(row["workflowExecutionId"]), None)
-        if "LastEvaluatedKey" not in response:
+        if "LastEvaluatedKey" not in response or len(ids) > MAX_ABORTS_PER_PASS:
             break
         kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
-    for run in (record or {}).get("openRuns") or []:
-        if isinstance(run, dict) and run.get("executionId") and run.get("endedAt") is None:
-            ids.setdefault(str(run["executionId"]), None)
     return list(ids)
 
 
@@ -666,7 +685,7 @@ def _on_reconcile(body: Dict[str, Any]) -> bool:
 def _handle_delete_superseded(raw_body: Any, body: Dict[str, Any]) -> None:
     """Re-send the message while ``notBefore`` is in the future (a grace above SQS's 900 s maximum delay);
     otherwise invoke prune ``deleteSuperseded``, which deletes only entries past the grace."""
-    database_id, asset_id, not_before = parse_delete_superseded(body)
+    database_id, asset_id, not_before = parse_delete_superseded(body, _now_epoch())
     clients = asset_sync_clients()
     now = int(_now_epoch())
     if now < not_before:
@@ -675,9 +694,16 @@ def _handle_delete_superseded(raw_body: Any, body: Dict[str, Any]) -> None:
             MessageBody=raw_body if isinstance(raw_body, str) else json.dumps(body),
             DelaySeconds=min(MAX_SQS_DELAY_SECONDS, not_before - now))
         return
-    dataCatalogFileRouting.invoke_prune(
-        clients.lambda_client, os.environ["ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME"],
-        {"operation": DELETE_SUPERSEDED_KIND, "databaseId": database_id, "assetId": asset_id})
+    # Asynchronous: a prune of a large asset can run for 900 s, and a synchronous call would hold this invocation (and
+    # the other records of its batch) for that long. The operation is level-triggered and idempotent, a failure to
+    # hand it over is reported (the record is redelivered), and a run that fails after it was accepted is repaired
+    # by the next prune or the reconcile sweep, which backs the message up (spec 6.6, 6.9).
+    response = clients.lambda_client.invoke(
+        FunctionName=os.environ["ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME"], InvocationType="Event",
+        Payload=json.dumps({"operation": DELETE_SUPERSEDED_KIND, "databaseId": database_id,
+                            "assetId": asset_id}).encode("utf-8"))
+    if response.get("FunctionError") or response.get("StatusCode") != 202:
+        raise PruneHandoverFailed(f"prune {DELETE_SUPERSEDED_KIND} was not accepted")
 
 
 def _top_level_kind(record: Any) -> Tuple[bool, Any, Optional[Dict[str, Any]]]:
@@ -692,18 +718,32 @@ def _top_level_kind(record: Any) -> Tuple[bool, Any, Optional[Dict[str, Any]]]:
     return False, raw, None
 
 
+def _seconds_left(context: Any) -> Optional[float]:
+    try:
+        return int(context.get_remaining_time_in_millis()) / 1000.0
+    except Exception:  # noqa: BLE001 - a direct or test invocation has no clock
+        return None
+
+
 @audited_handler
 def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Dict[str, Any]:
     logger.info(event_log_summary(event))
     records = [r for r in ((event.get("Records") or []) if isinstance(event, dict) else []) if isinstance(r, dict)]
     failed: Set[str] = set()
-    rest: List[Dict[str, Any]] = []
+    skipped = 0
     for record in records:
+        identifier = batch_item_identifier(record)
+        left = _seconds_left(context)
+        if left is not None and left < MIN_SECONDS_TO_START_RECORD:
+            failed.add(identifier)  # not started: redelivered, so a slow record cannot time out the rest
+            skipped += 1
+            continue
         has_kind, raw, body = _top_level_kind(record)
         if not has_kind:
-            rest.append(record)
+            _successes, walked = walk_with_failures(
+                {"Records": [record]}, {"dynamodb": _on_stream, "reconcile": _on_reconcile})
+            failed.update(item["itemIdentifier"] for item in walked)
             continue
-        identifier = batch_item_identifier(record)
         try:
             if body.get("kind") != DELETE_SUPERSEDED_KIND:
                 raise InvalidAssetSyncMessage("unknown kind")
@@ -711,14 +751,12 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Dict[str, A
         except Exception as error:  # noqa: BLE001 - the queue redelivers the record
             logger.error(f"Record {identifier or '(no id)'} failed: {exception_log_summary(error)}")
             failed.add(identifier)
-    _successes, walked = walk_with_failures(
-        {"Records": rest}, {"dynamodb": _on_stream, "reconcile": _on_reconcile})
-    failed.update(item["itemIdentifier"] for item in walked)
+    if skipped:
+        logger.warning(f"{skipped} record(s) not started: under {MIN_SECONDS_TO_START_RECORD} s left")
     failures = [{"itemIdentifier": batch_item_identifier(r)} for r in records
                 if batch_item_identifier(r) and batch_item_identifier(r) in failed]
     if failures:
         logger.warning(failed_records_log_line(failures))
-    unreportable = [identifier for identifier in failed if not identifier]
-    if unreportable:
+    if any(not identifier for identifier in failed):
         logger.error("A failed record has no identifier and cannot be reported")
     return {"batchItemFailures": failures}

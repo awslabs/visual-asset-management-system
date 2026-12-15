@@ -420,6 +420,18 @@ describe("cross-calls and the sweep's self-invoke", () => {
         expect(holds(st, "sqs:SendMessage", (r) => r.includes("CatalogLaunchQueue"))).toBe(true);
     });
 
+    test("asset sync's Glue grants cannot delete file_index and hold nothing unused", () => {
+        const st = statementsOf(commercial, "assetDataCatalogAssetSync");
+        expect(holds(st, "glue:DeleteTable", (r) => /\/a_\*$/.test(r))).toBe(true);
+        expect(holds(st, "glue:DeleteTable", (r) => /\/file_index$/.test(r))).toBe(false);
+        expect(holds(st, "glue:DeleteTable", (r) => /\/\*$/.test(r))).toBe(false);
+        expect(holds(st, "glue:BatchDeletePartition", (r) => /\/file_index$/.test(r))).toBe(true);
+        expect(holds(st, "glue:DeletePartition", (r) => /\/file_index$/.test(r))).toBe(true);
+        expect(holds(st, "glue:GetPartitions")).toBe(false);
+        expect(holds(st, "glue:GetTables")).toBe(true);
+        expect(holds(st, "glue:GetDatabase")).toBe(true);
+    });
+
     test("the sweep holds the details cross-call and may invoke itself", () => {
         const st = statementsOf(commercial, "assetDataCatalogReconcileSweep");
         expect(holds(st, "glue:DeletePartition")).toBe(true);

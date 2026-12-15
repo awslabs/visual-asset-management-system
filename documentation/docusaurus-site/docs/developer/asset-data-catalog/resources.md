@@ -82,7 +82,7 @@ All functions use the backend code archive and the common layer, run for the API
 -   `assetDataCatalogPrune` is a container-image function (the pipeline's image, 3,008 MB, 900 seconds, deleted with the stack) with four operations on one asset: remove the parts of files that are gone, delete superseded run folders after the grace, delete a run folder no table names, and restore the `file_index` part. File sync, asset sync and the sweep invoke it by name. It writes and deletes only below an asset's `catalog/` folder, and every delete names a version.
 -   `catalogLauncher`, built with the launcher queue, starts one catalog run per launch message. Its queue and dead-letter queue are described below.
 
-Each function carries the `DATA_CATALOG_*` configuration values (one per key of the add-on's block except `enabled`) and the names of the Glue database, the workgroup and the launcher and asset-sync queue URLs. The functions hold no grants on the Glue database, Athena or the asset buckets yet.
+Each function carries the `DATA_CATALOG_*` configuration values (one per key of the add-on's block except `enabled`) and the names of the Glue database, the workgroup and the launcher and asset-sync queue URLs. Each function holds only the Glue, Athena and asset-bucket actions its code calls; asset sync can delete only the per-asset tables (`a_*`) and never the shared `file_index` table, and it starts the prune function asynchronously.
 
 ### Catalog pipeline
 

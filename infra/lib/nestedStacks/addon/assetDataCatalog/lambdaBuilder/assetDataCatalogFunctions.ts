@@ -479,6 +479,52 @@ export function grantAssetDataCatalogGlue(
     ]);
 }
 
+/**
+ * Asset sync's Glue actions (the removal half and the enable half, which re-registers tables and the partition). On the
+ * per-asset tables `a_*`: read, create and delete. On the shared `file_index` table only: read and the partition calls
+ * (`DeletePartition` is the action Glue also checks for the batch delete, `CATALOG_GLUE_DEPENDENT_ACTIONS`). So
+ * `DeleteTable` cannot reach `file_index`. `GetTables` lists the database (the second pass finds a table by prefix) and
+ * `GetDatabase` reads the instance id. `GetPartitions` is not granted: nothing calls it.
+ */
+export const ASSET_SYNC_GLUE_A_TABLE_ACTIONS = ["GetTable", "CreateTable", "DeleteTable"];
+export const ASSET_SYNC_GLUE_FILE_INDEX_ACTIONS = [
+    "GetTable",
+    "BatchCreatePartition",
+    "BatchDeletePartition",
+    "DeletePartition",
+];
+export const ASSET_SYNC_GLUE_DATABASE_ACTIONS = ["GetDatabase", "GetTables"];
+
+function grantAssetSyncGlue(fn: lambda.Function, databaseName: string): void {
+    const stack = Stack.of(fn);
+    const arn = (resource: string, resourceName?: string) =>
+        stack.formatArn({ service: "glue", resource, resourceName });
+    const base = [arn("catalog"), arn("database", databaseName)];
+    const statement = (actions: string[], tables: string[]) =>
+        fn.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: actions.map((a) => `glue:${a}`),
+                resources: [...base, ...tables.map((t) => arn("table", `${databaseName}/${t}`))],
+            })
+        );
+    statement(ASSET_SYNC_GLUE_DATABASE_ACTIONS, ["*"]);
+    statement(ASSET_SYNC_GLUE_A_TABLE_ACTIONS, ["a_*"]);
+    statement(ASSET_SYNC_GLUE_FILE_INDEX_ACTIONS, [ASSET_DATA_CATALOG_FILE_INDEX_TABLE]);
+    addIamNagSuppressions(fn, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: DATA_CATALOG_GLUE_TABLE_NAG_REASON,
+            appliesTo: [
+                { regex: DATA_CATALOG_GLUE_TABLE_APPLIES_TO(databaseName) },
+                {
+                    regex: `/^Resource::arn:<AWS::Partition>:glue:[^:]+:(?:[^:]+|<AWS::AccountId>):table\\/${databaseName}\\/a_\\*$/g`,
+                },
+            ],
+        },
+    ]);
+}
+
 export const dynamoStatement = (actions: string[], resources: string[]) =>
     new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources });
 
@@ -642,21 +688,6 @@ export function grantAssetDataCatalogFunctions(
         ],
         [fns.assetDataCatalogService, ["GetTable"]],
         [
-            fns.assetDataCatalogAssetSync,
-            [
-                "GetTable",
-                "GetTables",
-                "CreateTable",
-                "DeleteTable",
-                "GetPartitions",
-                "BatchCreatePartition",
-                "BatchDeletePartition",
-                // The action Glue also checks for the batch delete (CATALOG_GLUE_DEPENDENT_ACTIONS).
-                "DeletePartition",
-                "GetDatabase",
-            ],
-        ],
-        [
             fns.assetDataCatalogReconcileSweep,
             [
                 "GetDatabase",
@@ -671,6 +702,7 @@ export function grantAssetDataCatalogFunctions(
     for (const [fn, actions] of glueGrants) {
         grantAssetDataCatalogGlue(fn, config, props.glueDatabaseName, actions);
     }
+    grantAssetSyncGlue(fns.assetDataCatalogAssetSync, props.glueDatabaseName);
 
     // Athena, on the add-on's workgroup only, and the results bucket.
     fns.dataCatalogQueryService.addToRolePolicy(

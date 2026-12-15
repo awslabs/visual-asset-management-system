@@ -20,9 +20,13 @@ pytestmark = pytest.mark.unit
 STATE = "backend.backend.handlers.addon.assetDataCatalog.dataCatalogState"
 
 
+def _context(left_ms=900_000):
+    return MagicMock(aws_request_id="r1", get_remaining_time_in_millis=MagicMock(return_value=left_ms))
+
+
 def deliver(world, *bodies):
     event = w.event_of(*bodies)
-    return world.module.lambda_handler(event, MagicMock(aws_request_id="r1"))
+    return world.module.lambda_handler(event, _context())
 
 
 def failed_ids(response):
@@ -415,36 +419,60 @@ def test_max_reconcile_attempts_conflicts_report_the_record(asset_sync):
 # ---------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("ahead, delay", [(300, 300), (1500, 900), (1, 1)])
-def test_delete_superseded_resends_while_not_due(asset_sync, prune_stub, ahead, delay):
+def test_delete_superseded_resends_while_not_due(asset_sync, ahead, delay):
     body = w.delete_superseded_body(not_before=w.NOW + ahead)
     assert deliver(asset_sync, body) == {"batchItemFailures": []}
     call = asset_sync.sqs.send_message.call_args
     assert call.kwargs["DelaySeconds"] == delay
     assert call.kwargs["MessageBody"] == body
     assert call.kwargs["QueueUrl"].endswith("test-asset-sync")
-    assert prune_stub.payloads == []
+    assert not asset_sync.lambda_client.invoke.called
+
+
+def _accept_prune(world, status=202, function_error=None):
+    response = {"StatusCode": status}
+    if function_error:
+        response["FunctionError"] = function_error
+    world.lambda_client.invoke.side_effect = None
+    world.lambda_client.invoke.return_value = response
 
 
 @pytest.mark.parametrize("offset", [0, -5000])
-def test_delete_superseded_invokes_prune_when_due(asset_sync, prune_stub, offset):
+def test_delete_superseded_invokes_prune_asynchronously_when_due(asset_sync, offset):
+    _accept_prune(asset_sync)
     assert deliver(asset_sync, w.delete_superseded_body(not_before=w.NOW + offset)) == {"batchItemFailures": []}
-    assert prune_stub.payloads == [{"operation": "deleteSuperseded", "databaseId": "db1", "assetId": "a1"}]
-    assert prune_stub.function_names == ["assetDataCatalogPrune"]
+    call = asset_sync.lambda_client.invoke.call_args
+    assert call.kwargs["FunctionName"] == "assetDataCatalogPrune"
+    assert call.kwargs["InvocationType"] == "Event"  # a slow prune cannot hold the batch (round 1 M-2)
+    assert json.loads(call.kwargs["Payload"]) == {"operation": "deleteSuperseded", "databaseId": "db1",
+                                                  "assetId": "a1"}
     assert not asset_sync.sqs.send_message.called
 
 
-def test_a_prune_that_fails_reports_the_record(asset_sync, prune_stub):
-    prune_stub.raise_next(RuntimeError("down"))
+@pytest.mark.parametrize("status, function_error", [(500, None), (429, None), (202, "Unhandled")])
+def test_a_prune_that_is_not_accepted_reports_the_record(asset_sync, status, function_error):
+    _accept_prune(asset_sync, status, function_error)
     assert failed_ids(deliver(asset_sync, w.delete_superseded_body())) == ["m1"]
 
 
-def test_delete_superseded_invokes_the_real_prune_client_once_with_a_synchronous_call(asset_sync):
-    asset_sync.lambda_client.invoke.side_effect = None
-    asset_sync.lambda_client.invoke.return_value = {"StatusCode": 200, "Payload": MagicMock(read=lambda: b'{"outcome": "noChange"}')}
-    assert deliver(asset_sync, w.delete_superseded_body()) == {"batchItemFailures": []}
-    call = asset_sync.lambda_client.invoke.call_args
-    assert call.kwargs["InvocationType"] == "RequestResponse"
-    assert json.loads(call.kwargs["Payload"]) == {"operation": "deleteSuperseded", "databaseId": "db1", "assetId": "a1"}
+def test_the_invoke_client_has_short_timeouts_for_the_abort_only(asset_sync):
+    config = asset_sync.module.invoke_config
+    assert config.read_timeout == 120 and config.retries["total_max_attempts"] == 1
+
+
+def test_a_slow_record_does_not_time_out_the_rest_of_the_batch(asset_sync):
+    """Records are not started with under two minutes left; they are reported, not lost, and none fails silently."""
+    world = asset_sync
+    world.seed_standard()
+    world.seed_asset(capabilities=[])
+    event = w.event_of(w.reconcile_body(), w.delete_superseded_body(not_before=w.NOW - 1), "not json")
+    context = _context()
+    context.get_remaining_time_in_millis.side_effect = [800_000, 119_000, 50_000]
+    response = world.module.lambda_handler(event, context)
+    assert failed_ids(response) == ["m2", "m3"]
+    assert world.record()["state"] == "deregistered"  # the first record ran
+    assert not world.lambda_client.invoke.call_args_list or all(
+        "pathParameters" in json.loads(c.kwargs["Payload"]) for c in world.lambda_client.invoke.call_args_list)
 
 
 MALFORMED = [
@@ -452,23 +480,26 @@ MALFORMED = [
     w.delete_superseded_body(db="a#b"), w.delete_superseded_body(asset="a#b"), w.delete_superseded_body(db=7),
     w.delete_superseded_body(asset=""), w.delete_superseded_body(db="x" * 64),
     w.delete_superseded_body(not_before=-1), w.delete_superseded_body(not_before="12"),
+    w.delete_superseded_body(not_before=w.NOW * 1000),  # milliseconds for seconds: never re-sent for ever
+    w.delete_superseded_body(not_before=w.NOW + 86401),
     w.delete_superseded_body(not_before=1.5), w.delete_superseded_body(not_before=True),
     w.delete_superseded_body(notBefore=w.OMIT), w.delete_superseded_body(kind="somethingElse"),
 ]
 
 
 @pytest.mark.parametrize("body", MALFORMED)
-def test_malformed_delete_superseded_is_reported_and_skips_the_walker(asset_sync, prune_stub, body):
+def test_malformed_delete_superseded_is_reported_and_skips_the_walker(asset_sync, body):
     with patch.object(asset_sync.module, "walk_with_failures", wraps=asset_sync.module.walk_with_failures) as walker:
         response = deliver(asset_sync, body)
     assert failed_ids(response) == ["m1"]
-    assert walker.call_args.args[0] == {"Records": []}  # the record never reached the walker
-    assert not asset_sync.sqs.send_message.called and prune_stub.payloads == []
+    assert not walker.called  # the record never reached the walker
+    assert not asset_sync.sqs.send_message.called and not asset_sync.lambda_client.invoke.called
 
 
-def test_an_asset_id_with_spaces_is_a_valid_delete_superseded_id(asset_sync, prune_stub):
+def test_an_asset_id_with_spaces_is_a_valid_delete_superseded_id(asset_sync):
+    _accept_prune(asset_sync)
     assert deliver(asset_sync, w.delete_superseded_body(asset="my asset.v1")) == {"batchItemFailures": []}
-    assert prune_stub.payloads[0]["assetId"] == "my asset.v1"
+    assert json.loads(asset_sync.lambda_client.invoke.call_args.kwargs["Payload"])["assetId"] == "my asset.v1"
 
 
 def test_the_parser_names_the_failure(asset_sync):
@@ -477,14 +508,15 @@ def test_the_parser_names_the_failure(asset_sync):
     assert asset_sync.module.parse_delete_superseded(json.loads(w.delete_superseded_body())) == ("db1", "a1", w.NOW)
 
 
-def test_mixed_batch_routes_each_record(asset_sync, prune_stub):
+def test_mixed_batch_routes_each_record(asset_sync):
+    _accept_prune(asset_sync)
     asset_sync.seed_standard()
     asset_sync.seed_asset(capabilities=[])
     response = deliver(asset_sync, w.delete_superseded_body(not_before=w.NOW - 1),
                        stream(asset_sync, "MODIFY", new_image=w.capability_image(False)), "this is not json")
     assert failed_ids(response) == ["m3"]
     assert asset_sync.record()["state"] == "deregistered"
-    assert prune_stub.payloads
+    assert asset_sync.lambda_client.invoke.call_args.kwargs["InvocationType"] == "Event"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -531,7 +563,7 @@ def test_logs_carry_ids_and_counts_only(asset_sync):
     body = stream(world, "INSERT", new_image=image)  # the enable branch reports it until Task 30b
     event = w.event_of(body)
     with patch.object(world.module, "logger") as logger:
-        response = world.module.lambda_handler(event, MagicMock())
+        response = world.module.lambda_handler(event, _context())
     assert failed_ids(response) == ["m1"]
     logged = [str(arg) for method in ("info", "warning", "error", "debug") for call in getattr(logger, method).call_args_list
               for arg in call.args]
@@ -547,3 +579,79 @@ def test_enable_branch_reports_failure_until_task_30b(asset_sync):
     assert asset_sync.partition() == [] and asset_sync.no_side_effects()
     with pytest.raises(NotImplementedError):
         asset_sync.module.reconcile_asset("db1", "a1")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Round 1 review: the second pass holds the lease (M-1), the abort cap (L-1) and its bounded collection (L-2)
+# ---------------------------------------------------------------------------------------------------------------
+
+def test_second_pass_with_a_foreign_lease_reports_the_record_and_cleans_nothing(asset_sync):
+    world = asset_sync
+    world.seed_standard(state="deregistered", generation=6, commitLeaseOwner="a-commit",
+                        commitLeaseExpiresAt=w.NOW + 500)
+    world.seed_asset(capabilities=[])
+    assert failed_ids(deliver(world, w.reconcile_body(deregister_pass=2))) == ["m1"]
+    assert not world.glue.method_calls
+    assert world.record()["commitLeaseOwner"] == "a-commit"  # another owner's lease is never released here
+
+
+def test_second_pass_holds_the_lease_at_every_glue_call_and_releases_it(asset_sync):
+    world = asset_sync
+    world.seed_standard(state="deregistered", generation=6)
+    world.seed_asset(capabilities=[])
+    prefix = f"a_{world.asset_key()}_"
+    seen = []
+
+    def snapshot(label, result=None):
+        seen.append((label, bool((world.record() or {}).get("commitLeaseOwner"))))
+        return result
+
+    world.glue.batch_delete_partition.side_effect = lambda **k: snapshot("partition", {"Errors": []})
+    world.glue.get_tables.side_effect = lambda **k: snapshot("list", {"TableList": [{"Name": prefix + "x"}]})
+    world.glue.delete_table.side_effect = lambda **k: snapshot("table")
+    assert world.module.reconcile_asset("db1", "a1", 2) == "cleaned"
+    assert seen and all(held for _label, held in seen)
+    assert "commitLeaseOwner" not in world.record()
+
+
+def test_the_abort_cap_is_enforced_and_logged(asset_sync):
+    world = asset_sync
+    world.seed_standard()
+    world.seed_asset(capabilities=[])
+    cap = world.module.MAX_ABORTS_PER_PASS
+    for index in range(cap + 1):
+        world.seed_execution_input(f"e{index:04d}", w.NOW - 100)
+    with patch.object(world.module, "logger") as logger:
+        world.module.reconcile_asset("db1", "a1")
+    assert len(world.aborted) == cap == 500
+    assert len(set(world.aborted)) == cap
+    assert any("aborting the first 500" in str(c.args[0]) for c in logger.warning.call_args_list)
+    assert world.record()["state"] == "deregistered"
+
+
+def test_the_abort_collection_stops_at_the_cap_and_the_page_bound(asset_sync):
+    world = asset_sync
+    world.seed_standard(openRuns=[{"executionId": "open1"}])
+    pages = []
+
+    class Pager:
+        def query(self, **kwargs):
+            pages.append(kwargs.get("ExclusiveStartKey"))
+            rows = [{"workflowId": "system-asset-data-catalog", "workflowDatabaseId": "GLOBAL",
+                     "workflowExecutionId": f"p{len(pages)}-{n}"} for n in range(300)]
+            return {"Items": rows, "LastEvaluatedKey": {"k": len(pages)}}
+
+    ids = world.module._catalog_execution_ids(
+        world.module.AssetSyncClients(None, None, Pager(), None, None, None), "db1", "a1", world.record())
+    assert ids[0] == "open1"  # the open runs come first
+    assert len(ids) == 601 and len(pages) == 2  # stopped one id past the cap, not at the end of the index
+
+    class Endless(Pager):
+        def query(self, **kwargs):
+            pages.append(1)
+            return {"Items": [], "LastEvaluatedKey": {"k": 1}}
+
+    pages.clear()
+    world.module._catalog_execution_ids(
+        world.module.AssetSyncClients(None, None, Endless(), None, None, None), "db1", "a1", None)
+    assert len(pages) == world.module.MAX_INPUT_PAGES
