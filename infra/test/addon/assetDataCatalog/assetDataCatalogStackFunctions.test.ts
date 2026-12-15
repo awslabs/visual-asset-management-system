@@ -207,8 +207,8 @@ describe("the subscriber queues", () => {
                 expect(m.properties.BatchSize).toBe(10);
                 expect(m.properties.MaximumBatchingWindowInSeconds).toBe(3);
                 expect(m.properties.FunctionResponseTypes).toEqual(["ReportBatchItemFailures"]);
-                // Shells until the subscriber slice: the mappings exist but read nothing.
-                expect(m.properties.Enabled).toBe(false);
+                // The subscriber mappings read their queues by default (SUBSCRIBER_MAPPINGS_ENABLED = true).
+                expect(m.properties.Enabled).not.toBe(false);
             }
         }
     );
@@ -252,7 +252,7 @@ describe("the reconcile storm is bounded", () => {
             const s = assetDataCatalogSynth(name);
             expect(
                 env(fn(s, "assetDataCatalogReconcileSweep")).ASSET_DATA_CATALOG_SUBSCRIBERS_ENABLED
-            ).toBe("false");
+            ).toBe("true");
         }
     );
 });
@@ -332,7 +332,7 @@ describe("the launcher instance", () => {
             )
         );
         expect(esm.properties.ScalingConfig.MaximumConcurrency).toBe(5);
-        // The launcher mapping stays enabled while the subscriber mappings are not.
+        // The launcher mapping is always enabled.
         expect(esm.properties.Enabled).not.toBe(false);
     });
 });
