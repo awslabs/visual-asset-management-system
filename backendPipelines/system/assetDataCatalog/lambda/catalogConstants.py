@@ -62,6 +62,7 @@ CATALOG_ERROR_CODES = (
 # Recorded skips, never a failureReason.
 SKIP_BUCKET_NOT_CONNECTED = "bucketNotConnected"
 SKIP_EMPTY_SEGMENT = "emptySegment"
+SKIP_ALREADY_CATALOGUED = "alreadyCatalogued"
 
 # The location index the gate queries (backend common/assetLocations.py).
 ASSET_LOCATION_INDEX = "AssetLocationGSI"

@@ -520,3 +520,39 @@ def test_no_log_line_holds_the_task_token(world):
     world.run()
     refused(world.run(world.state(assetRootS3Key="elsewhere/")), "DataCatalogAssetLocationNotSupported")
     assert "tok" not in " ".join(str(call) for call in world.module.logger.method_calls).replace("stateKeys", "")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# D9 (live smoke H): a single-file launch for a version that is already catalogued runs nothing
+# ---------------------------------------------------------------------------------------------------------------
+
+def file_row(world, key="/a.csv", version="v1", state="current", schema_hash="h1"):
+    record_key = load_local("dataCatalogKeys").file_record_key(key, version)
+    world.states.put_item(Item={"databaseId:assetId": "db1:a1", "recordKey": record_key, "relativeFileKey": key,
+                                "versionId": version, "state": state, "schemaHash": schema_hash})
+
+
+def file_launch(world, reason="upload", key="/a.csv", version="v1"):
+    context = {"v": 1, "reason": reason, "runId": "r-1", "chunk": 0}
+    return world.run(world.state(systemExecutionContext=context, relativeFileKey=key, inputVersionId=version))
+
+
+def test_a_launch_for_a_catalogued_version_is_a_recorded_skip_without_an_open_run(world):
+    world.put_asset_record(schemaHash="h1")
+    file_row(world)
+    for reason in ("upload", "coalesced"):
+        result = file_launch(world, reason)
+        assert result["outcome"] == {"status": "skipped", "reason": "alreadyCatalogued"}
+        assert "run" not in result
+    assert not world.asset_record().get("openRuns")
+
+
+@pytest.mark.parametrize("reason, key, version, row", [
+    ("reprocess", "/a.csv", "v1", {}), ("schemaChange", "/a.csv", "v1", {}), ("catalogEdit", "/a.csv", "v1", {}),
+    ("upload", "/a.csv", "v2", {}), ("upload", "/a.csv", "", {}), ("upload", "/", "v1", {}),
+    ("upload", "/a.csv", "v1", {"state": "archived"}), ("upload", "/a.csv", "v1", {"schema_hash": "old"})])
+def test_a_launch_that_has_work_to_do_still_runs(world, reason, key, version, row):
+    world.put_asset_record(schemaHash="h1")
+    file_row(world, **row)
+    result = file_launch(world, reason, key, version)
+    assert "outcome" not in result and result["run"]["reason"] == reason

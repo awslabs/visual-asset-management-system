@@ -35,7 +35,7 @@ from catalogConstants import (
     ERROR_ASSET_LOCATION_NOT_SUPPORTED, ERROR_ASSET_LOCATION_SHARED, ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG,
     ERROR_BUCKET_KEY_NOT_CONFIGURED, ERROR_CATALOG_FOLDER_CONFLICT, ERROR_TEMPLATE_VALUE_INVALID,
     HIDDEN_ROOT_SEGMENTS_SUPPORTED, LOCATION_BUCKET_ATTRIBUTE, LOCATION_KEY_ATTRIBUTE, NOT_SET_CAUSE,
-    SKIP_BUCKET_NOT_CONNECTED, STATE_DEREGISTERED, STATE_DEREGISTERING,
+    SKIP_ALREADY_CATALOGUED, SKIP_BUCKET_NOT_CONNECTED, STATE_DEREGISTERED, STATE_DEREGISTERING,
 )
 from catalogOutcome import recorded_failure, recorded_skip
 from catalogSchema import CatalogSchemaInvalid, parse_catalog_schema
@@ -147,6 +147,29 @@ def _shares_location(asset_row: Dict[str, Any], database_id: str, asset_id: str)
         arguments["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
+# The launch reasons whose single-file run only catalogs the named version: a run for a version already catalogued
+# has nothing to do (the extra launch a permanent delete of an older version sends, live smoke H, D9).
+SKIPPABLE_FILE_REASONS = ("upload", "coalesced")
+
+
+def _version_already_catalogued(state: Dict[str, Any], reason: str, record: Dict[str, Any]) -> bool:
+    """Whether a single-file launch names a version that has a ``current`` ``FILE#`` row written under the schema
+    the asset holds now. A reprocess, a catalog edit or a schema change never skips, and neither does a launch
+    without a version, a whole-asset launch or a version with no row (a failed or removed one)."""
+    key, version = state.get("relativeFileKey") or "/", state.get("inputVersionId") or ""
+    schema_hash = record.get("schemaHash")
+    if reason not in SKIPPABLE_FILE_REASONS or key == "/" or not version or not schema_hash:
+        return False
+    try:
+        record_key = dataCatalogKeys.file_record_key(key, version)
+    except (ValueError, dataCatalogKeys.NonCanonicalKeyError):
+        return False
+    row = state_table.get_item(
+        Key={catalogState.PARTITION_ATTRIBUTE: catalogState.partition_key(state["databaseId"], state["assetId"]),
+             catalogState.SORT_ATTRIBUTE: record_key}, ConsistentRead=True).get("Item")
+    return bool(row) and row.get("state", "current") == "current" and row.get("schemaHash") == schema_hash
+
+
 def lambda_handler(state, context=None):
     executionLogKeys.bind_execution_ids(logger, state)
     # Identifiers only: the state carries externalSfnTaskToken, so it is never rendered whole.
@@ -227,6 +250,10 @@ def lambda_handler(state, context=None):
     if ((not HIDDEN_ROOT_SEGMENTS_SUPPORTED and catalogLayout.has_hidden_segment(root))
             or catalogLayout.has_unsupported_location_character(root)):
         return _fail(state, ERROR_ASSET_LOCATION_NOT_SUPPORTED, CAUSE_LOCATION_UNSUPPORTED)
+
+    if _version_already_catalogued(state, values.reason, record):
+        logger.info("The launched version is already catalogued; nothing to do")
+        return dict(state, outcome=recorded_skip(SKIP_ALREADY_CATALOGUED))
 
     workflow_execution_id = state.get("workflowExecutionId", "") or ""
     run_key = dataCatalogKeys.run_key(workflow_execution_id)

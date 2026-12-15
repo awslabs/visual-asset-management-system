@@ -57,6 +57,7 @@ The first step of every run reads the asset row, the asset's bucket registration
 | 10    | The location the run was launched with is the asset's current location.                                                                                                         | `DataCatalogAssetLocationNotSupported` |
 | 11    | No other live asset is stored at the same location (the location index is queried only when the row carries its location attributes).                                           | `DataCatalogAssetLocationShared`       |
 | 12    | The location holds no character that the Athena location test recorded as unreadable. A root with a `_`- or `.`-leading folder name is supported.                               | `DataCatalogAssetLocationNotSupported` |
+| 13    | A single-file launch (reason `upload` or `coalesced`) names a version that has a `current` `FILE#` row written under the asset's present schema: the run ends with the skip `alreadyCatalogued` and appends no open run. | none (a recorded skip)                 |
 
 An asset or database id that holds a `#` (a legacy id) is refused first, with `AssetNotSetForDataCatalog`, before any read or write: the catalog's keys never carry that character.
 
