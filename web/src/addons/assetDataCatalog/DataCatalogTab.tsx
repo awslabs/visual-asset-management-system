@@ -32,11 +32,11 @@ import {
     type DataCatalogAssetStatus,
     type DataCatalogSchemaTable,
 } from "./api/assetDataCatalogAPIService";
-import AnalysisPanel from "./AnalysisPanel";
+import DataCatalogPanel from "./DataCatalogPanel";
 import RefreshFailedLine from "./RefreshFailedLine";
 import { getCachedAssetStatus, setCachedAssetStatus } from "./dataCatalogStatusCache";
 import {
-    DATABASE_ANALYSIS_WEB_ROUTE,
+    DATABASE_DATA_CATALOG_WEB_ROUTE,
     DATA_CATALOG_API_ROUTES,
     DATA_CATALOG_POLL_WINDOW_MS,
     FAILURE_REASON_TEXT,
@@ -48,6 +48,13 @@ import {
 } from "./constants";
 
 const FILE_INDEX = "file_index";
+const ALREADY_BUILDING_REASON = `A reprocess is already running for this ${Synonyms.asset}.`;
+
+/** The schema source in words; an unknown value is shown as the API sent it. */
+const SCHEMA_SOURCE_TEXT: Record<string, string> = {
+    user: "Declared in catalog/schema.json",
+    inferred: "Inferred from the files",
+};
 const ALREADY_QUEUED_MESSAGE = `A reprocess is already queued for this ${Synonyms.asset}.`;
 
 const STATUS_TEXT: Record<string, { type: StatusIndicatorProps.Type; text: string }> = {
@@ -69,7 +76,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
     const bucketDisconnected = useBucketDisconnected();
     const { notify } = useToast();
     const { loading, failed, can } = useAllowedRoutes({ databaseId, assetId });
-    const databasePageAllowed = useWebRouteAllowed(DATABASE_ANALYSIS_WEB_ROUTE);
+    const databasePageAllowed = useWebRouteAllowed(DATABASE_DATA_CATALOG_WEB_ROUTE);
 
     const [status, setStatus] = useState<DataCatalogAssetStatus | undefined>(() =>
         getCachedAssetStatus(databaseId, assetId)
@@ -83,6 +90,11 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
     const [pollRun, setPollRun] = useState(0);
     const [reading, setReading] = useState(false);
     const mounted = useRef(true);
+    // Set when a reprocess is queued: the last build seen then, so an answer that still describes
+    // that build (the launcher has not marked the asset building yet) is not shown as the result.
+    const awaitingRun = useRef<{ completedAt?: string | null; generation?: number | null } | null>(
+        null
+    );
     const readController = useRef<AbortController | null>(null);
 
     useEffect(() => {
@@ -103,6 +115,23 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
         });
         if (controller.signal.aborted || !mounted.current) return false;
         if (ok) {
+            const before = awaitingRun.current;
+            if (before) {
+                if (body.catalogStatus === "building") {
+                    awaitingRun.current = null;
+                } else if (
+                    body.lastCatalogCompletedAt === before.completedAt &&
+                    body.generation === before.generation
+                ) {
+                    // Still the build that predates the request: the new run has not started.
+                    setStatus({ ...body, catalogStatus: "building", failureReason: null });
+                    setFirstReadFailure(null);
+                    setRefreshFailure(null);
+                    return true;
+                } else {
+                    awaitingRun.current = null;
+                }
+            }
             setCachedAssetStatus(databaseId, assetId, body);
             setStatus(body);
             setFirstReadFailure(null);
@@ -156,6 +185,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
     }, [building, isActive, bucketDisconnected, pollRun, readStatus]);
 
     const onRefresh = async () => {
+        awaitingRun.current = null;
         setReading(true);
         await readStatus();
         if (!mounted.current) return;
@@ -170,6 +200,12 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
         if (!mounted.current) return;
         setReprocessing(false);
         if (ok) {
+            if (status) {
+                awaitingRun.current = {
+                    completedAt: status.lastCatalogCompletedAt,
+                    generation: status.generation,
+                };
+            }
             if (body.status === "alreadyQueued") notify("info", ALREADY_QUEUED_MESSAGE);
             else notify("success", `A reprocess was queued for this ${Synonyms.asset}.`);
             setStatus((previous) =>
@@ -229,6 +265,8 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
         can("POST", DATA_CATALOG_API_ROUTES.reprocess),
         REPROCESS_DENIED_MESSAGE
     );
+    const reprocessDisabledReason =
+        reprocessReason ?? (building ? ALREADY_BUILDING_REASON : undefined);
 
     return (
         <SpaceBetween size="m">
@@ -251,8 +289,8 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
                                     <Button
                                         onClick={onReprocess}
                                         loading={reprocessing}
-                                        disabled={reprocessReason !== undefined}
-                                        disabledReason={reprocessReason}
+                                        disabled={reprocessDisabledReason !== undefined}
+                                        disabledReason={reprocessDisabledReason}
                                     >
                                         Reprocess
                                     </Button>
@@ -286,7 +324,11 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
                         </div>
                         <div>
                             <Box variant="awsui-key-label">Schema source</Box>
-                            <div>{status.schemaSource ?? "-"}</div>
+                            <div>
+                                {status.schemaSource
+                                    ? SCHEMA_SOURCE_TEXT[status.schemaSource] ?? status.schemaSource
+                                    : "-"}
+                            </div>
                         </div>
                     </ColumnLayout>
                     {status.lastCatalogExecutionId && (
@@ -324,13 +366,13 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({ databaseId, assetId, isActive
                     <SpaceBetween size="xxs">
                         <Box variant="h3">No data tables</Box>
                         <Box color="text-body-secondary">
-                            {`This ${Synonyms.asset} has no file that Asset Data Catalog reads as a table. The file index below lists its files.`}
+                            {`This ${Synonyms.asset} has no file that Asset Data Catalog reads as a table. The file_index table below lists its files and can be queried.`}
                         </Box>
                     </SpaceBetween>
                 </Container>
             )}
             {status.catalogStatus === "ready" && (
-                <AnalysisPanel
+                <DataCatalogPanel
                     scope={{
                         kind: "asset",
                         databaseId,

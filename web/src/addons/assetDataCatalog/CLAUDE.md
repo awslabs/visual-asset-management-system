@@ -12,9 +12,9 @@ This section records the add-on's files in this directory, one line each.
 -   `constants.ts`: the switch reading, `FAILURE_REASON_TEXT`, poll timing, `DATA_CATALOG_API_ROUTES`, the web route and the messages.
 -   `dataCatalogStatusCache.ts`: the A1 body cache, the once-per-session route listing and the tab predicate.
 -   `DataCatalogTab.tsx`: the asset page's Data tab (status header, Reprocess, polling, empty state).
--   `AnalysisPanel.tsx`: the table list the tab and the page both host. It adds no outer padding.
+-   `DataCatalogPanel.tsx`: the table list the tab and the page both host. It adds no outer padding.
 -   `RefreshFailedLine.tsx`: the "Could not refresh" line of a failed read.
--   `pages/DatabaseAnalysisPage.tsx`: the database page, opened from "Query this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
+-   `pages/DatabaseDataCatalogPage.tsx`: the database page, opened from "Query this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
 
 Every Cloudscape import is a subpath import (`@cloudscape-design/components/<name>`). User-visible text that names an asset or a database composes `Synonyms`.
 
@@ -54,5 +54,9 @@ This section records where the add-on's tests live and the invariant each pins.
 
 -   `api/assetDataCatalogAPIService.test.ts`: paths, options, failure mapping.
 -   `constants.test.ts`: the route templates, poll delays, and `FAILURE_REASON_TEXT` against the codes in `backendPipelines/system/assetDataCatalog/lambda/catalogConstants.py`.
--   `dataCatalogStatusCache.test.ts`: the tab predicate. `DataCatalogTab.test.tsx`, `pages/DatabaseAnalysisPage.test.tsx`, `lanes.test.tsx`: the tab, the page and the lane entries.
--   `web/e2e/assetDataCatalog.analysis.spec.ts`: the database page; it creates no data and skips without the switch, a database or the route.
+-   `dataCatalogStatusCache.test.ts`: the tab predicate. `DataCatalogTab.test.tsx`, `pages/DatabaseDataCatalogPage.test.tsx`, `lanes.test.tsx`: the tab, the page and the lane entries.
+-   `web/e2e/assetDataCatalog.databasePage.spec.ts`: the database page; it creates no data and skips without the switch, a database or the route.
+
+## Naming
+
+The add-on's web names are Data and Data catalog, never "Analysis": `DataCatalogPanel`, `DataCatalogScope`, `pages/DatabaseDataCatalogPage`, `DATABASE_DATA_CATALOG_WEB_ROUTE` and `web/e2e/assetDataCatalog.databasePage.spec.ts`. The failure-reason texts in `constants.ts` carry the same meaning and remedy per code as the "Failure reasons shown by `status`" table of the CLI troubleshooting page; change both together.

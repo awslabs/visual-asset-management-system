@@ -20,10 +20,10 @@ import {
     type DataCatalogApiFailure,
     type DataCatalogSchemaTable,
 } from "../api/assetDataCatalogAPIService";
-import AnalysisPanel from "../AnalysisPanel";
+import DataCatalogPanel from "../DataCatalogPanel";
 import { DATABASE_QUERY_DENIED_MESSAGE, DATA_CATALOG_API_ROUTES } from "../constants";
 
-const DatabaseAnalysisPage: React.FC = () => {
+const DatabaseDataCatalogPage: React.FC = () => {
     const { databaseId = "" } = useParams<{ databaseId: string }>();
     usePageTitle(databaseId, "Data");
     const { loading, failed, can } = useAllowedRoutes({ databaseId });
@@ -102,7 +102,7 @@ const DatabaseAnalysisPage: React.FC = () => {
                                         catalogedAssetCount === 1 ? Synonyms.asset : Synonyms.assets
                                     } in this ${Synonyms.database} have a catalog you may read.`}
                                 </Box>
-                                <AnalysisPanel
+                                <DataCatalogPanel
                                     scope={{ kind: "database", databaseId }}
                                     tables={tables}
                                 />
@@ -115,4 +115,4 @@ const DatabaseAnalysisPage: React.FC = () => {
     );
 };
 
-export default DatabaseAnalysisPage;
+export default DatabaseDataCatalogPage;

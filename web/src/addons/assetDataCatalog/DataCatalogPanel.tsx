@@ -9,7 +9,7 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 import Table from "@cloudscape-design/components/table";
 import type { DataCatalogSchemaTable, DataCatalogStatus } from "./api/assetDataCatalogAPIService";
 
-export type AnalysisScope =
+export type DataCatalogScope =
     | { kind: "asset"; databaseId: string; assetId: string; catalogStatus: DataCatalogStatus }
     | { kind: "database"; databaseId: string };
 
@@ -17,10 +17,10 @@ export type AnalysisScope =
  * The tables the scope can be queried through. Task 56a replaces this body with the schema
  * explorer and the query builder. It adds no outer padding: the page and the tab both host it.
  */
-export default function AnalysisPanel({
+export default function DataCatalogPanel({
     tables,
 }: {
-    scope: AnalysisScope;
+    scope: DataCatalogScope;
     tables: DataCatalogSchemaTable[];
 }): JSX.Element {
     return (

@@ -4,6 +4,7 @@
  */
 
 import { fetchAllowedApiRoutes } from "../../services/APIService";
+import { __resetCache } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { getAssetDataCatalogStatus } from "./api/assetDataCatalogAPIService";
 import * as constants from "./constants";
 import {
@@ -36,6 +37,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(console, "log").mockImplementation(() => undefined);
     clearDataCatalogStatusCache();
+    __resetCache();
     jest.spyOn(constants, "isAssetDataCatalogFeatureEnabled").mockReturnValue(true);
     mockListing.mockResolvedValue(listing());
     mockStatus.mockResolvedValue([true, body(true)]);
@@ -95,7 +97,7 @@ describe("isDataCatalogTabVisible", () => {
         await isDataCatalogTabVisible(ctx);
         await isDataCatalogTabVisible({ databaseId: "db1", assetId: "a2" });
         expect(mockListing).toHaveBeenCalledTimes(1);
-        clearDataCatalogStatusCache();
+        __resetCache();
         await isDataCatalogTabVisible(ctx);
         expect(mockListing).toHaveBeenCalledTimes(2);
     });
@@ -104,10 +106,10 @@ describe("isDataCatalogTabVisible", () => {
 describe("isDataCatalogApiRouteListed", () => {
     test("true, false and undefined", async () => {
         expect(await isDataCatalogApiRouteListed("GET", STATUS_PATH)).toBe(true);
-        clearDataCatalogStatusCache();
+        __resetCache();
         mockListing.mockResolvedValue(listing(["POST"]));
         expect(await isDataCatalogApiRouteListed("GET", STATUS_PATH)).toBe(false);
-        clearDataCatalogStatusCache();
+        __resetCache();
         mockListing.mockResolvedValue([false, "Service unavailable", 503]);
         expect(await isDataCatalogApiRouteListed("GET", STATUS_PATH)).toBeUndefined();
     });

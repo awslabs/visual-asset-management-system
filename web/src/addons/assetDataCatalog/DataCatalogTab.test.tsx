@@ -15,7 +15,7 @@ import {
     reprocessAssetDataCatalog,
 } from "./api/assetDataCatalogAPIService";
 import {
-    DATABASE_ANALYSIS_WEB_ROUTE,
+    DATABASE_DATA_CATALOG_WEB_ROUTE,
     DATA_CATALOG_API_ROUTES,
     REPROCESS_OUTCOME_UNKNOWN_MESSAGE,
 } from "./constants";
@@ -97,7 +97,8 @@ describe("status header", () => {
         seed();
         renderTab();
         expect(screen.getByText("3")).toBeTruthy();
-        expect(screen.getByText("inferred")).toBeTruthy();
+        expect(screen.getByText("Inferred from the files")).toBeTruthy();
+        expect(screen.queryByText("inferred")).toBeNull();
         expect(screen.getByRole("link", { name: "Last catalog run" }).getAttribute("href")).toBe(
             `#/executions/${encodeURIComponent("e-1#")}`
         );
@@ -122,7 +123,9 @@ describe("status header", () => {
         seed({ catalogStatus: "failed", failureReason: "DataCatalogSchemaIncompatible" });
         renderTab();
         expect(
-            screen.getByText("The asset's data does not match its catalog schema.")
+            screen.getByText(
+                "Every table in this run was taken out of the catalog because the asset's data does not match the declared schema. Fix the data or catalog/schema.json, then reprocess."
+            )
         ).toBeTruthy();
     });
 
@@ -153,7 +156,7 @@ describe("empty state", () => {
         expect(screen.getByText("No data tables")).toBeTruthy();
         expect(
             screen.getByText(
-                "This asset has no file that Asset Data Catalog reads as a table. The file index below lists its files."
+                "This asset has no file that Asset Data Catalog reads as a table. The file_index table below lists its files and can be queried."
             )
         ).toBeTruthy();
         expect(screen.getByText("file_index")).toBeTruthy();
@@ -175,7 +178,7 @@ describe("links and controls", () => {
         mockWebRoute.mockReturnValue(false);
         renderTab();
         expect(screen.queryByRole("link", { name: "Query this database" })).toBeNull();
-        expect(mockWebRoute).toHaveBeenCalledWith(DATABASE_ANALYSIS_WEB_ROUTE);
+        expect(mockWebRoute).toHaveBeenCalledWith(DATABASE_DATA_CATALOG_WEB_ROUTE);
     });
 });
 
@@ -241,13 +244,13 @@ describe("Reprocess", () => {
         await flush();
         expect(mockNotify).toHaveBeenCalledWith(
             "error",
-            "You do not have permission to reprocess this asset",
+            "You do not have permission to reprocess this asset.",
             {
                 duration: 0,
             }
         );
         expect(
-            screen.getAllByText("You do not have permission to reprocess this asset").length
+            screen.getAllByText("You do not have permission to reprocess this asset.").length
         ).toBeGreaterThan(0);
     });
 
@@ -262,7 +265,9 @@ describe("Reprocess", () => {
         fireEvent.click(button());
         await flush();
         expect(screen.getAllByText(message).length).toBeGreaterThan(0);
-        expect(screen.queryByText("You do not have permission to reprocess this asset")).toBeNull();
+        expect(
+            screen.queryByText("You do not have permission to reprocess this asset.")
+        ).toBeNull();
     });
 
     test("a 409 for a disconnected bucket shows the API's message", async () => {
@@ -297,6 +302,47 @@ describe("Reprocess", () => {
         });
         expect(screen.getAllByText(REPROCESS_OUTCOME_UNKNOWN_MESSAGE).length).toBeGreaterThan(0);
         expect(mockStatus).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("Reprocess while building and after a request", () => {
+    test("is disabled while the catalog is building, with a reason", () => {
+        seed({ catalogStatus: "building" });
+        renderTab();
+        const button = screen.getByRole("button", { name: "Reprocess" });
+        expect(button.getAttribute("aria-disabled")).toBe("true");
+        fireEvent.click(button);
+        expect(mockReprocess).not.toHaveBeenCalled();
+    });
+
+    test("an answer that still describes the earlier build is not shown as the result", async () => {
+        seed();
+        mockReprocess.mockResolvedValue([true, { runId: "r1", status: "queued" }]);
+        // The launcher has not marked the asset building: the poll reads the same ready build.
+        mockStatus
+            .mockResolvedValueOnce([true, status()])
+            .mockResolvedValueOnce([true, status({ catalogStatus: "building" })])
+            .mockResolvedValue([
+                true,
+                status({ generation: 4, lastCatalogCompletedAt: "2026-12-01T11:00:00Z" }),
+            ]);
+        renderTab();
+        fireEvent.click(screen.getByRole("button", { name: "Reprocess" }));
+        await flush();
+        await act(async () => {
+            jest.advanceTimersByTime(1000);
+        });
+        expect(mockStatus).toHaveBeenCalledTimes(1);
+        expect(screen.getByText("Building")).toBeTruthy();
+        expect(screen.queryByText("Ready")).toBeNull();
+        await act(async () => {
+            jest.advanceTimersByTime(2000);
+        });
+        expect(screen.getByText("Building")).toBeTruthy();
+        await act(async () => {
+            jest.advanceTimersByTime(4000);
+        });
+        expect(screen.getByText("Ready")).toBeTruthy();
     });
 });
 

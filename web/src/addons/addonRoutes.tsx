@@ -24,8 +24,8 @@ import { addonFeaturesEnabled } from "./addonFeatures";
 const EdhWorkstationsPage = lazyWithRetry(() => import("./edh/pages/EdhWorkstationsPage"));
 const EdhAdminPage = lazyWithRetry(() => import("./edh/pages/EdhAdminPage"));
 
-const DatabaseAnalysisPage = lazyWithRetry(
-    () => import("./assetDataCatalog/pages/DatabaseAnalysisPage")
+const DatabaseDataCatalogPage = lazyWithRetry(
+    () => import("./assetDataCatalog/pages/DatabaseDataCatalogPage")
 );
 
 const EDH = [addonFeaturesEnabled.EDH_WORKSTATIONS];
@@ -53,7 +53,7 @@ export const addonRouteTable: RouteOption[] = [
     },
     {
         path: "/databases/:databaseId/data-catalog",
-        Page: DatabaseAnalysisPage,
+        Page: DatabaseDataCatalogPage,
         active: "#/databases/",
         featuresEnabledRestriction: [addonFeaturesEnabled.ASSET_DATA_CATALOG_ADDON],
     },

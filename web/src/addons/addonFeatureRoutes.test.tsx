@@ -41,7 +41,7 @@ jest.mock("./edh/pages/EdhWorkstationsPage", () => ({
     default: () => <div data-testid="edh-workstations-page" />,
 }));
 
-jest.mock("./assetDataCatalog/pages/DatabaseAnalysisPage", () => ({
+jest.mock("./assetDataCatalog/pages/DatabaseDataCatalogPage", () => ({
     __esModule: true,
     default: () => <div data-testid="asset-data-catalog-page" />,
 }));

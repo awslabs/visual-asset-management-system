@@ -8,7 +8,7 @@ import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
 import { getDatabaseDataCatalogSchema } from "../api/assetDataCatalogAPIService";
-import DatabaseAnalysisPage from "./DatabaseAnalysisPage";
+import DatabaseDataCatalogPage from "./DatabaseDataCatalogPage";
 
 jest.mock("../api/assetDataCatalogAPIService", () => ({
     getDatabaseDataCatalogSchema: jest.fn(),
@@ -26,7 +26,7 @@ const renderPage = () =>
             <Routes>
                 <Route
                     path="/databases/:databaseId/data-catalog"
-                    element={<DatabaseAnalysisPage />}
+                    element={<DatabaseDataCatalogPage />}
                 />
             </Routes>
         </MemoryRouter>
