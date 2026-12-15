@@ -131,3 +131,41 @@ class TestEdgeCases:
             result = cli_runner.invoke(cli, [GROUP, "query", "start", "-d", "db1", "-a", "a1", "--table", "imu",
                                              "--json-output"])
             assert json.loads(result.output) == {"error": message, "error_type": "APIError"}
+
+
+class TestTruncationHints:
+    """`truncated` is the query limit; only a NextToken means a next page exists (D16)."""
+
+    @staticmethod
+    def _run(cli_runner, generic_command_mocks, body, *flags):
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            mocks["api_client"].get_data_catalog_query_results.return_value = body
+            return cli_runner.invoke(cli, [GROUP, "query", "results", "q1", *flags])
+
+    @staticmethod
+    def _body(**extra):
+        return {"columns": [{"name": "t", "type": "bigint"}], "rows": [[1]], "NextToken": None,
+                "truncated": False, "warnings": [], **extra}
+
+    def test_the_limit_cut_without_a_next_page_names_no_next_page(self, cli_runner, generic_command_mocks):
+        result = self._run(cli_runner, generic_command_mocks, self._body(truncated=True))
+        assert result.exit_code == 0
+        assert "--limit" in result.output and "--where" in result.output
+        assert "Next page" not in result.output
+        assert "next page" not in result.output.lower()
+
+    def test_a_next_token_without_a_limit_cut_names_only_the_next_page(self, cli_runner, generic_command_mocks):
+        result = self._run(cli_runner, generic_command_mocks, self._body(NextToken="tok2"))
+        assert "Next page: --starting-token tok2" in result.output
+        assert "limit" not in result.output.lower()
+
+    def test_both_signals_print_both_messages(self, cli_runner, generic_command_mocks):
+        result = self._run(cli_runner, generic_command_mocks, self._body(truncated=True, NextToken="tok2"))
+        assert "--starting-token tok2" in result.output and "higher --limit" in result.output
+
+    @pytest.mark.parametrize("extra", [{"truncated": True}, {"NextToken": "tok2"}, {}])
+    def test_json_output_has_the_fields_and_no_hint_text(self, cli_runner, generic_command_mocks, extra):
+        body = self._body(**extra)
+        result = self._run(cli_runner, generic_command_mocks, body, "--json-output")
+        assert json.loads(result.output) == body
+        assert "--limit" not in result.output and "Next page" not in result.output

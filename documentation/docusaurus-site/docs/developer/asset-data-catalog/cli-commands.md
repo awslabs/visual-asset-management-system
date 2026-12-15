@@ -120,7 +120,12 @@ vamscli data-catalog query cancel QUERY_ID
 
 ### data-catalog query results
 
-Show one page of a `SUCCEEDED` query's rows as a table. When more pages exist the output names the `NextToken`.
+Show one page of a `SUCCEEDED` query's rows as a table. Two separate signals follow the table:
+
+-   `NextToken` set: another page exists. The output prints `Next page: --starting-token <token>`.
+-   `truncated` true: the query reached its `--limit` (or its row counts were not known), so more matching rows may exist beyond what the query returned. This says nothing about a next page, and it can be true on the last page. The output then suggests a higher `--limit` or a narrower `--where`.
+
+With `--json-output` the body is printed as returned, with no hint text.
 
 | Option             | Description                    |
 | ------------------ | ------------------------------ |
