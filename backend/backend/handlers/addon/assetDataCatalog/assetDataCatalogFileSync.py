@@ -51,8 +51,10 @@ logger = safeLogger(service_name="AssetDataCatalogFileSync")
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 # The prune invoke is synchronous and waits for the callee's full run. One attempt per delivery: the queue
 # redelivers the record when it fails, and the prune function is idempotent, so a botocore retry after a read
-# timeout would only start a second prune beside the first.
-invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=900, connect_timeout=60)
+# timeout would only start a second prune beside the first. The read timeout (910 s) is above the prune function's
+# own 900 s, as the pipeline's open-pipeline invoke client does (catalogClients.OPEN_PIPELINE_READ_TIMEOUT_SECONDS),
+# so a prune that runs to its limit is not reported as failed by the client first.
+invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=910, connect_timeout=60)
 
 try:
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)

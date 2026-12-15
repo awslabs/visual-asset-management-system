@@ -82,10 +82,14 @@ FILE_INDEX_TABLE = catalogLayout.FILE_INDEX_TABLE
 DELETE_CONCURRENCY = 16
 # deleteSuperseded stops starting a folder when this little time is left; the sweep and the next message finish it.
 TIME_RESERVE_MILLISECONDS = 120_000
+# removeFiles stops starting a table rebuild below this: the swap, the commit and the rows still have to fit.
+REMOVE_TIME_RESERVE_MILLISECONDS = 240_000
 RESTORE_VERSIONS_LIMIT = 200
 ENTRIES_LIMIT = 10_000
 TABLE_FOLDERS_LIMIT = 1_000
 _RUN_KEY = re.compile(r"^[0-9a-f]{12}$")
+# The only folders a prune deletes, relative to the asset root.
+_DELETABLE_FOLDER = re.compile(r"^catalog/tables/[a-z][a-z0-9_]{0,62}/[0-9a-f]{12}/$")
 _TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _ID_MAX = 256
 
@@ -297,8 +301,9 @@ def _delete_folder(ctx: _Ctx, folder_key: str) -> Tuple[int, int]:
     """Delete every catalog-stamped version (and the delete markers of keys with no foreign version) under
     ``folder_key``, each by ``VersionId``. Returns ``(deleted, foreign)``; a folder that holds a foreign version
     keeps it."""
-    if not folder_key.startswith(ctx.root + "catalog/") or not folder_key.endswith("/"):
-        raise ValueError("a prune deletes only below the asset's catalog folder")
+    if not ctx.root or not folder_key.startswith(ctx.root) or not _DELETABLE_FOLDER.fullmatch(
+            folder_key[len(ctx.root):]):
+        raise ValueError("a prune deletes only run folders: catalog/tables/{table}/{12 hex}/ of the asset")
     versions = compaction.list_versions(ctx.s3, ctx.bucket, folder_key)
 
     def classify(version: Dict[str, Any]):
@@ -416,17 +421,23 @@ class _Plan:
 
 
 def _rollback(ctx: _Ctx, plan: _Plan) -> None:
-    """Point each swapped table back at the Location its row names and delete what the attempt wrote."""
+    """Point each swapped table back at the Location its row names, then delete what the attempt wrote.
+
+    The objects of a table whose swap-back failed are kept: Glue still names that new folder, and deleting its parts
+    would leave the table reading an empty folder. ``deleteRunFolder`` finds the folder (Glue names it, the row does
+    not), swaps the table back and leaves the objects to ``deleteSuperseded`` after the grace."""
+    stuck: Set[str] = set()
     for table in reversed(plan.swapped):
         previous = plan.moves[table][0]
         if not previous:
             continue
         try:
             _point_glue(ctx, table, ctx.uri(previous))
-        except Exception as error:  # the sweep's deleteRunFolder swaps back a folder the row does not name
+        except Exception as error:
+            stuck.add(ctx.root + plan.moves[table][1])
             logger.warning("Swapping a table back failed", table=table, errorType=type(error).__name__)
     plan.swapped = []
-    _delete_written(ctx, plan.writes)
+    _delete_written(ctx, [w for w in plan.writes if not any(w["key"].startswith(folder) for folder in stuck)])
 
 
 def _guarded(ctx: _Ctx, operation: str, build: Any) -> Dict[str, str]:
@@ -446,8 +457,8 @@ def _guarded(ctx: _Ctx, operation: str, build: Any) -> Dict[str, str]:
                 for table in plan.moves:
                     previous, new = plan.moves[table]
                     version = _glue_version(ctx, table)
+                    plan.swapped.append(table)  # before the call: a call that failed half-way is swapped back too
                     _point_glue(ctx, table, ctx.uri(new), version)
-                    plan.swapped.append(table)
                 committed = guardedCommit.commit_asset_record(ctx.state, ctx.db, ctx.asset,
                                                               int(record.get("generation", 0)),
                                                               {"dateModified": _iso(swap_time)})
@@ -512,10 +523,18 @@ def _remove_files(ctx: _Ctx) -> Dict[str, str]:
         current = catalogCommit.current_source_keys(ctx.state, ctx.db, ctx.asset)
         rows = _read_table_rows(ctx)
         plan = _Plan()
+        stopped_early = False
         try:
             for table in sorted(rows):
                 if table == FILE_INDEX_TABLE or rows[table].get("source") != "extract":
                     continue
+                left = ctx.time_left_ms()
+                if left is not None and left < REMOVE_TIME_RESERVE_MILLISECONDS:
+                    # Partial progress: the tables moved so far are swapped and committed below, and the rest (the
+                    # index included) wait for the next prune, which works from the rows and so continues.
+                    logger.warning("Too little time left to rebuild every table; the next prune continues")
+                    stopped_early = True
+                    break
                 previous = _owned_location(rows[table], table)
                 if previous is None:
                     continue
@@ -528,7 +547,8 @@ def _remove_files(ctx: _Ctx) -> Dict[str, str]:
                                                    ctx.stamp)
                 plan.writes.extend(carried)
                 plan.moves[table] = (previous, new)
-            _rebuild_index(ctx, rows, current, plan)
+            if not stopped_early:
+                _rebuild_index(ctx, rows, current, plan)
             if not plan.moves:
                 return None
             rebuilt = {t: previous for t, (previous, _) in plan.moves.items() if previous}
@@ -666,6 +686,8 @@ def _remove_entries(ctx: _Ctx, table: str, row: Dict[str, Any], gone: Set[str]) 
 
 def _delete_superseded(ctx: _Ctx) -> Dict[str, str]:
     operation = OPERATION_DELETE_SUPERSEDED
+    if not _is_live(_read_record(ctx)):  # like the other operations: nothing is written for a registration going away
+        return _result(operation, OUTCOME_SUPERSEDED)
     due_before = _now() - (ctx.max_runtime + delayedCleanup.GRACE_MARGIN_SECONDS)
     changed = False
     for table, row in sorted(_read_table_rows(ctx).items()):
@@ -736,18 +758,25 @@ def _delete_run_folder(ctx: _Ctx) -> Dict[str, str]:
         return _result(operation, OUTCOME_NO_CHANGE, run)
     changed = False
     with _lease(ctx):
+        # Read again under the lease: a run that opened after the first read is not abandoned.
+        record = _read_record(ctx)
+        if not _is_live(record):
+            return _result(operation, OUTCOME_SUPERSEDED, run)
+        if _run_is_open(record, run):
+            return _result(operation, OUTCOME_NO_CHANGE, run)
         rows = _read_table_rows(ctx)
         swap_time = _now()
         send = False
         for table in _table_folders(ctx, rows):
             folder = catalogLayout.run_folder(table, run)
-            if not compaction.list_versions(ctx.s3, ctx.bucket, ctx.root + folder):
-                continue
+            has_objects = bool(compaction.list_versions(ctx.s3, ctx.bucket, ctx.root + folder))
             row = rows.get(table)
             row_location = (row or {}).get("location")
             if row_location == folder:
                 continue  # a TABLE# row names it: never deleted
             glue_location = _glue_location(ctx, table)
+            if not has_objects and glue_location != ctx.uri(folder):
+                continue  # nothing there and nothing pointing at it
             if glue_location == ctx.uri(folder):
                 named = _owned_location(row, table)
                 if row is None:  # a first build: Glue goes first, then the objects
@@ -761,13 +790,16 @@ def _delete_run_folder(ctx: _Ctx) -> Dict[str, str]:
                     _point_glue(ctx, table, ctx.uri(named), None if table == FILE_INDEX_TABLE
                                 else _glue_version(ctx, table))
                     entries, _ = _entries(row, table)
-                    if not any(e.get("location") == folder for e in entries):
-                        _append_superseded(ctx, table, named, folder, swap_time)
-                    send = changed = True
-                    continue  # the grace applies: deleteSuperseded deletes it
+                    changed = True
+                    if has_objects:  # the grace applies: deleteSuperseded deletes it
+                        if not any(e.get("location") == folder for e in entries):
+                            _append_superseded(ctx, table, named, folder, swap_time)
+                        send = True
+                    continue
             elif any(e.get("location") == folder for e in _entries(row, table)[0]):
                 continue  # listed as superseded: deleteSuperseded owns it, after the grace
-            _delete_folder(ctx, ctx.root + folder)
+            if has_objects:
+                _delete_folder(ctx, ctx.root + folder)
             changed = True
         if send:
             _send_cleanup(ctx, swap_time)
@@ -810,5 +842,8 @@ def lambda_handler(event: Any, context: Any) -> Dict[str, str]:
         return _result(operation, SKIP_BUCKET_NOT_CONNECTED)
     ctx.bucket = bucket
     result = _OPERATION_FUNCTIONS[operation](ctx)
-    logger.info("Prune finished", operation=operation, outcome=result["outcome"])
+    # ``generationSeen`` is the generation the caller read; it is advisory (the work is level-triggered from the
+    # rows and the guard uses the generation read under the lease), so it is logged, never compared.
+    logger.info("Prune finished", operation=operation, outcome=result["outcome"],
+                generationSeen=payload.get("generationSeen"))
     return result
