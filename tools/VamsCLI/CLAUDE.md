@@ -63,6 +63,7 @@ tools/VamsCLI/
       addon/
         __init__.py          # Add-on lane: ADDON_COMMANDS, registered by main.py after the core commands
         edh.py               # EDH Workstations add-on: workstation, catalog, admin (images, ami-recipe, instances, settings, capacity-reservation), container (job) sub-groups
+        data_catalog.py      # Asset Data Catalog add-on: status, schema, reprocess, query (start, status, cancel, results, resolve)
       custom/__init__.py     # FORK EXTENSION POINT: CUSTOM_COMMANDS, registered on the root group by main.py
       industry/
         industry.py          # Industry command group
@@ -78,6 +79,8 @@ tools/VamsCLI/
       addon/
         edh_api_client.py    # EdhAPIClientMixin (EDH Workstations add-on methods)
         edh_exceptions.py    # EdhError family
+        data_catalog_api_client.py  # DataCatalogAPIClientMixin (Asset Data Catalog add-on methods)
+        data_catalog_exceptions.py  # DataCatalogAPIError family
       custom_api_client.py   # FORK EXTENSION POINT: CustomAPIClientMixin (shipped empty)
       request_paths.py       # route_path(): one path segment per value; imports nothing from the package
       profile.py             # ProfileManager (multi-profile, config dirs)
@@ -102,7 +105,7 @@ tools/VamsCLI/
     conftest.py              # Shared fixtures (mock_logging, cli_runner, generic_command_mocks)
     test_*.py                # One file per command group or behavior area
     industry/                # Engineering BOM and PLM command tests (engineering/bom/, engineering/plm/)
-    addon/                   # Add-on command and client tests (test_edh.py, test_edh_client.py, test_edh_capacity_reservations.py, test_edh_start_status.py, test_edh_workstation_image.py)
+    addon/                   # Add-on command and client tests (test_edh.py, test_edh_client.py, test_edh_capacity_reservations.py, test_edh_start_status.py, test_edh_workstation_image.py, test_data_catalog.py, test_data_catalog_client.py, test_data_catalog_help_listing.py)
   requirements.txt           # Runtime dependencies (ranged, hand-written); matches pyproject.toml and setup.py (tests/test_packaging_manifests.py)
   requirements-dev.txt       # Dev extra (ranged, hand-written)
   requirements-build.txt     # The [build-system] requires of pyproject.toml (ranged, hand-written)
@@ -122,7 +125,7 @@ search, sync, workflow, pipeline, execution, industry, user, role, api-key,
 zip-download, compliance, audit
 ```
 
-The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands](#add-on-commands).
+The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations), `data-catalog` (Asset Data Catalog). See [Add-on Commands](#add-on-commands).
 
 Sync has a nested sub-command group:
 
@@ -959,6 +962,14 @@ An add-on's commands use an add-on lane that mirrors the fork lane above. Upstre
 -   `edh workstation connect` prints only the DCV host in CLI mode; the `connectionUrl`, which carries a session auth token, is returned only with `--json-output`. `--show-sign-in` adds the desktop sign-in under `signIn` (`username`, `credential`, `password`): a Windows workstation's user name and password, a directory account's user name, or for Linux that Amazon DCV signs the session in and no password is needed. No MCP tool reads it.
 -   `tests/addon/test_edh_client.py` holds the client to the backend: the route constants, the copied fields of `ami-recipe duplicate` (`_EDH_AMI_RECIPE_COPIED_FIELDS` against `AmiRecipeRequestModel`) and the 404 messages that tell a missing recipe from a missing build.
 -   Option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/edh-workstations/cli-commands.md` and `cli-troubleshooting.md`.
+
+#### Asset Data Catalog
+
+-   `data-catalog` (`commands/addon/data_catalog.py`) has `status`, `schema`, `reprocess` and the `query` sub-group (`start`, `status`, `cancel`, `results`, `resolve`). Every command stacks `@requires_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)` after `@requires_setup_and_auth`; the switch is a login-time snapshot. `schema` and `query start` take the asset route with `-a` and the database route without it. `query start --wait` polls 1, 2, 4, 8 s, then every 10 s (`_poll_delays`), up to `--timeout` (900 s); a FAILED or CANCELLED query and a timed-out wait exit 1, and a timed-out query is left running.
+-   `DataCatalogAPIClientMixin` (`utils/addon/data_catalog_api_client.py`) passes `raise_http_errors=True`, builds every path with `route_path`, and maps a non-2xx response by the body's `code` (`_api_error_code`) through `DATA_CATALOG_ERROR_CLASSES`; the add-on's two 429 refusal texts are in `ADDON_BUSINESS_REFUSAL_429_MESSAGES` (`addon_constants.py`), so a query refused for the concurrency limit or the scan budget is sent once and reaches that mapping.
+-   The exceptions (`utils/addon/data_catalog_exceptions.py`) carry `json_fields` `{"code"}`, plus `retryAfterSeconds` on the two 429 classes; the class names are the `error_type` that `--json-output` and the MCP tools report.
+-   The `--where` shorthand compiles to the query DSL locally, and no command sends SQL; `--json-output` prints the body unchanged, and no code path converts a result number (`float`, `parse_float`), so large integers keep every digit.
+-   Tests: `tests/addon/test_data_catalog.py`, `tests/addon/test_data_catalog_client.py` and `tests/addon/test_data_catalog_help_listing.py`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/asset-data-catalog/cli-commands.md` and `cli-troubleshooting.md`.
 
 ### Adding a New Exception Class
 
