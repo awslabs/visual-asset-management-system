@@ -82,9 +82,10 @@ def _create_tables(region: str):
                    {"AttributeName": "recordKey", "KeyType": "RANGE"}],
         AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in
                               ("databaseId:assetId", "recordKey", "catalogedDatabaseId", "assetId",
-                               "allListPartition", "dateModified")],
+                               "allListPartition", "dateModified", "deregisteredListPartition")],
         GlobalSecondaryIndexes=[gsi("CatalogedAssetsByDatabaseGSI", "catalogedDatabaseId", "assetId"),
-                                gsi("CatalogedAssetsGSI", "allListPartition", "dateModified")])
+                                gsi("CatalogedAssetsGSI", "allListPartition", "dateModified"),
+                                gsi("DeregisteredAssetsGSI", "deregisteredListPartition", "dateModified")])
     return assets, buckets, state
 
 

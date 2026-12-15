@@ -406,6 +406,38 @@ def test_reregistration_with_a_failing_diff_stays_enabling_and_is_redelivered(en
     assert enable.record()["state"] == "enabling" and "commitLeaseOwner" not in enable.record()
 
 
+def test_reregistration_whose_prune_call_fails_enables_the_asset_and_is_not_redelivered(enable):
+    """P13a M1: the diff left its retry signal, so failing the message would only repeat the same prune call."""
+    from backend.backend.handlers.addon.assetDataCatalog.dataCatalogFileRouting import PruneInvokeError
+    seed_catalogued(enable)
+    enable.module.run_coverage_diff.side_effect = PruneInvokeError("timed out")
+    assert failed_ids(deliver(enable, w.reconcile_body())) == []
+    assert enable.record()["state"] == "enabled" and launches(enable) == []
+
+
+def test_reregistration_of_an_asset_too_large_for_a_diff_falls_back_to_the_whole_asset_run(enable):
+    """P13a M5: more keys than one diff reads must not fail the message for ever."""
+    from backend.backend.handlers.addon.assetDataCatalog.dataCatalogCoverageDiff import CoverageListingTooLargeError
+    seed_catalogued(enable)
+    enable.module.run_coverage_diff.side_effect = CoverageListingTooLargeError("big")
+    assert failed_ids(deliver(enable, w.reconcile_body())) == []
+    assert [reason for reason, _ in launches(enable)] == ["reconcile"] and enable.record()["state"] == "enabling"
+
+
+def test_the_deregistered_index_attribute_is_set_on_removal_and_removed_on_enable(enable):
+    """P13a M4: the sparse index the sweep queries holds a record only while it is deregistering or deregistered."""
+    seed_catalogued(enable, state="enabled", catalogInstanceId="2026-01-01T00:00:00Z")
+    enable.seed_asset(bucketId="b1", assetLocation={"Key": ROOT}, capabilities=[])
+    enable.module.reconcile_asset("db1", "a1")
+    record = enable.record()
+    assert record["state"] == "deregistered" and record["deregisteredListPartition"] == "assetDeregistered"
+    assert "allListPartition" not in record
+    enable.seed_asset(bucketId="b1", assetLocation={"Key": ROOT})
+    enable.module.reconcile_asset("db1", "a1")
+    record = enable.record()
+    assert "deregisteredListPartition" not in record and record["allListPartition"] == "assetCatalog"
+
+
 def test_the_lease_is_taken_before_glue_and_released_after(enable, monkeypatch):
     seed_catalogued(enable)
     order = []

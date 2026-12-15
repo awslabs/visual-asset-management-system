@@ -225,12 +225,21 @@ describe("table grants follow the section 3.5 rows", () => {
         for (const name of [
             "assetDataCatalogFileSync",
             "assetDataCatalogAssetSync",
-            "assetDataCatalogReconcileSweep",
         ] as FunctionName[]) {
             const st = statementsOf(commercial, name);
             const actions = dynamoActions(st, (r) => onTable(r, "state"));
             expect(WRITE.every((a) => actions.includes(a))).toBe(true);
         }
+        // The sweep updates and deletes rows but puts none and writes no batch (its own test pins the list).
+        const sweep = dynamoActions(
+            statementsOf(commercial, "assetDataCatalogReconcileSweep"),
+            (r) => onTable(r, "state")
+        );
+        expect(sweep).toEqual(
+            expect.arrayContaining(["dynamodb:UpdateItem", "dynamodb:DeleteItem"])
+        );
+        expect(sweep).not.toContain("dynamodb:PutItem");
+        expect(sweep).not.toContain("dynamodb:BatchWriteItem");
     });
 
     test("no add-on function writes the asset, bucket or workflow input tables", () => {
@@ -287,19 +296,26 @@ describe("asset sync and the sweep carry their exact DynamoDB statements", () =>
 
     test("the sweep", () => {
         const st = statementsOf(commercial, "assetDataCatalogReconcileSweep");
-        const stateActions = [
-            "dynamodb:GetItem",
-            "dynamodb:Query",
-            ...WRITE,
-            "dynamodb:Scan",
-        ].sort();
-        expect(dynamoActions(st, (r) => onTable(r, "state"))).toEqual(stateActions);
-        expect(dynamoActions(st, (r) => onIndex(r, "state", "CatalogedAssetsGSI"))).toEqual(
-            stateActions
+        // No PutItem and no BatchWriteItem: the sweep reads, updates and deletes rows. Scan is the
+        // `backfillDeregistered` request's, on the base table only; the indexes are only queried.
+        expect(dynamoActions(st, (r) => onTable(r, "state"))).toEqual(
+            [
+                "dynamodb:GetItem",
+                "dynamodb:Query",
+                "dynamodb:UpdateItem",
+                "dynamodb:DeleteItem",
+                "dynamodb:Scan",
+            ].sort()
         );
-        expect(
-            dynamoActions(st, (r) => onIndex(r, "state", "CatalogedAssetsByDatabaseGSI"))
-        ).toEqual(stateActions);
+        for (const index of [
+            "CatalogedAssetsGSI",
+            "CatalogedAssetsByDatabaseGSI",
+            "DeregisteredAssetsGSI",
+        ]) {
+            expect(dynamoActions(st, (r) => onIndex(r, "state", index))).toEqual([
+                "dynamodb:Query",
+            ]);
+        }
         expect(dynamoActions(st, (r) => onTable(r, "asset"))).toEqual([
             "dynamodb:GetItem",
             "dynamodb:Scan",
@@ -310,7 +326,6 @@ describe("asset sync and the sweep carry their exact DynamoDB statements", () =>
         expect(dynamoActions(st, (r) => onTable(r, "buckets"))).toEqual([
             "dynamodb:GetItem",
             "dynamodb:Query",
-            "dynamodb:Scan",
         ]);
         expect(dynamoActions(st, (r) => onIndex(r, "buckets", "bucketNameGSI"))).toEqual([
             "dynamodb:Query",

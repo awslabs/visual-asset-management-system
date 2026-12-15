@@ -19,8 +19,13 @@ Cost and safety:
 * The listing of the asset root and of each table folder is paged and bounded (``MAX_LIST_PAGES``). A listing that
   does not finish inside the bound raises; the diff never acts on a partial listing, because an unlisted key would
   read as a removed file. A call that fails after it cleared ``coverageCheckDue`` sets it again.
-* At most ``MAX_REMOVALS_PER_DIFF`` removed files are classified per call (one version listing each); the rest is
-  left to the next diff, which the call asks for by setting ``coverageCheckDue`` again.
+* At most ``MAX_REMOVALS_PER_DIFF`` removed files are changed per call and at most ``MAX_CLASSIFICATIONS`` paths are
+  classified (one version listing each; a row whose object is still live, because the key is excluded from the
+  listing, costs a classification but never pins the window); the rest is left to the next diff, which the call asks
+  for by setting ``coverageCheckDue`` again.
+* A prune call that fails or times out leaves a retry signal: ``coverageCheckDue`` is set again, and ``pruneDue`` on
+  the ``ASSET`` record (set before the first row is changed, removed after ``removeFiles`` succeeded) makes the next
+  diff send ``removeFiles`` even though the rows it would name are gone.
 * Nothing here deletes an S3 object. Removal updates catalog-state rows and asks the prune function, which deletes
   only objects the catalog wrote.
 * The asset's folder is the argument. The module reads no ``baseAssetsPrefix`` and composes no key from a prefix and
@@ -59,6 +64,7 @@ MAX_LIST_PAGES = 500
 # Pages of the asset's ``FILE#`` rows (up to 1 MB each).
 MAX_ROW_PAGES = 2000
 MAX_REMOVALS_PER_DIFF = 500
+MAX_CLASSIFICATIONS = 1500
 
 FILE_INDEX_TABLE = "file_index"
 FILE_INDEX_PART = "part-all-00000.parquet"
@@ -215,6 +221,27 @@ def _set_coverage_check_due(state_table: Any, database_id: str, asset_id: str) -
             raise
 
 
+def _set_prune_due(state_table: Any, database_id: str, asset_id: str) -> None:
+    try:
+        state_table.update_item(
+            Key=dataCatalogState.catalog_state_key(database_id, asset_id, dataCatalogState.ASSET_RECORD_KEY),
+            UpdateExpression="SET pruneDue = :t", ConditionExpression="attribute_exists(recordKey)",
+            ExpressionAttributeValues={":t": True})
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+
+
+def _clear_prune_due(state_table: Any, database_id: str, asset_id: str) -> None:
+    try:
+        state_table.update_item(
+            Key=dataCatalogState.catalog_state_key(database_id, asset_id, dataCatalogState.ASSET_RECORD_KEY),
+            UpdateExpression="REMOVE pruneDue", ConditionExpression="attribute_exists(recordKey)")
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+
+
 def _clear_coverage_check_due(state_table: Any, database_id: str, asset_id: str) -> None:
     try:
         state_table.update_item(
@@ -250,8 +277,16 @@ def _listed_source_files(ctx: CoverageContext, bucket: str, asset_root: str, reg
     return kept
 
 
-def _prune(ctx: CoverageContext, payload: dict) -> None:
-    dataCatalogFileRouting.invoke_prune(ctx.lambda_client, ctx.prune_function_name, payload)
+def _prune(ctx: CoverageContext, database_id: str, asset_id: str, payload: dict) -> None:
+    """One prune call. A failure or a timeout (``PruneInvokeError``) asks for another diff and is raised."""
+    try:
+        dataCatalogFileRouting.invoke_prune(ctx.lambda_client, ctx.prune_function_name, payload)
+    except dataCatalogFileRouting.PruneInvokeError:
+        try:
+            _set_coverage_check_due(ctx.state_table, database_id, asset_id)
+        except Exception:  # noqa: BLE001 - the original failure is the one to raise
+            logger.warning("The coverage request could not be set after a failed prune call")
+        raise
 
 
 def run_coverage_diff(ctx: CoverageContext, database_id: str, asset_id: str, asset_root: str) -> CoverageResult:
@@ -277,6 +312,8 @@ def run_coverage_diff(ctx: CoverageContext, database_id: str, asset_id: str, ass
     _clear_coverage_check_due(ctx.state_table, database_id, asset_id)
     try:
         return _diff(ctx, database_id, asset_id, asset_root, asset_row, record, registration, bucket)
+    except CoverageListingTooLargeError:
+        raise                                         # a repeat would list the same half million keys again
     except Exception:
         # A diff that did not finish must not lose the request for one (best effort: a second failure is logged).
         if was_due:
@@ -328,40 +365,49 @@ def _diff(ctx: CoverageContext, database_id: str, asset_id: str, asset_root: str
                 coalesced = True
 
     # Files whose rows are current and whose object is archived or gone.
-    pending_removals = difference.removed
-    if len(pending_removals) > MAX_REMOVALS_PER_DIFF:
-        pending_removals, needs_next_pass = pending_removals[:MAX_REMOVALS_PER_DIFF], True
     removed_paths: List[str] = []
-    for path in pending_removals:
+    classified = 0
+    for path in difference.removed:
+        if classified >= MAX_CLASSIFICATIONS or len(removed_paths) >= MAX_REMOVALS_PER_DIFF:
+            needs_next_pass = True
+            break
+        classified += 1
         truth = dataCatalogFileRouting.classify_key_truth(ctx.s3_client, bucket,
                                                           dataCatalogKeys.object_key(asset_root, path))
         if truth.state == dataCatalogFileRouting.LIVE:
             continue  # excluded from the listing (a nested location, a reserved folder), not removed
+        if not removed_paths and not record.get("pruneDue"):
+            _set_prune_due(ctx.state_table, database_id, asset_id)   # before the first row changes
         dataCatalogFileRouting.apply_file_removal(ctx.state_table, database_id, asset_id, path,
                                                   truth.state == dataCatalogFileRouting.ARCHIVED, launch_ctx.now)
         removed_paths.append(path)
-    if removed_paths:
+    if removed_paths or record.get("pruneDue"):
         generation = record.get("generation")
-        _prune(ctx, {"operation": "removeFiles", "databaseId": database_id, "assetId": asset_id,
-                     "relativeFileKeys": sorted(removed_paths), "tableNames": [],
-                     "generationSeen": int(generation) if generation is not None else None})
+        _prune(ctx, database_id, asset_id,
+               {"operation": "removeFiles", "databaseId": database_id, "assetId": asset_id,
+                "relativeFileKeys": sorted(removed_paths), "tableNames": [],
+                "generationSeen": int(generation) if generation is not None else None})
+        _clear_prune_due(ctx.state_table, database_id, asset_id)
         removed = len(removed_paths)
 
     # Parts: a current row with no part, parts no current row owns, a missing file_index part.
+    removed_set = set(removed_paths)
     repair_paths, orphan_tables, restore_index = _check_parts(
         ctx, database_id, asset_id, asset_root, bucket, table_rows,
-        [row for row in rows if row.get("relativeFileKey") not in set(removed_paths)])
+        [row for row in rows if row.get("relativeFileKey") not in removed_set])
     for path, version_id in repair_paths:
         if launch_single_file(launch_ctx, database_id, asset_id, path, version_id,
                               dataCatalogFileRouting.REASON_CATALOG_EDIT, event_time=now_iso) == "sent":
             repairs += 1
     if orphan_tables:
         generation = record.get("generation")
-        _prune(ctx, {"operation": "removeFiles", "databaseId": database_id, "assetId": asset_id,
-                     "relativeFileKeys": [], "tableNames": orphan_tables,
-                     "generationSeen": int(generation) if generation is not None else None})
+        _prune(ctx, database_id, asset_id,
+               {"operation": "removeFiles", "databaseId": database_id, "assetId": asset_id,
+                "relativeFileKeys": [], "tableNames": orphan_tables,
+                "generationSeen": int(generation) if generation is not None else None})
     if restore_index:
-        _prune(ctx, {"operation": "restoreFileIndex", "databaseId": database_id, "assetId": asset_id})
+        _prune(ctx, database_id, asset_id,
+               {"operation": "restoreFileIndex", "databaseId": database_id, "assetId": asset_id})
     if needs_next_pass:
         _set_coverage_check_due(ctx.state_table, database_id, asset_id)
     return CoverageResult(OUTCOME_RAN, launched, coalesced, removed, repairs, orphan_tables, restore_index)

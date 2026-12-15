@@ -48,15 +48,26 @@ _reads = []
 run_coverage_diff = None
 
 
-class _Pager:
-    def __init__(self, name):
-        self._name = name
+glue_page_size = 100
 
-    def paginate(self, **kwargs):
-        if self._name == "get_tables":
-            yield {"TableList": [{"Name": name} if isinstance(name, str) else name for name in glue_tables]}
-        else:
-            yield {"Partitions": [{"Values": values} for values in glue_partitions]}
+
+def _glue_page(items, kwargs, key):
+    start = int(kwargs.get("NextToken") or 0)
+    chunk = items[start:start + glue_page_size]
+    page = {key: chunk}
+    if start + glue_page_size < len(items):
+        page["NextToken"] = str(start + glue_page_size)
+    return page
+
+
+def _get_tables(**kwargs):
+    tables = [{"Name": name} if isinstance(name, str) else name for name in glue_tables]
+    return _glue_page(tables, kwargs, "TableList")
+
+
+def _get_partitions(**kwargs):
+    return _glue_page([{"Values": values} if isinstance(values, list) else values for values in glue_partitions],
+                      kwargs, "Partitions")
 
 
 class _LambdaRecorder:
@@ -85,7 +96,10 @@ def sweep_env(data_catalog_env, prune_stub, monkeypatch):
     monkeypatch.setenv("EXECUTION_DETAILS_FUNCTION_NAME", "executionDetails")
     glue = MagicMock()
     glue.get_database.return_value = {"Database": {"CreateTime": datetime(2026, 11, 1, tzinfo=timezone.utc)}}
-    glue.get_paginator.side_effect = _Pager
+    glue.get_tables.side_effect = _get_tables
+    glue.get_partitions.side_effect = _get_partitions
+    global glue_page_size
+    glue_page_size = 100
     glue.batch_delete_partition.return_value = {"Errors": []}
     glue_tables, glue_partitions, details = [], [], {}
     _asset_sync_seen.clear()
@@ -120,6 +134,7 @@ def seed_record(db="db1", asset="a1", **attributes):
     if item["state"] not in (st.STATE_ENABLING, st.STATE_ENABLED):
         item.pop("allListPartition", None)
         item.pop("catalogedDatabaseId", None)
+        item[st.DEREGISTERED_LIST_ATTRIBUTE] = st.DEREGISTERED_LIST_PARTITION
     h.ENV.state_table.put_item(Item=item)
 
 
@@ -636,6 +651,8 @@ def test_dry_run_reports_and_changes_nothing(sweep_env, prune_stub):
 
 def test_table_count_above_160000_logs_a_warning(sweep_env, mocker):
     log = mocker.patch.object(assetDataCatalogReconcileSweep, "logger", MagicMock())
+    global glue_page_size
+    glue_page_size = 10**6
     glue_tables.extend(f"t{i}" for i in range(160001))
     invoke({"operation": "enqueue"})
     [warning] = [c.args[0] for c in log.warning.call_args_list]
@@ -653,7 +670,7 @@ def test_database_id_limits_the_scope(sweep_env, mocker):
     invoke({"operation": "enqueue", "databaseId": "db1"})
     assert asset_sync_messages() == [asset_reconcile_body("db1", "n1")]
     assert {c.kwargs["IndexName"] for c in queries.call_args_list if "IndexName" in c.kwargs} == {
-        "CatalogedAssetsByDatabaseGSI"}
+        "CatalogedAssetsByDatabaseGSI", "DeregisteredAssetsGSI"}      # never the all-databases index
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -666,7 +683,8 @@ def test_continues_itself_when_under_120_seconds_remain(sweep_env):
     body = json.loads(call["Payload"])
     assert out["continued"] is True and (call["FunctionName"], call["InvocationType"]) == (
         "assetDataCatalogReconcileSweep", "Event")
-    assert body == {"operation": "both", "dryRun": False, "invocation": 2, "startAfter": body["startAfter"]}
+    assert body == {"operation": "both", "dryRun": False, "backfillDeregistered": False, "invocation": 2,
+                    "startAfter": body["startAfter"]}
     assert decode_start_after(body["startAfter"]) == ("assetScan", None) and asset_sync_messages() == []
     assert invoke({"operation": "both"}, remaining_ms=120_000)["continued"] is False
 
@@ -712,7 +730,8 @@ def test_a_small_page_size_still_visits_every_asset(sweep_env):
 
 def test_request_model_validates_limit_and_start_after():
     assert ReconcileSweepRequestModel().dict() == {"operation": "both", "databaseId": None, "dryRun": False,
-                                                   "limit": None, "startAfter": None, "invocation": 1}
+                                                   "limit": None, "startAfter": None, "invocation": 1,
+                                                   "backfillDeregistered": False}
     assert ReconcileSweepRequestModel(limit=1000).limit == 1000
     for bad in ({"limit": 0}, {"limit": 1001}, {"startAfter": "not*base64"}, {"operation": "compact"},
                 {"invocation": 0}):

@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any, List, Mapping, NamedTuple, Optional, Tuple, Union
 
 from boto3.dynamodb.conditions import Key
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 
 from common.addonAssetCapabilities import DATA_CATALOG_INDEXABLE_CAPABILITY_ID
 from common.addonConstants import SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID
@@ -566,8 +566,13 @@ def invoke_prune(lambda_client: Any, function_name: str, payload: dict) -> dict:
     """Invoke the prune function and wait. A function error or a status other than 200 raises
     ``PruneInvokeError``; otherwise the function's JSON answer is returned. Every prune caller goes through this
     function in this module."""
-    response = lambda_client.invoke(FunctionName=function_name, InvocationType="RequestResponse",
-                                    Payload=json.dumps(payload).encode("utf-8"))
+    try:
+        response = lambda_client.invoke(FunctionName=function_name, InvocationType="RequestResponse",
+                                        Payload=json.dumps(payload).encode("utf-8"))
+    except (ReadTimeoutError, ConnectTimeoutError, EndpointConnectionError) as error:
+        # The call may still be running (the prune function is idempotent and takes its own lease), so the caller
+        # treats it like a failed call and leaves its retry signal.
+        raise PruneInvokeError(f"{function_name} {payload['operation']}: {type(error).__name__}") from error
     failure = response.get("FunctionError") or (None if response.get("StatusCode") == 200
                                                 else response.get("StatusCode"))
     if failure:

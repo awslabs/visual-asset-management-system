@@ -58,7 +58,7 @@ from customLogging.auditLogging import audited_handler, current_audit_context, l
 from customLogging.logger import safeLogger
 
 from . import dataCatalogFileRouting, dataCatalogLaunches, dataCatalogState
-from .dataCatalogCoverageDiff import CoverageContext, run_coverage_diff
+from .dataCatalogCoverageDiff import CoverageContext, CoverageListingTooLargeError, run_coverage_diff
 from models.addon.assetDataCatalog import DataCatalogSchemaError, parse_catalog_schema_bytes
 
 from .catalogLaunch import build_abort_event
@@ -317,8 +317,15 @@ def _put_state(clients: AssetSyncClients, database_id: str, asset_id: str, recor
         names[f"#x{index}"] = attribute
         values[f":x{index}"] = value
         sets.append(f"#x{index} = :x{index}")
+    if state in (dataCatalogState.STATE_DEREGISTERING, dataCatalogState.STATE_DEREGISTERED):
+        # The sparse index of the sweep's deregistered-records phase: set while the record is deregistering or
+        # deregistered, removed when it is enabled again.
+        sets.append(f"{dataCatalogState.DEREGISTERED_LIST_ATTRIBUTE} = :dlp")
+        values[":dlp"] = dataCatalogState.DEREGISTERED_LIST_PARTITION
     update = "SET " + ", ".join(sets)
     removals = list(remove) + (["catalogedDatabaseId", "allListPartition"] if drop_registration else [])
+    if state in (dataCatalogState.STATE_ENABLING, dataCatalogState.STATE_ENABLED):
+        removals.append(dataCatalogState.DEREGISTERED_LIST_ATTRIBUTE)
     if removals:
         update += " REMOVE " + ", ".join(removals)
     try:
@@ -701,7 +708,20 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
             return RESULT_REREGISTERED
     # The lease is released: the diff's prune calls take it themselves. Files that changed while the add-on was off
     # get single-file runs (or one coalesced run); an asset that did not change ends ``enabled`` with no run.
-    run_coverage_diff(_coverage_context(clients), database_id, asset_id, asset_root)
+    try:
+        run_coverage_diff(_coverage_context(clients), database_id, asset_id, asset_root)
+    except CoverageListingTooLargeError:
+        # More keys than one diff reads: the whole-asset run finds the changes, as it did before the diff existed.
+        logger.warning(f"Asset {asset_id} in database {database_id} is too large for a coverage diff; "
+                       f"sending a whole-asset run")
+        _send_run(clients, database_id, asset_id, "reconcile")
+        return RESULT_REREGISTERED
+    except dataCatalogFileRouting.PruneInvokeError as error:
+        # The tables are registered and the diff left its retry signal (``coverageCheckDue`` and ``pruneDue``), so
+        # the asset is usable: it is enabled now and the sweep repeats the diff. Failing the message would only
+        # redeliver it into the same prune call (and, after three receives, the dead-letter queue).
+        logger.error(f"The coverage diff of asset {asset_id} in database {database_id} could not finish its prune "
+                     f"call: {exception_log_summary(error)}")
     _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED)
     return RESULT_REREGISTERED
 

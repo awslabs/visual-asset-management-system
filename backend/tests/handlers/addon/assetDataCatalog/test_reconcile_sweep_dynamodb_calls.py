@@ -6,7 +6,9 @@
 ``SWEEP_GRANTS`` mirrors ``RECONCILE_SWEEP_DYNAMO_CALLS`` in
 ``infra/lib/nestedStacks/addon/assetDataCatalog/lambdaBuilder/assetDataCatalogFunctions.ts`` (the statements
 ``reconcileSweepDynamoStatements`` names, pinned by ``infra/test/addon/assetDataCatalog/assetDataCatalogIam.test.ts``):
-its keys are ``datasetCatalogState``, ``asset``, ``assetLocationIndex``, ``s3AssetBuckets`` and ``s3AssetBucketsByName``.
+its keys are ``datasetCatalogState``, ``datasetCatalogStateIndexes``, ``asset``, ``assetLocationIndex``,
+``s3AssetBuckets`` and ``s3AssetBucketsByName``. The state table is never put to or batch-written, and its three
+indexes are only queried.
 The sweep attributes no key to an asset, so it has no ``assetIdGSI`` entry.
 
 The sweep's three tables are wrapped in recorders that forward to the moto tables and note ``(table, action)``;
@@ -24,14 +26,13 @@ from backend.tests.handlers.addon.assetDataCatalog.test_assetDataCatalogReconcil
 pytestmark = pytest.mark.unit
 
 SWEEP_GRANTS = {
-    "catalogState": {"GetItem", "Query", "PutItem", "UpdateItem", "DeleteItem", "BatchWriteItem", "Scan"},
-    "catalogState/index/CatalogedAssetsGSI": {"GetItem", "Query", "PutItem", "UpdateItem", "DeleteItem",
-                                              "BatchWriteItem", "Scan"},
-    "catalogState/index/CatalogedAssetsByDatabaseGSI": {"GetItem", "Query", "PutItem", "UpdateItem", "DeleteItem",
-                                                        "BatchWriteItem", "Scan"},
+    "catalogState": {"GetItem", "Query", "UpdateItem", "DeleteItem", "Scan"},
+    "catalogState/index/CatalogedAssetsGSI": {"Query"},
+    "catalogState/index/CatalogedAssetsByDatabaseGSI": {"Query"},
+    "catalogState/index/DeregisteredAssetsGSI": {"Query"},
     "asset": {"GetItem", "Scan"},
     "asset/index/AssetLocationGSI": {"Query"},
-    "s3AssetBuckets": {"GetItem", "Query", "Scan"},
+    "s3AssetBuckets": {"GetItem", "Query"},
     "s3AssetBuckets/index/bucketNameGSI": {"Query"},
 }
 
@@ -75,6 +76,7 @@ def _drive_every_case(prune_stub):
     # the deregistered phase and the database scope
     cases.seed_record(state="deregistered", appendPendingRunIds={"r4"}, openRuns=[])
     invoke({"operation": "enqueue", "databaseId": "db1"})
+    invoke({"operation": "enqueue", "backfillDeregistered": True})
     cases.glue_tables.append(f"a_{asset_key('db1', 'gone')}_t")
     cases.glue_partitions.append([db_key("db1"), asset_key("db1", "gone")])
     invoke({"operation": "purgeOrphans"})
@@ -93,3 +95,4 @@ def test_the_recorder_sees_every_table_and_index_the_sweep_reads(recorded, prune
     assert {"catalogState", "catalogState/index/CatalogedAssetsGSI", "catalogState/index/CatalogedAssetsByDatabaseGSI",
             "asset", "s3AssetBuckets", "asset/index/AssetLocationGSI"} <= tables
     assert {("catalogState", "Scan"), ("asset", "Scan"), ("catalogState", "UpdateItem")} <= recorded
+    assert ("catalogState/index/DeregisteredAssetsGSI", "Query") in recorded

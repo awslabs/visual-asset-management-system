@@ -1300,6 +1300,7 @@ class ReconcileSweepRequestModel(BaseModel, extra="ignore"):
     limit: Optional[StrictInt] = None
     startAfter: Optional[StrictStr] = None
     invocation: StrictInt = 1
+    backfillDeregistered: StrictBool = False
 
     @validator("limit")
     def _limit_in_range(cls, value):

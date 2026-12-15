@@ -109,6 +109,10 @@ export const ASSET_BUCKET_ID_INDEX = "BucketIdGSI";
 export const CATALOGED_ASSETS_BY_DATABASE_INDEX = "CatalogedAssetsByDatabaseGSI";
 // Dataset catalog state rows across every database, newest first (allListPartition, dateModified).
 export const CATALOGED_ASSETS_INDEX = "CatalogedAssetsGSI";
+// Dataset catalog state rows of deregistering and deregistered assets (deregisteredListPartition, dateModified). Sparse:
+// only those ASSET rows carry the key, so the reconcile sweep queries them instead of scanning every file row. A row an
+// earlier build left without the key is stamped by the sweep's `backfillDeregistered` request.
+export const DEREGISTERED_ASSETS_INDEX = "DeregisteredAssetsGSI";
 // Construct id of the custom resource that writes the S3 asset buckets table (bucket registrations).
 const ASSET_BUCKETS_TABLE_POPULATOR_ID = "PopulateS3AssetBucketsTable";
 
@@ -2219,6 +2223,18 @@ export function storageResourcesBuilder(
         indexName: CATALOGED_ASSETS_INDEX,
         partitionKey: {
             name: "allListPartition",
+            type: dynamodb.AttributeType.STRING,
+        },
+        sortKey: {
+            name: "dateModified",
+            type: dynamodb.AttributeType.STRING,
+        },
+        projectionType: dynamodb.ProjectionType.ALL,
+    });
+    datasetCatalogStateStorageTable.addGlobalSecondaryIndex({
+        indexName: DEREGISTERED_ASSETS_INDEX,
+        partitionKey: {
+            name: "deregisteredListPartition",
             type: dynamodb.AttributeType.STRING,
         },
         sortKey: {

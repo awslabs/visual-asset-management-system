@@ -39,6 +39,11 @@ STATE_ENABLED = "enabled"
 STATE_DEREGISTERING = "deregistering"
 STATE_DEREGISTERED = "deregistered"
 CATALOG_LIST_PARTITION = "assetCatalog"
+# The sparse ``DeregisteredAssetsGSI`` (spec 6.9): an ``ASSET`` record carries ``deregisteredListPartition`` only while
+# it is ``deregistering`` or ``deregistered``, so the sweep queries those records instead of scanning every row.
+DEREGISTERED_INDEX = "DeregisteredAssetsGSI"
+DEREGISTERED_LIST_PARTITION = "assetDeregistered"
+DEREGISTERED_LIST_ATTRIBUTE = "deregisteredListPartition"
 
 # The commit lease outlives the longest commit step (the commit Lambda's 900 s timeout) plus a margin.
 COMMIT_LEASE_SECONDS = 960

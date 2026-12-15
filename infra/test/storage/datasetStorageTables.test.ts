@@ -15,6 +15,7 @@
 import { RESOURCE_PARAM_KEYS } from "../../common/resourceParamKeys";
 import {
     CATALOGED_ASSETS_BY_DATABASE_INDEX,
+    DEREGISTERED_ASSETS_INDEX,
     CATALOGED_ASSETS_INDEX,
 } from "../../lib/nestedStacks/storage/storageBuilder-nestedStack";
 import {
@@ -57,6 +58,7 @@ describe("dataset catalog storage tables", () => {
                 "catalogedDatabaseId",
                 "databaseId:assetId",
                 "dateModified",
+                "deregisteredListPartition",
                 "recordKey",
             ].map((n) => ({ AttributeName: n, AttributeType: "S" }))
         );
@@ -64,7 +66,7 @@ describe("dataset catalog storage tables", () => {
         expect(table.properties.StreamSpecification).toBeUndefined();
     });
 
-    test.each(ALL_TEMPLATES)("%s: its two indexes", (name) => {
+    test.each(ALL_TEMPLATES)("%s: its three indexes", (name) => {
         const table = catalogTable(synthTemplate(name));
         const gsis = [...(table.properties.GlobalSecondaryIndexes as any[])].sort((a, b) =>
             a.IndexName.localeCompare(b.IndexName)
@@ -76,6 +78,14 @@ describe("dataset catalog storage tables", () => {
                     KeySchema: [
                         { AttributeName: "catalogedDatabaseId", KeyType: "HASH" },
                         { AttributeName: "assetId", KeyType: "RANGE" },
+                    ],
+                    Projection: { ProjectionType: "ALL" },
+                },
+                {
+                    IndexName: DEREGISTERED_ASSETS_INDEX,
+                    KeySchema: [
+                        { AttributeName: "deregisteredListPartition", KeyType: "HASH" },
+                        { AttributeName: "dateModified", KeyType: "RANGE" },
                     ],
                     Projection: { ProjectionType: "ALL" },
                 },
@@ -94,6 +104,7 @@ describe("dataset catalog storage tables", () => {
     test("the index names are the ones the plan fixes", () => {
         expect(CATALOGED_ASSETS_BY_DATABASE_INDEX).toBe("CatalogedAssetsByDatabaseGSI");
         expect(CATALOGED_ASSETS_INDEX).toBe("CatalogedAssetsGSI");
+        expect(DEREGISTERED_ASSETS_INDEX).toBe("DeregisteredAssetsGSI");
     });
 
     test.each(ALL_TEMPLATES)("%s: the query table", (name) => {

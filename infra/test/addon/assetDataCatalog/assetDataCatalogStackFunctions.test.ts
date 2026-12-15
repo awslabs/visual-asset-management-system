@@ -217,21 +217,42 @@ describe("the subscriber queues", () => {
 describe("the reconcile storm is bounded", () => {
     // The sweep sends one reconcile body per asset when the add-on is switched on over existing assets. Asset
     // sync calls Glue, S3 and DynamoDB for each, so its mapping caps the concurrent invocations; file sync, which
-    // follows user uploads, is not capped.
+    // follows user uploads, is not capped. Lambda's ScalingConfig on an SQS mapping is unconfirmed in GovCloud and
+    // EU Sovereign, so those templates carry none (the add-on is off there by default).
+    test.each(ALL_TEMPLATES)("the asset sync mapping's cap on %s", (name) => {
+        const s = assetDataCatalogSynth(name);
+        const mappingOf = (f: string) =>
+            only(
+                inAddon(s.ofType("AWS::Lambda::EventSourceMapping")).filter((m) =>
+                    refsTo(m.properties.FunctionName, fn(s, f).logicalId)
+                )
+            );
+        const restricted = configOf(name).app.govCloud.enabled;
+        const cap = mappingOf("assetDataCatalogAssetSync").properties.ScalingConfig;
+        if (restricted) {
+            expect(cap).toBeUndefined();
+        } else {
+            expect(cap.MaximumConcurrency).toBe(5);
+        }
+        expect(mappingOf("assetDataCatalogFileSync").properties.ScalingConfig).toBeUndefined();
+    });
+
+    test("control: the restricted templates are among the ones synthesized", () => {
+        expect(
+            ALL_TEMPLATES.filter((n) => configOf(n).app.govCloud.enabled).length
+        ).toBeGreaterThan(1);
+        expect(
+            ALL_TEMPLATES.filter((n) => !configOf(n).app.govCloud.enabled).length
+        ).toBeGreaterThan(0);
+    });
+
     test.each(ALL_TEMPLATES)(
-        "only the asset sync mapping carries a concurrency cap on %s",
+        "the sweep is told whether the subscriber mappings are on, on %s",
         (name) => {
             const s = assetDataCatalogSynth(name);
-            const mappingOf = (f: string) =>
-                only(
-                    inAddon(s.ofType("AWS::Lambda::EventSourceMapping")).filter((m) =>
-                        refsTo(m.properties.FunctionName, fn(s, f).logicalId)
-                    )
-                );
             expect(
-                mappingOf("assetDataCatalogAssetSync").properties.ScalingConfig.MaximumConcurrency
-            ).toBe(5);
-            expect(mappingOf("assetDataCatalogFileSync").properties.ScalingConfig).toBeUndefined();
+                env(fn(s, "assetDataCatalogReconcileSweep")).ASSET_DATA_CATALOG_SUBSCRIBERS_ENABLED
+            ).toBe("false");
         }
     );
 });

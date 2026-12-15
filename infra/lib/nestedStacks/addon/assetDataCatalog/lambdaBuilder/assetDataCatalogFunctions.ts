@@ -35,6 +35,7 @@ import {
     ASSET_LOCATION_INDEX,
     CATALOGED_ASSETS_BY_DATABASE_INDEX,
     CATALOGED_ASSETS_INDEX,
+    DEREGISTERED_ASSETS_INDEX,
     storageResources,
 } from "../../../storage/storageBuilder-nestedStack";
 import { ASSET_DATA_CATALOG_FILE_INDEX_TABLE } from "../assetDataCatalogNames";
@@ -559,12 +560,25 @@ export const ASSET_SYNC_DYNAMO_CALLS = {
     workflowExecutionInputsByAsset: ["dynamodb:Query"],
 };
 
-/** Every DynamoDB call the reconcile sweep makes (the sweep's `SWEEP_GRANTS` mirrors it). */
+/**
+ * Every DynamoDB call the reconcile sweep makes (the sweep's `SWEEP_GRANTS` mirrors it). The state table takes
+ * no `PutItem` or `BatchWriteItem`: the sweep and the coverage diff read, update and delete rows, and the burst
+ * markers that `launch_single_file` puts are written only for a queue message, which the sweep has none of. The
+ * state table's `Scan` is the `backfillDeregistered` request's; the three state indexes are only queried; the
+ * buckets table is read by key and by `bucketId`, never scanned.
+ */
 export const RECONCILE_SWEEP_DYNAMO_CALLS = {
-    datasetCatalogState: [...DYNAMO_STATE_WRITE_CALLS, "dynamodb:Scan"],
+    datasetCatalogState: [
+        "dynamodb:GetItem",
+        "dynamodb:Query",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Scan",
+    ],
+    datasetCatalogStateIndexes: ["dynamodb:Query"],
     asset: ["dynamodb:GetItem", "dynamodb:Scan"],
     assetLocationIndex: ["dynamodb:Query"],
-    s3AssetBuckets: ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan"],
+    s3AssetBuckets: ["dynamodb:GetItem", "dynamodb:Query"],
     s3AssetBucketsByName: ["dynamodb:Query"],
 };
 
@@ -600,10 +614,11 @@ export function reconcileSweepDynamoStatements(
     const dynamo = storageResources.dynamo;
     const state = dynamo.datasetCatalogStateStorageTable.tableArn;
     return [
-        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.datasetCatalogState, [
-            state,
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.datasetCatalogState, [state]),
+        dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.datasetCatalogStateIndexes, [
             `${state}/index/${CATALOGED_ASSETS_INDEX}`,
             `${state}/index/${CATALOGED_ASSETS_BY_DATABASE_INDEX}`,
+            `${state}/index/${DEREGISTERED_ASSETS_INDEX}`,
         ]),
         dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.asset, [dynamo.assetStorageTable.tableArn]),
         dynamoStatement(RECONCILE_SWEEP_DYNAMO_CALLS.assetLocationIndex, [

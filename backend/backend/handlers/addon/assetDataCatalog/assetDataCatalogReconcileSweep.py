@@ -31,6 +31,7 @@ never a record, a page or a payload.
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Set, Tuple
 
@@ -61,7 +62,7 @@ from models.addon.assetDataCatalog import (
 
 from . import dataCatalogFileRouting, dataCatalogLaunches, dataCatalogState
 from .catalogLaunch import build_execution_details_event
-from .dataCatalogCoverageDiff import CoverageContext, run_coverage_diff
+from .dataCatalogCoverageDiff import CoverageContext, CoverageListingTooLargeError, run_coverage_diff
 from .dataCatalogKeys import asset_key, schema_hash
 
 logger = safeLogger(service_name="AssetDataCatalogReconcileSweep")
@@ -107,6 +108,7 @@ GLUE_PARTITION_DELETE_BATCH = 25
 ORPHAN_MIN_AGE_SECONDS = 3600
 SCHEMA_RELATIVE_KEY = "catalog/schema.json"
 FILE_INDEX_TABLE = "file_index"
+_ORPHAN_TABLE = re.compile(r"^a_[0-9a-f]{32}_.+$")
 AUDIT_ACTION = "assetDataCatalogSweep"
 DELETED_SUFFIX = "#deleted"
 
@@ -191,6 +193,7 @@ class _Sweep:
         self._instance_id: Optional[str] = None
         self.counts: Dict[str, int] = {}
         self.finished: Optional[dict] = None
+        self.owned: Optional[Set[str]] = None
         self.flag_set_by_this_sweep = False
 
     # -- time ------------------------------------------------------------------------------------------------
@@ -257,6 +260,11 @@ class _Sweep:
         return rows[0] if rows else None
 
     def send_synthetic(self, database_id: str, asset_id: str, reason: str) -> None:
+        if os.environ.get("ASSET_DATA_CATALOG_SUBSCRIBERS_ENABLED", "true") == "false":
+            # Nothing reads the asset sync queue while the subscriber mappings are off; a body sent now would wait
+            # in the queue (14 days) and be sent again by every pass.
+            self.record("syntheticRecord", database_id, asset_id, reason=reason, held=True)
+            return
         self.record("syntheticRecord", database_id, asset_id, reason=reason)
         if self.dry_run:
             return
@@ -286,26 +294,29 @@ class _Sweep:
             return position
         return None
 
-    def _scan_pages(self, phase: str, call: Any, last_key: Optional[dict], key_names: Tuple[str, ...]
-                    ) -> Iterator[dict]:
-        """Items of a paged ``Scan`` or ``Query`` after ``last_key``. The time is checked before each page and the
-        caller checks it before each item (``check_time``); the position a caller continues from is the key of
-        the last item it finished (``self.finished``)."""
+    def _scan_pages(self, phase: str, call: Any, last_key: Optional[dict], limit: Optional[int]) -> Iterator[dict]:
+        """Items of a paged ``Scan`` or ``Query`` after ``last_key``. The position a continuation resumes from is the
+        ``LastEvaluatedKey`` of the last page that was read to its end (``self.finished``), whether or not the page
+        held a match: a filtered ``Scan`` evaluates many items to return few, so a position kept per match would not
+        advance over empty pages. A continuation inside a page reads that page again (every row step is idempotent).
+        ``limit`` is the evaluated page size; ``None`` leaves the page at DynamoDB's 1 MB."""
         self.finished = last_key
         start = last_key
         while True:
             self.check_time(phase, self.finished)
-            kwargs: Dict[str, Any] = {"Limit": self.page_size}
+            kwargs: Dict[str, Any] = {}
+            if limit:
+                kwargs["Limit"] = limit
             if start:
                 kwargs["ExclusiveStartKey"] = start
             page = call(**kwargs)
             for item in page.get("Items") or []:
                 self.check_time(phase, self.finished)
                 yield item
-                self.finished = _key_of(item, key_names)
             if "LastEvaluatedKey" not in page:
                 return
             start = page["LastEvaluatedKey"]
+            self.finished = start
 
     # assetScan ------------------------------------------------------------------------------------------------
 
@@ -315,8 +326,7 @@ class _Sweep:
             filter_expression = filter_expression & Attr("databaseId").eq(self.request.databaseId)
         scan = self.clients.asset_table.scan
         pages = self._scan_pages(
-            "assetScan", lambda **kw: scan(FilterExpression=filter_expression, **kw), last_key,
-            ("databaseId", "assetId"))
+            "assetScan", lambda **kw: scan(FilterExpression=filter_expression, **kw), last_key, self.request.limit)
         for row in pages:
             database_id, asset_id = row.get("databaseId"), row.get("assetId")
             if not isinstance(database_id, str) or not isinstance(asset_id, str) or database_id.endswith(
@@ -343,16 +353,14 @@ class _Sweep:
             self.warn_when_glue_is_large()
         state = self.clients.state_table
         if self.request.databaseId:
-            names = ("databaseId:assetId", "recordKey", "catalogedDatabaseId", "assetId")
             call = lambda **kw: state.query(  # noqa: E731
                 IndexName="CatalogedAssetsByDatabaseGSI",
                 KeyConditionExpression=Key("catalogedDatabaseId").eq(self.request.databaseId), **kw)
         else:
-            names = ("databaseId:assetId", "recordKey", "allListPartition", "dateModified")
             call = lambda **kw: state.query(  # noqa: E731
                 IndexName="CatalogedAssetsGSI",
                 KeyConditionExpression=Key("allListPartition").eq(dataCatalogState.CATALOG_LIST_PARTITION), **kw)
-        for item in self._scan_pages("catalogedAssets", call, last_key, names):
+        for item in self._scan_pages("catalogedAssets", call, last_key, self.page_size):
             database_id, asset_id = item.get("databaseId"), item.get("assetId")
             if not isinstance(database_id, str) or not isinstance(asset_id, str):
                 continue
@@ -368,15 +376,20 @@ class _Sweep:
         """One count of the add-on database's tables at the start of the cataloged-assets phase. It stops as soon
         as the count passes the threshold or the time runs short."""
         count = 0
-        paginator = self.clients.glue.get_paginator("get_tables")
+        token: Optional[str] = None
         try:
-            for page in paginator.paginate(DatabaseName=os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"]):
+            while True:
+                kwargs: Dict[str, Any] = {"DatabaseName": os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"]}
+                if token:
+                    kwargs["NextToken"] = token
+                page = self.clients.glue.get_tables(**kwargs)
                 count += len(page.get("TableList") or [])
                 if count > GLUE_TABLE_WARN_THRESHOLD:
                     logger.warning(f"The catalog database holds at least {count} tables; Glue allows {GLUE_TABLE_QUOTA} "
                                    f"per database")
                     return
-                if self.remaining_ms() < SWEEP_CONTINUE_BELOW_MS:
+                token = page.get("NextToken")
+                if not token or self.remaining_ms() < SWEEP_CONTINUE_BELOW_MS:
                     return
         except ClientError as error:
             logger.warning(f"The catalog database's tables could not be counted: {_code(error)}")
@@ -384,18 +397,33 @@ class _Sweep:
     # deregisteredRecords --------------------------------------------------------------------------------------
 
     def phase_deregistered_records(self, last_key: Optional[dict]) -> None:
-        condition = Attr("recordKey").eq(dataCatalogState.ASSET_RECORD_KEY) & Attr("state").is_in(
-            list(_DEREGISTER_STATES))
-        if self.request.databaseId:
-            condition = condition & Attr("databaseId").eq(self.request.databaseId)
-        scan = self.clients.state_table.scan
-        pages = self._scan_pages("deregisteredRecords", lambda **kw: scan(FilterExpression=condition, **kw),
-                                 last_key, ("databaseId:assetId", "recordKey"))
-        for item in pages:
+        """The records of the sparse ``DeregisteredAssetsGSI`` (set on a record while it is ``deregistering`` or
+        ``deregistered``). ``backfillDeregistered`` reads the whole table with a filtered ``Scan`` instead and sets the
+        attribute on records an earlier build left without it (a one-time repair for a stack that already holds such
+        records; the index backfills only the rows that carry the attribute)."""
+        state = self.clients.state_table
+        backfill = self.request.backfillDeregistered
+        if backfill:
+            condition = Attr("recordKey").eq(dataCatalogState.ASSET_RECORD_KEY) & Attr("state").is_in(
+                list(_DEREGISTER_STATES))
+            if self.request.databaseId:
+                condition = condition & Attr("databaseId").eq(self.request.databaseId)
+            call = lambda **kw: state.scan(FilterExpression=condition, **kw)  # noqa: E731
+            limit = self.request.limit
+        else:
+            key = Key(dataCatalogState.DEREGISTERED_LIST_ATTRIBUTE).eq(dataCatalogState.DEREGISTERED_LIST_PARTITION)
+            extra = {"FilterExpression": Attr("databaseId").eq(self.request.databaseId)} if self.request.databaseId \
+                else {}
+            call = lambda **kw: state.query(  # noqa: E731
+                IndexName=dataCatalogState.DEREGISTERED_INDEX, KeyConditionExpression=key, **extra, **kw)
+            limit = self.page_size
+        for item in self._scan_pages("deregisteredRecords", call, last_key, limit):
             database_id, asset_id = item.get("databaseId"), item.get("assetId")
             if not isinstance(database_id, str) or not isinstance(asset_id, str):
                 continue
             try:
+                if backfill and not item.get(dataCatalogState.DEREGISTERED_LIST_ATTRIBUTE) and not self.dry_run:
+                    self.mark_deregistered(database_id, asset_id)
                 self.sweep_record("deregisteredRecords", database_id, asset_id)
             except _Continue:
                 raise
@@ -403,43 +431,75 @@ class _Sweep:
                 logger.error(f"Sweep failed for database {database_id} asset {asset_id}: "
                              f"{exception_log_summary(error)}")
 
+    def mark_deregistered(self, database_id: str, asset_id: str) -> None:
+        self.clients.state_table.update_item(
+            Key=dataCatalogState.catalog_state_key(database_id, asset_id, dataCatalogState.ASSET_RECORD_KEY),
+            UpdateExpression=f"SET {dataCatalogState.DEREGISTERED_LIST_ATTRIBUTE} = :p",
+            ConditionExpression="attribute_exists(recordKey) AND #s IN (:a, :b)",
+            ExpressionAttributeNames={"#s": "state"},
+            ExpressionAttributeValues={":p": dataCatalogState.DEREGISTERED_LIST_PARTITION,
+                                       ":a": dataCatalogState.STATE_DEREGISTERING,
+                                       ":b": dataCatalogState.STATE_DEREGISTERED})
+        self.audit("backfillDeregistered", database_id, asset_id)
+
     # orphans --------------------------------------------------------------------------------------------------
 
     def phase_orphans(self, last_key: Optional[dict]) -> None:
-        """Glue tables (``a_`` prefix) and ``file_index`` partitions whose asset key no cataloged record holds. The
-        candidates are listed before the owners are read: a record is written before its tables, so a table listed
-        first has its record in the owner set. Entries younger than ``ORPHAN_MIN_AGE_SECONDS`` are left."""
+        """Glue tables (``a_`` prefix) and ``file_index`` partitions whose asset key no cataloged record holds.
+        Resumable: the position is the stage (``tables``, then ``partitions``) and Glue's own ``NextToken``, so a
+        continuation does not list again what an earlier invocation finished. The owners are read once per
+        invocation, when the first candidate is found. Entries younger than ``ORPHAN_MIN_AGE_SECONDS`` are left:
+        a record is written before its tables, and the owner index is eventually consistent, so an entry that
+        young may belong to a record the owner read did not see.
+
+        ``GetTables`` ``Expression`` is a regular expression in Glue's documentation and its anchoring is not
+        relied on: it only narrows the pages, and every name is checked again here against ``a_{32 hex}_``."""
         database = os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"]
         glue = self.clients.glue
-        tables: List[str] = []
-        for page in glue.get_paginator("get_tables").paginate(DatabaseName=database, Expression="a_*"):
-            self.check_time("orphans", None)
+        stage = (last_key or {}).get("stage", "tables")
+        token = (last_key or {}).get("token")
+        self.owned: Optional[Set[str]] = None
+        while stage == "tables":
+            self.check_time("orphans", {"stage": "tables", "token": token})
+            kwargs: Dict[str, Any] = {"DatabaseName": database, "Expression": "a_.*"}
+            if token:
+                kwargs["NextToken"] = token
+            page = glue.get_tables(**kwargs)
             for table in page.get("TableList") or []:
                 name = table.get("Name", "")
-                if name.startswith("a_") and self._old_enough(table.get("CreateTime")):
-                    tables.append(name)
-        partitions: List[List[str]] = []
-        for page in glue.get_paginator("get_partitions").paginate(DatabaseName=database, TableName=FILE_INDEX_TABLE):
-            self.check_time("orphans", None)
+                if not _ORPHAN_TABLE.match(name) or not self._old_enough(table.get("CreateTime")):
+                    continue
+                if name[2:34] not in self.owners():
+                    self.record("purgeTable", table=name)
+                    if not self.dry_run:
+                        self.purge_table(database, name)
+            token = page.get("NextToken")
+            if not token:
+                stage = "partitions"
+        while stage == "partitions":
+            self.check_time("orphans", {"stage": "partitions", "token": token})
+            kwargs = {"DatabaseName": database, "TableName": FILE_INDEX_TABLE}
+            if token:
+                kwargs["NextToken"] = token
+            page = glue.get_partitions(**kwargs)
+            stale = []
             for partition in page.get("Partitions") or []:
                 values = partition.get("Values") or []
-                if len(values) == 2 and self._old_enough(partition.get("CreationTime")):
-                    partitions.append(list(values))
-        if not tables and not partitions:
-            return
-        owned = self.owned_asset_keys()
-        for name in tables:
-            key = name[2:34]
-            if len(name) > 34 and name[34] == "_" and key not in owned:
-                self.record("purgeTable", table=name)
-                if not self.dry_run:
-                    self.purge_table(database, name)
-        stale = [values for values in partitions if values[1] not in owned]
-        for values in stale:
-            self.record("purgePartition", assetKey=values[1])
-        if stale and not self.dry_run:
-            for start in range(0, len(stale), GLUE_PARTITION_DELETE_BATCH):
-                self.purge_partitions(database, stale[start:start + GLUE_PARTITION_DELETE_BATCH])
+                if len(values) == 2 and self._old_enough(partition.get("CreationTime")) and values[1] not in self.owners():
+                    stale.append(list(values))
+            for values in stale:
+                self.record("purgePartition", assetKey=values[1])
+            if stale and not self.dry_run:
+                for start in range(0, len(stale), GLUE_PARTITION_DELETE_BATCH):
+                    self.purge_partitions(database, stale[start:start + GLUE_PARTITION_DELETE_BATCH])
+            token = page.get("NextToken")
+            if not token:
+                return
+
+    def owners(self) -> Set[str]:
+        if self.owned is None:
+            self.owned = self.owned_asset_keys()
+        return self.owned
 
     def _old_enough(self, created: Any) -> bool:
         if not isinstance(created, datetime):
@@ -523,20 +583,48 @@ class _Sweep:
         if live and assetLocations.is_folder_location((live_row.get("assetLocation") or {}).get("Key")):
             asset_root = catalogPaths.asset_root_key(live_row, registration)
 
+        # Each step runs on its own: one that keeps failing (a schema read that answers 403, say) never keeps the
+        # open runs of the record from being cleaned. The steps are in the order of spec 6.9, with the cleanup
+        # of finished runs before the schema read.
         if phase == "catalogedAssets" and live:
             if asset_root is not None:
                 cause = self.diff_cause(record, live_row, registration, asset_root)
                 if cause:
-                    diff_done = self.run_diff(phase, database_id, asset_id, asset_root, cause)
-            self.resend_pending_runs(record, database_id, asset_id)
+                    diff_done = bool(self.step("coverageDiff", database_id, asset_id, self.run_diff, phase,
+                                               database_id, asset_id, asset_root, cause))
+            self.step("resendPendingRun", database_id, asset_id, self.resend_pending_runs, record, database_id,
+                      asset_id)
+        cleaned = self.step("openRuns", database_id, asset_id, self.clean_open_runs, phase, record, database_id,
+                            asset_id)
+        record = cleaned if isinstance(cleaned, dict) else record
+        cleared = self.step("appendPending", database_id, asset_id, self.clear_append_pending, record, database_id,
+                            asset_id)
+        record = cleared if isinstance(cleared, dict) else record
+        if phase == "catalogedAssets" and live:
+            self.step("supersededLocations", database_id, asset_id, self.delete_superseded, record, database_id,
+                      asset_id)
             if asset_root is not None:
-                self.check_schema(record, registration, live_row, asset_root, database_id, asset_id)
-            self.delete_superseded(record, database_id, asset_id)
-        record = self.clean_open_runs(phase, record, database_id, asset_id)
-        record = self.clear_append_pending(record, database_id, asset_id)
+                self.step("schemaCheck", database_id, asset_id, self.check_schema, record, registration, live_row,
+                          asset_root, database_id, asset_id)
         if (state in _ENABLED_STATES and not diff_done and asset_root is not None and record is not None
                 and record.get("coverageCheckDue") and self.flag_set_by_this_sweep):
-            self.run_diff(phase, database_id, asset_id, asset_root, "appendPending")
+            self.step("coverageDiff", database_id, asset_id, self.run_diff, phase, database_id, asset_id, asset_root,
+                      "appendPending")
+
+    def step(self, name: str, database_id: str, asset_id: str, call: Any, *args: Any) -> Any:
+        """Run one step of a record. Anything but running out of time is recorded as that step's outcome
+        (``stepFailed``, with the error class or the AWS error code) and logged with the ids; the record's other
+        steps still run."""
+        try:
+            return call(*args)
+        except _Continue:
+            raise
+        except Exception as error:  # noqa: BLE001
+            code = _code(error) if isinstance(error, ClientError) else type(error).__name__
+            self.record("stepFailed", database_id, asset_id, step=name, error=code)
+            logger.error(f"Sweep step {name} failed for database {database_id} asset {asset_id}: "
+                         f"{exception_log_summary(error)}")
+            return None
 
     def age(self, record: dict) -> float:
         stamp = _epoch_of(record.get("dateModified"))
@@ -578,6 +666,12 @@ class _Sweep:
         try:
             run_coverage_diff(context, database_id, asset_id, asset_root)
             self.audit("coverageDiff", database_id, asset_id)
+        except CoverageListingTooLargeError:
+            # A repeat would list the same keys again, so the diff leaves no flag; a reprocess catalogs the asset.
+            logger.error(f"The folder of asset {asset_id} in database {database_id} is too large for a coverage "
+                         f"diff; reprocess the asset to catalog it")
+            self.record("stepFailed", database_id, asset_id, step="coverageDiff", error="listingTooLarge")
+            self.audit("coverageDiff", database_id, asset_id, failed=True)
         except Exception as error:  # noqa: BLE001 - the diff restores its own flag; the next pass tries again
             logger.error(f"Coverage diff failed for database {database_id} asset {asset_id}: "
                          f"{exception_log_summary(error)}")

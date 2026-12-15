@@ -381,6 +381,10 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             environment: {
                 ...commonEnvironment,
                 EXECUTION_DETAILS_FUNCTION_NAME: props.executionDetailsFunctionName,
+                // Nothing reads the asset sync queue while the subscriber mappings are off, so the sweep
+                // sends no reconcile body then (a body would wait in the queue and be sent again).
+                ASSET_DATA_CATALOG_SUBSCRIBERS_ENABLED:
+                    props.subscribersEnabled ?? SUBSCRIBER_MAPPINGS_ENABLED ? "true" : "false",
             },
         });
 
@@ -471,10 +475,17 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         consume("AssetDataCatalogFileSync", fileSyncQueue, fileSync);
         // Asset sync is the consumer of the sweep's reconcile bodies, which arrive in thousands when the add-on is
         // switched on over existing assets. Each one calls Glue, S3 and DynamoDB, so the mapping caps the
-        // concurrent invocations (the minimum a mapping accepts is 2).
-        consume("AssetDataCatalogAssetSync", assetSyncQueue, assetSync, ASSET_SYNC_MAX_CONCURRENCY);
+        // concurrent invocations (the minimum a mapping accepts is 2). The cap is not set in GovCloud and EU
+        // Sovereign: Lambda's `ScalingConfig` on an SQS mapping is unconfirmed in those partitions (the add-on is
+        // off there by default and the stack must still deploy), so the restricted templates carry none.
+        consume(
+            "AssetDataCatalogAssetSync",
+            assetSyncQueue,
+            assetSync,
+            config.app.govCloud.enabled ? undefined : ASSET_SYNC_MAX_CONCURRENCY
+        );
 
-        // Schedules. Both invoke a shell until the handlers ship; neither runs a pipeline.
+        // Schedules. The sweep and the query reaper are handlers; neither runs a pipeline.
         const sweepRule = new events.Rule(this, "AssetDataCatalogReconcileSweepSchedule", {
             schedule: events.Schedule.rate(
                 cdk.Duration.hours(catalogConfig.catalog.reconcileSweepIntervalHours)

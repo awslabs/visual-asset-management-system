@@ -169,7 +169,7 @@ The record holds the digest of the compiled SQL and of the scope, never the requ
 
 A file's path in the asset is `/` plus the S3 key after the asset's folder location. Nothing is decoded or stripped, so `a1//x.csv` under `a1/` is the path `//x.csv`, a different file from `/x.csv`; a path with an empty segment is left out of the catalog and counted as `emptySegment`.
 
-Two global secondary indexes are sparse: `CatalogedAssetsByDatabaseGSI` (`catalogedDatabaseId` and `assetId`) and `CatalogedAssetsGSI` (`allListPartition` and `dateModified`). Only an `ASSET` row in the `enabling` or `enabled` state carries their keys, so a deregistered asset leaves both indexes. The table has a time-to-live on `expiresAt`, which only `CLAIM#` rows and the query slots in the second table carry.
+Three global secondary indexes are sparse: `CatalogedAssetsByDatabaseGSI` (`catalogedDatabaseId` and `assetId`), `CatalogedAssetsGSI` (`allListPartition` and `dateModified`) and `DeregisteredAssetsGSI` (`deregisteredListPartition` and `dateModified`). Only an `ASSET` row in the `enabling` or `enabled` state carries the first two keys, so a deregistered asset leaves both indexes; only a `deregistering` or `deregistered` row carries the third, which the reconcile sweep queries. An upgraded stack gets the index added by CloudFormation, which backfills it from rows that already carry the key; a record an earlier build left without it is stamped by one sweep request with `backfillDeregistered`. The table has a time-to-live on `expiresAt`, which only `CLAIM#` rows and the query slots in the second table carry.
 
 ## Role policy size
 
