@@ -105,7 +105,7 @@ class TestAllowList:
     def test_exclusions_are_the_robotics_logs_the_extensionless_token_and_parquet(self):
         # The Robotics Data Viewer's formats have no extractor; each one classifies `other`. The catalog's
         # "(none)" token is a file without an extension, which classifies `other` from its empty extension.
-        # `.parquet` (the Parquet Table Viewer, an add-on viewer) is a columnar table with no extractor.
+        # `.parquet` is a columnar table with no extractor.
         assert fc.NO_EXTENSION_TOKEN == "(none)"
         assert fc.EXCLUDED_EXTENSIONS == {".mcap", ".bag", ".db3", ".ulg", ".ulog", fc.NO_EXTENSION_TOKEN, ".parquet"}
         assert fc.EXCLUDED_EXTENSIONS <= catalog_extensions()

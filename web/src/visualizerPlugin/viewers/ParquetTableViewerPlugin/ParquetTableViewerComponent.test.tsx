@@ -39,6 +39,7 @@ import {
 } from "../../core/quarantineRefusal.testdata";
 import { SNAPPY_INT64_PARQUET_BASE64 } from "./__fixtures__/snappyInt64.parquet.base64";
 import ParquetTableViewerComponent from "./ParquetTableViewerComponent";
+import { FILE_TOO_LARGE_MESSAGE, MAX_FILE_BYTES } from "./rangeReadBuffer";
 
 const post = apiClient.post as jest.Mock;
 const download = downloadAsset as jest.Mock;
@@ -154,6 +155,41 @@ describe("ParquetTableViewerComponent", () => {
         );
         await waitFor(() => expect(gridRows()).toHaveLength(2));
         expect(post).toHaveBeenCalledTimes(2);
+    });
+
+    it("aborts a row-window read when the window changes", async () => {
+        const { fn } = serveFixture();
+        render(
+            <ParquetTableViewerComponent {...props({ datasetMode: true, datasetFiles: [file] })} />
+        );
+        await waitFor(() => expect(gridRows()).toHaveLength(2));
+        const signals = fn.mock.calls.map((c: any) => c[1].signal as AbortSignal);
+        const base = signals[0];
+        // The window's reads carry a signal of their own, not the file's.
+        const windowSignals = Array.from(new Set(signals.filter((sg) => sg !== base)));
+        expect(windowSignals.length).toBeGreaterThan(0);
+        expect(windowSignals.every((sg) => !sg.aborted)).toBe(true);
+        screen.getByLabelText("speed").click();
+        await waitFor(() => expect(Object.keys(gridRows()[0])).not.toContain("speed"));
+        expect(windowSignals.every((sg) => sg.aborted)).toBe(true);
+        expect(base.aborted).toBe(false);
+    });
+
+    it("refuses a file above the file cap without reading it", async () => {
+        const fn = jest.fn(async () => ({
+            ok: true,
+            status: 206,
+            headers: { get: () => `bytes 0-0/${MAX_FILE_BYTES + 1}` },
+            arrayBuffer: async () => new ArrayBuffer(1),
+        }));
+        (global as any).fetch = fn;
+        render(
+            <ParquetTableViewerComponent {...props({ datasetMode: true, datasetFiles: [file] })} />
+        );
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain(FILE_TOO_LARGE_MESSAGE);
+        expect(alert.textContent).not.toContain("Failed to read the Parquet file");
+        expect(fn).toHaveBeenCalledTimes(1);
     });
 
     it("projects the chosen columns", async () => {

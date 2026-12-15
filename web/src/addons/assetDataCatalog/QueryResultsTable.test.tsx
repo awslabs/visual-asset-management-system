@@ -227,6 +227,24 @@ describe("QueryResultsTable", () => {
         expect(screen.queryByText("Service unavailable")).toBeNull();
     });
 
+    test("Chart is unavailable while the page failed and works after Retry", async () => {
+        mockResults.mockResolvedValueOnce([
+            false,
+            { status: 503, message: "Service unavailable", blocked: false },
+        ]);
+        await view();
+        expect(screen.getByRole("button", { name: "Chart" })).toBeDisabled();
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(screen.getByRole("button", { name: "Chart" })).not.toBeDisabled();
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Chart" }));
+        });
+        expect(await screen.findByTestId("timeseries-chart")).toBeInTheDocument();
+    });
+
     test("offers no column sorting", async () => {
         await view();
         expect(document.querySelectorAll("th [role='button'], th[aria-sort]")).toHaveLength(0);

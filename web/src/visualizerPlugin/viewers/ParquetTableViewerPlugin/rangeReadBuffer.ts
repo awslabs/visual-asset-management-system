@@ -15,7 +15,31 @@ import { PRESIGNED_LINK_UNAVAILABLE_MESSAGE, PresignedReadError } from "../../co
 export interface AsyncBuffer {
     byteLength: number;
     slice(start: number, end?: number): Promise<ArrayBuffer>;
+    /** The same file read with another abort signal, so one window of rows can be cancelled alone. */
+    withSignal(signal: AbortSignal): AsyncBuffer;
 }
+
+/** The most bytes one ranged read may return (a column chunk or the footer). */
+export const MAX_SLICE_BYTES = 64 * 1024 * 1024;
+/** The largest file the viewer opens. */
+export const MAX_FILE_BYTES = 1024 * 1024 * 1024;
+
+const MIB = 1024 * 1024;
+
+/** A file or a read is over a size cap; the message is shown as it is. */
+export class ReadLimitError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "ReadLimitError";
+    }
+}
+
+export const FILE_TOO_LARGE_MESSAGE = `This file is larger than ${
+    MAX_FILE_BYTES / MIB
+} MB, which is more than the viewer reads.`;
+export const READ_TOO_LARGE_MESSAGE = `A part of this file is larger than ${
+    MAX_SLICE_BYTES / MIB
+} MB, which is more than the viewer reads at once. Read the file with a tool outside the browser.`;
 
 export const CONTENT_RANGE_UNAVAILABLE_MESSAGE =
     "The file's bucket does not expose Content-Range to the browser.";
@@ -27,6 +51,9 @@ export interface RangeReadBufferOptions {
     reportExpired: (failedUrl: string) => Promise<void>;
     signal?: AbortSignal;
     fetchImpl?: typeof fetch;
+    /** Overrides for the caps (tests); the defaults are MAX_FILE_BYTES and MAX_SLICE_BYTES. */
+    maxFileBytes?: number;
+    maxSliceBytes?: number;
 }
 
 function rangeHeader(start: number, end?: number): string {
@@ -43,13 +70,15 @@ function totalFromContentRange(header: string | null | undefined): number | unde
 
 export async function createRangeReadBuffer(options: RangeReadBufferOptions): Promise<AsyncBuffer> {
     const { resolveUrl, reportExpired, signal } = options;
+    const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES;
+    const maxSliceBytes = options.maxSliceBytes ?? MAX_SLICE_BYTES;
     const doFetch: typeof fetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
 
     const unavailable = (status: number) =>
         new PresignedReadError(PRESIGNED_LINK_UNAVAILABLE_MESSAGE, status);
 
     /** One ranged read; a 403 re-mints the URL and retries once. Returns an OK response. */
-    const read = async (range: string): Promise<Response> => {
+    const read = async (range: string, signal?: AbortSignal): Promise<Response> => {
         const url = await resolveUrl(false);
         if (!url) throw unavailable(403);
         let response = await doFetch(url, { headers: { Range: range }, signal });
@@ -71,19 +100,36 @@ export async function createRangeReadBuffer(options: RangeReadBufferOptions): Pr
         return response;
     };
 
-    const probe = await read("bytes=0-0");
+    const probe = await read("bytes=0-0", signal);
     const byteLength = totalFromContentRange(probe.headers?.get?.("Content-Range"));
     if (byteLength === undefined) {
         throw new PresignedReadError(CONTENT_RANGE_UNAVAILABLE_MESSAGE, probe.status);
     }
+    if (byteLength > maxFileBytes) throw new ReadLimitError(FILE_TOO_LARGE_MESSAGE);
 
-    return {
+    const make = (sig: AbortSignal | undefined): AsyncBuffer => ({
         byteLength,
         async slice(start: number, end?: number): Promise<ArrayBuffer> {
-            const response = await read(rangeHeader(start, end));
-            return response.arrayBuffer();
+            const last = Math.min(end ?? byteLength, byteLength);
+            const wanted = Math.max(0, last - start);
+            // Refused before any request: a footer or column chunk this large is not read.
+            if (wanted > maxSliceBytes) throw new ReadLimitError(READ_TOO_LARGE_MESSAGE);
+            const response = await read(
+                rangeHeader(start, end === undefined ? undefined : last),
+                sig
+            );
+            const declared = Number(response.headers?.get?.("Content-Length"));
+            if (Number.isFinite(declared) && declared > wanted) {
+                throw new ReadLimitError(READ_TOO_LARGE_MESSAGE);
+            }
+            const body = await response.arrayBuffer();
+            // A server that answers with more than was asked for is not trusted.
+            if (body.byteLength > wanted) throw new ReadLimitError(READ_TOO_LARGE_MESSAGE);
+            return body;
         },
-    };
+        withSignal: (next: AbortSignal) => make(next),
+    });
+    return make(signal);
 }
 
 /** A cell as text: exact for an integer past 2^53, ISO for a date, a length for bytes. */

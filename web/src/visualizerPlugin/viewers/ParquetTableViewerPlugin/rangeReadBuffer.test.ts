@@ -6,6 +6,11 @@
 import { PRESIGNED_LINK_UNAVAILABLE_MESSAGE, PresignedReadError } from "../../core/presignedFetch";
 import {
     CONTENT_RANGE_UNAVAILABLE_MESSAGE,
+    FILE_TOO_LARGE_MESSAGE,
+    MAX_FILE_BYTES,
+    MAX_SLICE_BYTES,
+    READ_TOO_LARGE_MESSAGE,
+    ReadLimitError,
     createRangeReadBuffer,
     formatParquetCell,
 } from "./rangeReadBuffer";
@@ -106,6 +111,67 @@ describe("createRangeReadBuffer", () => {
         expect(error).toBeInstanceOf(PresignedReadError);
         expect(error.status).toBe(403);
         expect(error.message).toBe(PRESIGNED_LINK_UNAVAILABLE_MESSAGE);
+    });
+});
+
+describe("createRangeReadBuffer size caps", () => {
+    const huge = (total: number) => jest.fn().mockResolvedValue(reply(206, `bytes 0-0/${total}`));
+
+    it("refuses a file larger than the file cap at the probe", async () => {
+        const f = huge(MAX_FILE_BYTES + 1);
+        const error = await setup(f)
+            .create()
+            .catch((e) => e);
+        expect(error).toBeInstanceOf(ReadLimitError);
+        expect(error.message).toBe(FILE_TOO_LARGE_MESSAGE);
+        expect(f).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses a slice above the slice cap without a request", async () => {
+        const f = huge(MAX_FILE_BYTES);
+        const buf = await setup(f).create();
+        const error = await buf.slice(0, MAX_SLICE_BYTES + 1).catch((e) => e);
+        expect(error).toBeInstanceOf(ReadLimitError);
+        expect(error.message).toBe(READ_TOO_LARGE_MESSAGE);
+        expect(f).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts an open-ended slice as the rest of the file", async () => {
+        const f = huge(MAX_SLICE_BYTES * 4);
+        const buf = await setup(f).create();
+        await expect(buf.slice(10)).rejects.toBeInstanceOf(ReadLimitError);
+        expect(f).toHaveBeenCalledTimes(1);
+        // The last bytes of the same file are fine.
+        await buf.slice(MAX_SLICE_BYTES * 4 - 100);
+        expect(f).toHaveBeenCalledTimes(2);
+    });
+
+    it("refuses a response that declares or returns more than was asked for", async () => {
+        const declared = {
+            ...reply(206, undefined, new ArrayBuffer(4)),
+            headers: {
+                get: (n: string) => (n.toLowerCase() === "content-length" ? "999999" : null),
+            },
+        } as unknown as Response;
+        const f = jest
+            .fn()
+            .mockResolvedValueOnce(reply(206, "bytes 0-0/1000"))
+            .mockResolvedValueOnce(declared)
+            .mockResolvedValueOnce(reply(206, undefined, new ArrayBuffer(500)));
+        const buf = await setup(f).create();
+        await expect(buf.slice(0, 10)).rejects.toBeInstanceOf(ReadLimitError);
+        await expect(buf.slice(0, 10)).rejects.toBeInstanceOf(ReadLimitError);
+    });
+
+    it("withSignal sends the window's own signal to the fetch", async () => {
+        const f = jest.fn().mockResolvedValue(reply(206, "bytes 0-0/100"));
+        const base = new AbortController();
+        const win = new AbortController();
+        const buf = await setup(f, { signal: base.signal }).create();
+        await buf.withSignal(win.signal).slice(0, 4);
+        expect(f.mock.calls[1][1].signal).toBe(win.signal);
+        await buf.slice(0, 4);
+        expect(f.mock.calls[2][1].signal).toBe(base.signal);
     });
 });
 

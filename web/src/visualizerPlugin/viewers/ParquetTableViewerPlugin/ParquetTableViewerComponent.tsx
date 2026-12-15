@@ -32,7 +32,13 @@ const urlErrors = new WeakSet<object>();
 
 function failureMessage(error: unknown): string {
     if (error instanceof Error) {
-        if (urlErrors.has(error) || error.name === "PresignedReadError") return error.message;
+        if (
+            urlErrors.has(error) ||
+            error.name === "PresignedReadError" ||
+            error.name === "ReadLimitError"
+        ) {
+            return error.message;
+        }
         return `${PARQUET_FORMAT_HINT} ${error.message}`.trim();
     }
     return PARQUET_FORMAT_HINT;
@@ -119,7 +125,8 @@ const ParquetTable: React.FC<{ source: TableSource; sourceKey: string }> = ({
             try {
                 const start = page * PARQUET_PAGE_SIZE;
                 const objects = await parquetReadObjects({
-                    file: buffer,
+                    // This window's reads stop when paging or the column choice moves on.
+                    file: buffer.withSignal(controller.signal),
                     metadata,
                     columns: chosen,
                     rowStart: start,

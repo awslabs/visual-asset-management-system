@@ -15,20 +15,33 @@ import { FileInfo, ViewerPluginProps } from "../../core/types";
 import { datasetEntryKey, useDatasetUrls } from "../../core/useDatasetUrls";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import { createRangeReadBuffer } from "../ParquetTableViewerPlugin/rangeReadBuffer";
-import TimeseriesChart, { ChartColumn } from "./TimeseriesChart";
+import { ChartColumn, defaultSeriesColumn, defaultTimeColumn, isNumeric } from "./chartColumns";
+import TimeseriesChart from "./TimeseriesChart";
 
 /** The most rows read from a Parquet file for the chart. */
 export const MAX_CHART_ROWS = 200_000;
+/** The most bytes of a CSV file read for the chart; the rest is left unread. */
+export const MAX_CSV_BYTES = 32 * 1024 * 1024;
+/** The most data rows of a CSV file the chart keeps. */
+export const MAX_CSV_ROWS = 200_000;
+
+export const csvBytesNotice = (): string =>
+    `The file is larger than ${
+        MAX_CSV_BYTES / (1024 * 1024)
+    } MB, so the chart shows only the rows in the first ${MAX_CSV_BYTES / (1024 * 1024)} MB.`;
+export const rowsNotice = (): string =>
+    `The chart shows only the first ${MAX_CHART_ROWS.toLocaleString()} rows.`;
 
 interface ChartData {
     columns: ChartColumn[];
     rows: unknown[][];
+    notice?: string;
 }
 
 interface FileSource {
     isCsv: boolean;
-    /** The file's bytes as text (CSV), through the host's own read. */
-    readText: (signal: AbortSignal) => Promise<string>;
+    /** The file's response (CSV), through the host's own read; the body is read to a cap. */
+    readBody: (signal: AbortSignal) => Promise<Response>;
     /** The URL for a ranged read (Parquet). */
     resolveUrl: (fresh: boolean) => Promise<string | undefined>;
     reportExpired: (failedUrl: string) => Promise<void>;
@@ -46,42 +59,79 @@ function inferType(values: string[]): string {
     return "string";
 }
 
-export function parseCsv(text: string): ChartData {
-    const parsed = Papa.parse<string[]>(text, { skipEmptyLines: true });
+/**
+ * Reads at most `maxBytes` of the response body as text, stopping the download there. A body cut
+ * short ends at the last whole line.
+ */
+export async function readBoundedText(
+    response: Response,
+    maxBytes: number = MAX_CSV_BYTES
+): Promise<{ text: string; truncated: boolean }> {
+    const reader = response.body?.getReader?.();
+    if (!reader) {
+        const whole = await response.text();
+        if (whole.length <= maxBytes) return { text: whole, truncated: false };
+        const cut = whole.slice(0, maxBytes);
+        return { text: cut.slice(0, cut.lastIndexOf("\n") + 1 || cut.length), truncated: true };
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let truncated = false;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (total + value.byteLength > maxBytes) {
+            chunks.push(value.slice(0, maxBytes - total));
+            total = maxBytes;
+            truncated = true;
+            await reader.cancel().catch(() => undefined);
+            break;
+        }
+        chunks.push(value);
+        total += value.byteLength;
+    }
+    const bytes = new Uint8Array(total);
+    let at = 0;
+    chunks.forEach((c) => {
+        bytes.set(c, at);
+        at += c.byteLength;
+    });
+    const text = new TextDecoder().decode(bytes);
+    if (!truncated) return { text, truncated };
+    const end = text.lastIndexOf("\n");
+    return { text: end >= 0 ? text.slice(0, end + 1) : text, truncated };
+}
+
+export function parseCsv(text: string, bytesTruncated = false): ChartData {
+    const parsed = Papa.parse<string[]>(text, {
+        skipEmptyLines: true,
+        // The header, MAX_CSV_ROWS data rows, and one more row to know whether there are more.
+        preview: MAX_CSV_ROWS + 2,
+    });
     const table = parsed.data;
     if (table.length === 0) return { columns: [], rows: [] };
     const header = table[0];
-    const body = table.slice(1);
+    let body = table.slice(1);
+    let rowsCut = false;
+    if (body.length > MAX_CSV_ROWS) {
+        body = body.slice(0, MAX_CSV_ROWS);
+        rowsCut = true;
+    }
     const columns = header.map((name, i) => ({
         name: name || `column ${i + 1}`,
         type: inferType(body.map((r) => r[i])),
     }));
-    return { columns, rows: body };
+    const notice = bytesTruncated
+        ? csvBytesNotice()
+        : rowsCut
+        ? `The chart shows only the first ${MAX_CSV_ROWS.toLocaleString()} rows.`
+        : undefined;
+    return { columns, rows: body, notice };
 }
 
 function parquetColumnType(element: any): string {
     const logical = element?.logical_type?.type;
     return String(logical ?? element?.converted_type ?? element?.type ?? "");
-}
-
-async function readParquet(source: FileSource, signal: AbortSignal): Promise<ChartData> {
-    const buffer = await createRangeReadBuffer({
-        resolveUrl: source.resolveUrl,
-        reportExpired: source.reportExpired,
-        signal,
-    });
-    const metadata = await parquetMetadataAsync(buffer);
-    const children = parquetSchema(metadata).children;
-    const columns = children.map((c) => ({
-        name: c.element.name,
-        type: parquetColumnType(c.element),
-    }));
-    const objects = await parquetReadObjects({
-        file: buffer,
-        metadata,
-        rowEnd: Math.min(Number(metadata.num_rows), MAX_CHART_ROWS),
-    });
-    return { columns, rows: objects.map((o) => columns.map((c) => o[c.name])) };
 }
 
 const errorBox = (message: string): JSX.Element => (
@@ -93,8 +143,161 @@ const errorBox = (message: string): JSX.Element => (
     </div>
 );
 
-/** Reads and shows one file, a Parquet or a CSV. */
-const ChartFile: React.FC<{ source: FileSource; sourceKey: string }> = ({ source, sourceKey }) => {
+const noticeBox = (message: string): JSX.Element => (
+    <div role="status" style={{ padding: "4px 8px", color: "var(--vams-text-secondary)" }}>
+        {message}
+    </div>
+);
+
+/**
+ * A Parquet file: the footer and schema first, then only the two columns the chart draws, for at
+ * most MAX_CHART_ROWS rows. Choosing other columns reads those.
+ */
+const ParquetChart: React.FC<{ source: FileSource; sourceKey: string }> = ({
+    source,
+    sourceKey,
+}) => {
+    const sourceRef = useRef(source);
+    sourceRef.current = source;
+    const bufferRef = useRef<Awaited<ReturnType<typeof createRangeReadBuffer>> | null>(null);
+    const metadataRef = useRef<Awaited<ReturnType<typeof parquetMetadataAsync>> | null>(null);
+    const [columns, setColumns] = useState<ChartColumn[] | null>(null);
+    const [totalRows, setTotalRows] = useState(0);
+    const [timeIndex, setTimeIndex] = useState(0);
+    const [seriesIndex, setSeriesIndex] = useState(-1);
+    const [rows, setRows] = useState<unknown[][] | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        setColumns(null);
+        setRows(null);
+        setError(null);
+        bufferRef.current = null;
+        metadataRef.current = null;
+        (async () => {
+            try {
+                const buffer = await createRangeReadBuffer({
+                    resolveUrl: (fresh) => sourceRef.current.resolveUrl(fresh),
+                    reportExpired: (url) => sourceRef.current.reportExpired(url),
+                    signal: controller.signal,
+                });
+                const metadata = await parquetMetadataAsync(buffer);
+                if (controller.signal.aborted) return;
+                bufferRef.current = buffer;
+                metadataRef.current = metadata;
+                const schema = parquetSchema(metadata).children.map((c) => ({
+                    name: c.element.name,
+                    type: parquetColumnType(c.element),
+                }));
+                const t = defaultTimeColumn(schema);
+                setTotalRows(Number(metadata.num_rows));
+                setTimeIndex(t);
+                setSeriesIndex(defaultSeriesColumn(schema, [], t));
+                setColumns(schema);
+            } catch (e) {
+                if (!controller.signal.aborted) {
+                    setError(e instanceof Error ? e.message : "Failed to load chart data");
+                }
+            }
+        })();
+        return () => controller.abort();
+    }, [sourceKey]);
+
+    useEffect(() => {
+        const buffer = bufferRef.current;
+        const metadata = metadataRef.current;
+        if (!columns || !buffer || !metadata) return undefined;
+        if (seriesIndex < 0 || !columns[seriesIndex] || !columns[timeIndex]) {
+            setRows([]);
+            return undefined;
+        }
+        const controller = new AbortController();
+        setRows(null);
+        (async () => {
+            try {
+                const names = [columns[timeIndex].name, columns[seriesIndex].name];
+                const objects = await parquetReadObjects({
+                    file: buffer.withSignal(controller.signal),
+                    metadata,
+                    columns: names,
+                    rowEnd: Math.min(totalRows, MAX_CHART_ROWS),
+                });
+                if (controller.signal.aborted) return;
+                setRows(objects.map((o) => names.map((n) => o[n])));
+            } catch (e) {
+                if (!controller.signal.aborted) {
+                    setError(e instanceof Error ? e.message : "Failed to load chart data");
+                }
+            }
+        })();
+        return () => controller.abort();
+    }, [columns, timeIndex, seriesIndex, totalRows]);
+
+    if (error) return errorBox(error);
+    if (!columns) return <LoadingSpinner message="Loading chart data..." />;
+
+    const chosen =
+        seriesIndex >= 0 && columns[seriesIndex]
+            ? [columns[timeIndex], columns[seriesIndex]]
+            : [columns[timeIndex]];
+    const select: React.CSSProperties = { marginLeft: "4px", marginRight: "12px" };
+    return (
+        <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
+            <div style={{ padding: "4px 8px", color: "var(--vams-text-primary)" }}>
+                <label>
+                    Time
+                    <select
+                        aria-label="Time column"
+                        style={select}
+                        value={timeIndex}
+                        onChange={(e) => {
+                            const next = Number(e.target.value);
+                            setTimeIndex(next);
+                            if (next === seriesIndex) {
+                                setSeriesIndex(defaultSeriesColumn(columns, [], next));
+                            }
+                        }}
+                    >
+                        {columns.map((c, i) => (
+                            <option key={`${c.name}-${i}`} value={i}>
+                                {c.name}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+                <label>
+                    Series
+                    <select
+                        aria-label="Series column"
+                        style={select}
+                        value={seriesIndex}
+                        onChange={(e) => setSeriesIndex(Number(e.target.value))}
+                    >
+                        {columns.map((c, i) =>
+                            i !== timeIndex && isNumeric(c, i, []) ? (
+                                <option key={`${c.name}-${i}`} value={i}>
+                                    {c.name}
+                                </option>
+                            ) : null
+                        )}
+                    </select>
+                </label>
+            </div>
+            {totalRows > MAX_CHART_ROWS && noticeBox(rowsNotice())}
+            <div style={{ flex: 1, minHeight: 0 }}>
+                {rows === null ? (
+                    <LoadingSpinner message="Loading chart data..." />
+                ) : (
+                    <TimeseriesChart columns={chosen} rows={rows} hidePickers />
+                )}
+            </div>
+        </div>
+    );
+};
+
+/** A CSV file: the body is read to a byte cap and the rows are kept to a row cap. */
+const CsvChart: React.FC<{ source: FileSource; sourceKey: string }> = ({ source, sourceKey }) => {
     const sourceRef = useRef(source);
     sourceRef.current = source;
     const [data, setData] = useState<ChartData | null>(null);
@@ -106,14 +309,13 @@ const ChartFile: React.FC<{ source: FileSource; sourceKey: string }> = ({ source
         setError(null);
         (async () => {
             try {
-                const current = sourceRef.current;
-                const result = current.isCsv
-                    ? parseCsv(await current.readText(controller.signal))
-                    : await readParquet(current, controller.signal);
-                if (!controller.signal.aborted) setData(result);
+                const response = await sourceRef.current.readBody(controller.signal);
+                const { text, truncated } = await readBoundedText(response);
+                if (!controller.signal.aborted) setData(parseCsv(text, truncated));
             } catch (e) {
-                if (controller.signal.aborted) return;
-                setError(e instanceof Error ? e.message : "Failed to load chart data");
+                if (!controller.signal.aborted) {
+                    setError(e instanceof Error ? e.message : "Failed to load chart data");
+                }
             }
         })();
         return () => controller.abort();
@@ -121,8 +323,22 @@ const ChartFile: React.FC<{ source: FileSource; sourceKey: string }> = ({ source
 
     if (error) return errorBox(error);
     if (!data) return <LoadingSpinner message="Loading chart data..." />;
-    return <TimeseriesChart columns={data.columns} rows={data.rows} />;
+    return (
+        <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
+            {data.notice && noticeBox(data.notice)}
+            <div style={{ flex: 1, minHeight: 0 }}>
+                <TimeseriesChart columns={data.columns} rows={data.rows} />
+            </div>
+        </div>
+    );
 };
+
+const ChartFile: React.FC<{ source: FileSource; sourceKey: string }> = ({ source, sourceKey }) =>
+    source.isCsv ? (
+        <CsvChart source={source} sourceKey={sourceKey} />
+    ) : (
+        <ParquetChart source={source} sourceKey={sourceKey} />
+    );
 
 const isCsvName = (name: string): boolean => name.toLowerCase().endsWith(".csv");
 
@@ -150,7 +366,7 @@ const DatasetChartViewer: React.FC<ViewerPluginProps> = ({ datasetFiles }) => {
             isCsv: isCsvName(current.key),
             resolveUrl,
             reportExpired,
-            readText: async (signal) => {
+            readBody: async (signal) => {
                 const url = await resolveUrl();
                 if (!url) throw new Error(PRESIGNED_LINK_UNAVAILABLE_MESSAGE);
                 let response = await fetch(url, { signal });
@@ -162,7 +378,7 @@ const DatasetChartViewer: React.FC<ViewerPluginProps> = ({ datasetFiles }) => {
                     response = await fetch(fresh, { signal });
                     if (!response.ok) throw new Error(PRESIGNED_LINK_UNAVAILABLE_MESSAGE);
                 }
-                return response.text();
+                return response;
             },
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -223,13 +439,7 @@ const SingleChartViewer: React.FC<ViewerPluginProps> = ({
         });
         return {
             isCsv: isCsvName(assetKey),
-            readText: async (signal) => {
-                const response = await fetchPresignedFile(
-                    request(signal),
-                    "Failed to load chart data"
-                );
-                return response.text();
-            },
+            readBody: (signal) => fetchPresignedFile(request(signal), "Failed to load chart data"),
             resolveUrl: (fresh) =>
                 getPresignedFileUrl(
                     request(controllerRef.current?.signal),

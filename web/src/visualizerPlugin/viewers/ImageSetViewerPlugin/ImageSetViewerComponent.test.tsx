@@ -24,7 +24,10 @@ import {
     QUARANTINE_REFUSAL_STATUS,
     QUARANTINE_REFUSED_DOWNLOAD,
 } from "../../core/quarantineRefusal.testdata";
-import ImageSetViewerComponent, { IMAGE_UNAVAILABLE_MESSAGE } from "./ImageSetViewerComponent";
+import ImageSetViewerComponent, {
+    IMAGE_LINK_BLOCK,
+    IMAGE_UNAVAILABLE_MESSAGE,
+} from "./ImageSetViewerComponent";
 
 const post = apiClient.post as jest.Mock;
 const download = downloadAsset as jest.Mock;
@@ -36,6 +39,13 @@ function show(predicate: (el: Element) => boolean = () => true) {
         observers
             .filter((o) => predicate(o.element))
             .forEach((o) => o.callback([{ isIntersecting: true, target: o.element }]));
+    });
+}
+
+/** Marks every watched element as out of the viewport. */
+function hide() {
+    act(() => {
+        observers.forEach((o) => o.callback([{ isIntersecting: false, target: o.element }]));
     });
 }
 
@@ -94,7 +104,7 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe("ImageSetViewerComponent dataset mode", () => {
-    it("mints only visible images", async () => {
+    it("mints nothing until a tile is near, and draws only the near tiles", async () => {
         render(
             <ImageSetViewerComponent
                 {...props({ datasetMode: true, datasetFiles: [png("a.png"), png("b.png")] })}
@@ -104,8 +114,44 @@ describe("ImageSetViewerComponent dataset mode", () => {
         show((el) => el.textContent?.includes("a.png") === true);
         await screen.findByAltText("a.png preview");
         expect(post).toHaveBeenCalledTimes(1);
-        expect(post.mock.calls[0][1].body.keys).toEqual([{ key: "/a.png" }]);
         expect(screen.queryByAltText("b.png preview")).toBeNull();
+    });
+
+    it("a 1,500-image set mints once per block of tiles that came near, never per tile", async () => {
+        const files = Array.from({ length: 1500 }, (_, i) => png(`i${i}.png`));
+        render(<ImageSetViewerComponent {...props({ datasetMode: true, datasetFiles: files })} />);
+        expect(post).not.toHaveBeenCalled();
+        // The first screenful: 30 tiles near, which touches two blocks.
+        show((el) => {
+            const n = Number(/i(\d+)\.png/.exec(el.textContent ?? "")?.[1]);
+            return n < 30;
+        });
+        await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+        post.mock.calls.forEach((c) =>
+            expect(c[1].body.keys.length).toBeLessThanOrEqual(IMAGE_LINK_BLOCK)
+        );
+        // Every tile near at once: at most one request per block.
+        show();
+        await waitFor(() => expect(post).toHaveBeenCalledTimes(Math.ceil(1500 / IMAGE_LINK_BLOCK)));
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(post.mock.calls.length).toBeLessThanOrEqual(Math.ceil(1500 / IMAGE_LINK_BLOCK));
+    });
+
+    it("a tile that leaves the viewport releases its image and comes back without a new mint", async () => {
+        render(
+            <ImageSetViewerComponent
+                {...props({ datasetMode: true, datasetFiles: [png("a.png")] })}
+            />
+        );
+        show();
+        await screen.findByAltText("a.png preview");
+        hide();
+        await waitFor(() => expect(screen.queryByAltText("a.png preview")).toBeNull());
+        show();
+        expect(await screen.findByAltText("a.png preview")).toBeInTheDocument();
+        expect(post).toHaveBeenCalledTimes(1);
     });
 
     it("a file whose key has an empty segment is requested as given", async () => {

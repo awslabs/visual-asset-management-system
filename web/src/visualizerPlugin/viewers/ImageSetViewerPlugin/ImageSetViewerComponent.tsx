@@ -11,6 +11,12 @@ import { datasetEntryKey, useDatasetUrls } from "../../core/useDatasetUrls";
 
 export const IMAGE_UNAVAILABLE_MESSAGE = "Image unavailable";
 
+/** Files whose links are minted together in dataset mode: one request per block that came near. */
+export const IMAGE_LINK_BLOCK = 25;
+
+/** Images this far past the viewport edge count as near it. */
+const NEAR_MARGIN = "400px";
+
 /** What a tile gets back when it asks for its image's URL. */
 interface Resolved {
     url?: string;
@@ -38,22 +44,26 @@ const tileStyle: React.CSSProperties = {
     color: "var(--vams-text-primary)",
 };
 
-/** True once the element has come into view (at once where the browser has no observer). */
-function useVisible(ref: React.RefObject<HTMLElement>): boolean {
-    const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
+/**
+ * Whether the element is in or near the viewport: true each time it comes back and false when it
+ * leaves (true at once where the browser has no observer).
+ */
+function useNear(ref: React.RefObject<HTMLElement>): boolean {
+    const [near, setNear] = useState(typeof IntersectionObserver === "undefined");
     useEffect(() => {
         const element = ref.current;
-        if (visible || !element) return undefined;
-        const observer = new IntersectionObserver((entries) => {
-            if (entries.some((entry) => entry.isIntersecting)) {
-                setVisible(true);
-                observer.disconnect();
-            }
-        });
+        if (!element || typeof IntersectionObserver === "undefined") return undefined;
+        const observer = new IntersectionObserver(
+            (entries) => {
+                const last = entries[entries.length - 1];
+                if (last) setNear(last.isIntersecting);
+            },
+            { rootMargin: NEAR_MARGIN }
+        );
         observer.observe(element);
         return () => observer.disconnect();
-    }, [ref, visible]);
-    return visible;
+    }, [ref]);
+    return near;
 }
 
 interface TileProps {
@@ -63,22 +73,24 @@ interface TileProps {
 }
 
 /**
- * One image. It asks for its URL when it becomes visible. When the browser cannot load the image
- * it asks once for a re-minted URL and loads that; a second failure shows "Image unavailable".
+ * One image. It asks for its URL when it first comes near the viewport and draws the image only
+ * while near, so a tile that scrolls away releases its image. When the browser cannot load the
+ * image it asks once for a re-minted URL; a second failure shows "Image unavailable".
  */
 const Tile: React.FC<TileProps> = ({ file, resolve, onOpen }) => {
     const holder = useRef<HTMLDivElement>(null);
-    const visible = useVisible(holder);
+    const near = useNear(holder);
     const [src, setSrc] = useState<string | undefined>(undefined);
     const [message, setMessage] = useState<string | undefined>(undefined);
     const retried = useRef(false);
+    const asked = useRef(false);
     const resolveRef = useRef(resolve);
     resolveRef.current = resolve;
 
     useEffect(() => {
-        if (!visible) return undefined;
+        if (!near || asked.current) return undefined;
+        asked.current = true;
         let active = true;
-        retried.current = false;
         resolveRef.current(file).then((result) => {
             if (!active) return;
             if (result.url) setSrc(result.url);
@@ -87,7 +99,12 @@ const Tile: React.FC<TileProps> = ({ file, resolve, onOpen }) => {
         return () => {
             active = false;
         };
-    }, [visible, file]);
+    }, [near, file]);
+
+    // Back in view after being away: the stored link is tried again, with one re-mint if it expired.
+    useEffect(() => {
+        if (near) retried.current = false;
+    }, [near]);
 
     const onError = useCallback(async () => {
         if (retried.current || !src) {
@@ -109,7 +126,9 @@ const Tile: React.FC<TileProps> = ({ file, resolve, onOpen }) => {
     return (
         <div ref={holder} style={{ display: "inline-block", margin: "4px" }}>
             <div style={tileStyle}>
-                {src && !message ? (
+                {message ? (
+                    <span style={{ padding: "8px", fontSize: "12px" }}>{message}</span>
+                ) : src && near ? (
                     <button
                         type="button"
                         aria-label={`Open ${file.filename}`}
@@ -119,15 +138,12 @@ const Tile: React.FC<TileProps> = ({ file, resolve, onOpen }) => {
                         <img
                             src={src}
                             alt={`${file.filename} preview`}
-                            loading="lazy"
                             onError={onError}
                             style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
                         />
                     </button>
-                ) : message ? (
-                    <span style={{ padding: "8px", fontSize: "12px" }}>{message}</span>
                 ) : (
-                    <span style={{ fontSize: "12px" }}>Loading...</span>
+                    <span style={{ fontSize: "12px" }}>{src ? "" : "Loading..."}</span>
                 )}
             </div>
             <div
@@ -146,13 +162,16 @@ const Tile: React.FC<TileProps> = ({ file, resolve, onOpen }) => {
     );
 };
 
-/** A dataset tile: its own link cache, so only a tile that became visible mints a link. */
-const DatasetTile: React.FC<{ file: FileInfo; onOpen: TileProps["onOpen"] }> = ({
-    file,
+/**
+ * A block of dataset tiles sharing one link cache. The cache mints the block's links in one bulk
+ * request when the first of its tiles comes near the viewport, so a set of 1,500 images makes at
+ * most 1,500 / IMAGE_LINK_BLOCK requests, and none for a block that never comes near.
+ */
+const DatasetBlock: React.FC<{ files: FileInfo[]; onOpen: TileProps["onOpen"] }> = ({
+    files,
     onOpen,
 }) => {
-    const entry = useMemo(() => [file], [file]);
-    const urls = useDatasetUrls(entry);
+    const urls = useDatasetUrls(files);
     const urlsRef = useRef(urls);
     urlsRef.current = urls;
     const resolve = useCallback<Resolver>(async (f, failedUrl) => {
@@ -163,7 +182,13 @@ const DatasetTile: React.FC<{ file: FileInfo; onOpen: TileProps["onOpen"] }> = (
         const status = cache.status(f);
         return { reason: status.state === "unavailable" ? status.reason : undefined };
     }, []);
-    return <Tile file={file} resolve={resolve} onOpen={onOpen} />;
+    return (
+        <>
+            {files.map((file) => (
+                <Tile key={datasetEntryKey(file)} file={file} resolve={resolve} onOpen={onOpen} />
+            ))}
+        </>
+    );
 };
 
 /** A visualize-mode tile: the authorized download route signs each image. */
@@ -222,6 +247,13 @@ const ImageSetViewerComponent: React.FC<ViewerPluginProps> = ({
         const name = assetKey.split("/").filter(Boolean).pop() ?? assetKey;
         return [{ filename: name, key: assetKey, isDirectory: false, versionId }];
     }, [datasetMode, datasetFiles, multiFiles, assetKey, versionId]);
+    const blocks = useMemo(() => {
+        const out: FileInfo[][] = [];
+        for (let i = 0; i < files.length; i += IMAGE_LINK_BLOCK) {
+            out.push(files.slice(i, i + IMAGE_LINK_BLOCK));
+        }
+        return out;
+    }, [files]);
     const host = useMemo(
         () => ({ databaseId, assetId, assetVersionId }),
         [databaseId, assetId, assetVersionId]
@@ -231,18 +263,18 @@ const ImageSetViewerComponent: React.FC<ViewerPluginProps> = ({
     if (files.length === 0) return <div style={{ padding: "12px 16px" }}>No images</div>;
     return (
         <div style={{ width: "100%", height: "100%", overflow: "auto", padding: "8px" }}>
-            {files.map((file) =>
-                datasetMode ? (
-                    <DatasetTile key={datasetEntryKey(file)} file={file} onOpen={onOpen} />
-                ) : (
-                    <SignedTile
-                        key={datasetEntryKey(file)}
-                        file={file}
-                        host={host}
-                        onOpen={onOpen}
-                    />
-                )
-            )}
+            {datasetMode
+                ? blocks.map((block) => (
+                      <DatasetBlock key={datasetEntryKey(block[0])} files={block} onOpen={onOpen} />
+                  ))
+                : files.map((file) => (
+                      <SignedTile
+                          key={datasetEntryKey(file)}
+                          file={file}
+                          host={host}
+                          onOpen={onOpen}
+                      />
+                  ))}
             <Modal
                 visible={open !== null}
                 onDismiss={() => setOpen(null)}

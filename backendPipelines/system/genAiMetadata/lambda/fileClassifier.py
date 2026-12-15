@@ -88,7 +88,7 @@ NO_EXTENSION_TOKEN = "(none)"
 
 # Viewer extensions withheld from dedicated handling: they classify `other` and take the generic probe.
 # The robotics logs the Robotics Data Viewer plays (MCAP, ROS 1 bag, ROS 2 SQLite bag, PX4 ULog) have no
-# extractor in the MEDIA image. `.parquet` (the Parquet Table Viewer) is a columnar table with no extractor.
+# extractor in the MEDIA image. `.parquet` is a columnar table with no extractor.
 # NO_EXTENSION_TOKEN is no extension at all: a file without one reaches
 # classify() with an empty extension, classifies `other`, and the generic probe reads it as text.
 EXCLUDED_EXTENSIONS: Set[str] = {".mcap", ".bag", ".db3", ".ulg", ".ulog", NO_EXTENSION_TOKEN, ".parquet"}

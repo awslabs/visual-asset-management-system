@@ -18,10 +18,18 @@ jest.mock("../../core/presignedFetch", () => ({
     ...jest.requireActual("../../core/presignedFetch"),
     fetchPresignedFile: jest.fn(),
 }));
+jest.mock("hyparquet", () => {
+    const actual = jest.requireActual("hyparquet");
+    return { ...actual, parquetReadObjects: jest.fn(actual.parquetReadObjects) };
+});
 jest.mock("./TimeseriesChart", () => ({
     __esModule: true,
     default: ({ columns, rows }: any) => (
-        <div data-testid="chart">{JSON.stringify({ columns, rows })}</div>
+        <div data-testid="chart">
+            {JSON.stringify({ columns, rows }, (_k, v) =>
+                typeof v === "bigint" ? v.toString() : v
+            )}
+        </div>
     ),
 }));
 
@@ -31,7 +39,19 @@ import {
     PresignedReadError,
     fetchPresignedFile,
 } from "../../core/presignedFetch";
-import TimeseriesChartViewerComponent from "./TimeseriesChartViewerComponent";
+import { parquetReadObjects } from "hyparquet";
+import { SNAPPY_INT64_PARQUET_BASE64 } from "../ParquetTableViewerPlugin/__fixtures__/snappyInt64.parquet.base64";
+import {
+    FILE_TOO_LARGE_MESSAGE,
+    MAX_FILE_BYTES,
+} from "../ParquetTableViewerPlugin/rangeReadBuffer";
+import TimeseriesChartViewerComponent, {
+    MAX_CSV_BYTES,
+    MAX_CSV_ROWS,
+    csvBytesNotice,
+    parseCsv,
+    readBoundedText,
+} from "./TimeseriesChartViewerComponent";
 
 const post = apiClient.post as jest.Mock;
 const fetchFile = fetchPresignedFile as jest.Mock;
@@ -145,5 +165,114 @@ describe("TimeseriesChartViewerComponent", () => {
             expect(alert.textContent).toContain(PRESIGNED_LINK_UNAVAILABLE_MESSAGE)
         );
         expect(post).toHaveBeenCalledTimes(2);
+    });
+});
+
+const MIB = 1024 * 1024;
+const readObjects = parquetReadObjects as jest.Mock;
+const BYTES = Uint8Array.from(Buffer.from(SNAPPY_INT64_PARQUET_BASE64, "base64"));
+const parquetFile = { ...csvFile, filename: "t.parquet", key: "/t.parquet" };
+
+function serveFixture(totalOverride?: number) {
+    const fn = jest.fn(async (_url: string, init: any) => {
+        const range = /bytes=(\d+)-(\d*)/.exec(init?.headers?.Range ?? "");
+        const start = Number(range?.[1] ?? 0);
+        const end = range?.[2] ? Number(range[2]) + 1 : BYTES.byteLength;
+        const slice = BYTES.slice(start, Math.min(end, BYTES.byteLength));
+        return {
+            ok: true,
+            status: 206,
+            headers: {
+                get: (n: string) =>
+                    n.toLowerCase() === "content-range"
+                        ? `bytes ${start}-${start + slice.byteLength - 1}/${
+                              totalOverride ?? BYTES.byteLength
+                          }`
+                        : null,
+            },
+            arrayBuffer: async () =>
+                slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength),
+        } as any;
+    });
+    (global as any).fetch = fn;
+    return fn;
+}
+
+describe("TimeseriesChartViewerComponent read bounds", () => {
+    it("reads only the two columns the chart draws from a Parquet file", async () => {
+        serveFixture();
+        readObjects.mockClear();
+        render(
+            <TimeseriesChartViewerComponent
+                {...props({ datasetMode: true, datasetFiles: [parquetFile] })}
+            />
+        );
+        const chart = await screen.findByTestId("chart");
+        expect(readObjects).toHaveBeenCalledTimes(1);
+        expect(readObjects.mock.calls[0][0].columns).toEqual(["ts", "speed"]);
+        const parsed = JSON.parse(chart.textContent as string);
+        expect(parsed.columns.map((c: any) => c.name)).toEqual(["ts", "speed"]);
+        expect(parsed.rows[0]).toHaveLength(2);
+    });
+
+    it("refuses a Parquet file above the file cap without reading it", async () => {
+        const fn = serveFixture(MAX_FILE_BYTES + 1);
+        render(
+            <TimeseriesChartViewerComponent
+                {...props({ datasetMode: true, datasetFiles: [parquetFile] })}
+            />
+        );
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toContain(FILE_TOO_LARGE_MESSAGE);
+        expect(fn).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops downloading a CSV at the byte cap and says so", async () => {
+        const head = new TextEncoder().encode("t,v\n1,2\n2,3\n");
+        const chunks = [head, new Uint8Array(40 * MIB), new Uint8Array(40 * MIB)];
+        let read = 0;
+        const cancel = jest.fn(async () => undefined);
+        fetchFile.mockResolvedValue({
+            ok: true,
+            status: 200,
+            body: {
+                getReader: () => ({
+                    read: async () =>
+                        read < chunks.length
+                            ? { done: false, value: chunks[read++] }
+                            : { done: true, value: undefined },
+                    cancel,
+                }),
+            },
+        } as any);
+        render(<TimeseriesChartViewerComponent {...props({ assetKey: "/d.csv" })} />);
+        const chart = await screen.findByTestId("chart");
+        expect(cancel).toHaveBeenCalledTimes(1);
+        expect(read).toBe(2);
+        expect(screen.getByRole("status").textContent).toBe(csvBytesNotice());
+        expect(JSON.parse(chart.textContent as string).rows).toEqual([
+            ["1", "2"],
+            ["2", "3"],
+        ]);
+    });
+
+    it("readBoundedText returns a body under the cap whole", async () => {
+        const response = { text: async () => "a,b\n1,2\n" } as any;
+        expect(await readBoundedText(response, 100)).toEqual({
+            text: "a,b\n1,2\n",
+            truncated: false,
+        });
+        const cut = await readBoundedText(response, 6);
+        expect(cut).toEqual({ text: "a,b\n", truncated: true });
+        expect(MAX_CSV_BYTES).toBe(32 * MIB);
+    });
+
+    it("keeps at most MAX_CSV_ROWS rows of a CSV", () => {
+        const lines = ["t,v"];
+        for (let i = 0; i < MAX_CSV_ROWS + 50; i++) lines.push(`${i},${i}`);
+        const parsed = parseCsv(lines.join("\n"));
+        expect(parsed.rows).toHaveLength(MAX_CSV_ROWS);
+        expect(parsed.notice).toContain("first 200,000 rows");
+        expect(parseCsv("t,v\n1,2\n").notice).toBeUndefined();
     });
 });
