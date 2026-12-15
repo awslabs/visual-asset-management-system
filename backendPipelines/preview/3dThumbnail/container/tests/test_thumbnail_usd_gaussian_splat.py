@@ -113,10 +113,18 @@ class TestTheLoader:
         with pytest.raises(usd_handler.GaussianSplatInUsd):
             usd_handler.load(_usdz(tmp_path, NUREC_FIXTURE, "splat"))
 
-    @pytest.mark.parametrize("marker", ["", "\n        custom bool omni:nurec:isNuRecVolume = 0"])
-    def test_a_volume_without_the_nurec_marker_keeps_its_error(self, tmp_path, marker):
-        body = (f'\n    def Volume "Cloud"\n    {{\n'
-                f'        float3[] extent = [(-1, -1, -1), (1, 1, 1)]{marker}\n    }}')
+    @pytest.mark.parametrize("prim_type, marker", [
+        ("Volume", ""),
+        ("Volume", "custom bool omni:nurec:isNuRecVolume = 0"),
+        ("Volume", 'custom string omni:nurec:isNuRecVolume = "false"'),
+        ("Volume", "custom int omni:nurec:isNuRecVolume = 1"),
+        ("Volume", "custom bool omni:nurec:isNuRecVolume"),
+        ("Xform", "custom bool omni:nurec:isNuRecVolume = 1"),
+    ], ids=["volume-no-marker", "volume-bool-false", "volume-string-false", "volume-int-1",
+            "volume-bool-no-value", "xform-bool-true"])
+    def test_no_splat_without_a_true_bool_marker_on_a_volume(self, tmp_path, prim_type, marker):
+        extent = "\n        float3[] extent = [(-1, -1, -1), (1, 1, 1)]" if prim_type == "Volume" else ""
+        body = f'\n    def {prim_type} "Cloud"\n    {{{extent}\n        {marker}\n    }}'
         with pytest.raises(ValueError) as raised:
             usd_handler.load(_stage(tmp_path, body, name="volume.usda"))
         assert not isinstance(raised.value, usd_handler.GaussianSplatInUsd)
