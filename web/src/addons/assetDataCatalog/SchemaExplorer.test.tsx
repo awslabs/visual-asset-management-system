@@ -6,7 +6,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { FILE_INDEX_COLUMNS } from "./dslTypes";
-import SchemaExplorer from "./SchemaExplorer";
+import SchemaExplorer, { breakable } from "./SchemaExplorer";
 
 const readings = {
     table: "readings",
@@ -43,6 +43,36 @@ describe("SchemaExplorer", () => {
         for (const header of ["Column", "Type", "Nullable", "Description"]) {
             expect(screen.getAllByText(header).length).toBeGreaterThan(0);
         }
+    });
+
+    test("long names wrap at word breaks, never mid-word", () => {
+        render(
+            <SchemaExplorer
+                tables={[
+                    {
+                        table: "t",
+                        columns: [{ name: "content_identity", type: "string", nullable: true }],
+                    },
+                ]}
+            />
+        );
+        expandAll();
+        const cell = screen.getAllByText("content_identity")[0];
+        expect(cell.querySelectorAll("wbr").length).toBe(1);
+        expect(cell.style.wordBreak).not.toBe("break-all");
+        expect(cell.style.overflowWrap).toBe("break-word");
+        const { container } = render(<span>{breakable("a_b.c")}</span>);
+        expect(container.querySelectorAll("wbr")).toHaveLength(2);
+        expect(container.textContent).toBe("a_b.c");
+    });
+
+    test("the Nullable header has a minimum width so it does not break mid-word", () => {
+        render(<SchemaExplorer tables={[readings]} />);
+        expandAll();
+        const header = screen.getAllByText("Nullable")[0].closest("th") as HTMLElement;
+        expect(
+            parseInt(header.style.minWidth || header.style.width || "0", 10)
+        ).toBeGreaterThanOrEqual(100);
     });
 
     test("expands nested struct fields to the type depth limit", () => {

@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 
 const mockCalls: { opts: any; data: any[][] }[] = [];
 jest.mock("uplot", () => ({
@@ -85,5 +85,54 @@ describe("TimeseriesChart", () => {
         const call = mockCalls[mockCalls.length - 1];
         expect(call.data[1]).toEqual([1.5, 2.5]);
         expect(call.opts.series[1].label).toBe("speed");
+    });
+
+    describe("theme tokens", () => {
+        const two = {
+            columns: [
+                { name: "t", type: "bigint" },
+                { name: "v", type: "double" },
+            ],
+            rows: [
+                [1, 1],
+                [2, 2],
+            ],
+        };
+
+        it("draws axis, grid and line in the design-token colours, not fixed ones", () => {
+            render(<TimeseriesChart {...two} />);
+            const { opts } = mockCalls[mockCalls.length - 1];
+            // jsdom cannot resolve the CSS variable, so the token's own fallback colour is used.
+            expect(opts.axes[0].stroke).toBe("#0f141a");
+            expect(opts.axes[1].stroke).toBe("#0f141a");
+            expect(opts.axes[0].grid.stroke).toBe("#c6c6cd");
+            expect(opts.series[1].stroke).toBe("#688ae8");
+            expect(JSON.stringify(opts)).not.toContain("#0972d3");
+        });
+
+        it("uses the colour the active theme resolves a token to", () => {
+            const real = window.getComputedStyle.bind(window);
+            const spy = jest
+                .spyOn(window, "getComputedStyle")
+                .mockImplementation(
+                    (el: Element) => ({ ...real(el), color: "rgb(1, 2, 3)" } as CSSStyleDeclaration)
+                );
+            render(<TimeseriesChart {...two} />);
+            spy.mockRestore();
+            expect(mockCalls[mockCalls.length - 1].opts.axes[0].stroke).toBe("rgb(1, 2, 3)");
+        });
+
+        it("paints its own opaque surface from the tokens and draws again when the theme changes", async () => {
+            const { getByTestId } = render(<TimeseriesChart {...two} />);
+            expect(getByTestId("timeseries-chart").style.background).toContain(
+                "--color-background-container-content"
+            );
+            const before = mockCalls.length;
+            await act(async () => {
+                document.body.classList.add("awsui-dark-mode");
+            });
+            document.body.classList.remove("awsui-dark-mode");
+            await waitFor(() => expect(mockCalls.length).toBeGreaterThan(before));
+        });
     });
 });

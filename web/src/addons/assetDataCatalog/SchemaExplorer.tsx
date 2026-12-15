@@ -21,6 +21,16 @@ interface ExplorerRow {
 }
 
 /** The rows of one table: each column, then each struct field under it (to the type depth limit). */
+/** Text that may break after an underscore, a dot or a comma, so a long name wraps at a word. */
+export function breakable(text: string): React.ReactNode {
+    return (text.match(/[^_.,]+[_.,]*|[_.,]+/g) ?? [text]).map((part, i) => (
+        <React.Fragment key={i}>
+            {i > 0 && <wbr />}
+            {part}
+        </React.Fragment>
+    ));
+}
+
 function rowsOf(table: DataCatalogSchemaTable): ExplorerRow[] {
     const byName = new Map(table.columns.map((column) => [column.name, column]));
     return columnPaths(table).map((entry) => {
@@ -80,27 +90,33 @@ export default function SchemaExplorer({
                                 {
                                     id: "name",
                                     header: "Column",
+                                    minWidth: 180,
                                     cell: (row: ExplorerRow) => (
                                         <span
                                             style={{
                                                 paddingLeft: `${row.depth * 12}px`,
-                                                wordBreak: "break-all",
+                                                overflowWrap: "break-word",
                                             }}
                                         >
-                                            {row.name}
+                                            {breakable(row.name)}
                                         </span>
                                     ),
                                 },
                                 {
                                     id: "type",
                                     header: "Type",
+                                    minWidth: 120,
                                     cell: (row: ExplorerRow) => (
-                                        <span style={{ wordBreak: "break-all" }}>{row.type}</span>
+                                        <span style={{ overflowWrap: "break-word" }}>
+                                            {breakable(row.type)}
+                                        </span>
                                     ),
                                 },
                                 {
                                     id: "nullable",
                                     header: "Nullable",
+                                    // Wide enough that the header never breaks inside the word.
+                                    minWidth: 110,
                                     cell: (row: ExplorerRow) => yesNo(row.nullable),
                                 },
                                 {

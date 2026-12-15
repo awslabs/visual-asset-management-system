@@ -7,6 +7,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import { ChartColumn, defaultSeriesColumn, defaultTimeColumn, isNumeric } from "./chartColumns";
+import {
+    CHART_CONTROLS_STYLE,
+    CHART_SELECT_STYLE,
+    CHART_SURFACE_STYLE,
+    CHART_TOKENS,
+    resolveColor,
+} from "./chartTheme";
 import { downsampleSeries, toChartNumber } from "./downsample";
 
 interface Props {
@@ -22,6 +29,13 @@ export default function TimeseriesChart({ columns, rows, hidePickers }: Props): 
         defaultSeriesColumn(columns, rows, defaultTimeColumn(columns))
     );
     const host = useRef<HTMLDivElement>(null);
+    // The plot is drawn again when the theme changes, so its colours follow the tokens.
+    const [themeVersion, setThemeVersion] = useState(0);
+    useEffect(() => {
+        const observer = new MutationObserver(() => setThemeVersion((v) => v + 1));
+        observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+        return () => observer.disconnect();
+    }, []);
 
     // A new result set starts from the defaults again.
     const signature = columns.map((c) => `${c.name}:${c.type}`).join("|");
@@ -53,8 +67,16 @@ export default function TimeseriesChart({ columns, rows, hidePickers }: Props): 
         if (!element || !series || series.x.length === 0) return undefined;
         const isTime = series.x.some((v) => Math.abs(v) > 1e9);
         const width = Math.max(element.clientWidth, 300);
+        const text = resolveColor(CHART_TOKENS.text, element);
+        const grid = resolveColor(CHART_TOKENS.grid, element);
+        const axis = {
+            stroke: text,
+            grid: { stroke: grid, width: 1 },
+            ticks: { stroke: grid, width: 1 },
+        };
         const plot = new uPlot(
             {
+                axes: [axis, axis],
                 width,
                 height: Math.max(Math.min(element.clientHeight || 320, 600), 240),
                 scales: { x: { time: isTime } },
@@ -62,7 +84,7 @@ export default function TimeseriesChart({ columns, rows, hidePickers }: Props): 
                     {},
                     {
                         label: columns[seriesIndex]?.name ?? "",
-                        stroke: "#0972d3",
+                        stroke: resolveColor(CHART_TOKENS.line, element),
                         width: 1.5,
                         spanGaps: false,
                     },
@@ -85,20 +107,22 @@ export default function TimeseriesChart({ columns, rows, hidePickers }: Props): 
             observer?.disconnect();
             plot.destroy();
         };
-    }, [series, columns, seriesIndex]);
+    }, [series, columns, seriesIndex, themeVersion]);
 
-    const selectStyle: React.CSSProperties = { marginLeft: "4px", marginRight: "12px" };
+    const selectStyle = CHART_SELECT_STYLE;
     const numeric = columns.map((c, i) => isNumeric(c, i, rows));
 
     return (
-        <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
-            <div
-                style={{
-                    padding: "4px 8px",
-                    color: "var(--vams-text-primary)",
-                    display: hidePickers ? "none" : undefined,
-                }}
-            >
+        <div
+            style={{
+                ...CHART_SURFACE_STYLE,
+                width: "100%",
+                height: "100%",
+                display: "flex",
+                flexDirection: "column",
+            }}
+        >
+            <div style={{ ...CHART_CONTROLS_STYLE, display: hidePickers ? "none" : "flex" }}>
                 <label>
                     Time
                     <select
@@ -136,7 +160,12 @@ export default function TimeseriesChart({ columns, rows, hidePickers }: Props): 
                 <div
                     ref={host}
                     data-testid="timeseries-chart"
-                    style={{ flex: 1, minHeight: 240 }}
+                    style={{
+                        ...CHART_SURFACE_STYLE,
+                        flex: 1,
+                        minHeight: 240,
+                        padding: "0 8px 8px",
+                    }}
                 />
             ) : (
                 <div style={{ padding: "12px 16px" }}>
