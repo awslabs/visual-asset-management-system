@@ -18,22 +18,24 @@ import {
     gotoFresh,
     pageAllowed,
     routeAllowed,
-    tableRows,
 } from "./support/fixtures";
 import { denyApiRoutes } from "./support/routeDecision";
 
 const SCHEMA_ROUTE = "/addon/data-catalog/database/{databaseId}/schema";
 
+/**
+ * The id of the first database the list shows. The list's name cell is a link to the database's
+ * assets (or compliance) page, so the id is read from that link's target rather than from the
+ * row's text, which starts with a blank cell. The link only exists once the list has loaded.
+ */
 async function firstDatabaseId(page: import("@playwright/test").Page): Promise<string | null> {
     await gotoFresh(page, "/#/databases");
-    const rows = tableRows(page);
-    await rows
-        .first()
-        .waitFor({ timeout: 30_000 })
-        .catch(() => undefined);
-    if ((await rows.count()) === 0) return null;
-    const text = (await rows.first().innerText()).split(/\s+/)[0];
-    return text || null;
+    const link = page.locator('table tbody a[href*="#/databases/"]').first();
+    await link.waitFor({ timeout: 45_000 }).catch(() => undefined);
+    if ((await link.count()) === 0) return null;
+    const href = (await link.getAttribute("href")) ?? "";
+    const id = /#\/databases\/([^/?#]+)/.exec(href)?.[1];
+    return id ? decodeURIComponent(id) : null;
 }
 
 test.describe("Asset Data Catalog database page", () => {

@@ -16,6 +16,7 @@ import { datasetEntryKey, useDatasetUrls } from "../../core/useDatasetUrls";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import { createRangeReadBuffer } from "../ParquetTableViewerPlugin/rangeReadBuffer";
 import { ChartColumn, defaultSeriesColumn, defaultTimeColumn, isNumeric } from "./chartColumns";
+import { CHART_CONTROLS_STYLE, CHART_SELECT_STYLE, CHART_SURFACE_STYLE } from "./chartTheme";
 import TimeseriesChart from "./TimeseriesChart";
 
 /** The most rows read from a Parquet file for the chart. */
@@ -144,7 +145,7 @@ const errorBox = (message: string): JSX.Element => (
 );
 
 const noticeBox = (message: string): JSX.Element => (
-    <div role="status" style={{ padding: "4px 8px", color: "var(--vams-text-secondary)" }}>
+    <div role="status" style={{ ...CHART_SURFACE_STYLE, padding: "4px 12px" }}>
         {message}
     </div>
 );
@@ -241,10 +242,18 @@ const ParquetChart: React.FC<{ source: FileSource; sourceKey: string }> = ({
         seriesIndex >= 0 && columns[seriesIndex]
             ? [columns[timeIndex], columns[seriesIndex]]
             : [columns[timeIndex]];
-    const select: React.CSSProperties = { marginLeft: "4px", marginRight: "12px" };
+    const select = CHART_SELECT_STYLE;
     return (
-        <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
-            <div style={{ padding: "4px 8px", color: "var(--vams-text-primary)" }}>
+        <div
+            style={{
+                ...CHART_SURFACE_STYLE,
+                width: "100%",
+                height: "100%",
+                display: "flex",
+                flexDirection: "column",
+            }}
+        >
+            <div style={CHART_CONTROLS_STYLE}>
                 <label>
                     Time
                     <select
