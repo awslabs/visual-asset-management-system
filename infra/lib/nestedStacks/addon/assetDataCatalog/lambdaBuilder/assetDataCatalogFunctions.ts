@@ -651,12 +651,21 @@ export function grantAssetDataCatalogFunctions(
                 "GetPartitions",
                 "BatchCreatePartition",
                 "BatchDeletePartition",
+                // The action Glue also checks for the batch delete (CATALOG_GLUE_DEPENDENT_ACTIONS).
+                "DeletePartition",
                 "GetDatabase",
             ],
         ],
         [
             fns.assetDataCatalogReconcileSweep,
-            ["GetDatabase", "GetTables", "GetPartitions", "DeleteTable", "BatchDeletePartition"],
+            [
+                "GetDatabase",
+                "GetTables",
+                "GetPartitions",
+                "DeleteTable",
+                "BatchDeletePartition",
+                "DeletePartition",
+            ],
         ],
     ];
     for (const [fn, actions] of glueGrants) {

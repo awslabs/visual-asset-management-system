@@ -404,6 +404,8 @@ describe("cross-calls and the sweep's self-invoke", () => {
         for (const a of [
             "glue:DeleteTable",
             "glue:BatchDeletePartition",
+            // Glue also checks the single-partition action for the batch delete.
+            "glue:DeletePartition",
             "glue:CreateTable",
             "glue:BatchCreatePartition",
         ]) {
@@ -420,6 +422,7 @@ describe("cross-calls and the sweep's self-invoke", () => {
 
     test("the sweep holds the details cross-call and may invoke itself", () => {
         const st = statementsOf(commercial, "assetDataCatalogReconcileSweep");
+        expect(holds(st, "glue:DeletePartition")).toBe(true);
         expect(holds(st, "lambda:InvokeFunction", (r) => /:function:/.test(r))).toBe(true);
         expect(
             holds(st, "sqs:SendMessage", (r) => r.includes("AssetDataCatalogAssetSyncQueue"))

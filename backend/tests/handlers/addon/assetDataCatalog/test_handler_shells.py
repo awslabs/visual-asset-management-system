@@ -56,12 +56,6 @@ def test_api_shells_answer_403_before_any_404_when_tier_1_denies_or_no_token(mod
     never.assert_not_called()
 
 
-@pytest.mark.parametrize("module", ["assetDataCatalogAssetSync"])
-def test_sqs_shells_fail_every_record(module):
-    response = _module(module).lambda_handler(_sqs_event(), None)
-    assert response == {"batchItemFailures": [{"itemIdentifier": "m1"}, {"itemIdentifier": "m2"}]}
-
-
 def test_sweep_shell_returns_not_implemented():
     response = _module("assetDataCatalogReconcileSweep").lambda_handler({"operation": "both"}, None)
     assert response == {"status": "notImplemented"}

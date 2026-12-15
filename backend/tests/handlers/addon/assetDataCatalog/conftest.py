@@ -52,6 +52,7 @@ os.environ.setdefault("AWS_REGION", "us-east-1")
 # Table names the dataset catalog handlers read through ResourceKeys.
 os.environ.setdefault("DATASET_CATALOG_STATE_STORAGE_TABLE_NAME", "test-dataset-catalog-state-table")
 os.environ.setdefault("DATASET_QUERY_STORAGE_TABLE_NAME", "test-dataset-query-table")
+os.environ.setdefault("WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE_NAME", "test-workflow-execution-inputs-table")
 
 # Environment the five add-on functions carry (infra: assetDataCatalogFunctions.ts).
 os.environ.setdefault("ASSET_DATA_CATALOG_GLUE_DATABASE", "test_asset_data_catalog")
@@ -61,6 +62,8 @@ os.environ.setdefault("ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL", "https://sqs.us
 # Two different values, so a handler that reads the wrong name invokes the wrong function in its test.
 os.environ.setdefault("EXECUTION_ABORT_FUNCTION_NAME", "test-execution-abort")
 os.environ.setdefault("EXECUTION_DETAILS_FUNCTION_NAME", "test-execution-details")
+# The prune function asset sync invokes for a due deleteSuperseded message (Task 43 sets the real value).
+os.environ.setdefault("ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME", "assetDataCatalogPrune")
 # The configuration values (infra: dataCatalogConfigEnvironment).
 os.environ.setdefault("DATA_CATALOG_LAUNCHER_MAX_CONCURRENCY", "5")
 os.environ.setdefault("DATA_CATALOG_CATALOG_DISTRIBUTED_MAP_MAX_CONCURRENCY", "10")
@@ -209,3 +212,17 @@ def data_catalog_env(monkeypatch, clock, prune_stub):
             yield h.ENV
         finally:
             h.ENV = None
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The asset reconciler's fixture (Task 30a): the moto world of assetSyncWorld.py.
+# --------------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def asset_sync(monkeypatch):
+    from moto import mock_aws
+
+    from backend.tests.handlers.addon.assetDataCatalog import assetSyncWorld
+
+    with mock_aws():
+        yield assetSyncWorld.install(monkeypatch, os.environ["AWS_DEFAULT_REGION"])

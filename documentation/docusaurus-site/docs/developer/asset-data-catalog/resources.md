@@ -77,7 +77,7 @@ All functions use the backend code archive and the common layer, run for the API
 -   `assetDataCatalogService` serves the asset status, asset schema, reprocess and database schema routes.
 -   `dataCatalogQueryService` serves the query routes and runs the query reaper every five minutes.
 -   `assetDataCatalogFileSync` consumes the file queue.
--   `assetDataCatalogAssetSync` consumes the asset queue.
+-   `assetDataCatalogAssetSync` consumes the asset queue: asset-table changes, the sweep's reconcile requests and the delayed `deleteSuperseded` messages. It deregisters an asset whose capability was removed, that was archived or that was deleted (Glue and catalog-state rows only), and invokes the prune function for a due `deleteSuperseded` message.
 -   `assetDataCatalogReconcileSweep` runs on a schedule and on an operator invoke.
 -   `assetDataCatalogPrune` is a container-image function (the pipeline's image, 3,008 MB, 900 seconds, deleted with the stack) with four operations on one asset: remove the parts of files that are gone, delete superseded run folders after the grace, delete a run folder no table names, and restore the `file_index` part. File sync, asset sync and the sweep invoke it by name. It writes and deletes only below an asset's `catalog/` folder, and every delete names a version.
 -   `catalogLauncher`, built with the launcher queue, starts one catalog run per launch message. Its queue and dead-letter queue are described below.
@@ -122,12 +122,13 @@ Five alarms have no action: VAMS has no notification topic, so an operator attac
 
 The functions that act without an API request record system actions in the audit log (`ADDON_AUDIT_SYSTEM_ACTIONS`).
 
-| Action                     | Entity type | Recorded by          | Details                                                                                                                         |
-| -------------------------- | ----------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `assetDataCatalogLaunch`   | `execution` | the catalog launcher | `result`: `launched`, `deferred`, `waited`, `dropped` or `rejected`                                                             |
-| `assetDataCatalogFileSync` | `file`      | the file subscriber  | `operation`: `launch`, `wholeAssetRun`, `removeFile`, `dropFileRows`, `markCoverageCheckDue`, `removeFiles`, `restoreFileIndex` |
+| Action                      | Entity type | Recorded by          | Details                                                                                                                         |
+| --------------------------- | ----------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `assetDataCatalogLaunch`    | `execution` | the catalog launcher | `result`: `launched`, `deferred`, `waited`, `dropped` or `rejected`                                                             |
+| `assetDataCatalogFileSync`  | `file`      | the file subscriber  | `operation`: `launch`, `wholeAssetRun`, `removeFile`, `dropFileRows`, `markCoverageCheckDue`, `removeFiles`, `restoreFileIndex` |
+| `assetDataCatalogAssetSync` | `asset`     | the asset reconciler | `operation`: `deregistered`, `gone`, `cleaned`                                                                                  |
 
-A write that was not applied (an ignored event, a duplicate or an absorbed launch) records nothing.
+A write that was not applied (an ignored event, a duplicate or an absorbed launch) records nothing. The asset reconciler records one `assetDataCatalogAssetSync` action for each asset whose catalog state it changed (entity `asset`, with the asset's database and asset ids); an asset it finds unchanged, and the delayed cleanup messages, record none. A removal that fails after it wrote something records the action with the outcome `failed`.
 
 ### API routes
 

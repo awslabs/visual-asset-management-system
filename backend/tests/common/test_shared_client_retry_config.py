@@ -117,6 +117,9 @@ DELIBERATE_DEPARTURES = {
     # redelivers a failed record, and a botocore retry after a read timeout would start a second prune beside the
     # first. Its read timeout is 910 s, above the prune function's 900 s (a test below pins both).
     ("handlers/addon/assetDataCatalog/assetDataCatalogFileSync.py", "invoke_config"),
+    # Asset sync's prune invoke (a due deleteSuperseded message) and its abort invoke are the same single-attempt
+    # synchronous calls: the queue redelivers a failed record and both callees are idempotent.
+    ("handlers/addon/assetDataCatalog/assetDataCatalogAssetSync.py", "invoke_config"),
     # The query lifecycle handler answers inside the API's 29 s, so no client may wait for the SDK's 60 s timeouts
     # or five adaptive attempts. Its Athena clients make one attempt with short timeouts (the handler repeats a lost
     # start itself, under the same client token, and answers an Athena TooManyRequestsException as the 429 it is),
@@ -834,3 +837,9 @@ class TestPruneInvokeTimeout:
             declared = int(__import__("re").search(r"OPEN_PIPELINE_READ_TIMEOUT_SECONDS = (\d+)", handle.read()).group(1))
         assert f"read_timeout={declared}" in config and declared == 910 > prune_timeout
         assert '"total_max_attempts": 1' in config
+
+    def test_asset_sync_uses_the_same_single_attempt_client(self):
+        text = open(os.path.join(BACKEND, "handlers", "addon", "assetDataCatalog", "assetDataCatalogAssetSync.py"),
+                    encoding="utf-8").read()
+        config = __import__("re").search(r"invoke_config = Config\((.*)\)", text).group(1)
+        assert "read_timeout=910" in config and '"total_max_attempts": 1' in config

@@ -211,6 +211,25 @@ A record the subscriber cannot read, because a registration lookup or an S3 read
 
 Catalog files count as asset content for compliance. The catalog's own writes carry the workflow stamp and are skipped as workflow output, but the prune function's deletions, or a table you provide yourself and write to, can start a compliance evaluation of the asset in a database whose bound schema evaluates automatically.
 
+## Lifecycle
+
+The asset reconciler keeps each asset's catalog in step with the asset itself. It reads the asset's live row and archived row, and decides from them whether the asset should be catalogued. It acts on every change to the asset table and, when the asset has no change of its own to react to, on the sweep's request.
+
+| Event                            | AWS Glue                                                                                      | Queries                                           | Files under `catalog/`               | Catalog-state rows                                    | Re-enable                                              |
+| -------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------ |
+| The capability is removed        | The asset's tables and its `file_index` partition are removed                                 | Refused with `DATA_CATALOG_NOT_ENABLED_FOR_ASSET` | Kept                                 | Kept, marked `deregistered`                           | Registers again without extraction if nothing changed  |
+| The asset is archived            | Removed, as above                                                                             | Refused: the asset is not live                    | Kept (the archive delete-marks them) | Kept, marked `deregistered` with the cause `archived` | On unarchive, as for a removed capability              |
+| The asset is permanently deleted | Removed, as above                                                                             | The asset is not found                            | Purged with the asset                | Deleted                                               | Not possible                                           |
+| The add-on is disabled           | The add-on's database is deleted with its nested stack, and with it the tables and partitions | The routes are gone                               | Kept                                 | Kept (they live in the storage stack)                 | A new database registers the tables from the kept rows |
+
+Queries are blocked from the moment the capability is removed, because the query routes read the asset row on every request; deregistration finishes a moment later.
+
+A removal works in steps. The reconciler marks the asset's record `deregistering`, stops the catalog runs that are still working on the asset, takes the asset's commit lease so that no commit or prune runs beside it, removes the Glue partition and tables, queues a second pass 60 seconds later, and marks the record `deregistered`. The second pass removes any table a commit that was still finishing registered in the meantime, so a deregistered asset does not keep a table. If a commit or prune holds the lease, the message is tried again after the queue's visibility timeout and carries on from where it stopped. Removal reads no S3 object and deletes none: the files under `catalog/` and every file you provided are never touched here.
+
+The reconciler also sends each catalog commit's and prune's delayed `deleteSuperseded` message on to the prune function once the grace period (`query.maxQueryRuntimeSeconds` plus 60 seconds, 660 seconds by default) has passed, so old run folders disappear from the asset's file list after about 11 minutes. A message that arrives early is sent again with the remaining delay (at most 15 minutes at a time).
+
+An asset that was archived and then unarchived is registered again by the enable half of the reconciler, which is not part of this release yet; until it ships, such an asset is reported as not catalogued.
+
 ## Troubleshooting a stopped run
 
 A catalog run that was stopped, or that timed out, ends without its pipeline end step. Its files stay claimed for up to 6 hours (the claim expiry), so a run started in that time reports them as `skippedClaimed` and marks the asset for the coverage check. The stopped run no longer counts against the 20 runs an asset may have working after the same 6 hours. The reconcile sweep releases the claims and deletes the run's folders sooner once it runs; to catalog the files at once, start a reprocess after the claim expiry.

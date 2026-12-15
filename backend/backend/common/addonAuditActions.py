@@ -211,6 +211,7 @@ ADDON_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     # Asset Data Catalog
     SystemAction("handlers.addon.assetDataCatalog.catalogLauncher", spec("assetDataCatalogLaunch", "execution")),
     SystemAction("handlers.addon.assetDataCatalog.assetDataCatalogFileSync", spec("assetDataCatalogFileSync", "file")),
+    SystemAction("handlers.addon.assetDataCatalog.assetDataCatalogAssetSync", spec("assetDataCatalogAssetSync", "asset")),
 )
 
 # Audit log groups an add-on adds to the registry in ``common/auditLogGroups.py``. Empty today: no
