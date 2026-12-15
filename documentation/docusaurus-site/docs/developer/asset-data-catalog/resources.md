@@ -10,7 +10,7 @@ This page is a stub for the Asset Data Catalog add-on, which is in development a
 
 :::
 
-This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, seven Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes, five alarms, and the catalog pipeline (a Step Functions state machine, ten Lambda functions and its VAMS registration; with `catalog.useFargateExtractor`, an AWS Batch compute environment, job queue and job definition). The functions are handler shells in this release: the API routes check the caller's route permission (403 without it) and then answer 404, and the two subscriber mappings are created disabled, so the subscriber queues are inert: they receive the file and asset events and hold them until the messages expire (the queue default of four days), and nothing reads them. The stack catalogs nothing yet.
+This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, seven Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes, five alarms, and the catalog pipeline (a Step Functions state machine, ten Lambda functions and its VAMS registration; with `catalog.useFargateExtractor`, an AWS Batch compute environment, job queue and job definition). The two subscriber mappings are enabled, so the file and asset queues are read as events arrive and an asset given the capability is cataloged. The asset sync mapping carries a concurrency cap of 5, except where `govCloud.enabled` is true.
 
 ## Resources the add-on deploys
 
@@ -100,7 +100,7 @@ The stack registers the pipeline, the workflow and the default template in VAMS 
 
 ### Amazon SQS queues
 
-The file queue and the asset queue are subscribed to the deployment's file and asset indexer topics. Each queue has a dead-letter queue that keeps messages for 14 days, a visibility timeout of 960 seconds and three receives before a message moves to the dead-letter queue. The launcher has a queue and a dead-letter queue of its own. All six queues are auto-named, encrypted (the customer managed key when it is on, otherwise SQS managed keys), and accept TLS requests only. The subscriber mappings read 10 messages within 3 seconds and report item failures, and are disabled in this release; the launcher mapping is enabled.
+The file queue and the asset queue are subscribed to the deployment's file and asset indexer topics. Each queue has a dead-letter queue that keeps messages for 14 days, a visibility timeout of 960 seconds and three receives before a message moves to the dead-letter queue. The launcher has a queue and a dead-letter queue of its own. All six queues are auto-named, encrypted (the customer managed key when it is on, otherwise SQS managed keys), and accept TLS requests only. The subscriber mappings read 10 messages within 3 seconds and report item failures, and are enabled by default, as is the launcher mapping.
 
 ### Amazon EventBridge rules
 
