@@ -21,7 +21,7 @@ _MODULE_PATH = os.path.join(
     os.path.dirname(__file__), "..", "..", "backend", "common", "s3.py"
 )
 
-PE_HEADER = b"MZ" + b"\x90" * 58 + (128).to_bytes(4, "little") + b"\x00" * 68
+PE_HEADER = b"MZ" + b"\x90" * 58 + (128).to_bytes(4, "little") + b"\x00" * 64 + b"PE\x00\x00"
 
 
 def _load(client):
@@ -34,13 +34,21 @@ def _load(client):
     return namespace["uploadHeaderIsExecutable"]
 
 
-def _client(body, length=None):
+def _client(body, length=None, at=None):
+    """A client whose ranged reads answer from ``body`` and, past it, from ``at`` ({offset: bytes})."""
+    at = at or {}
+
+    def get_object(Bucket, Key, Range):
+        first, last = (int(x) for x in Range.removeprefix("bytes=").split("-"))
+        data = at[first] if first in at else body[first:last + 1]
+        return {"Body": MagicMock(read=lambda: data[: last - first + 1])}
+
     client = MagicMock()
     client.head_object.return_value = {
         "ContentType": "application/octet-stream",
         "ContentLength": len(body) if length is None else length,
     }
-    client.get_object.return_value = {"Body": MagicMock(read=lambda: body[:64])}
+    client.get_object.side_effect = get_object
     return client
 
 
@@ -60,7 +68,7 @@ def _client(body, length=None):
 def test_executable_header_is_refused(header):
     client = _client(header)
     assert _load(client)("b", "temp/a.dat") is True
-    client.get_object.assert_called_once_with(Bucket="b", Key="temp/a.dat", Range="bytes=0-63")
+    assert client.get_object.call_args_list[0].kwargs["Range"] == "bytes=0-63"
 
 
 @pytest.mark.parametrize(
@@ -110,16 +118,47 @@ def _mz(offset):
     return b"MZ" + b"\x00" * 58 + offset.to_bytes(4, "little") + b"\x00" * 64
 
 
+@pytest.mark.parametrize("signature", [b"PE\x00\x00", b"NE\x00\x00", b"LE\x00\x00", b"LX\x00\x00"])
 @pytest.mark.parametrize("offset,length", [(0x20000, 0x20100), (0x10001, 0x20000), (0xFFFFFFF0, 2**32 + 1)])
-def test_pe_header_far_into_the_file_is_refused(offset, length):
-    assert _load(_client(_mz(offset), length=length))("b", "temp/a.dat") is True
+def test_a_new_header_far_into_the_file_is_refused(signature, offset, length):
+    client = _client(_mz(offset), length=length, at={offset: signature})
+    assert _load(client)("b", "temp/a.dat") is True
+    assert client.get_object.call_args_list[1].kwargs["Range"] == f"bytes={offset}-{offset + 3}"
 
 
-def test_mz_offset_beyond_the_file_is_not_a_pe():
-    assert _load(_client(_mz(0x20000)))("b", "temp/a.dat") is False
+@pytest.mark.parametrize("length", [0x20100, 2**30, 2**33])
+def test_mz_text_with_a_large_offset_is_accepted_at_any_size(length):
+    text = b"MZ is the start of this file" + b"\t" * 40
+    client = _client(text, length=length, at={int.from_bytes(text[60:64], "little"): b"data"})
+    assert _load(client)("b", "temp/a.dat") is False
 
 
-def test_mz_file_with_unknown_length_fails_closed():
+def test_mz_with_another_signature_at_the_offset_is_accepted():
+    client = _client(_mz(0x20000), length=0x20100, at={0x20000: b"abcd"})
+    assert _load(client)("b", "temp/a.dat") is False
+
+
+def test_mz_offset_beyond_the_file_is_not_read():
     client = _client(_mz(0x20000))
+    assert _load(client)("b", "temp/a.dat") is False
+    assert client.get_object.call_count == 1
+
+
+def test_a_failed_read_at_the_offset_propagates():
+    client = _client(_mz(0x20000), length=0x20100)
+    first = client.get_object.side_effect
+
+    def get_object(Bucket, Key, Range):
+        if Range == "bytes=131072-131075":
+            raise ClientError({"Error": {"Code": "SlowDown"}}, "GetObject")
+        return first(Bucket, Key, Range)
+
+    client.get_object.side_effect = get_object
+    with pytest.raises(ClientError):
+        _load(client)("b", "temp/a.dat")
+
+
+def test_mz_file_with_unknown_length_reads_the_offset():
+    client = _client(_mz(0x20000), at={0x20000: b"PE\x00\x00"})
     client.head_object.return_value = {"ContentType": "application/octet-stream"}
     assert _load(client)("b", "temp/a.dat") is True
