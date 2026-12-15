@@ -228,6 +228,17 @@ TOOLS = {
     "start_edh_ami_recipe_build": ("start_edh_ami_recipe_build",),
     "register_edh_ami_recipe_build": ("register_edh_ami_recipe_build",),
     "retire_edh_ami_recipe_build": ("retire_edh_ami_recipe_build",),
+    # --- Asset Data Catalog add-on (vams_mcp/addon_tools/data_catalog.py) ---
+    "get_asset_data_catalog_status": ("get_asset_data_catalog_status",),
+    "get_asset_data_catalog_schema": ("get_asset_data_catalog_schema",),
+    "reprocess_asset_data_catalog": ("reprocess_asset_data_catalog",),
+    "query_asset_data_catalog": ("query_asset_data_catalog",),
+    "get_database_data_catalog_schema": ("get_database_data_catalog_schema",),
+    "query_database_data_catalog": ("query_database_data_catalog",),
+    "get_data_catalog_query": ("get_data_catalog_query",),
+    "cancel_data_catalog_query": ("cancel_data_catalog_query",),
+    "get_data_catalog_query_results": ("get_data_catalog_query_results",),
+    "resolve_data_catalog_query_files": ("resolve_data_catalog_query_files",),
 }
 
 _UPLOAD = "file upload is CLI-only (vamscli file upload / vamscli sync): it streams local files"

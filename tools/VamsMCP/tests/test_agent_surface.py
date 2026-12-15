@@ -21,10 +21,15 @@ from vamscli.utils.exceptions import AuthenticationError, TokenExpiredError
 
 from vams_mcp import annotations as tool_annotations
 from vams_mcp import server
-from vams_mcp.addon_tools import edh
+from vams_mcp.addon_tools import ADDON_TOOL_MODULES
 from vams_mcp.config import Config
 
-ALL_SWITCHES = ["AUTHPROVIDER_COGNITO", addon_constants.FEATURE_EDH_WORKSTATIONS, "AUDITLOGSEARCH"]
+ALL_SWITCHES = [
+    "AUTHPROVIDER_COGNITO",
+    addon_constants.FEATURE_EDH_WORKSTATIONS,
+    addon_constants.FEATURE_ASSET_DATA_CATALOG_ADDON,
+    "AUDITLOGSEARCH",
+]
 
 # --- Budgets (Mandatory Rule 11) --------------------------------------------------------------------
 
@@ -70,6 +75,7 @@ COMPUTE_TOOLS = {
     "create_edh_workstation", "renew_edh_workstation", "start_edh_workstation", "stop_edh_workstation",
     "stop_edh_admin_instance", "submit_edh_container_job", "start_edh_ami_recipe_build",
     "deactivate_edh_admin_instance", "kill_edh_container_job",
+    "reprocess_asset_data_catalog", "cancel_data_catalog_query",
     "create_zip_download", "cancel_zip_download",
     # A compliance evaluation runs the schema's pipeline rules as workflow executions; a binding
     # change under automatic evaluation queues the evaluations of the assets it reaches.
@@ -95,7 +101,7 @@ TYPED_TOOLS = {
 
 
 def _tiers_by_name():
-    """Each tool's gate tier, read from the source: server.py's blocks and edh.register's."""
+    """Each tool's gate tier, read from the source: server.py's blocks and each add-on register()'s."""
     tiers = {}
     source = ast.parse(Path(server.__file__).read_text(encoding="utf-8"))
     for statement in source.body:
@@ -107,17 +113,18 @@ def _tiers_by_name():
             for inner in statement.body if tier else ():
                 if isinstance(inner, ast.FunctionDef) and inner.decorator_list:
                     tiers[inner.name] = tier
-    register = next(n for n in ast.parse(Path(edh.__file__).read_text(encoding="utf-8")).body
-                    if isinstance(n, ast.FunctionDef) and n.name == "register")
-    for statement in register.body:
-        if isinstance(statement, ast.FunctionDef):
-            tiers[statement.name] = "read"
-        elif isinstance(statement, ast.If):
-            tier = {"config.enable_writes": "write", "config.enable_destructive": "destructive"}[
-                ast.unparse(statement.test)]
-            for inner in statement.body:
-                if isinstance(inner, ast.FunctionDef):
-                    tiers[inner.name] = tier
+    for module in ADDON_TOOL_MODULES:
+        register = next(n for n in ast.parse(Path(module.__file__).read_text(encoding="utf-8")).body
+                        if isinstance(n, ast.FunctionDef) and n.name == "register")
+        for statement in register.body:
+            if isinstance(statement, ast.FunctionDef) and statement.decorator_list:
+                tiers[statement.name] = "read"
+            elif isinstance(statement, ast.If):
+                tier = {"config.enable_writes": "write", "config.enable_destructive": "destructive"}[
+                    ast.unparse(statement.test)]
+                for inner in statement.body:
+                    if isinstance(inner, ast.FunctionDef) and inner.decorator_list:
+                        tiers[inner.name] = tier
     return tiers
 
 

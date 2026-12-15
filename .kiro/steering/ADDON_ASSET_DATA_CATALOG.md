@@ -305,19 +305,26 @@ The add-on's web names are Data and Data catalog, never "Analysis": `DataCatalog
 
 This section records the `vamscli data-catalog` command group and its API client mixin.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `data-catalog` (`commands/addon/data_catalog.py`) has `status`, `schema`, `reprocess` and the `query` sub-group (`start`, `status`, `cancel`, `results`, `resolve`). Every command stacks `@requires_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)` after `@requires_setup_and_auth`; the switch is a login-time snapshot. `schema` and `query start` take the asset route with `-a` and the database route without it. `query start --wait` polls 1, 2, 4, 8 s, then every 10 s (`_poll_delays`), up to `--timeout` (900 s); a FAILED or CANCELLED query and a timed-out wait exit 1, and a timed-out query is left running.
+-   `DataCatalogAPIClientMixin` (`utils/addon/data_catalog_api_client.py`) passes `raise_http_errors=True`, builds every path with `route_path`, and maps a non-2xx response by the body's `code` (`_api_error_code`) through `DATA_CATALOG_ERROR_CLASSES`; the add-on's two 429 refusal texts are in `ADDON_BUSINESS_REFUSAL_429_MESSAGES` (`addon_constants.py`), so a query refused for the concurrency limit or the scan budget is sent once and reaches that mapping.
+-   The exceptions (`utils/addon/data_catalog_exceptions.py`) carry `json_fields` `{"code"}`, plus `retryAfterSeconds` on the two 429 classes; the class names are the `error_type` that `--json-output` and the MCP tools report.
+-   The `--where` shorthand compiles to the query DSL locally, and no command sends SQL; `--json-output` prints the body unchanged, and no code path converts a result number (`float`, `parse_float`), so large integers keep every digit.
 
 ### MCP tools
 
 This section records the data catalog MCP tool set and its registration.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `vams_mcp/addon_tools/data_catalog.py` (`FEATURE = FEATURE_ASSET_DATA_CATALOG_ADDON`) registers the tools only when the profile's feature snapshot carries the switch; each tool pre-flights it again with `DATA_CATALOG_ADDON_DISABLED_MESSAGE`. They form the `data-catalog` tool set.
+-   Reads: `get_asset_data_catalog_status`, `get_asset_data_catalog_schema`, `get_database_data_catalog_schema`, `get_data_catalog_query`, `get_data_catalog_query_results`, `resolve_data_catalog_query_files`, and the two billed reads `query_asset_data_catalog` and `query_database_data_catalog`, which stay out of `autoApprove`. Writes (compute, `enable_writes`): `reprocess_asset_data_catalog` and `cancel_data_catalog_query`.
+-   The results tool returns `columns`, `warnings` and `resultTruncated` beside `paginate()`'s result (items key `rows`); a catalog warning withholds no row the tool returns, so `truncated` and `note` come from the walk alone. The resolve tool pages by `files`.
+-   `OUTCOME_CHECKS` names `get_data_catalog_query` and `get_asset_data_catalog_status`.
 
 ### CLI and MCP tests
 
 This section records where the CLI and MCP tests live and the invariant each pins.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   Tests: `tests/addon/test_data_catalog.py`, `tests/addon/test_data_catalog_client.py` and `tests/addon/test_data_catalog_help_listing.py`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/asset-data-catalog/cli-commands.md` and `cli-troubleshooting.md`.
+-   MCP tests: `tools/VamsMCP/tests/addon/test_data_catalog_tools.py` (gates, tiers, requests, paging, errors, descriptions, README and docs page); `tools/VamsMCP/tests/api_coverage.py` maps the ten client methods to their tools.
 
 ## Documentation
 
