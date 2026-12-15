@@ -9,6 +9,7 @@ no command sends SQL. ``--where`` is a shorthand that compiles to that DSL here.
 
 import functools
 import json
+import math
 import re
 import sys
 import time
@@ -16,7 +17,11 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import click
 
-from ...addon_constants import DATA_CATALOG_ADDON_DISABLED_MESSAGE, FEATURE_ASSET_DATA_CATALOG_ADDON
+from ...addon_constants import (
+    DATA_CATALOG_ADDON_DISABLED_MESSAGE, DATA_CATALOG_IDENT_PATTERN, DATA_CATALOG_MAX_PAGE_SIZE,
+    DATA_CATALOG_MAX_QUERY_LIMIT, DATA_CATALOG_MAX_SELECT_COLUMNS, DATA_CATALOG_MAX_WHERE_ARGS,
+    DATA_CATALOG_TABLE_PATTERN, FEATURE_ASSET_DATA_CATALOG_ADDON,
+)
 from ...utils.addon.data_catalog_exceptions import (
     DataCatalogAPIError, DataCatalogBytesBudgetExceededError, DataCatalogConcurrencyLimitError,
 )
@@ -37,13 +42,17 @@ DEFAULT_WAIT_TIMEOUT_SECONDS = 900
 # Polling back-off: 1, 2, 4, 8 s, then 10 s (spec 9.4).
 POLL_MAX_DELAY_SECONDS = 10
 
-MAX_WHERE_CLAUSES = 20
-MAX_SELECT_COLUMNS = 64
-MAX_QUERY_LIMIT = 10000
+# The limits are the API's (addon_constants.py, compared with the backend model by a test); the CLI check only
+# saves a round trip.
+MAX_WHERE_CLAUSES = DATA_CATALOG_MAX_WHERE_ARGS
+MAX_SELECT_COLUMNS = DATA_CATALOG_MAX_SELECT_COLUMNS
+MAX_QUERY_LIMIT = DATA_CATALOG_MAX_QUERY_LIMIT
+MAX_PAGE_SIZE = DATA_CATALOG_MAX_PAGE_SIZE
 
-_IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,127}$")
-_TABLE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
-_CLAUSE = re.compile(r"^\s*([a-z_][a-z0-9_]{0,127})\s*(<=|>=|!=|=|<|>)\s*(.+?)\s*$")
+_IDENT = re.compile(DATA_CATALOG_IDENT_PATTERN)
+_TABLE = re.compile(DATA_CATALOG_TABLE_PATTERN)
+_CLAUSE = re.compile(
+    r"^\s*(" + DATA_CATALOG_IDENT_PATTERN.strip("^$") + r")\s*(<=|>=|!=|=|<|>)\s*(.+?)\s*$")
 _OPERATORS = {"=": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
 
 
@@ -89,6 +98,9 @@ def _clause(text: str) -> Dict[str, Any]:
         raise click.BadParameter(
             f"Cannot read the value in the --where clause {text!r}. Use a number, true, false or a "
             'double-quoted string, and quote strings (name = "abc")')
+    if isinstance(literal, float) and not math.isfinite(literal):
+        raise click.BadParameter(
+            f"The value in the --where clause {text!r} is outside the range of a number the API accepts")
     if literal is None or isinstance(literal, (list, dict)):
         raise click.BadParameter(
             f"The --where clause {text!r} needs a number, true, false or a quoted string "
@@ -447,7 +459,7 @@ def query_cancel(ctx: click.Context, query_id: str, json_output: bool):
 @query.command(name="results")
 @click.argument("query_id")
 @click.option("--starting-token", default=None, help="NextToken of the previous page")
-@click.option("--page-size", type=click.IntRange(1, 1000), default=None, help="Rows per page (1-1000)")
+@click.option("--page-size", type=click.IntRange(1, MAX_PAGE_SIZE), default=None, help="Rows per page (1-1000)")
 @_add_on_command
 def query_results(ctx: click.Context, query_id: str, starting_token: Optional[str], page_size: Optional[int],
                   json_output: bool):
@@ -459,7 +471,7 @@ def query_results(ctx: click.Context, query_id: str, starting_token: Optional[st
 @query.command(name="resolve")
 @click.argument("query_id")
 @click.option("--starting-token", default=None, help="NextToken of the previous page")
-@click.option("--page-size", type=click.IntRange(1, 1000), default=None, help="Files per page (1-1000)")
+@click.option("--page-size", type=click.IntRange(1, MAX_PAGE_SIZE), default=None, help="Files per page (1-1000)")
 @_add_on_command
 def query_resolve(ctx: click.Context, query_id: str, starting_token: Optional[str], page_size: Optional[int],
                   json_output: bool):
