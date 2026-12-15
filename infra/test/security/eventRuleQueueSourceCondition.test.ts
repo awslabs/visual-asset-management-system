@@ -111,9 +111,9 @@ describe("EventBridge deliveries to queues are scoped to their rule", () => {
         ) {
             expect(vector.length).toBeGreaterThan(0);
             for (const e of vector) {
-                expect(
-                    JSON.stringify(e.statement.Condition.ArnEquals["aws:SourceArn"])
-                ).toContain("VectorEmbeddingReady");
+                expect(JSON.stringify(e.statement.Condition.ArnEquals["aws:SourceArn"])).toContain(
+                    "VectorEmbeddingReady"
+                );
             }
         }
     });
