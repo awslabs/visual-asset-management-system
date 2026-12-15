@@ -3,16 +3,22 @@
 
 """A Gaussian splat stored in USD completes without a thumbnail instead of failing (#1445).
 
-The Splat Toolbox writes a .usdz of the trained splat with the 3DGRUT exporter: ParticleField prims
-(``ParticleField3DGaussianSplat``; ``ParticleField`` with a surfel kernel for 2D splats) holding the
-Gaussians as attributes, not meshes. The upload trigger starts a thumbnail run on it, which failed with
-"No valid mesh geometry found in USD stage" once per splat run. The loader has no renderer for them (the
-spike read the exporter: half or full precision positions, orientations, scales, opacities and spherical
-harmonics, partitioned for a large scene), so the run completes and writes the no-preview result. The
-stage tests need the real pxr and run inside the pipeline image."""
+3DGRUT writes a splat to USD in two forms, neither of them meshes. Its USD exporter writes ParticleField
+prims (``ParticleField3DGaussianSplat``; ``ParticleField`` with a surfel kernel for 2D splats) holding the
+Gaussians as attributes. Its NuRec exporter, which the Splat Toolbox runs for its .usdz, writes an NVIDIA
+Omniverse NuRec volume: a ``Volume`` with ``omni:nurec:isNuRecVolume`` true and two ``OmniNuRecFieldAsset``
+fields naming the splat data in ``splat.nurec``, beside an invisible 8-point collision mesh
+(``fixtures/splat-toolbox-nurec.usda`` holds that prim structure, with no splat data). The upload trigger
+starts a thumbnail run on the .usdz, which failed with "No valid mesh geometry found in USD stage" once per
+splat run. The loader has no renderer for either form (half or full precision positions, orientations,
+scales, opacities and spherical harmonics, partitioned for a large scene; or a packed .nurec), so the run
+completes and writes the no-preview result. The stage tests need the real pxr and run inside the pipeline
+image."""
 
 import json
 import logging
+import os
+import shutil
 from unittest.mock import MagicMock
 
 import pytest
@@ -45,6 +51,35 @@ def _stage(tmp_path, body, name="splat.usda"):
     return str(path)
 
 
+# The prim structure of the Splat Toolbox's .usdz: a NuRec volume, its two fields and the invisible
+# collision mesh.
+NUREC_FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "splat-toolbox-nurec.usda")
+
+
+def _usdz(tmp_path, layer, name):
+    """``layer`` packaged as ``name``.usdz, with a stand-in splat.nurec beside it that a layer naming one
+    (the NuRec fixture) takes into the package, as the Splat Toolbox's .usdz holds its splat data."""
+    from pxr import Sdf, UsdUtils
+
+    folder = tmp_path / name
+    folder.mkdir()
+    root = folder / os.path.basename(layer)
+    shutil.copyfile(layer, root)
+    (folder / "splat.nurec").write_bytes(b"not splat data")
+    package = str(tmp_path / f"{name}.usdz")
+    assert UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(str(root)), package)
+    return package
+
+
+def _over_nurec(tmp_path, body):
+    """A stage of the NuRec fixture with ``body`` added under /World."""
+    path = tmp_path / "nurec-and-more.usda"
+    path.write_text('#usda 1.0\n(\n    defaultPrim = "World"\n    upAxis = "Z"\n'
+                    f'    subLayers = [@{NUREC_FIXTURE}@]\n)\n'
+                    f'over "World"\n{{{body}\n}}\n')
+    return str(path)
+
+
 @pytest.mark.unit
 @requires_real("pxr", "pyvista", "vtk", "PIL")
 class TestTheLoader:
@@ -68,6 +103,40 @@ class TestTheLoader:
             usd_handler.load(_stage(tmp_path, '\n    def Xform "Empty"\n    {\n    }'))
         assert not isinstance(raised.value, usd_handler.GaussianSplatInUsd)
         assert str(raised.value) == "No valid mesh geometry found in USD stage"
+
+    def test_the_splat_toolboxs_nurec_volume_is_named_as_a_splat(self):
+        with pytest.raises(usd_handler.GaussianSplatInUsd) as raised:
+            usd_handler.load(NUREC_FIXTURE)
+        assert str(raised.value) == usd_handler.GAUSSIAN_SPLAT_IN_USD_MESSAGE
+
+    def test_the_nurec_volume_packaged_as_a_usdz_is_named_as_a_splat(self, tmp_path):
+        with pytest.raises(usd_handler.GaussianSplatInUsd):
+            usd_handler.load(_usdz(tmp_path, NUREC_FIXTURE, "splat"))
+
+    @pytest.mark.parametrize("marker", ["", "\n        custom bool omni:nurec:isNuRecVolume = 0"])
+    def test_a_volume_without_the_nurec_marker_keeps_its_error(self, tmp_path, marker):
+        body = (f'\n    def Volume "Cloud"\n    {{\n'
+                f'        float3[] extent = [(-1, -1, -1), (1, 1, 1)]{marker}\n    }}')
+        with pytest.raises(ValueError) as raised:
+            usd_handler.load(_stage(tmp_path, body, name="volume.usda"))
+        assert not isinstance(raised.value, usd_handler.GaussianSplatInUsd)
+        assert str(raised.value) == "No valid mesh geometry found in USD stage"
+
+    def test_an_invisible_nurec_volume_is_not_counted(self, tmp_path):
+        body = ('\n    over "gauss"\n    {\n        over "gauss"\n        {\n'
+                '            token visibility = "invisible"\n        }\n    }')
+        with pytest.raises(ValueError) as raised:
+            usd_handler.load(_over_nurec(tmp_path, body))
+        assert not isinstance(raised.value, usd_handler.GaussianSplatInUsd)
+        assert str(raised.value) == "No valid mesh geometry found in USD stage"
+
+    def test_a_visible_mesh_beside_a_nurec_volume_is_drawn_as_before(self, tmp_path):
+        data = usd_handler.load(_over_nurec(tmp_path, _MESH))
+        assert data.n_points == 3
+
+    def test_a_mesh_usdz_is_drawn_as_before(self, tmp_path):
+        data = usd_handler.load(_usdz(tmp_path, _stage(tmp_path, _MESH, name="mesh.usda"), "mesh"))
+        assert data.n_points == 3
 
 
 @pytest.mark.unit
