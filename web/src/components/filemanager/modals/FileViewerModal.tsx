@@ -71,7 +71,9 @@ export const FileViewerModal: React.FC<FileViewerModalProps> = ({
     const noViewer = availability !== null && !availability.visualize && !availability.compare;
     // The mode actually rendered: the requested one, unless only the other is admitted.
     const effectiveMode: ViewerMode =
-        availability && !availability[mode] && availability[otherMode(mode)]
+        availability &&
+        !availability[mode as "visualize" | "compare"] &&
+        availability[otherMode(mode) as "visualize" | "compare"]
             ? otherMode(mode)
             : mode;
     const showModeToggle =

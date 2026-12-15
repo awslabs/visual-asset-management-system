@@ -222,6 +222,21 @@ renders a readable side beside a denied/archived one.
 
 ---
 
+## Dataset Mode
+
+Dataset mode opens many files of one type as one dataset (CORE-22). It is generic: nothing in core names a feature that produces datasets.
+
+-   A viewer opts in with `datasetMode: { enabled, maxFiles }` in its config (`maxFiles` 1 to 1500, the bulk download route's key cap). `video-viewer` declares `maxFiles: 1500`. A viewer without the block is never offered; the visualize path ignores it.
+-   `DynamicViewer` takes `mode="dataset"` (and an optional `datasetContext`). It reads `files` as the dataset, resolves each entry's database and asset from the top-level pair when missing, asks the registry for dataset viewers (`getCompatibleViewers(exts, multi, preview, "dataset", undefined, files.length)`), labels the header "Dataset" and leaves `fileInfo` unset, whatever the file count. An empty list shows `datasetRefusalMessage` (the cap, when the count is over it) or "No compatible dataset viewers found for file types: ...".
+-   The viewer receives `datasetMode: true`, `datasetFiles` (ordered, fully resolved) and `datasetContext` (`timeRange`, `fileStartNs` keyed by `FileInfo.key`, `sourceQueryId`).
+-   **Key rule:** `datasetFiles[].key` is the file's path in its asset with its leading `/`, sent to the bulk download route as given (`//x` is a different file from `/x`).
+-   **Links:** a viewer gets URLs from `useDatasetUrls(files)` (`core/useDatasetUrls.ts`), never one `downloadAsset` call per file. It mints through `requestBulkDownloadUrls` (at most 1,500 keys and one asset per request), keeps the URLs in memory only and never logs them. Re-mint rule: a chunk is re-minted at 80% of `expiresIn`, at most 45 minutes (the core refresh cap in `common/cogRaster/presignedUrl.ts`) and at least 30 seconds after the mint. `getUrl` never hands out a link past its `expiresIn`. `reportExpired(file, failedUrl)` re-mints after a 403, except that a 403 on a link a 403-triggered re-mint produced less than 30 seconds earlier marks the entry unavailable (`DATASET_URL_DENIED_MESSAGE`). A request the route refuses as too large (400 `BULK_DOWNLOAD_TOO_LARGE_MESSAGE`) is halved down to one key. Sign-out clears every link and timer through `onPresignedUrlCacheCleared`.
+-   **Refusals:** a refused mint is worded through `downloadStatusMessage` (the API's own message for a quarantine 400 or a disconnected bucket 409, the shared 403 text), a request the WAF blocked by its message, and a request with no reply as `NETWORK_FAILURE_MESSAGE`. The API decides; the web shows what it answered.
+-   **Per-viewer contract, `video-viewer`:** one file plays at a time with previous and next; on a media error it saves `currentTime`, calls `reportExpired`, and resumes at the saved time on the fresh link; a second error shows "Failed to load video file" with the entry's reason. With a `datasetContext` window it seeks to `startNs - fileStartNs[key]` (BigInt, clamped to 0) and pauses at `endNs`; a file without a start time plays from its beginning. Visualize mode is unchanged.
+-   Control overlays follow the panel rules: no new `*Panel.tsx` file in a viewer folder, and `position: "fixed"` uses `bottom: PANEL_BOTTOM` and `VIEWER_LAYER`.
+
+---
+
 ## TIFF/TGA Viewer (`RasterImageViewerPlugin/`)
 
 `tiff-tga-viewer` opens `.tga`, `.tif` and `.tiff`, which no browser draws. It downloads the file, decodes it with `utif2` (TIFF) and `tga-js` (TGA), pure JavaScript with no `eval` and no CSP change, and draws to a `<canvas>`. `RasterImageDependencyManager` loads the decoders (and `pako`) with a dynamic `import()` so they stay out of the base bundle.
@@ -338,7 +353,7 @@ const MyViewerComponent: React.FC<ViewerPluginProps> = ({
 export default MyViewerComponent;
 ```
 
-`ViewerPluginProps` (`core/types.ts`) is the whole contract a viewer receives. A single file arrives as `assetKey` and `versionId`; a multi-file selection arrives as `multiFileKeys`, with each file's owning asset and database in `multiFiles` (build each file's URL from its own entry, falling back to the top-level `assetId` and `databaseId`). A single-file selection also arrives as `fileInfo` (the host's `FileInfo`: size and the generated preview key `previewFile`), absent when the host did not have them; the TIFF/TGA viewer reads its byte cap and fallback preview from it. `assetVersionId`, when set, is the asset version to read files from. `viewerMode` is the host's display mode (`"collapse"` when the file page or the file-viewer modal opens, then `"wide"` or `"fullscreen"`); the host's footer controls request a change through `onViewerModeChange`, and the host decides the resulting mode. `customParameters` is the entry's `customParameters` object from `viewerConfig.json`. When `ViewerPluginProps` changes, update the interface listings in `README.md` and `documentation/docusaurus-site/docs/developer/viewer-plugins.md`.
+`ViewerPluginProps` (`core/types.ts`) is the whole contract a viewer receives. In dataset mode it also receives `datasetMode`, `datasetFiles` and `datasetContext`, and dataset mode leaves `fileInfo` unset. A single file arrives as `assetKey` and `versionId`; a multi-file selection arrives as `multiFileKeys`, with each file's owning asset and database in `multiFiles` (build each file's URL from its own entry, falling back to the top-level `assetId` and `databaseId`). A single-file selection also arrives as `fileInfo` (the host's `FileInfo`: size and the generated preview key `previewFile`), absent when the host did not have them; the TIFF/TGA viewer reads its byte cap and fallback preview from it. `assetVersionId`, when set, is the asset version to read files from. `viewerMode` is the host's display mode (`"collapse"` when the file page or the file-viewer modal opens, then `"wide"` or `"fullscreen"`); the host's footer controls request a change through `onViewerModeChange`, and the host decides the resulting mode. `customParameters` is the entry's `customParameters` object from `viewerConfig.json`. When `ViewerPluginProps` changes, update the interface listings in `README.md` and `documentation/docusaurus-site/docs/developer/viewer-plugins.md`.
 
 **Step 3:** Add to `viewers/manifest.ts`:
 
@@ -408,6 +423,7 @@ An add-on's viewer, and a licensed viewer that ships disabled (VNTANA, VEERUM), 
 | `enabled`                    | boolean           | Whether the plugin is active                                                  |
 | `customParameters`           | object?           | Viewer-specific configuration                                                 |
 | `compareMode`                | object?           | Compare-mode opt-in (see Compare Mode above)                                  |
+| `datasetMode`                | object?           | Dataset-mode opt-in: `enabled`, `maxFiles` (see Dataset Mode above)           |
 
 ---
 

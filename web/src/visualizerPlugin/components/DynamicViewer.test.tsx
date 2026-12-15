@@ -22,6 +22,7 @@ jest.mock("../core/PluginRegistry", () => {
         isInitialized: jest.fn(() => true),
         initialize: jest.fn().mockResolvedValue(undefined),
         getCompatibleViewers: jest.fn(() => [] as any[]),
+        getAllPluginMetadata: jest.fn(() => [] as any[]),
         switchToPlugin: jest.fn(),
         loadPluginDependencies: jest.fn().mockResolvedValue(undefined),
         getCurrentlyLoadedPlugin: jest.fn(() => null),
@@ -341,5 +342,95 @@ describe("DynamicViewer mode controls", () => {
         expect(wide).toHaveFocus();
         await userEvent.keyboard("{Enter}");
         expect(onViewerModeChange).toHaveBeenCalledWith("wide");
+    });
+});
+
+describe("DynamicViewer dataset mode", () => {
+    const VIDEO = metadata("video-viewer", "Video Player", [".mp4"]);
+    const received: any[] = [];
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        received.length = 0;
+        registry().isInitialized.mockReturnValue(true);
+        registry().getCurrentlyLoadedPlugin.mockReturnValue(null);
+        registry().loadPluginDependencies.mockResolvedValue(undefined);
+        registry().getAllPluginMetadata.mockReturnValue([]);
+        registry().switchToPlugin.mockImplementation(async () => ({
+            config: VIDEO.config,
+            component: (props: any) => {
+                received.push(props);
+                return <div>viewer:video-viewer</div>;
+            },
+            isLoaded: true,
+        }));
+    });
+
+    const dataset = (files: any[], context?: any) => (
+        <DynamicViewer
+            files={files as any}
+            assetId="top"
+            databaseId="topdb"
+            viewerMode="wide"
+            onViewerModeChange={() => undefined}
+            mode="dataset"
+            datasetContext={context}
+        />
+    );
+    const bare = (filename: string) => ({ filename, key: `/${filename}`, isDirectory: false });
+
+    it("asks the registry for dataset viewers and hands the resolved files over", async () => {
+        registry().getCompatibleViewers.mockReturnValue([VIDEO]);
+        const context = { sourceQueryId: "q1" };
+        render(dataset([bare("a.mp4"), file("b.mp4")], context));
+        await waitFor(() => expect(screen.getByText("viewer:video-viewer")).toBeInTheDocument());
+        expect(registry().getCompatibleViewers).toHaveBeenCalledWith(
+            [".mp4"],
+            true,
+            false,
+            "dataset",
+            undefined,
+            2
+        );
+        const props = received[received.length - 1];
+        expect(props.datasetMode).toBe(true);
+        expect(props.datasetContext).toBe(context);
+        expect(props.datasetFiles.map((f: any) => [f.assetId, f.databaseId])).toEqual([
+            ["top", "topdb"],
+            ["a1", "d1"],
+        ]);
+    });
+
+    it("a one-file dataset does not set fileInfo", async () => {
+        registry().getCompatibleViewers.mockReturnValue([VIDEO]);
+        render(dataset([file("a.mp4")]));
+        await waitFor(() => expect(screen.getByText("viewer:video-viewer")).toBeInTheDocument());
+        expect(received[received.length - 1].fileInfo).toBeUndefined();
+        expect(received[received.length - 1].datasetFiles).toHaveLength(1);
+    });
+
+    it("names the cap when the set is too large", async () => {
+        registry().getCompatibleViewers.mockReturnValue([]);
+        registry().getAllPluginMetadata.mockReturnValue([
+            { config: { ...VIDEO.config, datasetMode: { enabled: true, maxFiles: 1 } } },
+        ]);
+        render(dataset([file("a.mp4"), file("b.mp4")]));
+        await waitFor(() =>
+            expect(
+                screen.getByText(
+                    "This selection has 2 files (.mp4); the viewers for these files open at most 1. Select fewer files."
+                )
+            ).toBeInTheDocument()
+        );
+    });
+
+    it("names the types in words when no viewer opens them", async () => {
+        registry().getCompatibleViewers.mockReturnValue([]);
+        render(dataset([file("Makefile")]));
+        await waitFor(() =>
+            expect(
+                screen.getByText("No compatible dataset viewers found for file types: no extension")
+            ).toBeInTheDocument()
+        );
     });
 });

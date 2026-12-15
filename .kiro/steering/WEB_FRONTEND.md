@@ -1101,6 +1101,7 @@ The 3D/media viewer system uses a plugin-based architecture:
 -   **manifest.ts** (`src/visualizerPlugin/viewers/manifest.ts`) -- Vite static analysis paths for dynamic imports; `viewers/addonManifest.ts` and `viewers/custom/customManifest.ts` hold the add-on and fork entries
 -   **viewerSources.ts** (`src/visualizerPlugin/core/viewerSources.ts`) -- merges core, add-on and custom configs and manifests; a custom viewer whose `id` repeats a shipped one is skipped with a console error, and a shipped manifest key always wins
 -   **StylesheetManager** -- Per-plugin CSS lifecycle management
+-   **useDatasetUrls.ts** (`src/visualizerPlugin/core/useDatasetUrls.ts`) -- bulk-minted, re-minted presigned URLs for dataset mode (see 8.5.2)
 -   **extensionMatching.ts** (`src/visualizerPlugin/core/extensionMatching.ts`) -- the one filename rule (`filenameExtension`, `extensionToken`), the `NO_EXTENSION` token `(none)`, `describeExtensionToken` and `supportsAllExtensions` (see 8.4.1)
 -   **textContent.ts** (`src/visualizerPlugin/core/textContent.ts`) -- `classifyTextSample` and `loadTextFile`, the bounded loader both text viewers use (see 8.4.1)
 -   **viewerData.ts** (`src/visualizerPlugin/core/viewerData.ts`) -- `auxiliaryPreviewStreamUrl(apiBase, databaseId, assetId, fileKey, dataPath)`, the auxiliary preview stream URL of one file's viewer data (`{file key}/preview/{dataPath}`, each segment encoded and the slashes kept, repeated leading slashes sent as one), and `POTREE_VIEWER_METADATA`. The Potree and VEERUM viewers build their point cloud URL with it. It sends the key the host gives as it is: the API reads the full S3 key and the path in the asset and decides which file of the asset a path names, so a viewer never strips or adds a prefix to guess a path (#1855). Keep a path's leading `/`: it marks the path in the asset (search results send `/{path}`), and without it a path that starts with the location key (a subfolder named like the asset) is read as another file's full key.
@@ -1271,6 +1272,7 @@ Source: `web/src/visualizerPlugin/CLAUDE.md`, "CSP / `unsafe-eval`".
 | `enabled`                    | boolean           | Whether the plugin is active                                                  |
 | `customParameters`           | object?           | Viewer-specific configuration                                                 |
 | `compareMode`                | object?           | Compare-mode opt-in (see 8.5)                                                 |
+| `datasetMode`                | object?           | Dataset-mode opt-in: `enabled`, `maxFiles` (see 8.5.2)                        |
 
 ### 8.4.1 Files Without an Extension and the Binary Guard
 
@@ -1391,6 +1393,15 @@ When both sides hold identical text the viewer shows an info notice (`data-testi
 The `styles={{ titleBlock: { pre: { margin: 0 } } }}` object (8.5, "Differ inside `DynamicViewer`") is hoisted, because the library memoizes on the reference. `renderContent` highlights each line with react-syntax-highlighter's `Light` build as an INLINE run: `PreTag`/`CodeTag` spans, `display: inline`, every metric (font, size, line-height, colour, wrapping) inherited from the cell, the code tag's `white-space: pre` overridden to `inherit` so long lines wrap with the row, and the hljs theme passed explicitly (`Light` ships none; without it the tokens carry no colour). Do not give the per-line highlighter block metrics of its own.
 
 Source: `web/src/visualizerPlugin/CLAUDE.md`, "Text Diff Viewer controls".
+
+### 8.5.2 Dataset Mode
+
+Dataset mode (`mode="dataset"` on `DynamicViewer`) opens up to `datasetMode.maxFiles` files of one type as one dataset. A viewer opts in with a `datasetMode` block and reads `datasetFiles` (ordered, each entry carrying its own database and asset), `datasetContext` and `datasetMode` from its props; `fileInfo` is not set.
+
+-   **Links.** Get presigned URLs from `useDatasetUrls(files)` in `core/useDatasetUrls.ts`, not from one `downloadAsset` call per file. It sends one bulk download request per asset and per 1,500 files, keeps the links in memory only and never logs them. A chunk is re-minted at 80% of `expiresIn`, at most 45 minutes after the mint and at least 30 seconds after it, and `getUrl` never returns a link past its `expiresIn`. Call `reportExpired(file, failedUrl)` when a link fails: the first 403 re-mints, and a second 403 within 30 seconds of that re-mint marks the file unavailable. A request the route refuses as too large is split in halves. Sign-out drops every link.
+-   **Keys.** Each `datasetFiles` entry's `key` is the file's path in its asset with its leading `/`, sent to the bulk download route as given.
+-   **Refusals.** The API decides. A refused mint shows the API's own message (for example a quarantine refusal), the shared 403 text, or the network failure message; the viewer renders a per-file unavailable state instead of failing the whole dataset.
+-   **Video Player.** Plays one file at a time with previous and next. On a media error it saves its position, reports the link expired and resumes on the fresh link. With a time window in `datasetContext` it seeks to the window start inside each file and pauses at the end.
 
 ### 8.6 A Framed Viewer Must Not Receive a Signed URL in the Query String
 

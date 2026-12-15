@@ -118,6 +118,10 @@
             "dependencies": [],
             "loadStrategy": "lazy",
             "category": "media",
+            "datasetMode": {
+                "enabled": true,
+                "maxFiles": 1500
+            },
             "enabled": true
         },
         {

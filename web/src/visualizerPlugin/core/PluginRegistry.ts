@@ -9,6 +9,7 @@ import { extensionToken, filenameExtension } from "./extensionMatching";
 import {
     admitsCompareSelection,
     admitsVisualizeSelection,
+    admitsDatasetSelection,
     availableViewerModes,
     ViewerModeAvailability,
 } from "./viewerSelection";
@@ -35,6 +36,8 @@ export type { CompareShape, CompareContext } from "./compareShape";
 export {
     admitsCompareSelection,
     admitsVisualizeSelection,
+    admitsDatasetSelection,
+    datasetRefusalMessage,
     isCompareOnlyViewer,
     hasVisualizeViewer,
     hasCompareViewer,
@@ -58,7 +61,7 @@ export interface ViewerPluginMetadata {
 
 /** Which surface is asking for viewers. "visualize" is the default single/multi-file render path;
  *  "compare" surfaces only compare-capable viewers. */
-export type ViewerMode = "visualize" | "compare";
+export type ViewerMode = "visualize" | "compare" | "dataset";
 
 export class PluginRegistry {
     private static instance: PluginRegistry;
@@ -355,7 +358,8 @@ export class PluginRegistry {
         isMultiFile: boolean,
         isPreview = false,
         mode: ViewerMode = "visualize",
-        compareContext?: CompareContext
+        compareContext?: CompareContext,
+        datasetFileCount?: number
     ): ViewerPluginMetadata[] {
         if (!this.initialized) {
             console.warn("PluginRegistry not initialized. Call initialize() first.");
@@ -380,6 +384,22 @@ export class PluginRegistry {
                     }
                     return admitsCompareSelection(metadata.config, fileExtensions, compareContext);
                 })
+                .sort((a, b) => a.config.priority - b.config.priority);
+        }
+
+        // Dataset mode: surface only viewers that opt in via datasetMode.enabled and admit the
+        // file count and types.
+        if (mode === "dataset") {
+            return Array.from(this.pluginMetadata.values())
+                .filter(
+                    (metadata) =>
+                        !metadata.config.isPreviewViewer &&
+                        admitsDatasetSelection(
+                            metadata.config,
+                            fileExtensions,
+                            datasetFileCount ?? 0
+                        )
+                )
                 .sort((a, b) => a.config.priority - b.config.priority);
         }
 
