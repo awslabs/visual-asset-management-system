@@ -371,8 +371,10 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
     read it, and ``database_unreadable`` says it tried and could not. An ``enabled`` record whose last commit
     (``lastCatalogCompletedAt``) is older than the database was committed into a database that no longer exists (the
     add-on was switched off and on, smoke F14): its tables are gone, so the answer is ``building`` until a run
-    commits into the new one (asset sync registers the tables again and sends it; a reprocess does the same). A
-    commit registers the tables it finds missing, so the record needs no stamp of its own. An ``enabled`` record with
+    commits into the new one or asset sync registers the stored tables again (a reprocess does the same). Both put the
+    tables in the current database, and each leaves its time on the record: ``lastCatalogCompletedAt`` for a commit
+    and ``tablesRegisteredAt`` for a re-registration that started no run (the coverage diff found nothing to do), so
+    the later of the two is compared with the database. An ``enabled`` record with
     a commit whose database could not be read is ``building`` too: ``ready`` would be a claim nobody checked. A record
     with no commit yet holds no tables and is not judged."""
     if not asset_record:
@@ -385,6 +387,9 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
     if state == STATE_ENABLING:
         return STATUS_BUILDING
     completed = asset_record.get("lastCatalogCompletedAt")
+    registered = asset_record.get("tablesRegisteredAt")
+    if isinstance(completed, str) and completed and isinstance(registered, str) and registered > completed:
+        completed = registered      # a re-registration after the commit put the tables in the current database
     if state == STATE_ENABLED and isinstance(completed, str) and completed and (
             database_unreadable or (database_created_at and completed < database_created_at)):
         return STATUS_BUILDING

@@ -722,7 +722,11 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
         # redeliver it into the same prune call (and, after three receives, the dead-letter queue).
         logger.error(f"The coverage diff of asset {asset_id} in database {database_id} could not finish its prune "
                      f"call: {exception_log_summary(error)}")
-    _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED)
+    # The stored tables and the ``file_index`` partition are registered in the current Glue database. A1 compares the
+    # time of the last commit with the database's creation; a re-registration that starts no run writes no commit, so
+    # it leaves its own time for A1 to read (D13).
+    _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED,
+               extra={"tablesRegisteredAt": iso_now()})
     return RESULT_REREGISTERED
 
 

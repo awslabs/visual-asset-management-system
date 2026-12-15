@@ -573,6 +573,10 @@ def invoke_prune(lambda_client: Any, function_name: str, payload: dict) -> dict:
         # The call may still be running (the prune function is idempotent and takes its own lease), so the caller
         # treats it like a failed call and leaves its retry signal.
         raise PruneInvokeError(f"{function_name} {payload['operation']}: {type(error).__name__}") from error
+    except ClientError as error:
+        # An AccessDenied, a throttle or any other service answer to the invoke: the same retry path, with the code
+        # in the message for the log (D12).
+        raise PruneInvokeError(f"{function_name} {payload['operation']}: {_error_code(error) or 'ClientError'}") from error
     failure = response.get("FunctionError") or (None if response.get("StatusCode") == 200
                                                 else response.get("StatusCode"))
     if failure:

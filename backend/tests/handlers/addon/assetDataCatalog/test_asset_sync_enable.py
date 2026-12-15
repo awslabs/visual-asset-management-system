@@ -424,6 +424,61 @@ def test_reregistration_of_an_asset_too_large_for_a_diff_falls_back_to_the_whole
     assert [reason for reason, _ in launches(enable)] == ["reconcile"] and enable.record()["state"] == "enabling"
 
 
+def test_d13_the_off_then_on_sequence_ends_with_a_status_a1_calls_ready_and_no_run(enable):
+    """The add-on was switched off and on: the record was committed into the old Glue database (created 2026-01-01
+    in this world is the NEW one). Before the reconcile A1 says building; after the re-registration that started no
+    run it says ready, and it says building again while the tables are not registered."""
+    old = "2025-06-01T00:00:00Z"
+    new_database = "2026-01-01T00:00:00Z"
+    seed_catalogued(enable, state="enabled", catalogInstanceId="2025-01-01T00:00:00Z", lastCatalogCompletedAt=old)
+
+    def status():
+        return dataCatalogState.catalog_status(enable.record(), True, now_epoch=w.NOW,
+                                               database_created_at=new_database)
+
+    assert status() == "building"
+    assert enable.module.reconcile_asset("db1", "a1") == "reregistered"
+    record = enable.record()
+    assert record["state"] == "enabled" and record["lastCatalogCompletedAt"] == old and launches(enable) == []
+    assert record["tablesRegisteredAt"] >= new_database and enable.glue.create_table.call_count == 1
+    assert status() == "ready"
+
+
+def test_d13_a_re_registration_that_could_not_register_leaves_a1_building(enable):
+    seed_catalogued(enable, state="enabled", catalogInstanceId="2025-01-01T00:00:00Z",
+                    lastCatalogCompletedAt="2025-06-01T00:00:00Z")
+    enable.glue.create_table.side_effect = RuntimeError("glue down")
+    assert failed_ids(deliver(enable, w.reconcile_body())) == ["m1"]
+    record = enable.record()
+    assert "tablesRegisteredAt" not in record and record["state"] == "enabling"
+    assert dataCatalogState.catalog_status(record, True, now_epoch=w.NOW,
+                                           database_created_at="2026-01-01T00:00:00Z") == "building"
+
+
+@pytest.mark.parametrize("code", ["AccessDeniedException", "TooManyRequestsException", "ServiceException"])
+def test_d12_any_client_error_of_the_prune_invoke_follows_the_round_2_path(enable, code):
+    """The real ``invoke_prune`` on a Lambda client whose invoke answers with ``code`` (the call the diff makes):
+    asset sync enables the asset and does not redeliver the message."""
+    def diff_that_calls_prune(context, database_id, asset_id, asset_root):
+        dataCatalogFileRouting.invoke_prune(context.lambda_client, context.prune_function_name,
+                                            {"operation": "removeFiles", "databaseId": database_id,
+                                             "assetId": asset_id, "relativeFileKeys": [], "tableNames": []})
+
+    seed_catalogued(enable)
+    enable.module.run_coverage_diff = diff_that_calls_prune
+    enable.lambda_client.invoke.side_effect = error(code)
+    assert failed_ids(deliver(enable, w.reconcile_body())) == []
+    assert enable.record()["state"] == "enabled" and "tablesRegisteredAt" in enable.record()
+
+
+@pytest.mark.parametrize("code", ["AccessDeniedException", "TooManyRequestsException", "ServiceException"])
+def test_d12_invoke_prune_turns_every_client_error_into_a_prune_invoke_error_naming_the_code(code):
+    client = MagicMock()
+    client.invoke.side_effect = error(code)
+    with pytest.raises(dataCatalogFileRouting.PruneInvokeError, match=code):
+        dataCatalogFileRouting.invoke_prune(client, "prune", {"operation": "removeFiles"})
+
+
 def test_the_deregistered_index_attribute_is_set_on_removal_and_removed_on_enable(enable):
     """P13a M4: the sparse index the sweep queries holds a record only while it is deregistering or deregistered."""
     seed_catalogued(enable, state="enabled", catalogInstanceId="2026-01-01T00:00:00Z")

@@ -295,3 +295,14 @@ def test_l1_live_but_excluded_rows_do_not_starve_a_real_removal(diff_env, monkey
     seed_file_record("/zz.csv", "v1")                                    # sorts after the live ones; its object is gone
     result = run_coverage_diff(diff_env, "db1", "a1", "a1/")
     assert result.removed == 1 and file_rows("/zz.csv") == [] and len(file_rows("/sub/a.csv")) == 1
+
+
+@pytest.mark.parametrize("code", ["AccessDeniedException", "TooManyRequestsException"])
+def test_d12_a_client_error_of_the_real_prune_invoke_leaves_the_retry_signal(diff_env, monkeypatch, code):
+    monkeypatch.setattr(dataCatalogCoverageDiff.dataCatalogFileRouting, "invoke_prune", invoke_prune)
+    diff_env.lambda_client.invoke.side_effect = _error(code)
+    seed_file_record("/gone.csv", "v1")
+    with pytest.raises(PruneInvokeError):
+        run_coverage_diff(diff_env, "db1", "a1", "a1/")
+    rec = asset_record()
+    assert rec["coverageCheckDue"] is True and rec["pruneDue"] is True

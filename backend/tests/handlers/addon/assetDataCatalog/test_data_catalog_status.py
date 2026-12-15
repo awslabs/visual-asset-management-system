@@ -82,3 +82,15 @@ def test_an_enabled_record_committed_before_the_glue_database_is_not_ready(recor
     assert st.catalog_status(record, True, now_epoch=NOW, database_created_at=created,
                              database_unreadable=unreadable) == expected
     assert st.derive_catalog_status(record, True, NOW, created, unreadable)[0] == expected
+
+
+@pytest.mark.parametrize("record, expected", [
+    # D13: a re-registration that started no run leaves its time instead of a commit
+    ({"state": "enabled", "lastCatalogCompletedAt": OLD, "tablesRegisteredAt": NEW}, "ready"),
+    ({"state": "enabled", "lastCatalogCompletedAt": OLD, "tablesRegisteredAt": OLD}, "building"),  # an older database's
+    ({"state": "enabled", "lastCatalogCompletedAt": OLD}, "building"),                              # tables still missing
+    ({"state": "enabling", "lastCatalogCompletedAt": OLD, "tablesRegisteredAt": NEW}, "building"),  # not finished
+    ({"state": "enabled", "lastCatalogCompletedAt": NEW, "tablesRegisteredAt": OLD}, "ready"),
+])
+def test_a_re_registration_time_counts_like_a_commit_time(record, expected):
+    assert st.catalog_status(record, True, now_epoch=NOW, database_created_at=NEW) == expected
