@@ -234,6 +234,10 @@ This section records the add-on's files in this directory, one line each.
 -   `dslPreview.ts`: the readable request preview (words and symbols, never SQL, never sent).
 -   `queryForm.ts`: the builder's form state; literals stay text until `formToRequest` parses them (`BigInt` for integers, never `Number`).
 -   `SchemaExplorer.tsx`, `QueryBuilder.tsx`: the table and column explorer, and the form that emits the DSL with its Run button. Run is gated by `DATA_CATALOG_API_ROUTES.assetQueries` or `.databaseQueries` through `useAllowedRoutes`.
+-   `useDataCatalogQuery.ts`: the query lifecycle (start A4 or A6, poll A7 at 1, 2, 4, 8, then 10 s, cancel, retry, the 429 and WAF texts, a start with no reply says the outcome is unknown) and the session-only history (`sessionStorage`, 20 newest).
+-   `QueryResultsTable.tsx`: one results page at a time (A8, `NextToken` paging with cached pages), warnings, **Download page as CSV** and **Open files**; it loads `OpenFilesPanel` lazily.
+-   `csvExport.ts`: RFC 4180 export; a cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gains a leading `'`, except a plain number in a numeric column. No cell passes through a number conversion (a test reads the file).
+-   `datasetSelection.ts`, `OpenFilesPanel.tsx`: A9 files as dataset `FileInfo` (the key exactly as given), the time window and each file's start from `file_index`, and the dialog that opens `DynamicViewer` in dataset mode.
 -   `RefreshFailedLine.tsx`: the "Could not refresh" line of a failed read.
 -   `pages/DatabaseDataCatalogPage.tsx`: the database page, opened from "Query this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
 
@@ -258,7 +262,7 @@ The three gates:
 
 -   The tab predicate reads the switch from the cached config (`isAssetDataCatalogFeatureEnabled`), then the API's route listing (no status request for a role without `GET` on the status route), then the A1 answer (`capabilityEnabled`).
 -   The database page is mounted by its route restriction, which `AppRoutes` applies from `useFeaturesEnabled()`. With the switch off its URL reaches the not-found panel and Create Constraint does not offer it.
--   Route gates, all decided by the API: `DATA_CATALOG_API_ROUTES` through `useAllowedRoutes` and `routeDisabledReason` (Reprocess here; Run, Cancel and Open files in Task 56b), the route listing for the tab predicate and the database page's no-access panel, and `useWebRouteAllowed` for the "Query this database" link only. The listing reports a route only when the grant matches the `{param}` template. The web app derives no permission.
+-   Route gates, all decided by the API: `DATA_CATALOG_API_ROUTES` through `useAllowedRoutes` and `routeDisabledReason` (Reprocess, Run, Cancel and Open files), the route listing for the tab predicate and the database page's no-access panel, and `useWebRouteAllowed` for the "Query this database" link only. The listing reports a route only when the grant matches the `{param}` template. The web app derives no permission.
 -   Disconnected bucket: under `BucketDisconnectedContext` the tab shows `BUCKET_DISCONNECTED_REASON` in place of Reprocess and does not poll; a 409 is shown as the API's own message.
 
 ### API layer
