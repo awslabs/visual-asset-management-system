@@ -98,6 +98,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Potree viewer on a file an earlier step wrote** — The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step of the same run wrote, fails the step with a message that the file is not an asset file yet and has no viewer data location, instead of a `not enough values to unpack` error. (issue #2700)
 -   **OpenSearch service-linked role grant limited to its service** — With provisioned Amazon OpenSearch Service, the custom resource role that creates the OpenSearch service-linked role is allowed `iam:CreateServiceLinkedRole` only with `iam:AWSServiceName` set to the OpenSearch service principal; the policy updates in place and the role is created as before.
 -   **File versions actions readable on a laptop screen** — The file versions table's Download, View and Revert To are icon buttons in each row, where at about 1280 px their labels wrapped one letter per line; each is still disabled for the same reasons and still says why. (issue #2322)
+-   **Combined GLBs keep every mesh** — `glbassetcombine` finds each downloaded GLB under its asset ID and its path in the asset, so a combined GLB holds every input mesh when the file keys start with the database ID. In it and in `bomassemble`, a GLB that cannot be found fails the command with an error naming it. (issue #2779)
 
 **Other changes:**
 
