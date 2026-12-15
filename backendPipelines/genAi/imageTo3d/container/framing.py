@@ -68,6 +68,14 @@ def resize_foreground(image, ratio: float):
 
     # Pad the square so the subject occupies `ratio` of the final frame
     new_size = int(padded.shape[0] / ratio)
+    # The frame is padded, never downscaled, so a large subject or a small ratio yields a frame far over
+    # the input's own pixel count. Refuse it before it is allocated: the model driver holds the same cap
+    # and would only fail it after the model has loaded.
+    from preprocess import MAX_TOTAL_PIXELS
+    if new_size * new_size > MAX_TOTAL_PIXELS:
+        raise FramingError(
+            f"The framed image would be {new_size}x{new_size}; it may hold at most {MAX_TOTAL_PIXELS} "
+            f"pixels. Use a smaller image, or a higher framing ratio.")
     ph0, pw0 = (new_size - size) // 2, (new_size - size) // 2
     ph1, pw1 = new_size - size - ph0, new_size - size - pw0
     framed = np.pad(padded, ((ph0, ph1), (pw0, pw1), (0, 0)), mode="constant", constant_values=0)
