@@ -18,7 +18,7 @@ This section records the add-on's files in this directory, one line each.
 -   `queryForm.ts`: the builder's form state; literals stay text until `formToRequest` parses them (`BigInt` for integers, never `Number`).
 -   `SchemaExplorer.tsx`, `QueryBuilder.tsx`: the table and column explorer, and the form that emits the DSL with its Run button. Run is gated by `DATA_CATALOG_API_ROUTES.assetQueries` or `.databaseQueries` through `useAllowedRoutes`.
 -   `useDataCatalogQuery.ts`: the query lifecycle (start A4 or A6, poll A7 at 1, 2, 4, 8, then 10 s, cancel, retry, the 429 and WAF texts, a start with no reply says the outcome is unknown) and the session-only history (`sessionStorage`, 20 newest).
--   `QueryResultsTable.tsx`: one results page at a time (A8, `NextToken` paging with cached pages), warnings, **Download page as CSV** and **Open files**; it loads `OpenFilesPanel` lazily.
+-   `QueryResultsTable.tsx`: one results page at a time (A8, `NextToken` paging with cached pages), warnings, **Download page as CSV** and **Open files**; it loads `OpenFilesPanel` lazily. **Chart** opens `TimeseriesChart` (from the viewer lane, loaded lazily) on the page's columns and rows.
 -   `csvExport.ts`: RFC 4180 export; a cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gains a leading `'`, except a plain number in a numeric column. No cell passes through a number conversion (a test reads the file).
 -   `datasetSelection.ts`, `OpenFilesPanel.tsx`: A9 files as dataset `FileInfo` (the key exactly as given), the time window and each file's start from `file_index`, and the dialog that opens `DynamicViewer` in dataset mode.
 -   `RefreshFailedLine.tsx`: the "Could not refresh" line of a failed read.
@@ -32,6 +32,8 @@ This section records each core lane file the add-on fills and the entry it adds 
 
 -   `web/src/addons/addonAssetTabs.ts`: the `assetDataCatalog` entry (label "Data"), loaded with `lazyWithRetry(..., { storage: null })`, visible through `isDataCatalogTabVisible`.
 -   `web/src/addons/addonRoutes.tsx`: `/databases/:databaseId/data-catalog` with `active` `#/databases/` and `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON`. There is no navigation entry: the page needs a database id and is reached from "Query this database" or by URL.
+-   `web/src/visualizerPlugin/config/addonViewerConfig.json`: the `parquet-table-viewer`, `timeseries-chart-viewer` and `image-set-viewer` entries, each with `featuresEnabledRestriction` `ASSET_DATA_CATALOG_ADDON` and `datasetMode` (1,500 files). The viewer folders are `ParquetTableViewerPlugin/`, `TimeseriesChartViewerPlugin/` and `ImageSetViewerPlugin/` under `web/src/visualizerPlugin/viewers/`.
+-   `web/src/visualizerPlugin/viewers/addonManifest.ts`: the three component paths.
 
 ## Feature Switches
 
@@ -54,7 +56,7 @@ This section records the service module in `api/` and the routes it calls.
 
 This section records the origins the add-on's viewers need.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+The add-on adds no CSP source. Its viewers (Parquet Table, Time-Series Chart, Image Set) read presigned S3 URLs, which the policy already admits through the partition wildcard of the S3 DNS suffix, and the chart library (uPlot) and the Parquet reader (hyparquet) are bundled, with no runtime CDN. `infra/test/addon/assetDataCatalog/assetDataCatalogCsp.test.ts` holds the whole policy unchanged with the add-on on and off in each partition.
 
 ## Tests
 

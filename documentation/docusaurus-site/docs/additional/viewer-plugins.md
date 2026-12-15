@@ -1,6 +1,6 @@
 # Viewer Plugins
 
-VAMS includes a plugin-based viewer architecture with 26 built-in viewer plugins for visualizing 3D models, point clouds, media files, documents, and data. This page provides a configuration reference for viewer plugins.
+VAMS includes a plugin-based viewer architecture with 29 built-in viewer plugins for visualizing 3D models, point clouds, media files, documents, and data. This page provides a configuration reference for viewer plugins.
 
 For the complete list of viewers, supported extensions, and extension-to-viewer mapping, see [File Viewers](../concepts/viewers.md).
 
@@ -8,7 +8,7 @@ For the complete list of viewers, supported extensions, and extension-to-viewer 
 
 ## Viewer Configuration
 
-Viewer plugins are configured in `web/src/visualizerPlugin/config/viewerConfig.json` (core viewers) and `web/src/visualizerPlugin/config/addonViewerConfig.json` (add-on viewers: the Physna viewer, the Miris Spatial Streaming viewer, and the licensed VNTANA and VEERUM viewers, which ship disabled). A disabled add-on viewer is enabled by setting `"enabled": true` on its entry in `addonViewerConfig.json` before running `npm install` in `web/`. The Miris Spatial Streaming viewer ships enabled, and `npm install` bundles its SDK when the deployment configuration (the file `VAMS_CONFIG_PATH` names, else `infra/config/config.json`) enables that add-on; see the add-on's page in the [add-ons overview](../developer/addons-overview.md). Each viewer entry supports the following fields:
+Viewer plugins are configured in `web/src/visualizerPlugin/config/viewerConfig.json` (core viewers) and `web/src/visualizerPlugin/config/addonViewerConfig.json` (add-on viewers: the Physna viewer, the Miris Spatial Streaming viewer, the Parquet Table, Time-Series Chart and Image Set viewers, and the licensed VNTANA and VEERUM viewers, which ship disabled). A disabled add-on viewer is enabled by setting `"enabled": true` on its entry in `addonViewerConfig.json` before running `npm install` in `web/`. The Miris Spatial Streaming viewer ships enabled, and `npm install` bundles its SDK when the deployment configuration (the file `VAMS_CONFIG_PATH` names, else `infra/config/config.json`) enables that add-on; see the add-on's page in the [add-ons overview](../developer/addons-overview.md). Each viewer entry supports the following fields:
 
 | Field                        | Type     | Description                                                                                                                |
 | ---------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |

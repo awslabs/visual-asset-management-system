@@ -28,6 +28,11 @@ import { lazyWithRetry } from "../../utils/chunkLoadRecovery";
 
 // The viewer registry is heavy and needed only when files are opened.
 const OpenFilesPanel = lazyWithRetry(() => import("./OpenFilesPanel"), { storage: null });
+// The chart library is needed only when a result is charted.
+const TimeseriesChart = lazyWithRetry(
+    () => import("../../visualizerPlugin/viewers/TimeseriesChartViewerPlugin/TimeseriesChart"),
+    { storage: null }
+);
 
 const PAGE_SIZE = 200;
 export const OPEN_FILES_DENIED_MESSAGE =
@@ -94,6 +99,7 @@ export default function QueryResultsTable({
     const [failure, setFailure] = useState<DataCatalogApiFailure | undefined>();
     const [reading, setReading] = useState(false);
     const [openFiles, setOpenFiles] = useState(false);
+    const [charting, setCharting] = useState(false);
     const controller = useRef<AbortController | null>(null);
 
     useEffect(() => {
@@ -101,6 +107,7 @@ export default function QueryResultsTable({
         setPages([]);
         setTokens([undefined]);
         setFailure(undefined);
+        setCharting(false);
     }, [queryId]);
 
     useEffect(() => {
@@ -169,6 +176,14 @@ export default function QueryResultsTable({
                 <Button onClick={download} disabled={!page || Boolean(failure)}>
                     Download page as CSV
                 </Button>
+                <Button
+                    onClick={() => setCharting((shown) => !shown)}
+                    disabled={!page || Boolean(failure) || columns.length < 2}
+                    iconName="view-vertical"
+                    ariaExpanded={charting}
+                >
+                    Chart
+                </Button>
                 {mode === "files" &&
                     (scope.assetId && bucketDisconnected ? (
                         <Box color="text-status-inactive">{BUCKET_DISCONNECTED_REASON}</Box>
@@ -202,6 +217,13 @@ export default function QueryResultsTable({
                 <Box color="text-body-secondary">{`Data scanned: ${formatBytes(
                     dataScannedInBytes
                 )}`}</Box>
+            )}
+            {charting && page && (
+                <div data-testid="data-catalog-results-chart" style={{ height: "360px" }}>
+                    <Suspense fallback={<StatusIndicator type="loading">Loading</StatusIndicator>}>
+                        <TimeseriesChart columns={columns} rows={rows} />
+                    </Suspense>
+                </div>
             )}
             <Table
                 variant="embedded"

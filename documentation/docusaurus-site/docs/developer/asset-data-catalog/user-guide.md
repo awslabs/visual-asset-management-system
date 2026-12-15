@@ -303,6 +303,16 @@ A query in **Files** mode offers **Open files**. It lists the files the query fo
 
 **Recent queries (this session)** lists the last 20 queries of this scope run in this browser tab. Selecting one loads its request into the form. The list is kept in the browser's session storage and is gone when the tab closes.
 
+### Viewers
+
+The add-on registers three viewers, offered only while the add-on is enabled:
+
+-   **Parquet Table Viewer** opens a `.parquet` file in a grid. It reads the file's footer and then only the byte ranges of the columns and rows on screen (500 rows at a time), so a large file opens without downloading it. A column picker narrows the grid. Integers above 2^53 and nanosecond timestamps keep every digit.
+-   **Time-Series Chart Viewer** charts a `.parquet` or `.csv` file. The first timestamp column (else the first integer column) is the time axis and the first other numeric column is the series; both can be changed. A series is cut to at most 10,000 points by keeping the lowest and highest value of each stretch, so a spike stays visible. The grid and the CSV export keep the exact values; only the chart uses the converted numbers. The Columnar Data Viewer stays first for `.csv`. The **Chart** button on a query result opens the same chart on the page of results on screen.
+-   **Image Set Viewer** shows several images in a grid that loads each image when it scrolls into view, with a full-size lightbox (**Close** dismisses it). A selection of several images in the file manager is offered **View Asset Files**, because the Image Set Viewer opens them together.
+
+**Open files** on a **Files** mode query opens the selected files in these viewers as a dataset (up to 1,500 files). In dataset mode the download links come from the bulk download route and are renewed before they expire. When the browser or Amazon S3 refuses a link, the viewer asks for a new one once; if that fails too it shows the link-unavailable message (or, for an image, "Image unavailable"). A file the API refused, for example one in quarantine, shows the API's own reason and the other files stay usable.
+
 ### The database page
 
 **Query this database** opens `/#/databases/<database id>/data-catalog`. The link shows only to a role that may open the page, and the page can also be opened by its URL. It has no navigation entry. With the add-on off the URL is not found. A role without the Data Catalog schema route sees a no-access panel and the page sends no Data Catalog request.

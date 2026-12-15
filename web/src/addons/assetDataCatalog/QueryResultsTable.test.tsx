@@ -26,6 +26,15 @@ jest.mock("./OpenFilesPanel", () => ({
     default: () => <div data-testid="open-files-panel" />,
 }));
 
+jest.mock("../../visualizerPlugin/viewers/TimeseriesChartViewerPlugin/TimeseriesChart", () => ({
+    __esModule: true,
+    default: ({ columns, rows }: { columns: { name: string }[]; rows: unknown[][] }) => (
+        <div data-testid="timeseries-chart">
+            {columns.map((c) => c.name).join(",")}:{rows.length}
+        </div>
+    ),
+}));
+
 const mockResults = api.getDataCatalogQueryResults as jest.Mock;
 const mockRoutes = useAllowedRoutes as jest.Mock;
 const Q = "Asset is quarantined and cannot be queried";
@@ -76,6 +85,15 @@ beforeEach(() => {
 });
 
 describe("QueryResultsTable", () => {
+    test("Chart renders TimeseriesChart on the result columns", async () => {
+        await view();
+        expect(screen.queryByTestId("timeseries-chart")).toBeNull();
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: "Chart" }));
+        });
+        expect(await screen.findByTestId("timeseries-chart")).toHaveTextContent("ts,label:1");
+    });
+
     test("an integer above 2^53 and a nanosecond timestamp keep every digit in the grid", async () => {
         await view();
         expect(screen.getAllByText("1730000000123456789")).toHaveLength(2);

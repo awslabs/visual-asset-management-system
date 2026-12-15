@@ -1,0 +1,89 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React from "react";
+import { render } from "@testing-library/react";
+
+const mockCalls: { opts: any; data: any[][] }[] = [];
+jest.mock("uplot", () => ({
+    __esModule: true,
+    default: jest.fn().mockImplementation((opts: any, data: any[][]) => {
+        mockCalls.push({ opts, data });
+        return { destroy: jest.fn(), setSize: jest.fn(), height: 300 };
+    }),
+}));
+jest.mock("uplot/dist/uPlot.min.css", () => ({}), { virtual: true });
+
+import TimeseriesChart from "./TimeseriesChart";
+
+beforeEach(() => {
+    mockCalls.length = 0;
+});
+
+describe("TimeseriesChart", () => {
+    it("passes at most 10,000 points per series to uPlot", () => {
+        const rows = Array.from({ length: 50_000 }, (_, i) => [i, Math.sin(i)]);
+        render(
+            <TimeseriesChart
+                columns={[
+                    { name: "t", type: "bigint" },
+                    { name: "v", type: "double" },
+                ]}
+                rows={rows}
+            />
+        );
+        const data = mockCalls[mockCalls.length - 1].data;
+        expect(data[0].length).toBeLessThanOrEqual(10_000);
+        expect(data[1].length).toBe(data[0].length);
+    });
+
+    it("converts ns integers and ISO timestamps to seconds for the axis", () => {
+        render(
+            <TimeseriesChart
+                columns={[
+                    { name: "ts", type: "bigint" },
+                    { name: "v", type: "double" },
+                ]}
+                rows={[
+                    ["1730000000123456789", 1],
+                    ["1730000001123456789", 2],
+                ]}
+            />
+        );
+        expect(mockCalls[mockCalls.length - 1].data[0][0]).toBeCloseTo(1730000000.123456, 3);
+        render(
+            <TimeseriesChart
+                columns={[
+                    { name: "at", type: "timestamp" },
+                    { name: "v", type: "double" },
+                ]}
+                rows={[
+                    ["2024-10-27T03:33:20.000Z", 1],
+                    ["2024-10-27T03:33:21.000Z", 2],
+                ]}
+            />
+        );
+        expect(mockCalls[mockCalls.length - 1].data[0]).toEqual([1730000000, 1730000001]);
+    });
+
+    it("draws without a choice", () => {
+        render(
+            <TimeseriesChart
+                columns={[
+                    { name: "label", type: "string" },
+                    { name: "at", type: "timestamp" },
+                    { name: "speed", type: "double" },
+                ]}
+                rows={[
+                    ["a", "2024-10-27T03:33:20.000Z", 1.5],
+                    ["b", "2024-10-27T03:33:21.000Z", 2.5],
+                ]}
+            />
+        );
+        const call = mockCalls[mockCalls.length - 1];
+        expect(call.data[1]).toEqual([1.5, 2.5]);
+        expect(call.opts.series[1].label).toBe("speed");
+    });
+});

@@ -753,6 +753,17 @@
             "expect": {
                 "notice": "truncated"
             }
+        },
+        {
+            "id": "parquet-alltypes",
+            "viewer": "parquet-table-viewer",
+            "path": "/data/alltypes_plain.snappy.parquet",
+            "url": "https://raw.githubusercontent.com/apache/parquet-testing/dd09f3582a7aa86ad6cc6d8445972c845b7b9698/data/alltypes_plain.snappy.parquet",
+            "size": 1736,
+            "sha256": "9f8c5d74012498235eea4431035484dc61a76f8ad2b2b9cb5ac6972db43de591",
+            "licence": "Apache-2.0",
+            "source": "https://github.com/apache/parquet-testing",
+            "requiresFeature": "ASSET_DATA_CATALOG_ADDON"
         }
     ]
 }
