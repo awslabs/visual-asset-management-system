@@ -15,6 +15,8 @@ deployment Region when S3 reports none. A stored Region is never second-guessed.
 import importlib.util
 import os
 import sys
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -99,3 +101,64 @@ class TestRowWithoutRegion:
         shipped.bucket_region({"bucketName": "ext-b"})
         assert seen == [True]  # the owner hook skips a request made while this is set
         assert shipped._owner_probe.active is False
+
+
+@pytest.mark.unit
+class TestFailedOrConcurrentDiscovery:
+    def test_a_failed_read_registers_no_region_and_is_read_again_after_its_window(self, shipped, monkeypatch):
+        calls = []
+
+        def head(**kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("throttled")
+            return _head_reports("us-west-2")
+
+        _client(shipped, monkeypatch, side_effect=head)
+        row = {"bucketName": "ext-b"}
+        assert shipped.bucket_region_fields(row)["bucketRegion"] == "us-east-1"
+        assert "ext-b" not in shipped._bucket_regions_by_name  # the fallback is not remembered
+        shipped.s3_client_for_bucket(row)
+        assert "ext-b" not in shipped._bucket_regions_by_name
+        assert len(calls) == 1  # inside the failure window nothing is asked again
+
+        monkeypatch.setattr(shipped, "BUCKET_REGION_FAILURE_TTL_SECONDS", 0)
+        assert shipped.bucket_region_fields(row)["bucketRegion"] == "us-west-2"
+        assert shipped.bucket_region_for_name("ext-b") == "us-west-2"
+
+    def test_a_name_only_lookup_after_a_failed_read_does_not_pin_the_fallback(self, shipped, monkeypatch):
+        shipped._buckets_table = MagicMock(**{"query.return_value": {"Items": [{"bucketName": "ext-b"}]}})
+        outcome = [RuntimeError("down"), _head_reports("ap-south-1")]
+
+        def head(**kwargs):
+            result = outcome.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        _client(shipped, monkeypatch, side_effect=head)
+        assert shipped.bucket_region_for_name("ext-b") == "us-east-1"
+        assert "ext-b" not in shipped._bucket_regions_by_name
+        monkeypatch.setattr(shipped, "BUCKET_REGION_FAILURE_TTL_SECONDS", 0)
+        assert shipped.bucket_region_for_name("ext-b") == "ap-south-1"
+
+    def test_concurrent_first_lookups_wait_for_the_read_in_flight(self, shipped, monkeypatch):
+        def slow_head(**kwargs):
+            time.sleep(0.2)
+            return _head_reports("us-west-2")
+
+        client = _client(shipped, monkeypatch, side_effect=slow_head)
+        start = threading.Barrier(4)
+        regions = []
+
+        def lookup():
+            start.wait()
+            regions.append(shipped.bucket_region({"bucketName": "ext-b"}))
+
+        threads = [threading.Thread(target=lookup) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert regions == ["us-west-2"] * 4
+        client.head_bucket.assert_called_once_with(Bucket="ext-b")
