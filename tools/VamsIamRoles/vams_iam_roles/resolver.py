@@ -36,6 +36,11 @@ STACK_ID_READ_ACTION_RE = re.compile(r"cloudformation:(?:describe|list|get)[a-z]
 REF_RE = re.compile(r"\(([^()\s\"]+)\.([A-Za-z:]+)\)")
 # (service, ARN resource type) pairs whose name token may be replaced by `*` (see Resolver._token_resource).
 POSITIONAL_TOKEN_TYPES = frozenset({("batch", "job-queue"), ("batch", "job-definition")})
+# `arn:<partition>:ecs:<region>:<account>:task-definition/<family>:*` as the Step Functions ECS task writes it: every part but
+# the literals is a token (partition, service, Region, account, resource type, family).
+ECS_RUN_TASK_TOKEN_RE = re.compile(r"arn:(?:\$\{Token\[[^\]]+\]\}:){4}\$\{Token\[[^\]]+\]\}/\$\{Token\[[^\]]+\]\}:\*")
+# An ECS task definition family: letters, digits, hyphens and underscores, at most 255 characters.
+ECS_FAMILY_RE = re.compile(r"[A-Za-z0-9_-]{1,255}")
 OBJECT_PLACEHOLDER = "[object Object]"
 # What a finished plan must not hold: a CDK token, a construct reference, a pseudo placeholder or a JS object.
 UNRESOLVED_RE = re.compile(r"\$\{Token\[|\((?:PARTITION|ACCOUNT|REGION)\)|\([^()\s\"]+\.[A-Za-z:]+\)|\[object Object\]")
@@ -88,6 +93,8 @@ NAME_PROPERTY = {
     "AWS::SNS::Topic": "TopicName",
     "AWS::Events::EventBus": "Name",
     "AWS::CodeBuild::Project": "Name",
+    "AWS::BedrockAgentCore::Runtime": "AgentRuntimeName",
+    "AWS::SecretsManager::Secret": "Name",
 }
 
 
@@ -185,8 +192,40 @@ def _state_machine_pattern(logical_id: str) -> str:
     return logical_id + "-*"
 
 
-# (CloudFormation type, attribute) -> builder. A builder returns the ARN (or bare name or id).
-REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str]] = {
+# An AgentCore runtime id is `<AgentRuntimeName>-<10 alphanumeric characters>` and the ARN is
+# `arn:<partition>:bedrock-agentcore:<region>:<account>:runtime/<id>` (GetAgentRuntime: agentRuntimeArn and agentRuntimeId
+# patterns; Service Authorization Reference: resource type `runtime`). The name is a CloudFormation property that VAMS
+# sets to a literal; without a literal that fits the name pattern there is nothing to scope the ARN to, so no rule applies.
+AGENT_RUNTIME_NAME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_]{0,47}")
+
+
+def _agent_runtime_arn(c: _Ctx) -> str | None:
+    if c.literal is None or not AGENT_RUNTIME_NAME_RE.fullmatch(c.literal):
+        return None
+    return _arn(c, "bedrock-agentcore", f"runtime/{c.literal}-" + "?" * 10)
+
+
+# CloudFormation names a generated secret `<logical id cut to 27 characters>-<12 random characters>` (seen on a live
+# stack: `ImageTo3dPipelineImageTo3dH-C63izihcTS2K` for a longer logical id), and Secrets Manager appends `-` and 6
+# characters to the name inside the ARN. The pattern keeps at most the first SECRET_LOGICAL_KEEP characters of the
+# logical id (without the 8 character CDK hash, which may be cut away); a shorter id stays whole. A literal `Name`
+# property is kept as is, followed by the 6 character suffix.
+SECRET_LOGICAL_KEEP = 27
+
+
+def secret_name_pattern(logical_id: str | None) -> str:
+    """The pattern every generated name of the secret with this logical id matches."""
+    return re.sub(r"[0-9A-F]{8}$", "", logical_id or "")[:SECRET_LOGICAL_KEEP] + "*"
+
+
+def _secret_arn(c: _Ctx) -> str:
+    name = f"{c.literal}-??????" if c.literal is not None else secret_name_pattern(c.logical_id)
+    return _arn(c, "secretsmanager", f"secret:{name}")
+
+
+# (CloudFormation type, attribute) -> builder. A builder returns the ARN (or bare name or id), or None when the
+# template does not give it what it needs (the reference is then an error).
+REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str | None]] = {
     ("AWS::DynamoDB::Table", "Arn"): lambda c: _arn(c, "dynamodb", f"table/{_name(c)}"),
     ("AWS::DynamoDB::Table", "StreamArn"): lambda c: _arn(c, "dynamodb", f"table/{_name(c)}/stream/*"),
     ("AWS::S3::Bucket", "Arn"): lambda c: f"arn:{c.partition}:s3:::{_bucket(c)}",
@@ -207,9 +246,7 @@ REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str]] = {
     ("AWS::Cognito::UserPool", "Arn"): lambda c: _arn(c, "cognito-idp", f"userpool/{c.region}_*"),
     ("AWS::EC2::Subnet", "Ref"): lambda c: "subnet-*",
     ("AWS::ECR::Repository", "Arn"): lambda c: _arn(c, "ecr", "repository/*"),
-    ("AWS::SecretsManager::Secret", "Ref"): lambda c: _arn(
-        c, "secretsmanager", "secret:" + re.sub(r"[0-9A-F]{8}$", "", c.logical_id or "") + "*"
-    ),
+    ("AWS::SecretsManager::Secret", "Ref"): _secret_arn,  # `Ref` is the full secret ARN
     ("AWS::WAFv2::WebACL", "Arn"): lambda c: _arn(c, "wafv2", "*/webacl/*"),
     ("AWS::CloudFormation::Stack", "Ref"): lambda c: _arn(c, "cloudformation", f"stack/{c.anchor}/*"),
     ("AWS::CodeBuild::Project", "Ref"): _codebuild_name,  # the project NAME, not an ARN
@@ -217,6 +254,13 @@ REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str]] = {
     ("AWS::Batch::JobQueue", "Ref"): lambda c: _arn(c, "batch", "job-queue/*"),
     ("AWS::Batch::JobQueue", "JobQueueArn"): lambda c: _arn(c, "batch", "job-queue/*"),
     ("AWS::CloudFront::Distribution", "Ref"): lambda c: "*",  # an id inside a larger string; see WHOLE_VALUE_REF
+    # EFS: `Ref` is the id (`fs-<hex>`, `fsap-<hex>`), `Arn` of a file system is `...:file-system/<id>`. CloudFormation
+    # generates every id, so the pattern is the id prefix. `finalize` puts the exact id of a file system in its place
+    # (TYPE_WIDE_REFS); an access point id sits in a Condition value, which `finalize` does not rewrite, so it stays `fsap-*`.
+    ("AWS::BedrockAgentCore::Runtime", "AgentRuntimeArn"): _agent_runtime_arn,
+    ("AWS::EFS::FileSystem", "Arn"): lambda c: _arn(c, "elasticfilesystem", "file-system/fs-*"),
+    ("AWS::EFS::FileSystem", "Ref"): lambda c: "fs-*",  # an id inside a larger string
+    ("AWS::EFS::AccessPoint", "Ref"): lambda c: "fsap-*",  # an id inside a larger string
 }
 
 # A reference that is the whole value stands for the resource itself, not a part of an ARN.
@@ -241,6 +285,8 @@ TYPE_WIDE_REFS = frozenset(
         ("AWS::Batch::JobQueue", "Ref"),
         ("AWS::Batch::JobQueue", "JobQueueArn"),
         ("AWS::EC2::Subnet", "Ref"),
+        ("AWS::EFS::FileSystem", "Arn"),
+        ("AWS::EFS::FileSystem", "Ref"),
     }
 )
 
@@ -314,7 +360,10 @@ class Resolver:
         if builder is None:
             self._errors.append(f"no rule for {found.type} attribute {attribute} (first seen at {where})")
             return None
-        return builder(self._ctx(path))
+        built = builder(self._ctx(path))
+        if built is None:
+            self._errors.append(f"{found.type} attribute {attribute} needs a literal name in the template, which {path!r} does not have (first seen at {where})")
+        return built
 
     # ---- strings and intrinsics ----------------------------------------------------------------------
 
@@ -349,8 +398,9 @@ class Resolver:
         if len(short) == 1 and result.count("*") == 1:
             # the id is the `*`: the fragment is the whole value, and `finalize` puts the id in place of the `*`
             self._record_type_wide(role_path, short[0][0], short[0][1], result)
-            record = self.type_wide[role_path][(result, short[0][0])]
-            record["idInFragment"] = True
+            record = self.type_wide.get(role_path, {}).get((result, short[0][0]))
+            if record is not None:  # a type that is not in TYPE_WIDE_REFS (an access point id) records nothing
+                record["idInFragment"] = True
         return result
 
     def _intrinsic(self, value: Any, role_path: str) -> Any:
@@ -426,6 +476,17 @@ class Resolver:
                 return positional.group(1) + named + positional.group(5)
             self.notes.append((role_path, -1, "token-by-position", f"{positional.group(2)} {positional.group(3)} name is a CDK token: scoped to every {positional.group(3)} of the account and Region"))
             return positional.group(1) + "*"
+        # 5. Step Functions `ecs:RunTask` on the task definition: CDK builds `arn:<partition>:ecs:<region>:<account>:
+        # task-definition/<family>:*` from six tokens. The task definition is the one built next to the role
+        # (the pipeline's own); its family is a literal in the template and the revision is the wildcard.
+        if ECS_RUN_TASK_TOKEN_RE.fullmatch(value) and lowered == ["ecs:runtask"]:
+            family = self._nearest_literal(role_path, "AWS::ECS::TaskDefinition", "Family")
+            if family is not None and ECS_FAMILY_RE.fullmatch(family):
+                stack = self.bundle.stack_for(role_path)
+                self.notes.append((role_path, -1, "ecs-run-task-definition", f"an ecs:RunTask resource that is a CDK token was scoped to the task definition family {family} of this account and Region (every revision)"))
+                return f"arn:{self.partition}:ecs:{stack.region}:{stack.account}:task-definition/{family}:*"
+            self._errors.append(f"{where}: the ecs:RunTask task definition is a CDK token and the task definition built next to the role has no literal family (or there is more than one)")
+            return None
         self._errors.append(f"{where}: unresolved CDK token in a resource of {actions[0] if actions else '?'}")
         return None
 
@@ -470,6 +531,10 @@ class Resolver:
             "job-definition": ("AWS::Batch::JobDefinition", "JobDefinitionName"),
             "job-queue": ("AWS::Batch::JobQueue", "JobQueueName"),
         }[kind]
+        return self._nearest_literal(role_path, cfn_type, name_property)
+
+    def _nearest_literal(self, role_path: str, cfn_type: str, name_property: str) -> str | None:
+        """The literal `name_property` of the one `cfn_type` resource closest to the role in the construct tree, else None."""
         mine = role_path.split("/")
         best, found = 0, []
         for path, resource in self.bundle.resources.items():
@@ -672,7 +737,7 @@ def merge_statements(statements: list[dict]) -> list[dict]:
 _RESOURCE_PART = re.compile(r"^arn:[^:]*:[^:]*:[^:]*:[^:]*:(.*)$")
 # The part of an ARN after the account that covers every resource of a type: `collection/*`, `*`,
 # `*/webacl/*`, `userpool/<region>_*`, `subnet/subnet-*`, `pipeline/*/execution/*`.
-_TYPE_WIDE = re.compile(r"^(?:[\w.-]+[:/]\*|\*|\*/[\w-]+/\*|userpool/[a-z0-9-]+_\*|subnet/subnet-\*|[\w-]+/\*/[\w-]+/\*)$")
+_TYPE_WIDE = re.compile(r"^(?:[\w.-]+[:/]\*|\*|\*/[\w-]+/\*|userpool/[a-z0-9-]+_\*|subnet/subnet-\*|file-system/fs-\*|access-point/fsap-\*|[\w-]+/\*/[\w-]+/\*)$")
 
 
 def statement_findings(statements: list[dict]) -> list[Finding]:

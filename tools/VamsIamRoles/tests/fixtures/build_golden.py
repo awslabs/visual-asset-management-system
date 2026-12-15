@@ -11,6 +11,11 @@ A full synth is several hundred megabytes. The golden keeps what the tool reads 
 
 Usage:
   python build_golden.py <real cdk.out> <golden dir> [<golden dir whose features are already covered>]
+  python build_golden.py --add <role path regex> <real cdk.out> <golden dir>
+
+`--add` keeps the golden as it is and adds the roles of the synth whose construct path matches the expression, with the
+template resources and the stack nodes they need (a golden is a reduced synth of one configuration; this is how a role
+of a pipeline the golden did not cover yet is brought in, without choosing the roles again).
 
 The expected plan, mapping and review files are written by running the tool on the golden
 (`python -m vams_iam_roles plan <golden dir> --out <golden dir>/expected/plan.json`).
@@ -23,7 +28,7 @@ import re
 import sys
 from pathlib import Path
 
-NAME_PROPERTIES = ("LogGroupName", "StateMachineName", "TableName", "BucketName", "FunctionName", "QueueName", "TopicName", "Name")
+NAME_PROPERTIES = ("LogGroupName", "StateMachineName", "TableName", "BucketName", "FunctionName", "QueueName", "TopicName", "Name", "Family", "AgentRuntimeName")
 REF_RE = re.compile(r"\(([^()\s\"]+)\.([A-Za-z:]+)\)")
 TOKEN_RE = re.compile(r"\$\{Token\[[^\]]+\]\}")
 MAX_ROLES = 60
@@ -90,6 +95,86 @@ def _features(role: dict, templates: dict) -> set:
     return features
 
 
+def _task_definitions(role: dict, templates: dict) -> set:
+    """The ECS task definitions built next to a role that has an `ecs:RunTask` token: the tool reads the family from them."""
+    if "ecs:RunTask" not in json.dumps(role) or not TOKEN_RE.search(json.dumps(role["identityPolicyStatements"])):
+        return set()
+    mine = role["roleConstructPath"].split("/")
+    found = {}
+    for path, (_file, _desc, _logical, resource) in templates.items():
+        if resource["Type"] != "AWS::ECS::TaskDefinition":
+            continue
+        shared = 0
+        for a, b in zip(mine, path.split("/")):
+            if a != b:
+                break
+            shared += 1
+        found.setdefault(shared, set()).add(path)
+    return found[max(found)] if found and max(found) >= 3 else set()
+
+
+def _reduced(resource: dict, path: str) -> dict:
+    """A template resource cut down to what the tool reads: type, path, name properties, whether a table has indexes."""
+    keep = {"Type": resource["Type"], "Metadata": {"aws:cdk:path": path}}
+    if resource["Type"] in CHECKOV_SKIP:
+        keep["Metadata"]["checkov"] = {"skip": [{"id": check, "comment": CHECKOV_SKIP_REASON} for check in CHECKOV_SKIP[resource["Type"]]]}
+    properties = {}
+    for name in NAME_PROPERTIES:
+        if isinstance(resource.get("Properties", {}).get(name), str):
+            properties[name] = resource["Properties"][name]
+    for index_key in ("GlobalSecondaryIndexes", "LocalSecondaryIndexes"):
+        if resource.get("Properties", {}).get(index_key):
+            properties[index_key] = [{"IndexName": "example"}]
+    if properties:
+        keep["Properties"] = properties
+    return keep
+
+
+def add_roles(source: Path, target: Path, expression: str) -> None:
+    """Add the roles of a real synth whose path matches `expression` to an existing golden."""
+    pattern = re.compile(expression)
+    report = json.loads((source / "iam-policy-report.json").read_text())["roles"]
+    templates = _all_templates(source)
+    report_file = target / "iam-policy-report.json"
+    held = json.loads(report_file.read_text())["roles"]
+    held_paths = {role["roleConstructPath"] for role in held}
+    added = [role for role in report if pattern.search(role["roleConstructPath"]) and role["roleConstructPath"] not in held_paths]
+    if not added:
+        raise SystemExit("no role of the synth matches, or the golden holds them all")
+    needed = {role["roleConstructPath"] for role in added}
+    for role in added:
+        for path, _attribute in REF_RE.findall(json.dumps(role)):
+            needed.add(path + "/Resource" if (path + "/Resource") in templates else path)
+        needed |= _task_definitions(role, templates)
+    report_file.write_text(json.dumps({"roles": sorted(held + added, key=lambda r: r["roleConstructPath"])}, indent=2, sort_keys=True) + "\n")
+
+    tree_file = target / "tree.json"
+    tree = json.loads(tree_file.read_text())
+    if "children" in tree["tree"]:  # a golden whose tree lists the stack nodes gets the ones the new roles live in
+        children = tree["tree"]["children"]
+        version = tree["tree"]["constructInfo"]["version"]
+        stack = [json.loads((source / "tree.json").read_text())["tree"]]
+        while stack:
+            node = stack.pop()
+            fqn = (node.get("constructInfo") or {}).get("fqn")
+            if fqn in ("aws-cdk-lib.Stack", "aws-cdk-lib.NestedStack") and any(path == node["path"] or path.startswith(node["path"] + "/") for path in needed):
+                children.setdefault(node["path"], {"id": node["id"], "path": node["path"], "constructInfo": {"fqn": fqn, "version": version}})
+            stack.extend((node.get("children") or {}).values())
+        tree["tree"]["children"] = dict(sorted(children.items()))
+        tree_file.write_text(json.dumps(tree, indent=2) + "\n")
+
+    by_file: dict = {}
+    for path, (file, _desc, logical_id, resource) in sorted(templates.items()):
+        if path in needed:
+            by_file.setdefault(file, {})[logical_id] = _reduced(resource, path)
+    for file, resources in sorted(by_file.items()):
+        out = target / file
+        body = json.loads(out.read_text()) if out.exists() else {"Resources": {}}
+        body["Resources"].update(resources)
+        out.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n")
+    print(f"{target}: added {len(added)} roles, {len(needed)} template resources")
+
+
 def build(source: Path, target: Path, known: Path | None = None) -> None:
     report = json.loads((source / "iam-policy-report.json").read_text())["roles"]
     templates = _all_templates(source)
@@ -107,6 +192,7 @@ def build(source: Path, target: Path, known: Path | None = None) -> None:
     for role in chosen:
         for path, _attribute in REF_RE.findall(json.dumps(role)):
             needed.add(path + "/Resource" if (path + "/Resource") in templates else path)
+        needed |= _task_definitions(role, templates)
     target.mkdir(parents=True, exist_ok=True)
     (target / "iam-policy-report.json").write_text(json.dumps({"roles": chosen}, indent=2, sort_keys=True) + "\n")
 
@@ -142,19 +228,7 @@ def build(source: Path, target: Path, known: Path | None = None) -> None:
     for path, (file, desc, logical_id, resource) in sorted(templates.items()):
         if path not in needed:
             continue
-        keep = {"Type": resource["Type"], "Metadata": {"aws:cdk:path": path}}
-        if resource["Type"] in CHECKOV_SKIP:
-            keep["Metadata"]["checkov"] = {"skip": [{"id": check, "comment": CHECKOV_SKIP_REASON} for check in CHECKOV_SKIP[resource["Type"]]]}
-        properties = {}
-        for name in NAME_PROPERTIES:
-            if isinstance(resource.get("Properties", {}).get(name), str):
-                properties[name] = resource["Properties"][name]
-        for index_key in ("GlobalSecondaryIndexes", "LocalSecondaryIndexes"):
-            if resource.get("Properties", {}).get(index_key):
-                properties[index_key] = [{"IndexName": "example"}]
-        if properties:
-            keep["Properties"] = properties
-        by_file.setdefault(file, {})[logical_id] = keep
+        by_file.setdefault(file, {})[logical_id] = _reduced(resource, path)
     for file in sorted({f"{key}.template.json" for key in stacks} | set(by_file)):
         body = {"Resources": by_file.get(file, {})}
         full = source / file
@@ -165,4 +239,7 @@ def build(source: Path, target: Path, known: Path | None = None) -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--add":
+        add_roles(Path(sys.argv[3]), Path(sys.argv[4]), sys.argv[2])
+        sys.exit(0)
     build(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]) if len(sys.argv) > 3 else None)

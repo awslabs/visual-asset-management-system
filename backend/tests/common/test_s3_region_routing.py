@@ -40,7 +40,11 @@ def _load_by_path(module_name, path):
 def shipped(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-west-2")
     monkeypatch.delenv("VAMS_LAMBDAS_IN_VPC", raising=False)
-    return _load_by_path("_shipped_common_s3_regions", os.path.join(BACKEND, "common", "s3.py"))
+    module = _load_by_path("_shipped_common_s3_regions", os.path.join(BACKEND, "common", "s3.py"))
+    # The buckets table carries none of the names a test does not register (deployment Region); a test
+    # of the lookup sets its own table.
+    module._buckets_table = MagicMock(**{"query.return_value": {"Items": []}})
+    return module
 
 
 @pytest.fixture

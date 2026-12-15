@@ -81,6 +81,8 @@ TYPE_WIDE_EXACT = {
     "AWS::CodeBuild::Project": (r"[\w-]{1,255}", lambda p, r, a, x: f"arn:{p}:codebuild:{r}:{a}:project/{x}"),
     "AWS::Batch::JobQueue": (r".+", lambda p, r, a, x: _arn_physical(p, r, a, x)),
     "AWS::EC2::Subnet": (r"subnet-[0-9a-f]+", lambda p, r, a, x: x),  # the fragment is `subnet-*`, an id inside an ARN
+    # EFS file system id: `fs-` and 8 to 40 hex digits (the CloudFormation property pattern); `Ref` is the id itself.
+    "AWS::EFS::FileSystem": (r"fs-[0-9a-f]{8,40}", _partition_arn("elasticfilesystem", "file-system/{}")),
 }
 
 
@@ -99,7 +101,15 @@ def exact_for_ref(entry: dict, index: dict, account: str, partition: str) -> str
     if entry["type"] not in ("AWS::Batch::JobQueue", "AWS::Bedrock::Guardrail") and not re.fullmatch(pattern, physical):
         return None
     if entry.get("idInFragment"):  # the fragment is a whole value with the id as its one `*`
-        return entry["fragment"].replace("*", physical) if entry["fragment"].count("*") == 1 and re.fullmatch(r"[\w-]+", physical) else None
+        fragment = entry["fragment"]
+        if fragment.count("*") != 1 or not re.fullmatch(r"[\w-]+", physical):
+            return None
+        # the pattern keeps the id's own prefix before the `*` (`subnet-*`, `fs-*`): the physical id carries it already
+        head, tail = fragment.split("*")
+        prefix = re.search(r"[a-z]+-$", head)
+        if prefix and physical.startswith(prefix.group(0)):
+            head = head[: -len(prefix.group(0))]
+        return head + physical + tail
     exact = build(partition, found[0]["region"], account, physical)
     return exact if exact and "*" not in exact and "?" not in exact else None
 
