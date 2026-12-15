@@ -174,6 +174,13 @@ describe("QueryResultsTable", () => {
             reader.onload = () => resolve(String(reader.result));
             reader.readAsText(created[0]);
         });
+        const bytes = await new Promise<Uint8Array>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+            reader.readAsArrayBuffer(created[0]);
+        });
+        expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+        // readAsText drops the byte-order mark
         expect(text).toBe(
             toCsv(
                 [
@@ -181,9 +188,25 @@ describe("QueryResultsTable", () => {
                     { name: "label", type: "string" },
                 ],
                 [["1730000000123456789", "1730000000123456789"]]
-            )
+            ).slice(1)
         );
         click.mockRestore();
+    });
+
+    test("a failed page offers Retry, and Retry reads the page again", async () => {
+        mockResults.mockResolvedValueOnce([
+            false,
+            { status: 503, message: "Service unavailable", blocked: false },
+        ]);
+        await view();
+        expect(screen.getByText("Service unavailable")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(mockResults).toHaveBeenCalledTimes(2);
+        expect(screen.getAllByText("1730000000123456789")).toHaveLength(2);
+        expect(screen.queryByText("Service unavailable")).toBeNull();
     });
 
     test("offers no column sorting", async () => {

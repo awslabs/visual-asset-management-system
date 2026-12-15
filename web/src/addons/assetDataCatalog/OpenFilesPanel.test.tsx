@@ -117,6 +117,28 @@ describe("OpenFilesPanel", () => {
         expect(mockResolve).toHaveBeenCalledTimes(8);
     });
 
+    test("says when more files matched than the 1,500 listed", async () => {
+        let call = 0;
+        mockResolve.mockImplementation(async () => {
+            const base = call++ * 200;
+            return [
+                true,
+                {
+                    files: Array.from({ length: 200 }, (_v, i) => file(`/g${base + i}.mp4`)),
+                    NextToken: "more",
+                },
+            ];
+        });
+        await open();
+        for (let i = 0; i < 10; i++) await settle();
+        expect(screen.getByText(/first 1,500 are listed/)).toBeTruthy();
+    });
+
+    test("says nothing about a cap when every file is listed", async () => {
+        await open();
+        expect(screen.queryByText(/first 1,500 are listed/)).toBeNull();
+    });
+
     test("names each selection checkbox by its file", async () => {
         await open();
         expect(screen.getByRole("checkbox", { name: "Select clip.mp4" })).toBeTruthy();

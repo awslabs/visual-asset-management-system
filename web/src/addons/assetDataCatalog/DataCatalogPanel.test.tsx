@@ -47,6 +47,7 @@ const mockHistory = readQueryHistory as jest.Mock;
 const start = jest.fn();
 const cancel = jest.fn();
 const retry = jest.fn();
+const refresh = jest.fn();
 
 const stateOf = (over: Record<string, unknown> = {}) => ({
     phase: "idle",
@@ -63,7 +64,7 @@ const allow = (denied?: string, extra: Record<string, unknown> = {}) =>
     });
 const scope = { kind: "asset", databaseId: "db1", assetId: "a1", catalogStatus: "ready" } as const;
 const view = async (state: Record<string, unknown>) => {
-    mockHook.mockReturnValue({ state: stateOf(state), start, cancel, retry });
+    mockHook.mockReturnValue({ state: stateOf(state), start, cancel, retry, refresh });
     render(<DataCatalogPanel scope={scope} tables={[]} />);
     await act(async () => {
         await Promise.resolve();
@@ -97,6 +98,29 @@ describe("DataCatalogPanel run state", () => {
         await view({ phase: "running", queryId: "q1" });
         expect(isDisabled(screen.getByRole("button", { name: "Cancel" }))).toBe(true);
         expect(PERMISSIONS_LOADING_REASON).toBe("Checking your permissions.");
+    });
+
+    test("there is no Cancel while the query is starting and has no id", async () => {
+        await view({ phase: "starting" });
+        expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    });
+
+    test("a stopped status read shows its message and Refresh, which calls refresh", async () => {
+        await view({
+            phase: "running",
+            queryId: "q1",
+            pollStopped: true,
+            error: "This query is no longer available.",
+        });
+        expect(screen.getAllByText("This query is no longer available.").length).toBeGreaterThan(0);
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+    test("the history is read for the signed-in user", async () => {
+        allow(undefined, { userId: "u7" });
+        await view({});
+        expect(mockHistory).toHaveBeenCalledWith("u7");
     });
 
     test("selecting Cancel calls the hook's cancel", async () => {

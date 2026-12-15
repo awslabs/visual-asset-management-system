@@ -95,6 +95,7 @@ export default function QueryResultsTable({
     const [reading, setReading] = useState(false);
     const [openFiles, setOpenFiles] = useState(false);
     const controller = useRef<AbortController | null>(null);
+    const [readAttempt, setReadAttempt] = useState(0);
 
     useEffect(() => {
         setPageIndex(0);
@@ -135,7 +136,7 @@ export default function QueryResultsTable({
         });
         return () => own.abort();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [queryId, pageIndex, pages.length]);
+    }, [queryId, pageIndex, pages.length, readAttempt]);
 
     const page = pages[pageIndex];
     const columns = page?.columns ?? [];
@@ -183,9 +184,12 @@ export default function QueryResultsTable({
                     ))}
             </SpaceBetween>
             {failure && (
-                <Box color="text-status-error" data-testid="data-catalog-results-error">
-                    {failure.message}
-                </Box>
+                <SpaceBetween size="xs" direction="horizontal" alignItems="center">
+                    <Box color="text-status-error" data-testid="data-catalog-results-error">
+                        {failure.message}
+                    </Box>
+                    <Button onClick={() => setReadAttempt(readAttempt + 1)}>Retry</Button>
+                </SpaceBetween>
             )}
             {warningCodes.map((code) => (
                 <StatusIndicator key={code} type="warning">

@@ -5,7 +5,7 @@
 
 /**
  * CSV export of one results page (RFC 4180): every field is quoted with `"` doubled, rows end in
- * CRLF, no byte-order mark. A cell that starts with a formula character gains a leading `'`.
+ * CRLF, and the text starts with a UTF-8 byte-order mark. A cell that starts with a formula character gains a leading `'`.
  * No cell passes through a number conversion, so an integer above 2^53 and a nanosecond timestamp
  * keep every digit.
  */
@@ -48,6 +48,9 @@ export function neutralizeCell(text: string, columnType?: string): string {
     return `'${text}`;
 }
 
+/** A UTF-8 byte-order mark, so Excel reads non-ASCII text as UTF-8. */
+export const CSV_BOM = "\uFEFF";
+
 const quote = (text: string): string => `"${text.replace(/"/g, '""')}"`;
 
 export function toCsv(columns: { name: string; type: string }[], rows: unknown[][]): string {
@@ -61,5 +64,5 @@ export function toCsv(columns: { name: string; type: string }[], rows: unknown[]
                 .join(",")
         );
     }
-    return lines.map((line) => `${line}\r\n`).join("");
+    return CSV_BOM + lines.map((line) => `${line}\r\n`).join("");
 }

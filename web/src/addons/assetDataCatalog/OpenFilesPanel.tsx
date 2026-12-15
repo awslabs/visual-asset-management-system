@@ -54,6 +54,7 @@ export default function OpenFilesPanel({ queryId, request, scope, onDismiss }: P
         { files: FileInfo[]; context: DatasetContext } | undefined
     >();
     const [opening, setOpening] = useState(false);
+    const [capped, setCapped] = useState(false);
     const [viewerMode, setViewerMode] = useState("collapse");
     const controller = useRef<AbortController | null>(null);
 
@@ -78,6 +79,7 @@ export default function OpenFilesPanel({ queryId, request, scope, onDismiss }: P
                 all.push(...result.files);
                 token = result.NextToken ?? undefined;
             } while (token && all.length < MAX_FILES);
+            setCapped(all.length > MAX_FILES || Boolean(token));
             const dataset = toDatasetFiles(all.slice(0, MAX_FILES));
             setFiles(dataset);
             setSelected(dataset);
@@ -183,6 +185,13 @@ export default function OpenFilesPanel({ queryId, request, scope, onDismiss }: P
             <SpaceBetween size="s">
                 {loading && <StatusIndicator type="loading">Loading the files</StatusIndicator>}
                 {failure && <Box color="text-status-error">{failure}</Box>}
+                {capped && (
+                    <StatusIndicator type="warning">
+                        {`The query matched more files than can be opened together. The first ${MAX_FILES.toLocaleString(
+                            "en-US"
+                        )} are listed.`}
+                    </StatusIndicator>
+                )}
                 {!loading && !failure && (
                     <Table
                         variant="embedded"

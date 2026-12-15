@@ -9,7 +9,7 @@ import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { DATA_CATALOG_API_ROUTES } from "./constants";
 import { toRequestBody } from "./dslTypes";
-import QueryBuilder from "./QueryBuilder";
+import QueryBuilder, { issueLocation } from "./QueryBuilder";
 import type { DataCatalogQueryRequest } from "./dslTypes";
 
 jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
@@ -182,6 +182,75 @@ describe("QueryBuilder", () => {
         setup({ restore: { key: 1, request: { ...base, where: wrap(leaf, 8) } } });
         const all = screen.getAllByRole("button", { name: "Add group" });
         expect(isDisabled(all[all.length - 1])).toBe(true);
+    });
+
+    describe("None of these counts one more level", () => {
+        const leaf = (column: string) => ({ kind: "null" as const, ref: { column } });
+        const noneAt = (levels: number): DataCatalogQueryRequest => {
+            let node: any = { kind: "not", arg: { kind: "or", args: [leaf("ts"), leaf("name")] } };
+            for (let i = 0; i < levels; i++) node = { kind: "and", args: [node, leaf("ok")] };
+            return {
+                table: "telemetry",
+                select: [{ kind: "column", ref: { column: "ts" } }],
+                where: node,
+            };
+        };
+        const addButtons = (name: string) => screen.getAllByRole("button", { name });
+
+        test("a None group at depth 7 offers no condition and says why", () => {
+            setup({ restore: { key: 1, request: noneAt(6) } });
+            expect(screen.getByTestId("data-catalog-depth-error").textContent).toMatch(
+                /nest more than 8/
+            );
+            expect(isDisabled(addButtons("Add condition").pop() as HTMLElement)).toBe(true);
+            expect(isDisabled(run())).toBe(true);
+            expect(screen.getByTestId("data-catalog-query-issues").textContent).toMatch(
+                /^Condition/
+            );
+        });
+
+        test("a None group at depth 6 still takes conditions and Run stays valid", () => {
+            setup({ restore: { key: 1, request: noneAt(5) } });
+            expect(screen.queryByTestId("data-catalog-depth-error")).toBeNull();
+            const buttons = addButtons("Add condition");
+            expect(isDisabled(buttons[buttons.length - 1])).toBe(false);
+            expect(isDisabled(run())).toBe(false);
+            const groups = addButtons("Add group");
+            expect(isDisabled(groups[groups.length - 1])).toBe(true);
+        });
+    });
+
+    test("a fresh form gives Run a reason", () => {
+        setup();
+        const button = run();
+        expect(isDisabled(button)).toBe(true);
+        fireEvent.focus(button);
+        expect(document.body.textContent).toContain("Columns: Choose at least one column.");
+    });
+
+    test("an issue names the control it belongs to", () => {
+        expect(issueLocation("select.0.ref")).toBe("Column 1");
+        expect(issueLocation("where.args.1.args.0.ref")).toBe("Condition 2 > 1");
+        expect(issueLocation("where")).toBe("Conditions");
+        expect(issueLocation("limit")).toBe("Limit");
+        expect(issueLocation("orderBy.1")).toBe("Order 2");
+    });
+
+    test("the nested group border follows the theme token", () => {
+        const leaf = { kind: "null" as const, ref: { column: "ts" } };
+        setup({
+            restore: {
+                key: 1,
+                request: {
+                    table: "telemetry",
+                    select: [{ kind: "column", ref: { column: "ts" } }],
+                    where: { kind: "and", args: [{ kind: "or", args: [leaf, leaf] }, leaf] },
+                },
+            },
+        });
+        const groups = screen.getAllByTestId("data-catalog-condition-group");
+        expect((groups[1] as HTMLElement).style.borderLeft).not.toContain("#8d99a8");
+        expect((groups[1] as HTMLElement).style.borderLeft).toContain("2px solid");
     });
 
     test("names its controls", () => {
