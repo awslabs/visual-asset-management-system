@@ -37,6 +37,7 @@ from catalogConstants import ITEM_STATUS_OK
 from catalogWrites import WriteRecord, catalog_stamp
 
 FILE_RECORD_PREFIX = "FILE#"
+UNFIT_IN_PLACE_REASONS = ("inPlaceHeaderMismatch", "schemaIncompatible")
 STATE_CURRENT = "current"
 ROW_PAGES_LIMIT = 100000
 
@@ -150,6 +151,25 @@ def _replaced_keys(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[s
     return replaced
 
 
+def unfit_in_place_keys(items: List[Dict[str, Any]], file_rows: Dict[str, List[Dict[str, Any]]]) -> Dict[str, str]:
+    """``{relativeFileKey: versionId}`` of ``inPlace`` files this run checked and found unreadable in their live version
+    (a header, key set or schema the table no longer reads: ``inPlaceHeaderMismatch``, ``schemaIncompatible``) that
+    still have a ``current`` ``FILE#`` row at another version (live smoke H, D10). An ``inPlace`` table reads the live
+    object, so the older version's row no longer describes anything the table holds; the failed version gets a
+    ``FAILED#`` marker, not a row. An extract table keeps the older version's parts until a run replaces them, so
+    only ``inPlaceCheck`` items count."""
+    unfit: Dict[str, str] = {}
+    for item in items:
+        if (item.get("status") != "failed" or item.get("mode") != "inPlaceCheck"
+                or item.get("reason") not in UNFIT_IN_PLACE_REASONS):
+            continue
+        key, version = item["relativeFileKey"], item.get("versionId")
+        if any(row.get("state", STATE_CURRENT) == STATE_CURRENT and str(row.get("recordKey", "")).startswith(
+                FILE_RECORD_PREFIX) and row.get("versionId") != version for row in file_rows.get(key, [])):
+            unfit[key] = version
+    return unfit
+
+
 def _count_parts(s3: Any, bucket: str, folder: Optional[str]) -> int:
     if not folder:
         return 0
@@ -258,10 +278,11 @@ def _prepare_commit(plan: CommitPlan, clients: Dict[str, Any], run: Dict[str, An
     new_rows = [item["fileIndexRow"] for item in items if item.get("fileIndexRow")]
     index_write, index_rows = fileIndex.merge_file_index_streaming(
         s3, bucket, index_previous if index_previous != index_folder else None, index_folder, removed,
-        replaced_files, new_rows, stamp)
+        replaced_files | set(unfit_in_place_keys(items, file_rows)), new_rows, stamp)
     _purge(s3, bucket, index_folder, [index_write], execution_id)
     plan.file_index = {"location": index_folder, "previousLocation": index_previous, "write": index_write,
-                       "rows": index_rows, "removed": sorted(removed), "replaced": sorted(replaced_files),
+                       "rows": index_rows, "removed": sorted(removed),
+                       "replaced": sorted(replaced_files | set(unfit_in_place_keys(items, file_rows))),
                        "newRows": new_rows}
     plan.failed_rows, plan.failed_overflow = failed_markers(items, file_rows, schema.get("schemaHash", ""),
                                                             _now_iso())

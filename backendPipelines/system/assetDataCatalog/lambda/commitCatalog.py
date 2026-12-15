@@ -796,6 +796,14 @@ class _Commit:
                 elif record_key.startswith("FAILED#"):
                     # The marker of this version, or of an older one this run replaced: the file is catalogued now.
                     rows.failed_delete_keys.append(record_key)
+        # An inPlace file whose live version no longer reads (D10): the older version's row is superseded too, so no
+        # row stays current for a version the table does not read, and none outlives that version's deletion.
+        for key, version in catalogCommit.unfit_in_place_keys(kept, file_rows).items():
+            for row in file_rows.get(key, []):
+                record_key = str(row.get("recordKey", ""))
+                if (record_key.startswith("FILE#") and row.get("versionId") != version
+                        and row.get("state", "current") == "current" and record_key not in rows.superseded_file_keys):
+                    rows.superseded_file_keys.append(record_key)
         for refresh in hint_refresh:
             rows.hint_refresh.append(refresh)
         if plan is not None:
