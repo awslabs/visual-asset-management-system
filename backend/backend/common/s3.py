@@ -1398,14 +1398,19 @@ EXECUTABLE_SIGNATURES = (
 )
 
 
-def hasExecutableSignature(header: bytes) -> bool:
-    """True when the leading bytes of an object are a DOS/PE, ELF, Mach-O or Java class header."""
+def hasExecutableSignature(header: bytes, size: float = float("inf")) -> bool:
+    """True when the leading bytes of an object are a DOS/PE, ELF, Mach-O or Java class header.
+
+    size is the object length; it defaults to unbounded so an unknown length fails closed.
+    """
     if header.startswith(EXECUTABLE_SIGNATURES):
         return True
-    # DOS stub: "MZ" plus an e_lfanew offset (bytes 60-63) that points past the DOS header to a
-    # PE, NE or LE header, so a text file that merely begins with the letters MZ is not refused.
+    # DOS stub: "MZ" plus an e_lfanew offset (bytes 60-63) that points past the DOS header, inside
+    # the file, to a PE, NE or LE header. No upper bound on the offset itself: a header placed far
+    # into the file is still a PE. A text file that begins with MZ has ASCII bytes there, an offset
+    # far beyond its length, so it is not refused.
     if header[:2] == b"MZ" and len(header) >= EXECUTABLE_SIGNATURE_READ_BYTES:
-        return 64 <= int.from_bytes(header[60:64], "little") <= 0x10000
+        return 64 <= int.from_bytes(header[60:64], "little") < size
     return False
 
 
@@ -1417,7 +1422,8 @@ def uploadHeaderIsExecutable(bucket: str, key: str) -> bool:
     """
     try:
         head = s3_asset_client.head_object(Bucket=bucket, Key=key)
-        if head.get('ContentLength', 1) <= 0:
+        size = head.get('ContentLength', float("inf"))
+        if size <= 0:
             return False
         header = s3_asset_client.get_object(
             Bucket=bucket, Key=key, Range=f"bytes=0-{EXECUTABLE_SIGNATURE_READ_BYTES - 1}"
@@ -1425,7 +1431,7 @@ def uploadHeaderIsExecutable(bucket: str, key: str) -> bool:
     except Exception as e:
         logger.error(f"Could not read the header of upload {key}: {e}")
         return True
-    if hasExecutableSignature(header):
+    if hasExecutableSignature(header, size):
         logger.error(f"Executable file signature detected in upload: {key}")
         return True
     return False

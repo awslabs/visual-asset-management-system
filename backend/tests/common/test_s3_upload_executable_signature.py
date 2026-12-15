@@ -21,7 +21,7 @@ _MODULE_PATH = os.path.join(
     os.path.dirname(__file__), "..", "..", "backend", "common", "s3.py"
 )
 
-PE_HEADER = b"MZ" + b"\x90" * 58 + (128).to_bytes(4, "little") + b"\x00" * 64
+PE_HEADER = b"MZ" + b"\x90" * 58 + (128).to_bytes(4, "little") + b"\x00" * 68
 
 
 def _load(client):
@@ -103,3 +103,22 @@ def test_only_the_named_key_is_read_never_a_sibling():
     _load(client)("b", "temp/a")
     assert client.head_object.call_args.kwargs["Key"] == "temp/a"
     client.list_objects_v2.assert_not_called()
+
+
+def _mz(offset):
+    return b"MZ" + b"\x00" * 58 + offset.to_bytes(4, "little") + b"\x00" * 64
+
+
+@pytest.mark.parametrize("offset,length", [(0x20000, 0x20100), (0x10001, 0x20000), (0xFFFFFFF0, 2**32 + 1)])
+def test_pe_header_far_into_the_file_is_refused(offset, length):
+    assert _load(_client(_mz(offset), length=length))("b", "temp/a.dat") is True
+
+
+def test_mz_offset_beyond_the_file_is_not_a_pe():
+    assert _load(_client(_mz(0x20000)))("b", "temp/a.dat") is False
+
+
+def test_mz_file_with_unknown_length_fails_closed():
+    client = _client(_mz(0x20000))
+    client.head_object.return_value = {"ContentType": "application/octet-stream"}
+    assert _load(client)("b", "temp/a.dat") is True
