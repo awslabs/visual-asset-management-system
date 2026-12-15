@@ -71,6 +71,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines** The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step wrote, fails the step with a message saying the file is not an asset file yet and has no viewer data location, instead of `ValueError: not enough values to unpack` in `constructPipeline`. ([#2700](https://github.com/awslabs/visual-asset-management-system/issues/2700))
 -   **CDK** With provisioned Amazon OpenSearch Service, the deploy-time custom resource that creates the OpenSearch service-linked role is granted `iam:CreateServiceLinkedRole` only for the OpenSearch service principal (`iam:AWSServiceName` condition), so the shared custom resource role cannot create other service-linked roles.
 -   **Web** The file versions table's Download, View and Revert To are icon buttons in each row, so the table fits a laptop-width window and the actions stay readable; at about 1280 px their text labels wrapped one letter per line. Each action is still disabled for the same reasons, and still says why. ([#2322](https://github.com/awslabs/visual-asset-management-system/issues/2322))
+-   **Audit** Audit log search and its export show the reason of a denied file upload recorded during an API request, where the reason was empty. Such a record carries its reason as `uploadDeniedReason` and no `reason` key, and the search read `uploadDeniedReason` only from records without the audit contract keys.
 
 ### Chores
 
