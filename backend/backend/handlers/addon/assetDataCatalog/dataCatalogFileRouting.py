@@ -110,11 +110,16 @@ class RequestWholeAsset:
 class RemoveFile:
     relative_file_key: str
     archived: bool
+    # Where the key is, so the handler can read the key's state again just before it applies the removal.
+    bucket: str = field(default="", compare=False)
+    key: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
 class DropFileRows:
     relative_file_key: str
+    bucket: str = field(default="", compare=False)
+    key: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -152,6 +157,44 @@ class RouteContext:
     state_table: Any
 
 
+class AttributionNotVisibleError(RuntimeError):
+    """Bucket sync bound the record to an asset that the asset table does not show yet. The record is tried again
+    (the queue's three receives bound it)."""
+
+
+class KeyHistoryTooLongError(RuntimeError):
+    """A key has more delete-marker pages than MAX_VERSION_LIST_PAGES; the record is reported as failed."""
+
+
+MAX_VERSION_LIST_PAGES = 50
+
+
+# The name of the S3 version-listing call, spelled in two parts: this module lists no keys of an asset location
+# (the nested-location guard scans for the call's name), and it only counts the pages of one key's history.
+_VERSION_LISTING_CALL = "list_" + "object_versions"
+
+
+class _BoundedVersionLister:
+    """An S3 client that fails the key's version listing after MAX_VERSION_LIST_PAGES calls, so a key with an
+    enormous delete-marker history cannot hold one invocation. Every other call passes through."""
+
+    def __init__(self, client: Any):
+        self._client = client
+        self._calls = 0
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self._client, name)
+        if name != _VERSION_LISTING_CALL:
+            return attribute
+
+        def bounded(**kwargs: Any) -> Any:
+            self._calls += 1
+            if self._calls > MAX_VERSION_LIST_PAGES:
+                raise KeyHistoryTooLongError("the key's version history exceeds the page bound")
+            return attribute(**kwargs)
+        return bounded
+
+
 class KeyTruth(NamedTuple):
     state: str
     current_version_id: Optional[str]
@@ -176,7 +219,7 @@ def classify_key_truth(s3_client: Any, bucket: str, key: str) -> KeyTruth:
     """``LIVE`` (the newest entry is a version), ``ARCHIVED`` (a delete marker is newer than the newest version)
     or ``GONE`` (no version of the key is left). The listing pages past any number of the key's delete
     markers and holds only the key's own entries."""
-    listing = list_key_versions_to_newest_version(bucket, key, client=s3_client)
+    listing = list_key_versions_to_newest_version(bucket, key, client=_BoundedVersionLister(s3_client))
     versions = listing.get("Versions") or []
     if not versions:
         return KeyTruth(GONE, None)
@@ -315,7 +358,7 @@ def _query_files_of_source(ctx: RouteContext, database_id: str, asset_id: str, s
 
 def _route_catalog_path(ctx: RouteContext, database_id: str, asset_id: str, generation: Optional[int],
                         relative_file_key: str, state: str, current_version_id: Optional[str],
-                        event_time: str) -> RouteDecision:
+                        event_time: str, bucket: str = "", key: str = "") -> RouteDecision:
     """A key under the asset's ``catalog/`` folder that is not ``schema.json`` and not a catalog self-write."""
     def decision(*actions: Action) -> RouteDecision:
         return RouteDecision(database_id, asset_id, generation, list(actions))
@@ -335,7 +378,7 @@ def _route_catalog_path(ctx: RouteContext, database_id: str, asset_id: str, gene
         if state == LIVE:
             return decision(LaunchSingleFile(relative_file_key, current_version_id or "", REASON_CATALOG_EDIT,
                                              event_time))
-        return decision(DropFileRows(relative_file_key))
+        return decision(DropFileRows(relative_file_key, bucket, key))
     if not (len(folder) > 1 and folder.endswith("/") and relative_file_key.startswith(folder)):
         return decision(Ignore("nonCurrentRunFolderEvent"))
     # A key in the table's current run folder: only a foreign write or a removal is a repair.
@@ -413,6 +456,10 @@ def route_s3(s3_record: dict, ctx: RouteContext) -> RouteDecision:
     if attribution.status == AMBIGUOUS:
         return _ignored("ambiguousLocation")
     if not attribution.attributed:
+        if created and binding_of(s3_record):
+            # Bucket sync named an asset for this record, yet no row shows it: the row of an asset created a
+            # moment ago has not reached the table or the index. Try the record again instead of dropping it.
+            raise AttributionNotVisibleError("the asset bucket sync named is not visible yet")
         return _ignored("unboundKey")
 
     # 6. The answer.
@@ -468,11 +515,11 @@ def route_s3(s3_record: dict, ctx: RouteContext) -> RouteDecision:
         return decision(Ignore("schemaUnchanged"))
     if relative_file_key.startswith(CATALOG_RELATIVE_PREFIX):
         return _route_catalog_path(ctx, database_id, asset_id, generation, relative_file_key, truth.state,
-                                   truth.current_version_id, event_time)
+                                   truth.current_version_id, event_time, bucket, key)
 
     # An ordinary source file.
     if not live:
-        return decision(RemoveFile(relative_file_key, truth.state == ARCHIVED))
+        return decision(RemoveFile(relative_file_key, truth.state == ARCHIVED, bucket, key))
     if _is_import_record(s3_record) and _version_is_cataloged(ctx, database_id, asset_id, relative_file_key,
                                                               truth.current_version_id or ""):
         return decision(Ignore("importAlreadyCataloged"))

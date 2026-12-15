@@ -116,6 +116,19 @@ def _audit(operation: str, database_id: str, asset_id: str, file_path: Any = Non
                file_path=file_path, details={"operation": operation})
 
 
+def _removal_state(clients: FileSyncClients, action: Any, counts: Dict[str, int]) -> Any:
+    """Whether the removal is applied as archived (True), as gone (False), or not at all (None). The state of the
+    key is read again here, because the queue is not ordered and a restore or re-upload may have landed since the
+    record was routed; a key that is live again keeps its rows."""
+    if not action.bucket or not action.key:
+        return getattr(action, "archived", False)
+    truth = dataCatalogFileRouting.classify_key_truth(clients.s3, action.bucket, action.key)
+    if truth.state == dataCatalogFileRouting.LIVE:
+        counts["removalSupersededByLive"] = counts.get("removalSupersededByLive", 0) + 1
+        return None
+    return truth.state == dataCatalogFileRouting.ARCHIVED
+
+
 def _apply(decision: RouteDecision, identifier: str, clients: FileSyncClients,
            launch_ctx: dataCatalogLaunches.LaunchContext, work: "OrderedDict[Tuple[str, str], _AssetWork]",
            counts: Dict[str, int]) -> None:
@@ -141,13 +154,18 @@ def _apply(decision: RouteDecision, identifier: str, clients: FileSyncClients,
             if outcome in (dataCatalogState.SENT, dataCatalogState.SENT_UNRECORDED):
                 _audit(OPERATION_WHOLE_ASSET, database_id, asset_id)
         elif isinstance(action, RemoveFile):
+            archived = _removal_state(clients, action, counts)
+            if archived is None:
+                continue
             dataCatalogFileRouting.apply_file_removal(clients.state_table, database_id, asset_id,
-                                                      action.relative_file_key, action.archived, launch_ctx.now)
+                                                      action.relative_file_key, archived, launch_ctx.now)
             _audit(OPERATION_REMOVE_FILE, database_id, asset_id, action.relative_file_key)
             entry = work.setdefault((database_id, asset_id), _AssetWork(decision.generation))
             entry.removals.add(action.relative_file_key)
             entry.removal_records.add(identifier)
         elif isinstance(action, DropFileRows):
+            if _removal_state(clients, action, counts) is None:
+                continue
             dataCatalogFileRouting.apply_file_removal(clients.state_table, database_id, asset_id,
                                                       action.relative_file_key, False, launch_ctx.now)
             _audit(OPERATION_DROP_FILE_ROWS, database_id, asset_id, action.relative_file_key)
@@ -169,7 +187,6 @@ def _apply(decision: RouteDecision, identifier: str, clients: FileSyncClients,
 
 def _prune(clients: FileSyncClients, work: "OrderedDict[Tuple[str, str], _AssetWork]",
            failures: Set[str]) -> None:
-    function_name = os.environ["ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME"]
     for (database_id, asset_id), entry in work.items():
         calls: List[Tuple[str, dict, Set[str]]] = []
         if entry.removals:
@@ -183,6 +200,9 @@ def _prune(clients: FileSyncClients, work: "OrderedDict[Tuple[str, str], _AssetW
                 "generationSeen": entry.generation}, entry.restore_records))
         for operation, payload, records in calls:
             try:
+                # Read here, not at import or at the top of the invocation: a deployment without the prune
+                # function fails only the records that need it.
+                function_name = os.environ["ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME"]
                 dataCatalogFileRouting.invoke_prune(clients.lambda_client, function_name, payload)
                 _audit(operation, database_id, asset_id)
             except Exception as error:  # noqa: BLE001 - every contributing record is redelivered
@@ -203,12 +223,25 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Dict[str, A
     failures: Set[str] = set()
     counts: Dict[str, int] = {}
     work: "OrderedDict[Tuple[str, str], _AssetWork]" = OrderedDict()
-    order: List[str] = []
+    order: List[str] = [batch_item_identifier(r) for r in ((event.get("Records") or []) if isinstance(event, dict) else [])]
 
-    for sqs_record, kind, payload in iter_units(event):
+    units = []
+    for sqs_record in (event.get("Records") or []) if isinstance(event, dict) else []:
+        # One record at a time: a body the envelope walker cannot read (a `Records` that is not a list, say) fails
+        # that record, not the whole batch.
+        try:
+            units.extend(iter_units({"Records": [sqs_record]}))
+        except Exception as error:  # noqa: BLE001
+            logger.error(f"Record {batch_item_identifier(sqs_record) or '(no id)'} could not be read: "
+                         f"{exception_log_summary(error)}")
+            failures.add(batch_item_identifier(sqs_record))
+    # A standard queue does not keep time order. Within one batch the S3 events run in event-time order (stable
+    # for equal times), so a removal never overtakes the write that followed it.
+    units.sort(key=lambda unit: str((unit[2] or {}).get("eventTime") or "") if unit[1] == KIND_S3 else "")
+    for sqs_record, kind, payload in units:
         identifier = batch_item_identifier(sqs_record)
-        if identifier not in order:
-            order.append(identifier)
+        sent_at = (sqs_record.get("attributes") or {}).get("SentTimestamp")
+        launch_ctx.delivery_key = f"{identifier}:{sent_at}" if identifier and sent_at else ""
         if kind == KIND_DECODE_FAILURE:
             logger.error(f"Record {identifier or '(no id)'} could not be decoded")
             failures.add(identifier)

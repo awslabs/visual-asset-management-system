@@ -118,6 +118,17 @@ Five alarms have no action: VAMS has no notification topic, so an operator attac
 | `assetDataCatalogAssetSyncRecursionDropped`  | `RecursiveInvocationsDropped` of `assetDataCatalogAssetSync` |
 | `assetDataCatalogReconcileSweepErrors`       | `Errors` of `assetDataCatalogReconcileSweep`                 |
 
+### Audit actions of the functions
+
+The functions that act without an API request record system actions in the audit log (`ADDON_AUDIT_SYSTEM_ACTIONS`).
+
+| Action                     | Entity type | Recorded by          | Details                                                                                                                         |
+| -------------------------- | ----------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `assetDataCatalogLaunch`   | `execution` | the catalog launcher | `result`: `launched`, `deferred`, `waited`, `dropped` or `rejected`                                                             |
+| `assetDataCatalogFileSync` | `file`      | the file subscriber  | `operation`: `launch`, `wholeAssetRun`, `removeFile`, `dropFileRows`, `markCoverageCheckDue`, `removeFiles`, `restoreFileIndex` |
+
+A write that was not applied (an ignored event, a duplicate or an absorbed launch) records nothing.
+
 ### API routes
 
 The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). In this release the asset status, asset schema, asset reprocess and database schema routes, the two query-start routes and the query status and cancel route answer; the query results and resolve routes answer 404 to a caller who holds the route (and 403 to one who does not) until their handlers ship. The permission templates for the routes are described in the [user guide](user-guide.md).
