@@ -1893,6 +1893,15 @@ export function getConfig(app: cdk.App): Config {
                 `download, stream, upload and export requests that return a presigned URL fail.`
         );
     }
+    if (Number(config.app.authProvider.presignedUrlTimeoutSeconds) < 300) {
+        console.warn(
+            `Configuration Warning: app.authProvider.presignedUrlTimeoutSeconds is ${presignedUrlTimeout} s. Presigned URLs ` +
+                "are bearer credentials, so a short lifetime is a valid choice, but below 300 s dataset-mode viewers re-mint " +
+                "their links more often than every 4 minutes (in bulk-download calls of at most 1,500 files each). At any " +
+                "lifetime, a viewer session, video seek or multipart upload that runs longer than the lifetime fails once its " +
+                "links expire and needs a reload or restart."
+        );
+    }
 
     config.app.useFips = resolveConfigBool(
         "useFips",

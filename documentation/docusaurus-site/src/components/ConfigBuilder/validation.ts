@@ -3554,6 +3554,25 @@ const CORE_RULES: Rule[] = [
             "app.authProvider.presignedUrlTimeoutSeconds should be a whole number of seconds between 1 and 604800 (7 days, the longest an Amazon S3 presigned URL can be signed for). With another value the presigned URLs VAMS returns for downloads, streams, uploads and exports fail.",
     },
 
+    // ----- Dataset-mode viewers re-mint short links often
+    // (config.ts: "presignedUrlTimeoutSeconds is ... s. Presigned URLs are bearer credentials") -----
+    {
+        id: "presigned-url-timeout-dataset-warn",
+        severity: "warning",
+        fieldPaths: ["app.authProvider.presignedUrlTimeoutSeconds"],
+        appliesWhen: (c) => {
+            const t = g(c, "app.authProvider.presignedUrlTimeoutSeconds");
+            if (!t) return false;
+            return Number(t) < 300;
+        },
+        message:
+            "app.authProvider.presignedUrlTimeoutSeconds is below 300 s. Presigned URLs are bearer credentials, so a short " +
+            "lifetime is a valid choice, but below 300 s dataset-mode viewers re-mint their links more often than every " +
+            "4 minutes (in bulk-download calls of at most 1,500 files each). At any lifetime, a viewer session, video seek " +
+            "or multipart upload that runs longer than the lifetime fails once its links expire and needs a reload or " +
+            "restart.",
+    },
+
     // ----- Cognito token timeout
     // (config.ts: "credTokenTimeoutSeconds should be a whole") -----
     {
