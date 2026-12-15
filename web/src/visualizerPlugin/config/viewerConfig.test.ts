@@ -570,3 +570,11 @@ describe("datasetMode blocks", () => {
         });
     });
 });
+
+describe("robotics-data-viewer dataset mode", () => {
+    it('carries datasetMode {enabled: true, maxFiles: 100} and keeps ["ALLOWUNSAFEEVAL"]', () => {
+        const robotics = byId("robotics-data-viewer");
+        expect(robotics.datasetMode).toEqual({ enabled: true, maxFiles: 100 });
+        expect(robotics.featuresEnabledRestriction).toEqual(["ALLOWUNSAFEEVAL"]);
+    });
+});

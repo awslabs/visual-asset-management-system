@@ -458,6 +458,10 @@
                 "basePath": "/viewers/robotics/index.html",
                 "maxWholeFileBytes": 1073741824
             },
+            "datasetMode": {
+                "enabled": true,
+                "maxFiles": 100
+            },
             "enabled": true
         },
         {

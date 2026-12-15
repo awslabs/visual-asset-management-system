@@ -14,12 +14,14 @@
  * iframe `src` (see roboticsDeepLink.ts), and none is ever logged.
  */
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Alert from "@cloudscape-design/components/alert";
 import Spinner from "@cloudscape-design/components/spinner";
 import { downloadAsset } from "../../../services/APIService";
 import { downloadStatusMessage } from "../../core/streamFailure";
-import { ViewerPluginProps } from "../../core/types";
+import { FileInfo, ViewerPluginProps } from "../../core/types";
+import { datasetEntryKey, useDatasetUrls } from "../../core/useDatasetUrls";
+import { URL_EXPIRED_MESSAGE_TYPE } from "../../../../customInstalls/robotics/overlay/vamsSourceSafety";
 import {
     buildDeepLink,
     checkSelection,
@@ -27,6 +29,7 @@ import {
     maxWholeFileBytes,
     roboticsBasePath,
     wholeFileOverLimitMessage,
+    type RoboticsSource,
 } from "./roboticsDeepLink";
 import styles from "./RoboticsDataViewer.module.css";
 
@@ -61,7 +64,219 @@ const describeFailure = (status: unknown, message: unknown): string =>
             : "The file could not be prepared for viewing."
     );
 
-const RoboticsDataViewerComponent: React.FC<ViewerPluginProps> = ({
+/** Shown after a dataset reload that replaced expired links. */
+export const ROBOTICS_RELOAD_NOTICE =
+    "The links to these files expired, so the viewer reloaded them. Playback restarted from the beginning.";
+
+/**
+ * Whether a window message is the framed app's "links expired" notice: from this page's own origin
+ * and from the app's frame, and of the expected type. Anything else is ignored.
+ */
+export function isRoboticsUrlExpiredMessage(
+    event: MessageEvent,
+    frame: Window | null | undefined
+): boolean {
+    return (
+        !!frame &&
+        event.origin === window.location.origin &&
+        event.source === frame &&
+        (event.data as { type?: unknown } | null)?.type === URL_EXPIRED_MESSAGE_TYPE
+    );
+}
+
+/**
+ * Dataset mode: the dataset's files open in one app session, their links minted in bulk by
+ * `useDatasetUrls`. The deep link is built once at open (a timer re-mint never changes `src`); when
+ * the app reports that its links expired, the files are re-reported, re-minted and the frame is
+ * reloaded, restarting playback from the beginning (no playback time is passed to the app).
+ */
+const DatasetRoboticsViewer: React.FC<ViewerPluginProps> = ({ datasetFiles, customParameters }) => {
+    const basePath = roboticsBasePath(customParameters);
+    const maxBytes = maxWholeFileBytes(customParameters);
+    const files: FileInfo[] = useMemo(() => datasetFiles ?? [], [datasetFiles]);
+    const urls = useDatasetUrls(files);
+    const urlsRef = useRef(urls);
+    urlsRef.current = urls;
+    const signature = files.map(datasetEntryKey).join("\u0001");
+
+    const [phase, setPhase] = useState<Phase>("preparing");
+    const [message, setMessage] = useState<string | null>(null);
+    const [iframeSrc, setIframeSrc] = useState<string | null>(null);
+    const [reloaded, setReloaded] = useState(false);
+    const frameRef = useRef<HTMLIFrameElement>(null);
+    const inFrame = useRef<Map<string, string>>(new Map());
+    const sourceRef = useRef<RoboticsSource | null>(null);
+
+    /** Builds the deep link from every file that has a link; returns false when none has. */
+    const open = useCallback(
+        async (source: RoboticsSource, isCancelled: () => boolean): Promise<boolean> => {
+            const api = urlsRef.current;
+            const minted = await Promise.all(files.map((file) => api.getUrl(file)));
+            if (isCancelled()) return false;
+            const opened: string[] = [];
+            inFrame.current = new Map();
+            files.forEach((file, i) => {
+                const url = minted[i];
+                if (url) {
+                    opened.push(url);
+                    inFrame.current.set(datasetEntryKey(file), url);
+                }
+            });
+            if (opened.length === 0) return false;
+            setIframeSrc(buildDeepLink(basePath, source, opened, maxBytes));
+            return true;
+        },
+        [files, basePath, maxBytes]
+    );
+
+    useEffect(() => {
+        let cancelled = false;
+        setIframeSrc(null);
+        setMessage(null);
+        setReloaded(false);
+        const check = checkSelection(files.map((file) => file.key));
+        if (!check.ok) {
+            setMessage(check.message);
+            setPhase("failed");
+            return;
+        }
+        if (check.source === "vams-download") {
+            const overLimit = wholeFileOverLimitMessage(
+                files.map((file) => ({ name: fileNameOf(file.key), size: file.size })),
+                maxBytes
+            );
+            if (overLimit) {
+                setMessage(overLimit);
+                setPhase("failed");
+                return;
+            }
+        }
+        sourceRef.current = check.source;
+        setPhase("preparing");
+        open(check.source, () => cancelled)
+            .then((ok) => {
+                if (cancelled) return;
+                if (ok) setPhase("loading");
+                else {
+                    setMessage("None of the selected files could be prepared for viewing.");
+                    setPhase("failed");
+                }
+            })
+            .catch(() => {
+                if (cancelled) return;
+                setMessage("The files could not be prepared for viewing.");
+                setPhase("failed");
+            });
+        return () => {
+            cancelled = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [signature, basePath, maxBytes]);
+
+    useEffect(() => {
+        const onMessage = (event: MessageEvent) => {
+            if (!isRoboticsUrlExpiredMessage(event, frameRef.current?.contentWindow)) return;
+            const source = sourceRef.current;
+            if (!source) return;
+            const api = urlsRef.current;
+            const current = inFrame.current;
+            void (async () => {
+                await Promise.all(
+                    files.map((file) => api.reportExpired(file, current.get(datasetEntryKey(file))))
+                );
+                // A file the hook now holds as unavailable keeps its text; the frame stays as it is.
+                if (
+                    files.some(
+                        (file) =>
+                            current.has(datasetEntryKey(file)) &&
+                            api.status(file).state === "unavailable"
+                    )
+                )
+                    return;
+                if (await open(source, () => false)) {
+                    setReloaded(true);
+                    setPhase("loading");
+                }
+            })();
+        };
+        window.addEventListener("message", onMessage);
+        return () => window.removeEventListener("message", onMessage);
+    }, [files, open]);
+
+    const unavailable = files.flatMap((file) => {
+        const status = urls.status(file);
+        return status.state === "unavailable"
+            ? [
+                  {
+                      key: datasetEntryKey(file),
+                      text: `${file.filename} could not be opened: ${status.reason}`,
+                  },
+              ]
+            : [];
+    });
+
+    return (
+        <div className={styles.container}>
+            {iframeSrc !== null && reloaded && (
+                <div className={styles.banner}>
+                    <Alert type="info">{ROBOTICS_RELOAD_NOTICE}</Alert>
+                </div>
+            )}
+            {iframeSrc !== null && unavailable.length > 0 && (
+                <div className={styles.banner} data-testid="robotics-viewer-file-errors">
+                    <Alert type="warning" header="Some files could not be opened">
+                        <ul className={styles.fileErrors}>
+                            {unavailable.map((entry) => (
+                                <li key={entry.key}>{entry.text}</li>
+                            ))}
+                        </ul>
+                    </Alert>
+                </div>
+            )}
+            <div className={styles.frameArea}>
+                {iframeSrc && (
+                    <iframe
+                        key={iframeSrc}
+                        ref={frameRef}
+                        title="Robotics Data Viewer (Lichtblick)"
+                        src={iframeSrc}
+                        className={styles.iframe}
+                        allow="fullscreen"
+                        data-testid="robotics-viewer-iframe"
+                        onLoad={() => setPhase("ready")}
+                    />
+                )}
+                {phase !== "ready" && (
+                    <div className={styles.overlay}>
+                        {phase === "failed" ? (
+                            <div role="alert" data-testid="robotics-viewer-error">
+                                <div>{message}</div>
+                                {unavailable.length > 0 && (
+                                    <ul className={styles.fileErrors}>
+                                        {unavailable.map((entry) => (
+                                            <li key={entry.key}>{entry.text}</li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
+                        ) : (
+                            <>
+                                <Spinner size="large" />
+                                <div>
+                                    {phase === "preparing"
+                                        ? "Preparing files..."
+                                        : "Loading the Robotics Data Viewer..."}
+                                </div>
+                            </>
+                        )}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+};
+
+const SingleRoboticsViewer: React.FC<ViewerPluginProps> = ({
     assetId,
     databaseId,
     assetKey,
@@ -268,5 +483,8 @@ const RoboticsDataViewerComponent: React.FC<ViewerPluginProps> = ({
         </div>
     );
 };
+
+const RoboticsDataViewerComponent: React.FC<ViewerPluginProps> = (props) =>
+    props.datasetMode ? <DatasetRoboticsViewer {...props} /> : <SingleRoboticsViewer {...props} />;
 
 export default RoboticsDataViewerComponent;

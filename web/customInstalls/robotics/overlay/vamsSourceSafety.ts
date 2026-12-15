@@ -13,6 +13,48 @@
  * size limit before it reads the body.
  */
 
+/** The message type the overlay posts to the same-origin parent when a read was refused (403): the
+ *  presigned links expired. It carries no payload and no URL. */
+export const URL_EXPIRED_MESSAGE_TYPE = "vams-robotics-url-expired";
+
+const FORBIDDEN_READ_PATTERN = /(?:status code:\s*|with status\s+)403\b/i;
+
+/**
+ * Whether an upstream read error (or alert) reports an HTTP 403, in the two texts the upstream
+ * readers use ("... Status code: 403", "GET <url> failed with status 403"). Accepts an Error, a
+ * string, or an alert object with `message` or `error`.
+ */
+export function isForbiddenReadError(error: unknown): boolean {
+    let text = "";
+    if (typeof error === "string") {
+        text = error;
+    } else if (error instanceof Error) {
+        text = error.message;
+    } else if (error !== null && typeof error === "object") {
+        const candidate = error as { message?: unknown; error?: unknown };
+        if (typeof candidate.message === "string") text = candidate.message;
+        else if (candidate.error instanceof Error) text = candidate.error.message;
+        else if (typeof candidate.error === "string") text = candidate.error;
+    }
+    return FORBIDDEN_READ_PATTERN.test(text);
+}
+
+/**
+ * A function to call with every upstream read error: the first forbidden read posts one
+ * URL_EXPIRED_MESSAGE_TYPE message and the rest are ignored. One notifier serves one URL generation
+ * (a reload builds a new frame and so a new notifier).
+ */
+export function createUrlExpiryNotifier(
+    post: (message: { type: typeof URL_EXPIRED_MESSAGE_TYPE }) => void
+): (error: unknown) => void {
+    let notified = false;
+    return (error: unknown) => {
+        if (notified || !isForbiddenReadError(error)) return;
+        notified = true;
+        post({ type: URL_EXPIRED_MESSAGE_TYPE });
+    };
+}
+
 /** Replaces a signed URL that is not one of the selection's own (which become their file names). */
 export const REMOVED_URL = "[signed URL removed]";
 
