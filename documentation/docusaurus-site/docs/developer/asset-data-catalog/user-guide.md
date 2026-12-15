@@ -285,6 +285,12 @@ The status header shows the catalog status (Not enabled, Building, Ready, Failed
 
 **Reprocess** queues a catalog run for the asset. It is offered to a role whose permissions allow it and is greyed out, with the reason on hover, for any other. While the catalog is building, Reprocess is greyed out with the reason. A reprocess already waiting is reported as such, and the status keeps showing Building until the new run's result arrives, not the earlier build. If the request gets no reply, the tab says a reprocess may have been queued and reads the status once. While the catalog is building, the tab reads the status after 1, 2, 4 and 8 seconds, then every 10 seconds, for up to 2 minutes, and then offers **Refresh**. A failed read keeps the last status on screen with "Could not refresh". For an asset whose storage bucket is not connected the tab shows the status it last read and the reason in place of Reprocess, and does not poll.
 
+### The schema explorer and the query builder
+
+Under the status header (on the asset's Data tab) and on the database page, the **Tables** list shows each table with its columns, types, whether they may be empty, and their descriptions. Struct fields are listed under their column, to four levels. The `file_index` table is always listed. **Query this table** chooses the table the builder queries.
+
+The **Query** form builds a request from a table, a mode (rows, aggregate or files), columns, conditions (groups of all, any or none of the conditions), grouping, order and a limit. It sends the query DSL only, never a SQL string. Each condition offers only what the column's type allows. The **Request preview** describes the request in words and is not SQL. Integers are sent exactly, including those above 9007199254740991. The **Advanced (JSON)** section shows the request and accepts edits, and the form follows them. **Run** is greyed out, with the reason, for a role that may not start a query in the scope, while a request is invalid and while a query is running.
+
 ### The database page
 
 **Query this database** opens `/#/databases/<database id>/data-catalog`. The link shows only to a role that may open the page, and the page can also be opened by its URL. It has no navigation entry. With the add-on off the URL is not found. A role without the Data Catalog schema route sees a no-access panel and the page sends no Data Catalog request.

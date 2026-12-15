@@ -12,7 +12,11 @@ This section records the add-on's files in this directory, one line each.
 -   `constants.ts`: the switch reading, `FAILURE_REASON_TEXT`, poll timing, `DATA_CATALOG_API_ROUTES`, the web route and the messages.
 -   `dataCatalogStatusCache.ts`: the A1 body cache, the once-per-session route listing and the tab predicate.
 -   `DataCatalogTab.tsx`: the asset page's Data tab (status header, Reprocess, polling, empty state).
--   `DataCatalogPanel.tsx`: the table list the tab and the page both host. It adds no outer padding.
+-   `DataCatalogPanel.tsx`: the schema explorer beside the query builder, which the tab and the page both host. An asset scope reads its columns from A2, a database scope takes the tables of A5. It adds no outer padding.
+-   `dslTypes.ts`: the DSL types, `DSL_BOUNDS`, `parseColumnType`, `validateQuery`, `toRequestBody` (a `bigint` above 2^53 goes out through `JSON.rawJSON`), `parseQueryJson` and `FILE_INDEX_COLUMNS`. The backend model `backend/backend/models/addon/assetDataCatalog.py` is the authority for every bound.
+-   `dslPreview.ts`: the readable request preview (words and symbols, never SQL, never sent).
+-   `queryForm.ts`: the builder's form state; literals stay text until `formToRequest` parses them (`BigInt` for integers, never `Number`).
+-   `SchemaExplorer.tsx`, `QueryBuilder.tsx`: the table and column explorer, and the form that emits the DSL with its Run button. Run is gated by `DATA_CATALOG_API_ROUTES.assetQueries` or `.databaseQueries` through `useAllowedRoutes`.
 -   `RefreshFailedLine.tsx`: the "Could not refresh" line of a failed read.
 -   `pages/DatabaseDataCatalogPage.tsx`: the database page, opened from "Query this database". Its root is `<Box padding={{ top: "m", horizontal: "l" }}>` and its `h1` sits in a `TextContent` in its own `Grid` row.
 

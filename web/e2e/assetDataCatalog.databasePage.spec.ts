@@ -61,6 +61,24 @@ test.describe("Asset Data Catalog database page", () => {
         await expect(page.getByText("file_index").first()).toBeVisible({ timeout: 30_000 });
     });
 
+    test("shows the schema explorer and the query builder without running a query", async ({
+        page,
+    }) => {
+        const routes = await allowedApiRoutes(page);
+        test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
+        test.skip(
+            !routeAllowed(routes!, "GET", SCHEMA_ROUTE),
+            "This role has no Data Catalog schema route"
+        );
+        const id = await firstDatabaseId(page);
+        test.skip(!id, "No database is listed for this role");
+
+        await gotoFresh(page, `/#/databases/${encodeURIComponent(id!)}/data-catalog`);
+        test.skip(!(await pageAllowed(page, /data/i)), "This role may not open the page");
+        await expect(page.getByRole("button", { name: "Run" })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByText(/^Table: /).first()).toBeVisible();
+    });
+
     test("a role without the schema route gets the no-access panel", async ({ page }) => {
         const id = await firstDatabaseId(page);
         test.skip(!id, "No database is listed for this role");

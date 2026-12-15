@@ -25,6 +25,10 @@ import DataCatalogTab from "./DataCatalogTab";
 jest.mock("./api/assetDataCatalogAPIService", () => ({
     getAssetDataCatalogStatus: jest.fn(),
     reprocessAssetDataCatalog: jest.fn(),
+    getAssetDataCatalogSchema: jest.fn(async () => [
+        true,
+        { databaseId: "db1", assetId: "a1", schemaHash: null, tables: [] },
+    ]),
 }));
 jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
     useAllowedRoutes: jest.fn(),
@@ -150,7 +154,7 @@ describe("empty state", () => {
     test.each([
         ["only file_index", [{ table: "file_index", source: "extract" }]],
         ["no tables", []],
-    ])("ready with %s is an empty state, not an error", (_n, tables) => {
+    ])("ready with %s is an empty state, not an error", async (_n, tables) => {
         seed({ tables });
         renderTab();
         expect(screen.getByText("No data tables")).toBeTruthy();
@@ -159,7 +163,7 @@ describe("empty state", () => {
                 "This asset has no file that Asset Data Catalog reads as a table. The file_index table below lists its files and can be queried."
             )
         ).toBeTruthy();
-        expect(screen.getByText("file_index")).toBeTruthy();
+        expect((await screen.findAllByText("file_index")).length).toBeGreaterThan(0);
         expect(document.querySelector('[class*="awsui_type-error"]')).toBeNull();
     });
 });

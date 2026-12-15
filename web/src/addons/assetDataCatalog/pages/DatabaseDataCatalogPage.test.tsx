@@ -58,7 +58,7 @@ test("reads A5 once and shows the cataloged count and file_index", async () => {
     await settle();
     expect(mockSchema).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/4 assets in this database/)).toBeTruthy();
-    expect(screen.getByText("file_index")).toBeTruthy();
+    expect(screen.getAllByText("file_index").length).toBeGreaterThan(0);
 });
 
 test("a role without the schema route gets the no-access panel and no call", async () => {
