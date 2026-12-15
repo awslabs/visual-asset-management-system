@@ -201,7 +201,7 @@ class TestCopyFileHeadMiss:
 
     def test_unrelated_error_is_generic(self, monkeypatch):
         af = _load_asset_files()
-        s3 = _HeadRaises(_client_error("AccessDenied"))
+        s3 = _HeadRaises(_client_error("InternalError"))
         _patch_common(af, monkeypatch, s3, archived=False)
 
         with pytest.raises(af.VAMSGeneralErrorResponse) as exc:

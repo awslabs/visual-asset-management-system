@@ -17,7 +17,7 @@ from common.bucketOwnerMismatch import bucket_owner_mismatch_seen
 from customLogging.logger import safeLogger
 from models.common import VAMSGeneralErrorResponse
 
-logger = safeLogger(service_name="StorageAccessDenied")
+logger = safeLogger()
 
 STORAGE_ACCESS_DENIED_MESSAGE = (
     "The storage encryption key or bucket permission is not available. Contact an administrator.")
