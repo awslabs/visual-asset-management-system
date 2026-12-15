@@ -886,6 +886,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   The web build bundles older copies of the DOMPurify sanitizer inside third-party code, the Monaco editor and the robotics data viewer, than the release VAMS itself uses. The advisory they carry applies only with a sanitizer option that no built file sets. They are re-checked at the next viewer bundle scan.
 -   The NVIDIA Cosmos Transfer 2B model (`app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B`, off by default) was not run on a GPU for this release, because no GPU capacity was available for the test.
 -   Image to 3D: with a customer managed KMS key in the AWS China, AWS European Sovereign Cloud or ISO partitions, jobs cannot read the Hugging Face token and do not start. A fix is planned for a later release.
+-   The Image to 3D SAM 3D, Step1X-3D and TripoSR images in this release ship Pillow and Lightning versions that have published security advisories (for Pillow, among others the JPEG comment heap overflow, GHSA-g7cr-3p24-7wf7; for Lightning, unsafe checkpoint loading). The updated locks are on the development branch and planned for 2.7.1; Image to 3D is off by default (`app.pipelines.useImageTo3d.enabled`), so only deployments that enable it build these images.
 
 ### 2.6.9
 
