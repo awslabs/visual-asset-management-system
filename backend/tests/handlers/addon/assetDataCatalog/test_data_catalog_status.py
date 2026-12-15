@@ -62,16 +62,23 @@ def test_ended_and_stale_open_runs_are_not_building():
         assert st.catalog_status(record, True, now_epoch=NOW) == "ready"
 
 
-# F14 (smoke D6, add-on off then on): the Glue database is new, the record still says ``enabled``.
-@pytest.mark.parametrize("record, current, expected", [
-    ({"state": "enabled", "catalogInstanceId": "2026-01-01T00:00:00Z"}, "2026-02-01T00:00:00Z", "building"),
-    ({"state": "enabled", "catalogInstanceId": "2026-01-01T00:00:00Z"}, "2026-01-01T00:00:00Z", "ready"),
-    ({"state": "enabled"}, "2026-02-01T00:00:00Z", "ready"),  # stamped by no asset sync yet: not judged
-    ({"state": "enabled", "catalogInstanceId": "2026-01-01T00:00:00Z"}, None, "ready"),  # the database was not read
-    ({"state": "enabled", "catalogInstanceId": "2026-01-01T00:00:00Z", "failureReason": "DataCatalogCommitFailed"},
-     "2026-02-01T00:00:00Z", "failed"),
-    ({"state": "deregistered", "catalogInstanceId": "2026-01-01T00:00:00Z"}, "2026-02-01T00:00:00Z", "deregistered"),
+# F14 (smoke D6, add-on off then on): the Glue database is new, the record's last commit is in the old one.
+OLD, NEW = "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"
+
+
+@pytest.mark.parametrize("record, created, unreadable, expected", [
+    ({"state": "enabled", "lastCatalogCompletedAt": OLD}, NEW, False, "building"),
+    ({"state": "enabled", "lastCatalogCompletedAt": NEW}, NEW, False, "ready"),  # the healing run committed
+    ({"state": "enabled", "lastCatalogCompletedAt": NEW}, OLD, False, "ready"),
+    ({"state": "enabled"}, NEW, False, "ready"),  # no commit yet: no tables to lose
+    ({"state": "enabled", "lastCatalogCompletedAt": OLD}, None, False, "ready"),  # not asked
+    ({"state": "enabled", "lastCatalogCompletedAt": OLD}, None, True, "building"),  # asked and could not read
+    ({"state": "enabled"}, None, True, "ready"),
+    ({"state": "enabled", "lastCatalogCompletedAt": OLD, "failureReason": "DataCatalogCommitFailed"}, NEW, False,
+     "failed"),
+    ({"state": "deregistered", "lastCatalogCompletedAt": OLD}, NEW, False, "deregistered"),
 ])
-def test_an_enabled_record_of_another_glue_database_is_not_ready(record, current, expected):
-    assert st.catalog_status(record, True, now_epoch=NOW, current_instance_id=current) == expected
-    assert st.derive_catalog_status(record, True, NOW, current)[0] == expected
+def test_an_enabled_record_committed_before_the_glue_database_is_not_ready(record, created, unreadable, expected):
+    assert st.catalog_status(record, True, now_epoch=NOW, database_created_at=created,
+                             database_unreadable=unreadable) == expected
+    assert st.derive_catalog_status(record, True, NOW, created, unreadable)[0] == expected

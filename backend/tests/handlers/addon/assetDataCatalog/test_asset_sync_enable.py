@@ -247,14 +247,57 @@ def test_an_enabling_record_with_a_failure_is_checked_again_even_with_a_pending_
     assert enable.module.run_preflight.called and "failureReason" not in enable.record()
 
 
-def test_a_whole_asset_run_absorbed_by_the_launcher_state_is_reported_as_absorbed(enable):
-    """A pending run that has not planned yet absorbs the request even when the record carries no marker the
-    early exit reads (the pending attributes are set, the instance id differs)."""
+def test_a_run_recorded_for_another_glue_database_does_not_absorb_the_new_one(enable):
+    """M1: the pending marker names a run of the deleted database; the new instance id clears it and sends a new run."""
     enable.seed_record(state="enabling", generation=1, catalogInstanceId="2025-01-01T00:00:00Z",
-                       pendingWholeAssetRunId="r0", pendingWholeAssetReason="capabilityEnabled")
+                       pendingWholeAssetRunId="r0", pendingWholeAssetReason="capabilityEnabled",
+                       pendingSince="2026-11-07T09:00:00Z", plannedAt="2026-11-07T09:00:01Z")
     enable.script.listing = [page(ROOT + "raw/x.csv")]
+    assert enable.module.reconcile_asset("db1", "a1") == "launched"
+    record = enable.record()
+    assert record["catalogInstanceId"] == "2026-01-01T00:00:00Z" and "plannedAt" not in record
+    assert [reason for reason, _ in launches(enable)] == ["capabilityEnabled"]
+    assert record["pendingWholeAssetRunId"] == launches(enable)[0][1] != "r0"
+
+
+def test_a_lost_launch_message_is_sent_again_while_the_record_is_enabling(enable):
+    """M1: the marker was recorded and the send failed; the redelivery finds an old marker and sends the launch."""
+    enable.seed_record(state="enabling", generation=1, catalogInstanceId="2026-01-01T00:00:00Z",
+                       pendingWholeAssetRunId="r0", pendingWholeAssetReason="capabilityEnabled",
+                       pendingSince=w.iso_at(w.NOW - 600))
     assert enable.module.reconcile_asset("db1", "a1") == "absorbed"
-    assert launches(enable) == [] and enable.record()["catalogInstanceId"] == "2026-01-01T00:00:00Z"
+    assert launches(enable) == [("capabilityEnabled", "r0")]
+    assert enable.record()["generation"] == 1
+
+
+def test_a_fresh_pending_marker_is_not_sent_twice(enable):
+    enable.seed_record(state="enabling", generation=1, catalogInstanceId="2026-01-01T00:00:00Z",
+                       pendingWholeAssetRunId="r0", pendingWholeAssetReason="capabilityEnabled",
+                       pendingSince=w.iso_at(w.NOW - 10))
+    assert enable.module.reconcile_asset("db1", "a1") == "absorbed"
+    assert launches(enable) == []
+
+
+def test_a_planned_run_is_not_sent_again(enable):
+    enable.seed_record(state="enabling", generation=1, catalogInstanceId="2026-01-01T00:00:00Z",
+                       pendingWholeAssetRunId="r0", pendingWholeAssetReason="capabilityEnabled",
+                       pendingSince=w.iso_at(w.NOW - 600), plannedAt=w.iso_at(w.NOW - 500))
+    assert enable.module.reconcile_asset("db1", "a1") == "absorbed"
+    assert launches(enable) == []
+
+
+def test_a_pending_run_absorbing_a_send_with_a_lost_message_is_sent_again(enable):
+    """The record has no failure and another instance is not involved, but the pending run is old and unplanned:
+    a send through ``send_whole_asset_run`` that is absorbed sends the pending launch too."""
+    seed_catalogued(enable, state="deregistered")
+    enable.script.schema_state = "archived"
+    enable.state_table.update_item(
+        Key=dataCatalogState.catalog_state_key("db1", "a1", "ASSET"),
+        UpdateExpression="SET pendingWholeAssetRunId = :r, pendingWholeAssetReason = :why, pendingSince = :s",
+        ExpressionAttributeValues={":r": "keep", ":why": "reconcile", ":s": w.iso_at(w.NOW - 600)})
+    # the marker of a removed asset is cleared by the enabling write, so the new run is the one that is sent
+    assert enable.module.reconcile_asset("db1", "a1") == "launched"
+    assert [reason for reason, _ in launches(enable)] == ["reconcile"] and launches(enable)[0][1] != "keep"
 
 
 def test_enable_on_a_database_and_asset_layout_uses_the_stored_root(enable):
@@ -345,13 +388,41 @@ def test_the_lease_is_taken_before_glue_and_released_after(enable, monkeypatch):
     assert order == ["acquire", "create", "partition", "release"]
 
 
-def test_lease_held_reports_the_record_for_redelivery(enable):
+def test_lease_held_is_waited_out_with_a_delayed_message(enable):
+    """L4: a long commit keeps the lease past the queue's three receives; the record is acknowledged and the
+    asset's reconcile body is sent again with a delay, so it never reaches the dead-letter queue."""
     seed_catalogued(enable, commitLeaseOwner="commit-1", commitLeaseExpiresAt=w.NOW + 600)
     response = deliver(enable, w.reconcile_body())
-    assert failed_ids(response) == ["m1"]
+    assert failed_ids(response) == []
     assert not enable.glue.create_table.called and launches(enable) == []
     assert enable.record()["commitLeaseOwner"] == "commit-1", "the other owner's lease is not released"
+    resent = [c for c in enable.sqs.send_message.call_args_list if "AssetSyncQueue" in c.kwargs["QueueUrl"]
+              or c.kwargs["QueueUrl"].endswith("test-asset-sync")]
+    assert len(resent) == 1 and resent[0].kwargs["DelaySeconds"] == 300
+    assert json.loads(resent[0].kwargs["MessageBody"]) == {
+        "eventSource": "vams:reconcile", "reconcileType": "asset", "databaseId": "db1", "assetId": "a1",
+        "leaseWaits": 1}
     assert enable.module.reconcile_asset("db1", "a1") == "leaseHeld"
+
+
+def test_lease_held_waits_are_counted_and_bounded(enable):
+    seed_catalogued(enable, commitLeaseOwner="commit-1", commitLeaseExpiresAt=w.NOW + 600)
+    body = json.dumps({"eventSource": "vams:reconcile", "reconcileType": "asset", "databaseId": "db1",
+                       "assetId": "a1", "leaseWaits": 19})
+    assert failed_ids(deliver(enable, body)) == []
+    assert json.loads(enable.sqs.send_message.call_args.kwargs["MessageBody"])["leaseWaits"] == 20
+    enable.sqs.send_message.reset_mock()
+    body = json.dumps({"eventSource": "vams:reconcile", "reconcileType": "asset", "databaseId": "db1",
+                       "assetId": "a1", "leaseWaits": 20})
+    assert failed_ids(deliver(enable, body)) == ["m1"]
+    assert not enable.sqs.send_message.called
+
+
+def test_a_stream_record_that_finds_the_lease_held_is_waited_out_too(enable):
+    seed_catalogued(enable, commitLeaseOwner="commit-1", commitLeaseExpiresAt=w.NOW + 600)
+    body = w.stream_body("INSERT", module=enable.module, new_image=w.capability_image(True))
+    assert failed_ids(deliver(enable, body)) == []
+    assert json.loads(enable.sqs.send_message.call_args.kwargs["MessageBody"])["leaseWaits"] == 1
 
 
 def test_a_failure_in_glue_releases_the_lease(enable):
@@ -427,6 +498,57 @@ def test_a_stored_input_naming_another_table_or_location_is_not_sent_to_glue(ena
     enable.seed_table("imu", glue_table_input=bad)
     assert enable.module.reconcile_asset("db1", "a1") == "launched"
     assert not enable.glue.create_table.called
+
+
+def _seed_with_input(enable, table_input, location="catalog/tables/imu/0123456789ab/", index=None):
+    enable.seed_record(state="deregistered", generation=5, schemaHash=dataCatalogKeys.schema_hash(SCHEMA))
+    enable.state_table.put_item(Item={**dataCatalogState.catalog_state_key("db1", "a1", "TABLE#file_index"),
+                                      "source": "extract",
+                                      "location": index or "catalog/tables/file_index/0123456789ab/"})
+    enable.state_table.put_item(Item={**dataCatalogState.catalog_state_key("db1", "a1", "TABLE#imu"),
+                                      "source": "extract", "location": location, "glueTableInput": table_input})
+
+
+def _input(enable, location, **extra):
+    return {"Name": f"a_{enable.asset_key()}_imu", "StorageDescriptor": {"Location": location}, **extra}
+
+
+@pytest.mark.parametrize("location", ["s3://bkt/assets/a1/raw/", "s3://bkt/assets/a1/", "s3://bkt/assets/a1/bag/",
+                                      "s3://bkt/assets/a1/catalog/../raw/", "s3://bkt/assets/a1/catalog"])
+def test_a_stored_input_outside_the_catalog_folder_and_the_rows_own_folder_is_not_sent(enable, location):
+    """L1: round 1 sent any Location under the asset folder (a table over the user's raw files)."""
+    _seed_with_input(enable, _input(enable, location))
+    assert enable.module.reconcile_asset("db1", "a1") == "launched"
+    assert not enable.glue.create_table.called
+
+
+@pytest.mark.parametrize("extra", [{"TargetTable": {"CatalogId": "1"}}, {"ViewOriginalText": "x"}, {"Other": 1}])
+def test_a_stored_input_with_a_field_a_commit_does_not_send_is_not_sent(enable, extra):
+    _seed_with_input(enable, _input(enable, "s3://bkt/assets/a1/catalog/tables/imu/0123456789ab/", **extra))
+    assert enable.module.reconcile_asset("db1", "a1") == "launched"
+    assert not enable.glue.create_table.called
+
+
+def test_an_in_place_table_at_the_folder_its_row_names_is_registered(enable):
+    _seed_with_input(enable, _input(enable, "s3://bkt/assets/a1/bag/", Parameters={"classification": "parquet"}),
+                     location="bag/")
+    assert enable.module.reconcile_asset("db1", "a1") == "reregistered"
+    assert enable.glue.create_table.call_args.kwargs["TableInput"]["StorageDescriptor"]["Location"] == \
+        "s3://bkt/assets/a1/bag/"
+
+
+def test_an_in_place_table_whose_input_names_another_folder_than_its_row_is_not_sent(enable):
+    _seed_with_input(enable, _input(enable, "s3://bkt/assets/a1/other/"), location="bag/")
+    assert enable.module.reconcile_asset("db1", "a1") == "launched"
+    assert not enable.glue.create_table.called
+
+
+@pytest.mark.parametrize("index", ["raw/", "catalog/tables/imu/0123456789ab/", "catalog/tables/file_index/../x/",
+                                   "/catalog/tables/file_index/0123456789ab/", "catalog/tables/file_index/zz/"])
+def test_a_file_index_location_that_is_not_a_run_folder_of_the_index_is_refused(enable, index):
+    _seed_with_input(enable, _input(enable, "s3://bkt/assets/a1/catalog/tables/imu/0123456789ab/"), index=index)
+    assert enable.module.reconcile_asset("db1", "a1") == "launched"
+    assert not enable.glue.create_table.called and not enable.glue.batch_create_partition.called
 
 
 def test_a_file_index_row_without_a_location_launches_reconcile(enable):

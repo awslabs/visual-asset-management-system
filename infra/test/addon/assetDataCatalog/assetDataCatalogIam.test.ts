@@ -420,17 +420,21 @@ describe("cross-calls and the sweep's self-invoke", () => {
         expect(holds(st, "sqs:SendMessage", (r) => r.includes("CatalogLaunchQueue"))).toBe(true);
     });
 
-    test("asset sync holds what the enable path calls (Task 30b)", () => {
+    test("asset sync holds what the enable path calls, each on its own resource (Task 30b)", () => {
         const st = statementsOf(commercial, "assetDataCatalogAssetSync");
-        for (const a of [
-            "glue:GetDatabase",
-            "glue:GetTable",
-            "glue:CreateTable",
-            "glue:BatchCreatePartition",
-            "s3:ListBucket",
-            "s3:ListBucketVersions",
-            "s3:GetObject",
-        ]) {
+        const aTables = (r: string) => /\/a_\*$/.test(r);
+        const fileIndex = (r: string) => /\/file_index$/.test(r);
+        // CreateTable only on the per-asset tables; the shared file_index table cannot be created or deleted.
+        expect(holds(st, "glue:CreateTable", aTables)).toBe(true);
+        expect(holds(st, "glue:CreateTable", fileIndex)).toBe(false);
+        expect(holds(st, "glue:GetTable", aTables)).toBe(true);
+        // The file_index descriptor is read and its partition is created.
+        expect(holds(st, "glue:GetTable", fileIndex)).toBe(true);
+        expect(holds(st, "glue:BatchCreatePartition", fileIndex)).toBe(true);
+        expect(holds(st, "glue:BatchCreatePartition", aTables)).toBe(false);
+        // The instance id.
+        expect(holds(st, "glue:GetDatabase", (r) => /:database\//.test(r))).toBe(true);
+        for (const a of ["s3:ListBucket", "s3:ListBucketVersions", "s3:GetObject"]) {
             expect([a, holds(st, a)]).toEqual([a, true]);
         }
         // It writes no object and changes no Glue table definition.

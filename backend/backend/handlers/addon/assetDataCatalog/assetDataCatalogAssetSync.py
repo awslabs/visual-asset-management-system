@@ -116,6 +116,7 @@ RESULT_LAUNCHED = "launched"
 RESULT_ABSORBED = "absorbed"
 RESULT_PREFLIGHT_FAILED = "preflightFailed"
 RESULT_LEASE_HELD = "leaseHeld"
+RESULT_LEASE_DEFERRED = "leaseDeferred"
 RESULT_BUCKET_NOT_CONNECTED = "bucketNotConnected"
 RESULT_LOCATION_NOT_SUPPORTED = "locationNotSupported"
 ENABLE_RESULTS = (RESULT_REREGISTERED, RESULT_ENABLED_EMPTY, RESULT_LAUNCHED, RESULT_ABSORBED,
@@ -126,6 +127,13 @@ FAILURE_FOLDER_CONFLICT = "DataCatalogFolderConflict"
 FAILURE_LOCATION_NOT_SUPPORTED = "DataCatalogAssetLocationNotSupported"
 
 SECOND_PASS_DELAY_SECONDS = 60
+# An enable that finds the commit lease held is sent again after this delay instead of being reported: the queue
+# gives a message three receives, and a long commit (its replays keep the lease) outlasts them. After
+# ``MAX_LEASE_WAITS`` waits (about 100 minutes) the record is reported.
+LEASE_WAIT_SECONDS = 300
+MAX_LEASE_WAITS = 20
+# A pending whole-asset run whose launch message may have been lost is sent again once it is this old.
+PENDING_RESEND_AFTER_SECONDS = 120
 ABORT_LOOKBACK_SECONDS = 43200
 MAX_SQS_DELAY_SECONDS = 900
 MAX_RECONCILE_ATTEMPTS = 3
@@ -217,13 +225,17 @@ def asset_sync_clients() -> AssetSyncClients:
 # Messages
 # --------------------------------------------------------------------------------------------------------------
 
-def asset_reconcile_body(database_id: str, asset_id: str, deregister_pass: Optional[int] = None) -> Dict[str, Any]:
+def asset_reconcile_body(database_id: str, asset_id: str, deregister_pass: Optional[int] = None,
+                         lease_waits: int = 0) -> Dict[str, Any]:
     """The ``vams:reconcile`` asset body. The sweep sends it without a pass, so it reaches an asset whose row is
-    gone; the second pass of a deregistration carries ``deregisterPass: 2``."""
+    gone; the second pass of a deregistration carries ``deregisterPass: 2``; a body re-sent because a commit held the
+    asset's lease carries ``leaseWaits`` (how many times it has waited)."""
     body: Dict[str, Any] = {"eventSource": RECONCILE_EVENT_SOURCE, "reconcileType": RECONCILE_TYPE_ASSET,
                             "databaseId": database_id, "assetId": asset_id}
     if deregister_pass is not None:
         body["deregisterPass"] = deregister_pass
+    if lease_waits:
+        body["leaseWaits"] = lease_waits
     return body
 
 
@@ -330,7 +342,7 @@ def _put_state(clients: AssetSyncClients, database_id: str, asset_id: str, recor
 
 # What a stored ``glueTableInput`` must say before it is sent back to Glue: its name, and a Location inside the
 # asset's own ``catalog/`` folder. A row that fails either is treated as missing and the catalog is built again.
-_PENDING_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince")
+_PENDING_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt")
 _NOT_FOUND_CODES = ("404", "NoSuchKey", "NotFound", "NoSuchVersion")
 
 
@@ -358,7 +370,10 @@ def _write_enabling(clients: AssetSyncClients, database_id: str, asset_id: str, 
             raise
         return item
     removed: Tuple[str, ...] = ("deregisterCause", "failureReason")
-    if record.get("state") in (dataCatalogState.STATE_DEREGISTERING, dataCatalogState.STATE_DEREGISTERED):
+    other_instance = bool(record.get("catalogInstanceId")) and record.get("catalogInstanceId") != instance_id
+    if other_instance or record.get("state") in (dataCatalogState.STATE_DEREGISTERING,
+                                                dataCatalogState.STATE_DEREGISTERED):
+        # A run recorded for another Glue database, or aborted by a removal, must not absorb the new one.
         removed += _PENDING_ATTRIBUTES
     generation = _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLING,
                             extra=attributes, remove=removed)
@@ -463,14 +478,35 @@ def _live_schema_hash(s3: Any, bucket: str, key: str) -> Optional[str]:
         return None
 
 
+# The ``TableInput`` fields a commit sends (``glueRegistration.build_table_input``) and nothing else: a stored input
+# that carries another field (``TargetTable``, a view definition) is not sent to Glue.
+_TABLE_INPUT_FIELDS = frozenset({"Name", "Description", "Retention", "StorageDescriptor", "PartitionKeys",
+                                 "TableType", "Parameters"})
+_INDEX_FOLDER = re.compile(r"^catalog/tables/file_index/[0-9a-f]{12}/$")
+
+
+def _plain_relative(path: Any) -> bool:
+    return (isinstance(path, str) and bool(path) and not path.startswith("/")
+            and all(part not in ("", ".", "..") for part in path.rstrip("/").split("/")))
+
+
 def _usable_table_input(row: dict, key: str, table: str, location_uri: str) -> Optional[dict]:
-    """The row's ``glueTableInput`` when it names the asset's table ``a_{assetKey}_{table}`` and a Location inside
-    the asset's folder; otherwise ``None``."""
+    """The row's ``glueTableInput`` as it may be sent to Glue, or ``None``. It must name the asset's table
+    ``a_{assetKey}_{table}``, carry only the fields a commit sends, and place the table where its row says: a folder
+    under the asset's ``catalog/`` folder (an extract table) or exactly the folder the row's ``location`` names (an
+    in-place table, which reads the asset's own files). A Location on any other part of the asset is refused."""
     stored = row.get("glueTableInput")
     if not isinstance(stored, dict) or stored.get("Name") != f"a_{key}_{table}":
         return None
+    if set(stored) - _TABLE_INPUT_FIELDS:
+        return None
     location = (stored.get("StorageDescriptor") or {}).get("Location")
-    return stored if isinstance(location, str) and location.startswith(location_uri) else None
+    if not isinstance(location, str) or "/../" in location or not location.endswith("/"):
+        return None
+    relative = row.get("location")
+    under_catalog = location.startswith(location_uri + CATALOG_FOLDER)
+    is_row_folder = _plain_relative(relative) and location == location_uri + str(relative).rstrip("/") + "/"
+    return stored if under_catalog or is_row_folder else None
 
 
 def _register_table(clients: AssetSyncClients, table_input: dict) -> None:
@@ -514,7 +550,16 @@ def _send_run(clients: AssetSyncClients, database_id: str, asset_id: str, reason
     answer = dataCatalogState.send_whole_asset_run(
         clients.state_table, clients.sqs, os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"], database_id,
         asset_id, reason, iso_now())
-    return RESULT_ABSORBED if answer == dataCatalogState.ABSORBED else RESULT_LAUNCHED
+    if answer == dataCatalogState.ABSORBED:
+        _resend_pending(clients, database_id, asset_id)
+        return RESULT_ABSORBED
+    return RESULT_LAUNCHED
+
+
+def _resend_pending(clients: AssetSyncClients, database_id: str, asset_id: str) -> bool:
+    return dataCatalogState.resend_pending_whole_asset_run(
+        clients.state_table, clients.sqs, os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"], database_id, asset_id,
+        min_age_seconds=PENDING_RESEND_AFTER_SECONDS, now_epoch=_now_epoch())
 
 
 def _reregister(clients: AssetSyncClients, database_id: str, asset_id: str, bucket: str, asset_root: str,
@@ -576,7 +621,9 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
     if (state == dataCatalogState.STATE_ENABLING and record.get("catalogInstanceId") == instance_id
             and record.get("pendingWholeAssetRunId") and not record.get("failureReason")):
         # A run is already on its way and its commit sets ``enabled``. Every asset-table write while the asset is
-        # ``enabling`` reaches this function, and none of them has anything to add.
+        # ``enabling`` reaches this function, and none of them has anything to add, except that a launch message
+        # lost after the marker was recorded is sent again once the marker is old (it is the only thing that would).
+        _resend_pending(clients, database_id, asset_id)
         return RESULT_ABSORBED
     if state != dataCatalogState.STATE_ENABLING or record.get("catalogInstanceId") != instance_id:
         record = _write_enabling(clients, database_id, asset_id, record, instance_id)
@@ -623,7 +670,7 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
         table = str(row.get("recordKey", ""))[len("TABLE#"):]
         if table == FILE_INDEX_TABLE:
             location = row.get("location")
-            index_location = location if isinstance(location, str) and location else None
+            index_location = location if isinstance(location, str) and _INDEX_FOLDER.match(location) else None
         elif _TABLE_NAME.match(table):
             usable = _usable_table_input(row, key, table, location_uri)
             if usable is not None:
@@ -1027,11 +1074,26 @@ def process_stream_record(message: Dict[str, Any]) -> Optional[str]:
     database_id, asset_id = ids
     if _modify_agrees_with_record(message, database_id, asset_id):
         return RESULT_UNCHANGED
-    return reconcile_asset(database_id, asset_id)
+    result = reconcile_asset(database_id, asset_id)
+    if result == RESULT_LEASE_HELD and _defer_for_lease(database_id, asset_id, 0):
+        return RESULT_LEASE_DEFERRED
+    return result
+
+
+def _defer_for_lease(database_id: str, asset_id: str, waits: int) -> bool:
+    """Send the asset's reconcile body again after ``LEASE_WAIT_SECONDS`` (a fresh message, so the queue's receive
+    count starts over) while ``waits`` is under ``MAX_LEASE_WAITS``. ``False`` means the record is reported instead."""
+    if waits >= MAX_LEASE_WAITS:
+        return False
+    asset_sync_clients().sqs.send_message(
+        QueueUrl=os.environ["ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL"],
+        MessageBody=json.dumps(asset_reconcile_body(database_id, asset_id, lease_waits=waits + 1)),
+        DelaySeconds=LEASE_WAIT_SECONDS)
+    return True
 
 
 def _on_stream(message: Dict[str, Any]) -> bool:
-    # A lease held by a commit or prune reports the record, so the queue redelivers it after its visibility timeout.
+    # A lease held by a commit or prune is waited out (``_defer_for_lease``); only the wait bound reports the record.
     return process_stream_record(message) != RESULT_LEASE_HELD
 
 
@@ -1048,7 +1110,11 @@ def _on_reconcile(body: Dict[str, Any]) -> bool:
         return False
     second = body.get("deregisterPass")
     result = reconcile_asset(database_id, asset_id, 2 if second == 2 and not isinstance(second, bool) else 1)
-    return result != RESULT_LEASE_HELD
+    if result != RESULT_LEASE_HELD:
+        return True
+    waits = body.get("leaseWaits")
+    return _defer_for_lease(database_id, asset_id, waits if isinstance(waits, int) and not isinstance(waits, bool)
+                            and waits >= 0 else 0)
 
 
 def _handle_delete_superseded(raw_body: Any, body: Dict[str, Any]) -> None:

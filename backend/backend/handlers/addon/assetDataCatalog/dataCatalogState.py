@@ -217,16 +217,23 @@ def _send_launch(sqs_client: Any, launcher_queue_url: str, database_id: str, ass
 
 
 def resend_pending_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str,
-                                   asset_id: str) -> bool:
+                                   asset_id: str, min_age_seconds: int = 0, now_epoch: Optional[float] = None) -> bool:
     """Send the launch of the whole-asset run the ``ASSET`` record holds as pending and that the launcher has not
     planned yet (no ``plannedAt``), under the run id and reason it was recorded with. A run another function
-    recorded (the prune function records one when it has no version of the ``file_index`` part to restore) has no
-    message until this call or the reconcile sweep sends it. Returns ``True`` when a launch was sent."""
+    recorded (the prune function records one when it has no version of the ``file_index`` part to restore), or one
+    whose message was lost after the marker was written, has no message until this call or the reconcile sweep sends
+    it. With ``min_age_seconds`` the marker must have been recorded (``pendingSince``) at least that long ago, so a
+    run whose message is still on its way is not sent twice. Returns ``True`` when a launch was sent."""
     record = get_asset_record(table, database_id, asset_id)
     run_id = (record or {}).get("pendingWholeAssetRunId")
     reason = (record or {}).get("pendingWholeAssetReason")
     if not run_id or record.get("plannedAt") or reason not in WHOLE_ASSET_PENDING_REASONS:
         return False
+    if min_age_seconds:
+        since = record.get("pendingSince")
+        now = datetime.now(timezone.utc).timestamp() if now_epoch is None else now_epoch
+        if not isinstance(since, str) or since > iso_at(now - min_age_seconds):
+            return False
     _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason)
     return True
 
@@ -330,7 +337,7 @@ def open_run_is_active(entry: object, now_epoch: float) -> bool:
 
 
 def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None,
-                   current_instance_id: Optional[str] = None) -> str:
+                   database_created_at: Optional[str] = None, database_unreadable: bool = False) -> str:
     """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins (spec 9.1, 7.6): no record is
     ``notEnabled`` whether or not the capability is present (the record is written by asset sync, so an asset that
     just gained the capability has none yet); ``deregistering`` or ``deregistered`` is ``deregistered``; a
@@ -339,11 +346,14 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
     (see ``REPROCESS_MARKER_TTL_SECONDS``). ``capability_present`` does not change the answer: a record that
     outlives a removed capability is reported as the record says, and asset sync deregisters it.
 
-    ``current_instance_id`` is the Glue database's instance id (``current_catalog_instance_id``), when the caller
-    could read it. An ``enabled`` record that carries another ``catalogInstanceId`` was registered in a Glue database
-    that no longer exists (the add-on was switched off and on, smoke F14): its tables are gone, so the answer is
-    ``building`` until asset sync registers them again, not ``ready``. A record with no ``catalogInstanceId`` (written
-    before asset sync stamped it) and a caller that could not read the database are not judged."""
+    ``database_created_at`` is the Glue database's creation time (``catalog_instance_id`` form), when the caller could
+    read it, and ``database_unreadable`` says it tried and could not. An ``enabled`` record whose last commit
+    (``lastCatalogCompletedAt``) is older than the database was committed into a database that no longer exists (the
+    add-on was switched off and on, smoke F14): its tables are gone, so the answer is ``building`` until a run
+    commits into the new one (asset sync registers the tables again and sends it; a reprocess does the same). A
+    commit registers the tables it finds missing, so the record needs no stamp of its own. An ``enabled`` record with
+    a commit whose database could not be read is ``building`` too: ``ready`` would be a claim nobody checked. A record
+    with no commit yet holds no tables and is not judged."""
     if not asset_record:
         return STATUS_NOT_ENABLED
     state = asset_record.get("state")
@@ -353,8 +363,9 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
         return STATUS_FAILED
     if state == STATE_ENABLING:
         return STATUS_BUILDING
-    recorded_instance = asset_record.get("catalogInstanceId")
-    if state == STATE_ENABLED and current_instance_id and recorded_instance and recorded_instance != current_instance_id:
+    completed = asset_record.get("lastCatalogCompletedAt")
+    if state == STATE_ENABLED and isinstance(completed, str) and completed and (
+            database_unreadable or (database_created_at and completed < database_created_at)):
         return STATUS_BUILDING
     now = datetime.now(timezone.utc).timestamp() if now_epoch is None else now_epoch
     if state == STATE_ENABLED and (
@@ -367,11 +378,11 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
 
 
 def derive_catalog_status(asset_record: Optional[dict], capability_present: bool,
-                          now_epoch: Optional[float] = None,
-                          current_instance_id: Optional[str] = None) -> Tuple[str, Optional[str]]:
+                          now_epoch: Optional[float] = None, database_created_at: Optional[str] = None,
+                          database_unreadable: bool = False) -> Tuple[str, Optional[str]]:
     """``(catalogStatus, failureReason)``. The reason is the stored pipeline code (PascalCase), never an HTTP
     ``code``."""
-    return (catalog_status(asset_record, capability_present, now_epoch, current_instance_id),
+    return (catalog_status(asset_record, capability_present, now_epoch, database_created_at, database_unreadable),
             (asset_record or {}).get("failureReason"))
 
 

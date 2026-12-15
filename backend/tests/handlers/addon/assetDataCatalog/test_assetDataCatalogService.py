@@ -262,6 +262,7 @@ class World:
 
 @pytest.fixture
 def world():
+    svc._database_cache.clear()
     with mock_aws():
         w = World()
         nested = MagicMock()
@@ -423,30 +424,41 @@ def test_a1_status_derivation(world, record, expected):
         assert body["failureReason"] == "DataCatalogFolderConflict"
 
 
-def test_a1_enabled_record_of_a_replaced_glue_database_is_building(world):
-    """F14: the add-on was switched off and on; the record names the old Glue database, so its tables are gone."""
+def test_a1_enabled_record_committed_before_the_glue_database_is_building(world):
+    """F14: the add-on was switched off and on; the record's last commit is in the deleted database."""
     world.asset()
-    world.record(catalogInstanceId="2026-01-01T00:00:00Z")
+    world.record(lastCatalogCompletedAt="2026-01-01T00:00:00Z")  # the fake database was created 2026-02-01
     assert _body(_run(_a1()))["catalogStatus"] == "building"
-    world.record(catalogInstanceId="2026-02-01T00:00:00Z")
+    svc._database_cache.clear()
+    world.record(lastCatalogCompletedAt="2026-03-01T00:00:00Z")
     assert _body(_run(_a1()))["catalogStatus"] == "ready"
 
 
-def test_a1_reads_the_glue_database_only_for_a_stamped_enabled_record(world):
+def test_a1_reads_the_glue_database_only_for_an_enabled_record_with_a_commit(world):
     world.asset()
     world.record()
     _run(_a1())
-    world.record(state="enabling", catalogInstanceId="2026-01-01T00:00:00Z")
+    world.record(state="enabling", lastCatalogCompletedAt="2026-01-01T00:00:00Z")
     _run(_a1())
     assert getattr(world.glue, "database_reads", 0) == 0
 
 
-def test_a1_status_is_the_records_own_when_the_glue_database_cannot_be_read(world):
+def test_a1_reads_the_glue_database_once_a_minute_at_most(world):
     world.asset()
-    world.record(catalogInstanceId="2026-01-01T00:00:00Z")
-    world.glue.database_error = _client_error("AccessDeniedException", "GetDatabase")
+    world.record(lastCatalogCompletedAt="2026-03-01T00:00:00Z")
+    for _ in range(5):
+        assert _body(_run(_a1()))["catalogStatus"] == "ready"
+    assert world.glue.database_reads == 1
+
+
+def test_a1_is_building_not_ready_when_the_glue_database_cannot_be_read(world):
+    world.asset()
+    world.record(lastCatalogCompletedAt="2026-03-01T00:00:00Z")
+    world.glue.database_error = _client_error("ThrottlingException", "GetDatabase")
     response = _run(_a1())
-    assert response["statusCode"] == 200 and _body(response)["catalogStatus"] == "ready"
+    assert response["statusCode"] == 200 and _body(response)["catalogStatus"] == "building"
+    world.glue.database_error = None  # a failed read is not cached
+    assert _body(_run(_a1()))["catalogStatus"] == "ready"
 
 
 def test_a1_capability_absent_is_200_with_capability_false(world):

@@ -193,16 +193,34 @@ def _table_summaries(table_records: List[Dict[str, Any]]) -> List[Dict[str, str]
     return sorted(summaries, key=lambda item: (item["table"] != FILE_INDEX_TABLE, item["table"]))
 
 
-def _glue_instance_id(record: Optional[dict]) -> Optional[str]:
-    """The Glue database's instance id, read only for an ``enabled`` record that carries one (a status without it
-    needs no Glue call). A read that fails gives ``None``: the status is then the record's own, as before."""
-    if not record or record.get("state") != STATE_ENABLED or not record.get("catalogInstanceId"):
-        return None
+_DATABASE_CACHE_SECONDS = 60
+_database_cache: Dict[str, Tuple[float, str]] = {}
+
+
+def _database_created_at() -> str:
+    """The Glue database's creation time, cached for ``_DATABASE_CACHE_SECONDS`` in this container (one ``GetDatabase``
+    a minute at most, however many status reads). A failure is not cached and raises."""
+    name = _env("ASSET_DATA_CATALOG_GLUE_DATABASE")
+    now = _now_epoch()
+    cached = _database_cache.get(name)
+    if cached and now - cached[0] < _DATABASE_CACHE_SECONDS:
+        return cached[1]
+    created = current_catalog_instance_id(glue_client, name)
+    _database_cache[name] = (now, created)
+    return created
+
+
+def _database_check(record: Optional[dict]) -> Tuple[Optional[str], bool]:
+    """``(created_at, unreadable)`` for an ``enabled`` record that has a commit; ``(None, False)`` otherwise, so a
+    status that cannot depend on the database makes no Glue call. A read that fails reports ``unreadable``: the status
+    is then ``building``, not a ``ready`` nobody checked."""
+    if not record or record.get("state") != STATE_ENABLED or not record.get("lastCatalogCompletedAt"):
+        return None, False
     try:
-        return current_catalog_instance_id(glue_client, _env("ASSET_DATA_CATALOG_GLUE_DATABASE"))
-    except Exception as error:  # noqa: BLE001 - the status stays the record's own
+        return _database_created_at(), False
+    except Exception as error:  # noqa: BLE001 - reported as an unconfirmed status
         logger.warning(f"The Glue database could not be read for the status: {exception_log_summary(error)}")
-        return None
+        return None, True
 
 
 def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str, asset_id: str):
@@ -211,8 +229,8 @@ def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
         return refusal
     capability = has_data_catalog_capability(row)
     record = get_catalog_asset_record(catalog_state_table, database_id, asset_id)
-    status, failure_reason = derive_catalog_status(record, capability, _now_epoch(),
-                                                   _glue_instance_id(record))
+    created_at, unreadable = _database_check(record)
+    status, failure_reason = derive_catalog_status(record, capability, _now_epoch(), created_at, unreadable)
     tables = _table_summaries(query_table_records(catalog_state_table, database_id, asset_id)) if record else []
     generation = (record or {}).get("generation")
     body = DataCatalogAssetStatusResponseModel(
