@@ -1414,23 +1414,23 @@ def hasExecutableSignature(header: bytes, size: float = float("inf")) -> bool:
     return False
 
 
-def uploadHeaderIsExecutable(bucket: str, key: str) -> bool:
+UPLOAD_HEADER_UNREADABLE_REFUSAL = "The uploaded file could not be read to check its content."
+
+
+def uploadHeaderIsExecutable(bucket: str, key: str, size=None) -> bool:
     """True when the object at exactly this key starts with an executable header.
 
-    One ranged read of a non-empty object. Fails closed: an object that cannot be read is reported
-    as executable, so an upload is never accepted unchecked.
+    One ranged read of a non-empty object; size is the object length when the caller already holds
+    its head, otherwise the object is headed here. A read error propagates: the caller fails the
+    file without calling it an executable, and a queue consumer lets the message be redelivered.
     """
-    try:
-        head = s3_asset_client.head_object(Bucket=bucket, Key=key)
-        size = head.get('ContentLength', float("inf"))
-        if size <= 0:
-            return False
-        header = s3_asset_client.get_object(
-            Bucket=bucket, Key=key, Range=f"bytes=0-{EXECUTABLE_SIGNATURE_READ_BYTES - 1}"
-        )['Body'].read()
-    except Exception as e:
-        logger.error(f"Could not read the header of upload {key}: {e}")
-        return True
+    if size is None:
+        size = s3_asset_client.head_object(Bucket=bucket, Key=key).get('ContentLength', float("inf"))
+    if size <= 0:
+        return False
+    header = s3_asset_client.get_object(
+        Bucket=bucket, Key=key, Range=f"bytes=0-{EXECUTABLE_SIGNATURE_READ_BYTES - 1}"
+    )['Body'].read()
     if hasExecutableSignature(header, size):
         logger.error(f"Executable file signature detected in upload: {key}")
         return True

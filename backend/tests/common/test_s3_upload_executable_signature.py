@@ -85,24 +85,25 @@ def test_zero_byte_object_is_not_read():
     client.get_object.assert_not_called()
 
 
-def test_a_failed_ranged_read_refuses_the_file():
+def test_a_failed_ranged_read_propagates():
     client = _client(b"plain")
-    client.get_object.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
-    assert _load(client)("b", "temp/a.dat") is True
+    client.get_object.side_effect = ClientError({"Error": {"Code": "SlowDown"}}, "GetObject")
+    with pytest.raises(ClientError):
+        _load(client)("b", "temp/a.dat")
 
 
-def test_a_failed_head_refuses_the_file():
+def test_a_failed_head_propagates():
     client = _client(b"plain")
     client.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
-    assert _load(client)("b", "temp/a.dat") is True
+    with pytest.raises(ClientError):
+        _load(client)("b", "temp/a.dat")
     client.get_object.assert_not_called()
 
 
-def test_only_the_named_key_is_read_never_a_sibling():
-    client = _client(b"plain")
-    _load(client)("b", "temp/a")
-    assert client.head_object.call_args.kwargs["Key"] == "temp/a"
-    client.list_objects_v2.assert_not_called()
+def test_a_known_length_skips_the_head():
+    client = _client(PE_HEADER)
+    assert _load(client)("b", "temp/a.dat", len(PE_HEADER)) is True
+    client.head_object.assert_not_called()
 
 
 def _mz(offset):

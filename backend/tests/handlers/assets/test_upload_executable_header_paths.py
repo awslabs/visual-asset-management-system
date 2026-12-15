@@ -40,6 +40,7 @@ handoff_tests = _sibling("test_uploadFile_large_output_handoff")
 sqs_tests = _sibling("test_sqsUploadFileLarge_retry_dead_letter")
 
 REASON = "File content is an executable"
+UNREADABLE = "The uploaded file could not be read to check its content."
 
 
 @pytest.mark.unit
@@ -60,10 +61,25 @@ class TestUserUploadCompletion:
         response, check, delete, copy, audit = self._run(True)
         result = response.fileResults[0]
         assert result.success is False and result.error == REASON
-        check.assert_called_once_with(blocklist_tests.BUCKET, blocklist_tests._temp_key("/notes.txt"))
+        check.assert_called_once()
+        assert check.call_args.args[:2] == (blocklist_tests.BUCKET, blocklist_tests._temp_key("/notes.txt"))
         delete.assert_called_once()
         copy.assert_not_called()
         assert audit.call_args.args[5] == REASON and audit.call_args.args[4] is True
+
+    def test_a_read_error_fails_the_file_with_its_own_reason_and_keeps_the_staged_object(self):
+        rel = "/notes.txt"
+        with blocklist_tests._completion_env(blocklist_tests._upload_record([rel])) as (uf, s3, copy):
+            with patch.object(uf, "uploadHeaderIsExecutable", side_effect=RuntimeError("SlowDown")), \
+                    patch.object(uf, "delete_s3_object") as delete:
+                response = uf.complete_upload(
+                    blocklist_tests.UPLOAD_ID,
+                    blocklist_tests._request(blocklist_tests._multipart(rel)),
+                    blocklist_tests._rest_event())
+        result = response.fileResults[0]
+        assert result.success is False and result.error == UNREADABLE
+        delete.assert_not_called()
+        copy.assert_not_called()
 
     def test_other_content_is_accepted(self):
         response, check, _, copy, _ = self._run(False)
@@ -77,14 +93,25 @@ class TestExternalUploadCompletion:
     @pytest.mark.parametrize("key", ["small.glb", "big.e57"])
     def test_an_executable_output_is_refused_including_over_1_gib(self, key):
         with handoff_tests._env() as (uf, m):
-            with patch.object(uf, "uploadHeaderIsExecutable", return_value=True) as check:
+            with patch.object(uf, "uploadHeaderIsExecutable", return_value=True) as check, \
+                    patch.object(uf, "log_file_upload") as audit:
                 response = uf.complete_external_upload("up-1", handoff_tests._request(key), {})
         result = handoff_tests._result(response, key)
         assert result.success is False and result.error == REASON
         check.assert_called_once_with("run-bucket", handoff_tests.TEMP_PREFIX + key)
+        assert audit.call_args.args[4] is True and audit.call_args.args[5] == REASON
         m["start"].assert_not_called()
         m["copy"].assert_not_called()
         m["queue"].assert_not_called()
+
+    def test_a_read_error_fails_the_file_with_its_own_reason(self):
+        with handoff_tests._env() as (uf, m):
+            with patch.object(uf, "uploadHeaderIsExecutable", side_effect=RuntimeError("SlowDown")):
+                response = uf.complete_external_upload("up-1", handoff_tests._request("big.e57"), {})
+        result = handoff_tests._result(response, "big.e57")
+        assert result.success is False and result.error == UNREADABLE
+        m["start"].assert_not_called()
+        m["copy"].assert_not_called()
 
     def test_other_content_still_reaches_the_copy_engine(self):
         with handoff_tests._env() as (uf, m):
@@ -105,3 +132,23 @@ class TestLargeFileQueueConsumer:
         check.assert_called_once()
         assert len(env.deleted_keys()) == 1
         env.copy.assert_not_called()
+
+    def test_the_queue_message_carries_the_reason_to_the_audit_and_the_outcome(self):
+        with sqs_tests._Env() as env:
+            with patch.object(env.sq, "uploadHeaderIsExecutable", return_value=True):
+                env.sq.lambda_handler(sqs_tests._event(sqs_tests._user_upload_file_info()), sqs_tests._context())
+        assert env.audit.call_args.args[4] is True and env.audit.call_args.args[5] == REASON
+        assert REASON in env.outcome.call_args.args or REASON in env.outcome.call_args.kwargs.values()
+        env.copy.assert_not_called()
+
+    @pytest.mark.parametrize("receive_count", [1, 2])
+    def test_a_read_error_raises_for_redelivery_and_keeps_the_staged_object(self, receive_count):
+        with sqs_tests._Env() as env:
+            with patch.object(env.sq, "uploadHeaderIsExecutable", side_effect=RuntimeError("SlowDown")):
+                with pytest.raises(Exception):
+                    env.sq.lambda_handler(
+                        sqs_tests._event(sqs_tests._user_upload_file_info(), receive_count=receive_count),
+                        sqs_tests._context())
+        env.copy.assert_not_called()
+        assert env.deleted_keys() == []
+        env.audit.assert_not_called()

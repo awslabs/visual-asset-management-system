@@ -76,6 +76,7 @@ from common.s3 import (
     validateS3AssetExtensionsAndContentType,
     uploadHeaderIsExecutable,
     UPLOAD_EXECUTABLE_REFUSAL,
+    UPLOAD_HEADER_UNREADABLE_REFUSAL,
     validateUnallowedFileExtensionAndContentType,
     list_all_objects,
     is_object_version_archived,
@@ -2030,7 +2031,31 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
                 
                 # Executable header check, before the size routing so an output handed to the large
                 # object copy engine is read too.
-                if uploadHeaderIsExecutable(source_bucket, file.tempKey):
+                try:
+                    executable_header = uploadHeaderIsExecutable(source_bucket, file.tempKey)
+                except Exception as e:
+                    logger.exception(f"Could not read the header of {file.tempKey}: {e}")
+                    file_results.append(FileCompletionResult(
+                        relativeKey=file.relativeKey,
+                        uploadIdS3="external",
+                        success=False,
+                        error=UPLOAD_HEADER_UNREADABLE_REFUSAL
+                    ))
+                    has_failures = True
+                    continue
+                if executable_header:
+                    log_file_upload(
+                        event,
+                        databaseId,
+                        assetId,
+                        file.relativeKey,
+                        True,  # Upload denied
+                        UPLOAD_EXECUTABLE_REFUSAL,
+                        {
+                            "uploadId": uploadId,
+                            "uploadType": uploadType
+                        }
+                    )
                     file_results.append(FileCompletionResult(
                         relativeKey=file.relativeKey,
                         uploadIdS3="external",
@@ -2943,8 +2968,23 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
             
             # Validate file content type
             executable_header = False
-            if validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key):
-                executable_header = uploadHeaderIsExecutable(bucket_name, temp_s3_key)
+            extension_allowed = validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key)
+            if extension_allowed:
+                try:
+                    executable_header = uploadHeaderIsExecutable(
+                        bucket_name, temp_s3_key, head_response.get('ContentLength'))
+                except Exception as e:
+                    # A read error is not a verdict on the content: the file fails, the staged
+                    # object stays so the upload can be completed again.
+                    logger.exception(f"Could not read the header of {temp_s3_key}: {e}")
+                    file_results.append(FileCompletionResult(
+                        relativeKey=file.relativeKey,
+                        uploadIdS3=file.uploadIdS3,
+                        success=False,
+                        error=UPLOAD_HEADER_UNREADABLE_REFUSAL
+                    ))
+                    has_failures = True
+                    continue
             if executable_header:
                 delete_s3_object(bucket_name, temp_s3_key)
                 log_file_upload(
@@ -2967,7 +3007,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
                 ))
                 has_failures = True
                 continue
-            if not validateS3AssetExtensionsAndContentType(bucket_name, temp_s3_key):
+            if not extension_allowed:
                 # Delete the uploaded file
                 delete_s3_object(bucket_name, temp_s3_key)
                 

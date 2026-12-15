@@ -470,10 +470,23 @@ def validateUnallowedFileExtensionAndContentType(keyPath, contentType):
     return True
 
 
-UPLOAD_EXECUTABLE_REFUSAL = "File content is an executable"
+def _real_constant(name):
+    """Read a string constant from the real common/s3.py source, so a change to the text is seen here."""
+    import ast
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "common", "s3.py")
+    with open(path, encoding="utf-8") as f:
+        for node in ast.parse(f.read()).body:
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == name:
+                return ast.literal_eval(node.value)
+    raise KeyError(name)
 
 
-def uploadHeaderIsExecutable(bucket, key):
+UPLOAD_EXECUTABLE_REFUSAL = _real_constant("UPLOAD_EXECUTABLE_REFUSAL")
+UPLOAD_HEADER_UNREADABLE_REFUSAL = _real_constant("UPLOAD_HEADER_UNREADABLE_REFUSAL")
+
+
+def uploadHeaderIsExecutable(bucket, key, size=None):
     """Mock: never an executable header."""
     return False
 
