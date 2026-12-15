@@ -9,11 +9,10 @@ import * as s3not from "aws-cdk-lib/aws-s3-notifications";
 import * as sns from "aws-cdk-lib/aws-sns";
 
 /**
- * Destination of an external bucket's notifications whose topic policy already carries a statement
- * naming the bucket owner's account (`aws:SourceAccount`). It adds no statement of its own: the one
- * `s3not.SnsDestination` adds names the bucket ARN only, and a bucket deleted and re-created under the
- * same name in another account would still match it. The topic policy must hold the account-bound
- * statement before S3 validates the destination, which the dependency on the topic ensures.
+ * Destination of an external bucket's notifications whose topic policy carries the statement naming the
+ * bucket owner's account (`aws:SourceArn` and `aws:SourceAccount`). It adds no statement of its own. The
+ * topic policy must hold that statement before S3 validates the destination, which the dependency on
+ * the topic ensures.
  */
 class AccountBoundTopicDestination implements s3.IBucketNotificationDestination {
     constructor(private readonly topic: sns.ITopic) {}

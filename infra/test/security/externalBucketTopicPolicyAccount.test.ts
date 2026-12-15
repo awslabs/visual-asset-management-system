@@ -5,11 +5,9 @@
 
 /**
  * The notification topics of an external bucket registered with `bucketAccountId` let Amazon S3 publish
- * only for a bucket of that account. The statement the CDK notification destination adds names the
- * bucket ARN alone, so a bucket deleted and re-created under the same name in another account would
- * still match it; for such a bucket the topic policy keeps only the statement that also carries
- * `aws:SourceAccount`. A bucket with no `bucketAccountId` keeps the ARN-only statement (no account is
- * known to bind it to).
+ * only for a bucket of that account: the topic policy keeps one statement for the bucket, with
+ * `aws:SourceArn` and `aws:SourceAccount`. A bucket with no `bucketAccountId` keeps the statement the
+ * CDK notification destination adds, which names the bucket ARN (no account is known to bind it to).
  *
  * Covers the same-Region path (storage stack) and the cross-Region path (per-Region notification
  * stack) in every shipped template.
