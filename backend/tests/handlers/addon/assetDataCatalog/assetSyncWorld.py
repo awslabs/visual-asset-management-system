@@ -12,6 +12,7 @@ import importlib
 import io
 import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock
 
@@ -45,6 +46,8 @@ class World:
     abort_answer: Dict[str, Any] = field(default_factory=lambda: {"statusCode": 200, "body": "{}"})
     abort_function_error: Optional[str] = None
     sent: List[dict] = field(default_factory=list)
+    bucket_table: Any = None
+    s3: Any = None
 
     # ---- seeds -------------------------------------------------------------------------------------------
     def seed_asset(self, db=DB, asset=ASSET, capabilities=("dataCatalogued",), archived=False, **attrs) -> None:
@@ -52,6 +55,11 @@ class World:
         if capabilities is not None:
             row["assetCapabilities"] = list(capabilities)
         self.asset_table.put_item(Item=row)
+
+    def seed_registration(self, bucket_id="b1", bucket_name="bkt", prefix="assets/", **attrs) -> None:
+        """The bucket registration of the asset's ``bucketId``."""
+        self.bucket_table.put_item(Item={"bucketId": bucket_id, "baseAssetsPrefix": prefix, "bucketName": bucket_name,
+                                         **attrs})
 
     def remove_asset_rows(self, db=DB, asset=ASSET) -> None:
         for database in (db, f"{db}#deleted"):
@@ -67,10 +75,18 @@ class World:
         item.update(attrs)
         self.state_table.put_item(Item=item)
 
-    def seed_table(self, table, db=DB, asset=ASSET) -> None:
+    def seed_table(self, table, db=DB, asset=ASSET, glue_table_input=None) -> None:
         st = _mod("dataCatalogState")
-        self.state_table.put_item(Item={**st.catalog_state_key(db, asset, st.table_record_key(table)),
-                                        "source": "extract", "location": f"catalog/tables/{table}/0123456789ab/"})
+        item = {**st.catalog_state_key(db, asset, st.table_record_key(table)),
+                "source": "extract", "location": f"catalog/tables/{table}/0123456789ab/"}
+        if glue_table_input is not None:
+            item["glueTableInput"] = glue_table_input
+        self.state_table.put_item(Item=item)
+
+    def table_input(self, table, db=DB, asset=ASSET, bucket="bkt", root="assets/a1/") -> dict:
+        """The ``TableInput`` a commit would have stored for ``table``."""
+        return {"Name": f"a_{self.asset_key(db, asset)}_{table}",
+                "StorageDescriptor": {"Location": f"s3://{bucket}/{root}catalog/tables/{table}/0123456789ab/"}}
 
     def seed_file(self, relative="/raw/x.csv", db=DB, asset=ASSET) -> None:
         keys, st = _mod("dataCatalogKeys"), _mod("dataCatalogState")
@@ -129,7 +145,9 @@ def _create_tables(region: str):
     assets = ddb.create_table(
         TableName="t-assets", BillingMode="PAY_PER_REQUEST",
         KeySchema=[{"AttributeName": "databaseId", "KeyType": "HASH"}, {"AttributeName": "assetId", "KeyType": "RANGE"}],
-        AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("databaseId", "assetId")])
+        AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in
+                              ("databaseId", "assetId", "locationBucket", "locationKey")],
+        GlobalSecondaryIndexes=[gsi("AssetLocationGSI", "locationBucket", "locationKey")])
     state = ddb.create_table(
         TableName="t-catalog-state", BillingMode="PAY_PER_REQUEST",
         KeySchema=[{"AttributeName": "databaseId:assetId", "KeyType": "HASH"},
@@ -147,7 +165,12 @@ def _create_tables(region: str):
                               ("workflowExecutionId", "databaseId:assetId:inputAssetFileKey", "databaseId:assetId",
                                "executionStartDate")],
         GlobalSecondaryIndexes=[gsi("WorkflowExecInputsByAssetGSI", "databaseId:assetId", "executionStartDate")])
-    return assets, state, inputs
+    buckets = ddb.create_table(
+        TableName="t-buckets", BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "bucketId", "KeyType": "HASH"},
+                   {"AttributeName": "baseAssetsPrefix", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("bucketId", "baseAssetsPrefix")])
+    return assets, state, inputs, buckets
 
 
 def client_error(code: str, operation: str = "Op") -> ClientError:
@@ -156,11 +179,18 @@ def client_error(code: str, operation: str = "Op") -> ClientError:
 
 def install(monkeypatch, region: str) -> World:
     module = _mod("assetDataCatalogAssetSync")
-    assets, state, inputs = _create_tables(region)
+    assets, state, inputs, buckets = _create_tables(region)
     glue, sqs, lam = MagicMock(name="glue"), MagicMock(name="sqs"), MagicMock(name="lambda")
+    s3 = MagicMock(name="s3")
+    glue.get_database.return_value = {"Database": {"CreateTime": datetime(2026, 1, 1, tzinfo=timezone.utc)}}
+    glue.get_table.return_value = {"Table": {"StorageDescriptor": {
+        "Columns": [{"Name": "c", "Type": "string"}], "InputFormat": "in", "OutputFormat": "out",
+        "SerdeInfo": {"SerializationLibrary": "serde"}, "Location": "s3://bkt/shared/file_index/"}}}
+    glue.batch_create_partition.return_value = {"Errors": []}
+    module.fileAttribution._registration_cache.clear()  # registrations are cached for a minute
     glue.batch_delete_partition.return_value = {"Errors": []}
     glue.get_tables.return_value = {"TableList": []}
-    world = World(module, assets, state, inputs, glue, sqs, lam)
+    world = World(module, assets, state, inputs, glue, sqs, lam, bucket_table=buckets, s3=s3)
 
     def invoke(**kwargs):
         payload = json.loads(kwargs["Payload"])
@@ -178,6 +208,8 @@ def install(monkeypatch, region: str) -> World:
     monkeypatch.setattr(module, "glue_client", glue)
     monkeypatch.setattr(module, "sqs_client", sqs)
     monkeypatch.setattr(module, "lambda_client", lam)
+    monkeypatch.setattr(module, "bucket_table", buckets)
+    monkeypatch.setattr(module, "s3_client", s3)
     monkeypatch.setattr(module, "_now_epoch", lambda: NOW)
     monkeypatch.setattr(module, "log_action", MagicMock(name="log_action"))
     monkeypatch.setattr(module, "current_audit_context", lambda: type("Ctx", (), {"event": {"Records": []}})())

@@ -160,6 +160,7 @@ class PruneStub:
         self.payloads = []
         self.function_names = []
         self._raise_next = []
+        self.outcome = "committed"
 
     def raise_next(self, exc):
         self._raise_next.append(exc)
@@ -169,7 +170,7 @@ class PruneStub:
         self.payloads.append(payload)
         if self._raise_next:
             raise self._raise_next.pop(0)
-        return {"operation": payload["operation"], "outcome": "committed", "runKey": "000000000000"}
+        return {"operation": payload["operation"], "outcome": self.outcome, "runKey": "000000000000"}
 
 
 _ROUTING = "backend.backend.handlers.addon.assetDataCatalog.dataCatalogFileRouting"

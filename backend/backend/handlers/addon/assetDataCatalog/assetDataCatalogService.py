@@ -34,7 +34,7 @@ from common.addonApiRoutes import (
 from common.auth.apiEvent import normalize_event
 from common.catalogPaths import CatalogPathError, asset_root_key, catalog_key, location_state, LOCATION_FOLDER
 from common.dynamodb import get_asset_record
-from common.eventLogSummary import event_log_summary
+from common.eventLogSummary import event_log_summary, exception_log_summary
 from common.fileAttribution import nested_locations_of_asset
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import s3_client_for_bucket
@@ -85,9 +85,11 @@ from .dataCatalogQueryCompiler import allow_list_from_glue_table
 from .dataCatalogState import (
     ASSET_RECORD_KEY,
     REPROCESS_FILE_RECORD_PREFIX,
+    STATE_ENABLED,
     asset_bucket_details,
     catalog_state_key,
     catalog_state_table_name,
+    current_catalog_instance_id,
     derive_catalog_status,
     iso_at,
     marker_is_live,
@@ -191,13 +193,26 @@ def _table_summaries(table_records: List[Dict[str, Any]]) -> List[Dict[str, str]
     return sorted(summaries, key=lambda item: (item["table"] != FILE_INDEX_TABLE, item["table"]))
 
 
+def _glue_instance_id(record: Optional[dict]) -> Optional[str]:
+    """The Glue database's instance id, read only for an ``enabled`` record that carries one (a status without it
+    needs no Glue call). A read that fails gives ``None``: the status is then the record's own, as before."""
+    if not record or record.get("state") != STATE_ENABLED or not record.get("catalogInstanceId"):
+        return None
+    try:
+        return current_catalog_instance_id(glue_client, _env("ASSET_DATA_CATALOG_GLUE_DATABASE"))
+    except Exception as error:  # noqa: BLE001 - the status stays the record's own
+        logger.warning(f"The Glue database could not be read for the status: {exception_log_summary(error)}")
+        return None
+
+
 def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str, asset_id: str):
     row, refusal = _read_asset(event, claims_and_roles, database_id, asset_id, "GET")
     if refusal:
         return refusal
     capability = has_data_catalog_capability(row)
     record = get_catalog_asset_record(catalog_state_table, database_id, asset_id)
-    status, failure_reason = derive_catalog_status(record, capability, _now_epoch())
+    status, failure_reason = derive_catalog_status(record, capability, _now_epoch(),
+                                                   _glue_instance_id(record))
     tables = _table_summaries(query_table_records(catalog_state_table, database_id, asset_id)) if record else []
     generation = (record or {}).get("generation")
     body = DataCatalogAssetStatusResponseModel(

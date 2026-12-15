@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -184,6 +185,12 @@ class FakeGlue:
     def __init__(self, tables=None):
         self.tables = tables or {}
         self.calls = []
+
+    def get_database(self, Name):
+        self.database_reads = getattr(self, "database_reads", 0) + 1
+        if getattr(self, "database_error", None):
+            raise self.database_error
+        return {"Database": {"CreateTime": datetime(2026, 2, 1, tzinfo=timezone.utc)}}
 
     def get_table(self, DatabaseName, Name):
         self.calls.append((DatabaseName, Name))
@@ -414,6 +421,32 @@ def test_a1_status_derivation(world, record, expected):
     if record and record.get("failureReason"):
         # The pipeline code, PascalCase, never the UPPER_SNAKE HTTP code.
         assert body["failureReason"] == "DataCatalogFolderConflict"
+
+
+def test_a1_enabled_record_of_a_replaced_glue_database_is_building(world):
+    """F14: the add-on was switched off and on; the record names the old Glue database, so its tables are gone."""
+    world.asset()
+    world.record(catalogInstanceId="2026-01-01T00:00:00Z")
+    assert _body(_run(_a1()))["catalogStatus"] == "building"
+    world.record(catalogInstanceId="2026-02-01T00:00:00Z")
+    assert _body(_run(_a1()))["catalogStatus"] == "ready"
+
+
+def test_a1_reads_the_glue_database_only_for_a_stamped_enabled_record(world):
+    world.asset()
+    world.record()
+    _run(_a1())
+    world.record(state="enabling", catalogInstanceId="2026-01-01T00:00:00Z")
+    _run(_a1())
+    assert getattr(world.glue, "database_reads", 0) == 0
+
+
+def test_a1_status_is_the_records_own_when_the_glue_database_cannot_be_read(world):
+    world.asset()
+    world.record(catalogInstanceId="2026-01-01T00:00:00Z")
+    world.glue.database_error = _client_error("AccessDeniedException", "GetDatabase")
+    response = _run(_a1())
+    assert response["statusCode"] == 200 and _body(response)["catalogStatus"] == "ready"
 
 
 def test_a1_capability_absent_is_200_with_capability_false(world):

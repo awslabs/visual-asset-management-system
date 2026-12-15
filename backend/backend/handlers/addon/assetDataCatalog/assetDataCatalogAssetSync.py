@@ -15,13 +15,16 @@ The function reads three kinds of message from its queue ``AssetDataCatalogAsset
 For each asset the reconciler derives the desired state from the live asset row, the archived (``#deleted``) row and
 the capability (``derive_desired_state``), and moves the ``ASSET`` catalog-state record there. This module holds the
 removal half: capability removed, archive and permanent delete (a deregistration, steps 1 to 5 of spec 6.6, taken
-under the commit lease), the delayed second pass, and the delayed ``deleteSuperseded`` cleanup. The enable half is
-Task 30b: a desired ``enabled`` state raises ``NotImplementedError`` here, which reports the record.
+under the commit lease), the delayed second pass, and the delayed ``deleteSuperseded`` cleanup. The enable half
+(Task 30b: first enable, re-enable after a removal or an archive, re-registration after a new Glue database) is
+``_enable_asset``; it writes ``enabling``, checks the bucket, the asset location and the ``catalog/`` folder, and then
+either enables an empty asset, re-registers the stored Glue tables under the commit lease, or sends a whole-asset run.
 
 Every state write is conditional on the ``generation`` that was read, so two reconcilers (or a reconciler and a commit)
 never overwrite each other; a lost race is read again, up to ``MAX_RECONCILE_ATTEMPTS`` times, then reported.
-Nothing here reads or deletes an S3 object: a deregistration removes Glue entries and catalog-state rows only, so a
-user's file is never touched, and ``catalog/`` files are kept (D-07) or purged by the asset delete (KF-C6).
+Nothing here deletes an S3 object: a deregistration removes Glue entries and catalog-state rows only, so a user's
+file is never touched, and ``catalog/`` files are kept (D-07) or purged by the asset delete (KF-C6). The enable half
+reads S3 (a prefix listing, the ``catalog/`` folder's versions and ``schema.json``) and writes nothing to it.
 
 Logs carry message ids, database and asset ids, execution ids and counts, never a record, a body or an image.
 """
@@ -40,11 +43,14 @@ from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from common import assetLocations, bucketRegistrations, catalogPaths, fileAttribution
 from common.addonConstants import SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID
 from common.batchItemFailures import batch_item_identifier, failed_records_log_line
 from common.eventLogSummary import event_log_summary, exception_log_summary
 from common.indexing.envelopeWalker import RECONCILE_EVENT_SOURCE, walk_with_failures
+from common.indexing.fileEnumeration import is_excluded_s3_key, is_folder_marker
 from common.resourceNames import ResourceKeys, get_table_name
+from common.s3 import s3_asset_client
 from common.validators import id_pattern, validate_asset_id
 from common.workflows.executionRecords import iso_now
 from common.workflows.triggerMatching import GLOBAL_DATABASE
@@ -52,8 +58,12 @@ from customLogging.auditLogging import audited_handler, current_audit_context, l
 from customLogging.logger import safeLogger
 
 from . import dataCatalogFileRouting, dataCatalogState
+from models.addon.assetDataCatalog import DataCatalogSchemaError, parse_catalog_schema_bytes
+
 from .catalogLaunch import build_abort_event
-from .dataCatalogKeys import DATA_CATALOG_INDEXABLE_CAPABILITY_ID, asset_key, db_key
+from .dataCatalogPreflight import run_preflight
+from .dataCatalogKeys import (DATA_CATALOG_INDEXABLE_CAPABILITY_ID, asset_key, db_key, has_empty_segment,
+                              schema_hash)
 
 logger = safeLogger(service_name="AssetDataCatalogAssetSync")
 
@@ -67,6 +77,7 @@ try:
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
     state_table_name = get_table_name(ResourceKeys.DATASET_CATALOG_STATE_STORAGE_TABLE)
     inputs_table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE)
+    bucket_table_name = get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
 except Exception as error:
     logger.exception("Failed loading resource names")
     raise error
@@ -75,6 +86,8 @@ _dynamodb = boto3.resource("dynamodb", config=retry_config)
 asset_table = _dynamodb.Table(asset_table_name)
 state_table = _dynamodb.Table(state_table_name)
 inputs_table = _dynamodb.Table(inputs_table_name)
+bucket_table = _dynamodb.Table(bucket_table_name)
+s3_client = s3_asset_client
 glue_client = boto3.client("glue", config=retry_config)
 sqs_client = boto3.client("sqs", config=retry_config)
 lambda_client = boto3.client("lambda", config=invoke_config)
@@ -95,6 +108,21 @@ RESULT_DEREGISTERED = "deregistered"
 RESULT_GONE = "gone"
 RESULT_CLEANED = "cleaned"
 RESULT_UNCHANGED = "unchanged"
+# The enable half's results (``_enable_asset``).
+RESULT_REREGISTERED = "reregistered"
+RESULT_ENABLED_EMPTY = "enabledEmpty"
+RESULT_LAUNCHED = "launched"
+RESULT_ABSORBED = "absorbed"
+RESULT_PREFLIGHT_FAILED = "preflightFailed"
+RESULT_LEASE_HELD = "leaseHeld"
+RESULT_BUCKET_NOT_CONNECTED = "bucketNotConnected"
+RESULT_LOCATION_NOT_SUPPORTED = "locationNotSupported"
+ENABLE_RESULTS = (RESULT_REREGISTERED, RESULT_ENABLED_EMPTY, RESULT_LAUNCHED, RESULT_ABSORBED,
+                  RESULT_PREFLIGHT_FAILED, RESULT_LEASE_HELD, RESULT_BUCKET_NOT_CONNECTED,
+                  RESULT_LOCATION_NOT_SUPPORTED)
+OPERATION_ENABLE = "enable"
+FAILURE_FOLDER_CONFLICT = "DataCatalogFolderConflict"
+FAILURE_LOCATION_NOT_SUPPORTED = "DataCatalogAssetLocationNotSupported"
 
 SECOND_PASS_DELAY_SECONDS = 60
 ABORT_LOOKBACK_SECONDS = 43200
@@ -110,6 +138,14 @@ _GLUE_PAGE_LIMIT_PAGES = 200
 AUDIT_ACTION = "assetDataCatalogAssetSync"
 DELETED_SUFFIX = "#deleted"
 FILE_INDEX_TABLE = "file_index"
+FILE_INDEX_PART = "part-all-00000.parquet"
+CATALOG_FOLDER = "catalog/"
+SCHEMA_FILE = "schema.json"
+# One byte more than the largest valid schema file (262,144 bytes), as the pre-flight reads it.
+SCHEMA_READ_LIMIT = 262145
+# Listing pages the probe for a first file and the version listing of ``catalog/schema.json`` walk at most.
+_PROBE_PAGE_LIMIT = 1000
+_VERSION_PAGE_LIMIT = 100
 _TABLE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 _ID = re.compile(id_pattern)
 _ASSET_TABLE_ARN = re.compile(r":table/([^/]+)/stream/")
@@ -141,6 +177,8 @@ class _Work:
 
     def __init__(self) -> None:
         self.wrote = False
+        # Set by the enable half, so an audit record of a failure names the operation that was running.
+        self.operation: Optional[str] = None
 
 
 class AssetSyncClients(NamedTuple):
@@ -150,11 +188,14 @@ class AssetSyncClients(NamedTuple):
     glue: Any
     sqs: Any
     lambda_client: Any
+    bucket_table: Any = None
+    s3: Any = None
 
 
 def asset_sync_clients() -> AssetSyncClients:
     """The module's clients and tables, read at call time so tests replace them."""
-    return AssetSyncClients(asset_table, state_table, inputs_table, glue_client, sqs_client, lambda_client)
+    return AssetSyncClients(asset_table, state_table, inputs_table, glue_client, sqs_client, lambda_client,
+                            bucket_table, s3_client)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -214,9 +255,7 @@ def derive_desired_state(live_row: Optional[dict], deleted_row: Optional[dict]) 
     return DESIRED_GONE, None
 
 
-def _enable_asset(*_args: Any, **_kwargs: Any) -> str:
-    """The enable half (spec 6.6, none or ``deregistered`` to ``enabled``) is Task 30b."""
-    raise NotImplementedError("the enable path is not built yet (Task 30b)")
+# The enable half is below the catalog-state writes it uses (``_enable_asset``).
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -235,9 +274,11 @@ def _generation_condition(record: dict) -> Tuple[str, Dict[str, Any]]:
 
 
 def _put_state(clients: AssetSyncClients, database_id: str, asset_id: str, record: dict, state: str,
-               cause: Optional[str] = None, *, drop_registration: bool = False) -> int:
-    """One conditional state write: ``state`` set, ``generation`` + 1. Returns the new generation. A failed
-    condition raises ``_GenerationConflict`` (the caller reads again)."""
+               cause: Optional[str] = None, *, drop_registration: bool = False,
+               extra: Optional[Dict[str, Any]] = None, remove: Tuple[str, ...] = ()) -> int:
+    """One conditional state write: ``state`` set, ``generation`` + 1. Returns the new generation. ``extra`` sets more
+    attributes and ``remove`` removes some, in the same write. A failed condition raises ``_GenerationConflict``
+    (the caller reads again)."""
     condition, values = _generation_condition(record)
     names = {"#state": "state"}
     sets = ["#state = :state", "generation = if_not_exists(generation, :zero) + :one", "dateModified = :now"]
@@ -245,9 +286,14 @@ def _put_state(clients: AssetSyncClients, database_id: str, asset_id: str, recor
     if cause is not None:
         sets.append("deregisterCause = :cause")
         values[":cause"] = cause
+    for index, (attribute, value) in enumerate(sorted((extra or {}).items())):
+        names[f"#x{index}"] = attribute
+        values[f":x{index}"] = value
+        sets.append(f"#x{index} = :x{index}")
     update = "SET " + ", ".join(sets)
-    if drop_registration:
-        update += " REMOVE catalogedDatabaseId, allListPartition"
+    removals = list(remove) + (["catalogedDatabaseId", "allListPartition"] if drop_registration else [])
+    if removals:
+        update += " REMOVE " + ", ".join(removals)
     try:
         clients.state_table.update_item(
             Key=_asset_key_of(database_id, asset_id), UpdateExpression=update, ConditionExpression=condition,
@@ -258,6 +304,328 @@ def _put_state(clients: AssetSyncClients, database_id: str, asset_id: str, recor
         raise
     generation = record.get("generation")
     return int(generation if generation is not None else 0) + 1
+
+
+# --------------------------------------------------------------------------------------------------------------
+# The enable half (Task 30b): none or ``deregistered`` to ``enabled`` (spec 6.6), re-registration, re-enable
+# --------------------------------------------------------------------------------------------------------------
+
+# What a stored ``glueTableInput`` must say before it is sent back to Glue: its name, and a Location inside the
+# asset's own ``catalog/`` folder. A row that fails either is treated as missing and the catalog is built again.
+_PENDING_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince")
+_NOT_FOUND_CODES = ("404", "NoSuchKey", "NotFound", "NoSuchVersion")
+
+
+def _enabling_attributes(database_id: str, asset_id: str, instance_id: str) -> Dict[str, Any]:
+    return {"databaseId": database_id, "assetId": asset_id, "dbKey": db_key(database_id),
+            "assetKey": asset_key(database_id, asset_id), "catalogedDatabaseId": database_id,
+            "allListPartition": dataCatalogState.CATALOG_LIST_PARTITION, "catalogInstanceId": instance_id}
+
+
+def _write_enabling(clients: AssetSyncClients, database_id: str, asset_id: str, record: Optional[dict],
+                    instance_id: str) -> dict:
+    """Step 1 of spec 6.6: the ``enabling`` record with the catalog keys and the Glue database's instance id.
+    No record: a conditional put at generation 1. A record that is not ``enabling`` (or is, for another Glue
+    database): one write on its generation, which also clears ``failureReason`` and, after a removal, the
+    pending-run markers of the runs that were aborted. Returns the record as written."""
+    attributes = _enabling_attributes(database_id, asset_id, instance_id)
+    if record is None:
+        item = {**_asset_key_of(database_id, asset_id), **attributes, "state": dataCatalogState.STATE_ENABLING,
+                "generation": 1, "dateModified": iso_now()}
+        try:
+            clients.state_table.put_item(Item=item, ConditionExpression="attribute_not_exists(recordKey)")
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                raise _GenerationConflict() from error
+            raise
+        return item
+    removed: Tuple[str, ...] = ("deregisterCause", "failureReason")
+    if record.get("state") in (dataCatalogState.STATE_DEREGISTERING, dataCatalogState.STATE_DEREGISTERED):
+        removed += _PENDING_ATTRIBUTES
+    generation = _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLING,
+                            extra=attributes, remove=removed)
+    written = {key: value for key, value in record.items() if key not in removed}
+    written.update(attributes)
+    written.update({"state": dataCatalogState.STATE_ENABLING, "generation": generation})
+    return written
+
+
+def _set_failure_reason(clients: AssetSyncClients, database_id: str, asset_id: str, record: dict,
+                        reason: Optional[str]) -> dict:
+    """Set (or clear) ``failureReason`` on the record, on its generation. It does not move the generation: the reason
+    is a note for A1, and a commit that is under way is not refused because of it."""
+    if (record.get("failureReason") or None) == reason:
+        return record
+    condition, values = _generation_condition(record)
+    values[":now"] = iso_now()
+    if reason is None:
+        update = "SET dateModified = :now REMOVE failureReason"
+    else:
+        update = "SET dateModified = :now, failureReason = :reason"
+        values[":reason"] = reason
+    try:
+        clients.state_table.update_item(Key=_asset_key_of(database_id, asset_id), UpdateExpression=update,
+                                        ConditionExpression=condition, ExpressionAttributeValues=values)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            raise _GenerationConflict() from error
+        raise
+    updated = {key: value for key, value in record.items() if key != "failureReason"}
+    if reason is not None:
+        updated["failureReason"] = reason
+    return updated
+
+
+def _schema_is_valid(raw: bytes) -> bool:
+    """The pre-flight's validator: the backend's own ``schema.json`` parser."""
+    try:
+        parse_catalog_schema_bytes(raw)
+    except DataCatalogSchemaError:
+        return False
+    return True
+
+
+def _asset_has_files(s3: Any, bucket: str, asset_root: str, nested: Any) -> bool:
+    """Whether the asset root holds a file the catalog would read: the first key that is not a folder marker, a
+    preview or reserved-folder key, a key under ``catalog/``, a key another asset's nested location holds, or a key
+    whose path has an empty segment. Pages of 1,000 keys; stops at the first such key."""
+    catalog_prefix = asset_root + CATALOG_FOLDER
+    kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": asset_root, "MaxKeys": 1000}
+    for _page in range(_PROBE_PAGE_LIMIT):
+        page = s3.list_objects_v2(**kwargs)
+        for item in page.get("Contents") or []:
+            key = item["Key"]
+            if is_folder_marker(key) or is_excluded_s3_key(key) or key.startswith(catalog_prefix):
+                continue
+            if nested.holder(key) is not None:
+                continue
+            relative = assetLocations.relative_path_in(asset_root, key)
+            if relative is None or has_empty_segment(relative):
+                continue
+            return True
+        token = page.get("NextContinuationToken")
+        if not page.get("IsTruncated") or not token:
+            return False
+        kwargs["ContinuationToken"] = token
+    raise RuntimeError("the listing of the asset root did not end within its page bound")
+
+
+def _schema_file_state(s3: Any, bucket: str, key: str) -> str:
+    """``"live"``, ``"archived"`` (the newest entry under the key is a delete marker) or ``"missing"``."""
+    kwargs: Dict[str, Any] = {"Bucket": bucket, "Prefix": key}
+    for _page in range(_VERSION_PAGE_LIMIT):
+        page = s3.list_object_versions(**kwargs)
+        for version in page.get("Versions") or []:
+            if version.get("Key") == key and version.get("IsLatest"):
+                return "live"
+        for marker in page.get("DeleteMarkers") or []:
+            if marker.get("Key") == key and marker.get("IsLatest"):
+                return "archived"
+        if not page.get("IsTruncated"):
+            return "missing"
+        kwargs["KeyMarker"] = page.get("NextKeyMarker")
+        if page.get("NextVersionIdMarker"):
+            kwargs["VersionIdMarker"] = page["NextVersionIdMarker"]
+        else:
+            kwargs.pop("VersionIdMarker", None)
+    raise RuntimeError("the version listing of schema.json did not end within its page bound")
+
+
+def _live_schema_hash(s3: Any, bucket: str, key: str) -> Optional[str]:
+    """The ``schemaHash`` of the live ``schema.json``, or ``None`` when it cannot be read or parsed (the catalog is
+    then built again)."""
+    try:
+        response = s3.get_object(Bucket=bucket, Key=key, Range=f"bytes=0-{SCHEMA_READ_LIMIT - 1}")
+        return schema_hash(json.loads(response["Body"].read()))
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in _NOT_FOUND_CODES + ("InvalidRange",):
+            return None
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def _usable_table_input(row: dict, key: str, table: str, location_uri: str) -> Optional[dict]:
+    """The row's ``glueTableInput`` when it names the asset's table ``a_{assetKey}_{table}`` and a Location inside
+    the asset's folder; otherwise ``None``."""
+    stored = row.get("glueTableInput")
+    if not isinstance(stored, dict) or stored.get("Name") != f"a_{key}_{table}":
+        return None
+    location = (stored.get("StorageDescriptor") or {}).get("Location")
+    return stored if isinstance(location, str) and location.startswith(location_uri) else None
+
+
+def _register_table(clients: AssetSyncClients, table_input: dict) -> None:
+    try:
+        clients.glue.create_table(DatabaseName=os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"],
+                                  TableInput=table_input)
+    except ClientError as error:
+        if _glue_code(error) != "AlreadyExistsException":
+            raise
+
+
+def _register_file_index_partition(clients: AssetSyncClients, database_id: str, asset_id: str, location: str) -> None:
+    database = os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"]
+    descriptor = clients.glue.get_table(DatabaseName=database, Name=FILE_INDEX_TABLE)["Table"].get(
+        "StorageDescriptor") or {}
+    partition_descriptor = {name: descriptor[name] for name in ("Columns", "InputFormat", "OutputFormat", "SerdeInfo")
+                            if name in descriptor}
+    partition_descriptor["Location"] = location
+    response = clients.glue.batch_create_partition(
+        DatabaseName=database, TableName=FILE_INDEX_TABLE,
+        PartitionInputList=[{"Values": [db_key(database_id), asset_key(database_id, asset_id)],
+                             "StorageDescriptor": partition_descriptor}])
+    bad = [(entry.get("ErrorDetail") or {}).get("ErrorCode") for entry in response.get("Errors") or []
+           if (entry.get("ErrorDetail") or {}).get("ErrorCode") != "AlreadyExistsException"]
+    if bad:
+        raise RuntimeError(f"BatchCreatePartition reported {len(bad)} error(s): {sorted(set(map(str, bad)))}")
+
+
+def _index_part_is_current(s3: Any, bucket: str, key: str) -> bool:
+    """Whether the ``file_index`` part exists as a current object (``HeadObject``; a delete marker answers 404)."""
+    try:
+        s3.head_object(Bucket=bucket, Key=key)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in _NOT_FOUND_CODES:
+            return False
+        raise
+    return True
+
+
+def _send_run(clients: AssetSyncClients, database_id: str, asset_id: str, reason: str) -> str:
+    answer = dataCatalogState.send_whole_asset_run(
+        clients.state_table, clients.sqs, os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"], database_id,
+        asset_id, reason, iso_now())
+    return RESULT_ABSORBED if answer == dataCatalogState.ABSORBED else RESULT_LAUNCHED
+
+
+def _reregister(clients: AssetSyncClients, database_id: str, asset_id: str, bucket: str, asset_root: str,
+                rows: List[dict], tables: Dict[str, dict], index_location: str) -> bool:
+    """Under the commit lease: ``CreateTable`` for each stored table input and the ``file_index`` partition, both
+    accepting what Glue already holds. Returns ``False`` when another owner holds the lease."""
+    owner = "assetSync:" + uuid.uuid4().hex
+    if not dataCatalogState.acquire_commit_lease(clients.state_table, database_id, asset_id, owner,
+                                                 int(_now_epoch())):
+        return False
+    try:
+        for table_input in tables.values():
+            _register_table(clients, table_input)
+        _register_file_index_partition(clients, database_id, asset_id, f"s3://{bucket}/{asset_root}{index_location}")
+    finally:
+        dataCatalogState.release_commit_lease(clients.state_table, database_id, asset_id, owner)
+    return True
+
+
+def _restore_index_part(clients: AssetSyncClients, database_id: str, asset_id: str) -> bool:
+    """The ``file_index`` part is a delete marker (smoke E F3): the prune function copies the newest catalog-stamped
+    version into a new run folder. When there is none it records a whole-asset run, which is then sent here (the
+    sweep of Task 44b also sends one). Returns ``True`` when a whole-asset run is on its way."""
+    answer = dataCatalogFileRouting.invoke_prune(
+        clients.lambda_client, os.environ["ASSET_DATA_CATALOG_PRUNE_FUNCTION_NAME"],
+        {"operation": "restoreFileIndex", "databaseId": database_id, "assetId": asset_id,
+         "generationSeen": None})
+    if answer.get("outcome") != "pendingRecorded":
+        return False
+    return dataCatalogState.resend_pending_whole_asset_run(
+        clients.state_table, clients.sqs, os.environ["ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL"], database_id, asset_id)
+
+
+def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, record: Optional[dict],
+                  live_row: dict, work: _Work) -> str:
+    """Spec 6.6, none, ``deregistered`` (or ``deregistering``), ``enabling`` or ``enabled`` on another Glue database
+    to ``enabled``. Returns one of ``RESULT_UNCHANGED`` (an ``enabled`` record on the current Glue database), or
+    ``ENABLE_RESULTS``:
+
+    * ``bucketNotConnected``: the asset's bucket registration is missing or disconnected. The record stays
+      ``enabling`` with no ``failureReason``, and the sweep reconciles it once the bucket is back.
+    * ``locationNotSupported``: the stored location is not a folder; ``failureReason``
+      ``DataCatalogAssetLocationNotSupported``.
+    * ``preflightFailed``: the ``catalog/`` folder holds something foreign; ``failureReason``
+      ``DataCatalogFolderConflict``.
+    * ``leaseHeld``: a commit or prune holds the lease; the record is reported and redelivered.
+    * ``enabledEmpty``: no table rows and no file to read; the record is ``enabled``, no run.
+    * ``launched`` or ``absorbed``: a whole-asset run was sent (reason ``capabilityEnabled`` for a new asset,
+      ``schemaChange`` when ``schema.json`` changed, ``reconcile`` when the stored tables cannot be reused or the
+      ``catalog/`` files were archived), or a pending run already covers it. The run's commit sets ``enabled``.
+    * ``reregistered``: the stored Glue tables and the ``file_index`` partition were registered again from the
+      kept rows, and a whole-asset ``reconcile`` run was sent to find what changed while the asset was off. A run
+      over unchanged files extracts nothing. Task 44a's coverage diff replaces that run."""
+    instance_id = dataCatalogState.current_catalog_instance_id(
+        clients.glue, os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"])
+    state = (record or {}).get("state")
+    if state == dataCatalogState.STATE_ENABLED and record.get("catalogInstanceId") == instance_id:
+        return RESULT_UNCHANGED
+    if (state == dataCatalogState.STATE_ENABLING and record.get("catalogInstanceId") == instance_id
+            and record.get("pendingWholeAssetRunId") and not record.get("failureReason")):
+        # A run is already on its way and its commit sets ``enabled``. Every asset-table write while the asset is
+        # ``enabling`` reaches this function, and none of them has anything to add.
+        return RESULT_ABSORBED
+    if state != dataCatalogState.STATE_ENABLING or record.get("catalogInstanceId") != instance_id:
+        record = _write_enabling(clients, database_id, asset_id, record, instance_id)
+        work.wrote, work.operation = True, OPERATION_ENABLE
+
+    registrations = fileAttribution.registrations_of_bucket_id(clients.bucket_table, live_row.get("bucketId"))
+    if not registrations or bucketRegistrations.bucket_status(registrations[0]) != bucketRegistrations.STATE_ACTIVE:
+        logger.info(f"Asset {asset_id} in database {database_id} is on a bucket that is not connected")
+        return RESULT_BUCKET_NOT_CONNECTED
+    registration = registrations[0]
+    bucket = registration.get("bucketName")
+
+    if not assetLocations.is_folder_location((live_row.get("assetLocation") or {}).get("Key")):
+        _set_failure_reason(clients, database_id, asset_id, record, FAILURE_LOCATION_NOT_SUPPORTED)
+        work.wrote, work.operation = True, OPERATION_ENABLE
+        return RESULT_LOCATION_NOT_SUPPORTED
+    asset_root = catalogPaths.asset_root_key(live_row, registration)
+
+    preflight = run_preflight(clients.s3, bucket, asset_root, _schema_is_valid)
+    if not preflight.ok:
+        _set_failure_reason(clients, database_id, asset_id, record, FAILURE_FOLDER_CONFLICT)
+        work.wrote, work.operation = True, OPERATION_ENABLE
+        return RESULT_PREFLIGHT_FAILED
+    if record.get("failureReason"):
+        record = _set_failure_reason(clients, database_id, asset_id, record, None)
+
+    table_rows = dataCatalogState.query_table_records(clients.state_table, database_id, asset_id)
+    if not table_rows:
+        nested = fileAttribution.nested_locations_of_asset(clients.asset_table, clients.bucket_table, live_row, bucket)
+        if not _asset_has_files(clients.s3, bucket, asset_root, nested):
+            _put_state(clients, database_id, asset_id, record, dataCatalogState.STATE_ENABLED)
+            return RESULT_ENABLED_EMPTY
+        return _send_run(clients, database_id, asset_id, "capabilityEnabled")
+
+    schema_key = asset_root + CATALOG_FOLDER + SCHEMA_FILE
+    schema_state = _schema_file_state(clients.s3, bucket, schema_key)
+    if schema_state != "live":
+        return _send_run(clients, database_id, asset_id, "reconcile")
+    key = asset_key(database_id, asset_id)
+    location_uri = f"s3://{bucket}/{asset_root}"
+    tables: Dict[str, dict] = {}
+    index_location: Optional[str] = None
+    for row in table_rows:
+        table = str(row.get("recordKey", ""))[len("TABLE#"):]
+        if table == FILE_INDEX_TABLE:
+            location = row.get("location")
+            index_location = location if isinstance(location, str) and location else None
+        elif _TABLE_NAME.match(table):
+            usable = _usable_table_input(row, key, table, location_uri)
+            if usable is not None:
+                tables[table] = usable
+    if index_location is None or len(tables) != len([r for r in table_rows if r.get("recordKey") != "TABLE#file_index"]):
+        return _send_run(clients, database_id, asset_id, "reconcile")
+    current_hash = _live_schema_hash(clients.s3, bucket, schema_key)
+    if current_hash is None:
+        return _send_run(clients, database_id, asset_id, "reconcile")
+    if current_hash != record.get("schemaHash"):
+        return _send_run(clients, database_id, asset_id, "schemaChange")
+
+    if not _reregister(clients, database_id, asset_id, bucket, asset_root, table_rows, tables, index_location):
+        return RESULT_LEASE_HELD
+    if not _index_part_is_current(clients.s3, bucket, f"{asset_root}{index_location}{FILE_INDEX_PART}"):
+        if _restore_index_part(clients, database_id, asset_id):
+            return RESULT_REREGISTERED
+    _send_run(clients, database_id, asset_id, "reconcile")
+    return RESULT_REREGISTERED
+
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -530,7 +898,7 @@ def _reconcile_once(clients: AssetSyncClients, database_id: str, asset_id: str, 
     if desired == DESIRED_ENABLED:
         if deregister_pass == 2:
             return RESULT_UNCHANGED
-        return _enable_asset(database_id, asset_id, record, live)
+        return _enable_asset(clients, database_id, asset_id, record, live, work)
 
     if deregister_pass == 2:
         if state in (dataCatalogState.STATE_ENABLING, dataCatalogState.STATE_ENABLED):
@@ -577,9 +945,10 @@ def reconcile_asset(database_id: str, asset_id: str, deregister_pass: int = 1) -
             raise ReconcileConflict(f"{database_id}:{asset_id}")
     except Exception:
         if work.wrote:
-            _audit(RESULT_CLEANED if deregister_pass == 2 else RESULT_DEREGISTERED, database_id, asset_id, failed=True)
+            _audit(work.operation or (RESULT_CLEANED if deregister_pass == 2 else RESULT_DEREGISTERED), database_id,
+                   asset_id, failed=True)
         raise
-    if work.wrote and result in (RESULT_DEREGISTERED, RESULT_GONE, RESULT_CLEANED):
+    if work.wrote and result in (RESULT_DEREGISTERED, RESULT_GONE, RESULT_CLEANED) + ENABLE_RESULTS:
         _audit(result, database_id, asset_id)
     return result
 
@@ -643,8 +1012,8 @@ def process_stream_record(message: Dict[str, Any]) -> Optional[str]:
 
 
 def _on_stream(message: Dict[str, Any]) -> bool:
-    process_stream_record(message)
-    return True
+    # A lease held by a commit or prune reports the record, so the queue redelivers it after its visibility timeout.
+    return process_stream_record(message) != RESULT_LEASE_HELD
 
 
 def _on_reconcile(body: Dict[str, Any]) -> bool:
@@ -659,8 +1028,8 @@ def _on_reconcile(body: Dict[str, Any]) -> bool:
         logger.error("A reconcile record carries no valid ids")
         return False
     second = body.get("deregisterPass")
-    reconcile_asset(database_id, asset_id, 2 if second == 2 and not isinstance(second, bool) else 1)
-    return True
+    result = reconcile_asset(database_id, asset_id, 2 if second == 2 and not isinstance(second, bool) else 1)
+    return result != RESULT_LEASE_HELD
 
 
 def _handle_delete_superseded(raw_body: Any, body: Dict[str, Any]) -> None:

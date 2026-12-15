@@ -216,6 +216,21 @@ def _send_launch(sqs_client: Any, launcher_queue_url: str, database_id: str, ass
     sqs_client.send_message(QueueUrl=launcher_queue_url, MessageBody=json.dumps(message.dict()))
 
 
+def resend_pending_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str,
+                                   asset_id: str) -> bool:
+    """Send the launch of the whole-asset run the ``ASSET`` record holds as pending and that the launcher has not
+    planned yet (no ``plannedAt``), under the run id and reason it was recorded with. A run another function
+    recorded (the prune function records one when it has no version of the ``file_index`` part to restore) has no
+    message until this call or the reconcile sweep sends it. Returns ``True`` when a launch was sent."""
+    record = get_asset_record(table, database_id, asset_id)
+    run_id = (record or {}).get("pendingWholeAssetRunId")
+    reason = (record or {}).get("pendingWholeAssetReason")
+    if not run_id or record.get("plannedAt") or reason not in WHOLE_ASSET_PENDING_REASONS:
+        return False
+    _send_launch(sqs_client, launcher_queue_url, database_id, asset_id, run_id, reason)
+    return True
+
+
 def send_whole_asset_run(table: Any, sqs_client: Any, launcher_queue_url: str, database_id: str, asset_id: str,
                          reason: str, now_iso: str) -> str:
     """Request a whole-asset run (spec 6.5): record it as pending, then send the launch.
@@ -314,14 +329,21 @@ def open_run_is_active(entry: object, now_epoch: float) -> bool:
         return False
 
 
-def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None) -> str:
+def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None,
+                   current_instance_id: Optional[str] = None) -> str:
     """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins (spec 9.1, 7.6): no record is
     ``notEnabled`` whether or not the capability is present (the record is written by asset sync, so an asset that
     just gained the capability has none yet); ``deregistering`` or ``deregistered`` is ``deregistered``; a
     ``failureReason`` is ``failed``; ``enabling``, or ``enabled`` with a run still working (``open_run_is_active``), a pending whole-asset run or a
     live reprocess marker, is ``building``; any other record is ``ready``. A stale reprocess marker is ignored
     (see ``REPROCESS_MARKER_TTL_SECONDS``). ``capability_present`` does not change the answer: a record that
-    outlives a removed capability is reported as the record says, and asset sync deregisters it."""
+    outlives a removed capability is reported as the record says, and asset sync deregisters it.
+
+    ``current_instance_id`` is the Glue database's instance id (``current_catalog_instance_id``), when the caller
+    could read it. An ``enabled`` record that carries another ``catalogInstanceId`` was registered in a Glue database
+    that no longer exists (the add-on was switched off and on, smoke F14): its tables are gone, so the answer is
+    ``building`` until asset sync registers them again, not ``ready``. A record with no ``catalogInstanceId`` (written
+    before asset sync stamped it) and a caller that could not read the database are not judged."""
     if not asset_record:
         return STATUS_NOT_ENABLED
     state = asset_record.get("state")
@@ -330,6 +352,9 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
     if asset_record.get("failureReason"):
         return STATUS_FAILED
     if state == STATE_ENABLING:
+        return STATUS_BUILDING
+    recorded_instance = asset_record.get("catalogInstanceId")
+    if state == STATE_ENABLED and current_instance_id and recorded_instance and recorded_instance != current_instance_id:
         return STATUS_BUILDING
     now = datetime.now(timezone.utc).timestamp() if now_epoch is None else now_epoch
     if state == STATE_ENABLED and (
@@ -342,10 +367,12 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
 
 
 def derive_catalog_status(asset_record: Optional[dict], capability_present: bool,
-                          now_epoch: Optional[float] = None) -> Tuple[str, Optional[str]]:
+                          now_epoch: Optional[float] = None,
+                          current_instance_id: Optional[str] = None) -> Tuple[str, Optional[str]]:
     """``(catalogStatus, failureReason)``. The reason is the stored pipeline code (PascalCase), never an HTTP
     ``code``."""
-    return catalog_status(asset_record, capability_present, now_epoch), (asset_record or {}).get("failureReason")
+    return (catalog_status(asset_record, capability_present, now_epoch, current_instance_id),
+            (asset_record or {}).get("failureReason"))
 
 
 def asset_bucket_details(asset_row: Optional[dict], *, buckets_table: Any) -> Dict[str, Any]:

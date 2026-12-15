@@ -9,8 +9,7 @@ statements of the role (pinned there by ``infra/test/addon/assetDataCatalog/asse
 are ``datasetCatalogState``, ``asset``, ``assetLocationIndex``, ``s3AssetBuckets``, ``s3AssetBucketsByName`` and
 ``workflowExecutionInputsByAsset``, in that order. The three bucket and location entries are read by the enable path
 (Task 30b): the registration by its ``bucketId``, the registrations that share the S3 bucket, and the locations nested
-in the asset's. The removal paths of this task read none of them, so those entries are first recorded by Task 30b's
-cases. A new DynamoDB call on a removal path therefore fails here first, naming the grant to add.
+in the asset's. The removal paths read none of them, so those entries are recorded by the enable cases. A new DynamoDB call on a removal path therefore fails here first, naming the grant to add.
 
 Each table of the world is wrapped in a recorder that forwards to the moto table and notes ``(table, action)``;
 nothing the handler reads is patched out, so a call a shared helper (``dataCatalogState``) makes is recorded too.
@@ -44,6 +43,11 @@ class _Client:
     def batch_write_item(self, **kwargs):
         self._recorder.record("BatchWriteItem")
         return self._recorder._table.meta.client.batch_write_item(**kwargs)
+
+    def query(self, **kwargs):
+        # The nested-location read queries the asset table's location index through the table's client.
+        self._recorder.record("Query", kwargs.get("IndexName"))
+        return self._recorder._table.meta.client.query(**kwargs)
 
 
 class _Meta:
@@ -91,7 +95,43 @@ def recorded(asset_sync, monkeypatch):
     monkeypatch.setattr(module, "state_table", Recorder(asset_sync.state_table, "catalogState", calls))
     monkeypatch.setattr(module, "inputs_table", Recorder(
         asset_sync.inputs_table, "workflowExecutionInputs", calls))
+    monkeypatch.setattr(module, "bucket_table", Recorder(asset_sync.bucket_table, "s3AssetBuckets", calls))
     return asset_sync, calls
+
+
+def _run_every_enable_case(world, monkeypatch):
+    """First enable (an asset with a file), a re-registration and a lease held by another owner."""
+    from unittest.mock import MagicMock
+
+    from backend.tests.handlers.addon.assetDataCatalog import test_asset_sync_enable as enable_cases
+
+    module = world.module
+    monkeypatch.setenv("ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL", enable_cases.LAUNCHER_URL)
+    monkeypatch.setattr(module, "run_preflight", MagicMock(return_value=enable_cases.PreflightResult(True, None)))
+    monkeypatch.setattr(module.assetLocations, "index_ready", lambda *args, **kwargs: True)
+    module.assetLocations._nested_cache.clear()
+    world.seed_registration()
+    world.seed_asset(bucketId="b1", assetLocation={"Key": enable_cases.ROOT})
+    script = enable_cases.S3(world)
+    script.listing = [enable_cases.page(enable_cases.ROOT + "raw/x.csv")]
+    assert module.reconcile_asset("db1", "a1") == "launched"
+    # re-registration of a catalogued asset after a removal
+    world.remove_asset_rows()
+    world.seed_asset(bucketId="b1", assetLocation={"Key": enable_cases.ROOT})
+    world.state_table.delete_item(Key=w_key(world))
+    enable_cases.seed_catalogued(world)
+    assert module.reconcile_asset("db1", "a1") == "reregistered"
+    # a lease another owner holds
+    world.state_table.update_item(Key=w_key(world), UpdateExpression="SET #st = :s, commitLeaseOwner = :o, "
+                                  "commitLeaseExpiresAt = :e", ExpressionAttributeNames={"#st": "state"},
+                                  ExpressionAttributeValues={
+                                      ":s": "deregistered", ":o": "other", ":e": w.NOW + 600})
+    assert module.reconcile_asset("db1", "a1") == "leaseHeld"
+
+
+def w_key(world):
+    st = world.module.dataCatalogState
+    return st.catalog_state_key("db1", "a1", st.ASSET_RECORD_KEY)
 
 
 def _run_every_removal_case(world):
@@ -139,3 +179,17 @@ def test_the_recorder_sees_every_table_the_handler_reads(recorded):
     # the enable path's three entries are not read by a removal path
     assert not tables & ENABLE_PATH_ONLY
 
+
+
+def test_enable_calls_only_the_granted_dynamodb_actions(recorded, monkeypatch):
+    world, calls = recorded
+    _run_every_enable_case(world, monkeypatch)
+    ungranted = sorted((table, action) for table, action in calls if action not in ASSET_SYNC_GRANTS.get(table, set()))
+    assert not ungranted, f"add these to ASSET_SYNC_DYNAMO_CALLS and assetSyncDynamoStatements: {ungranted}"
+
+
+def test_enable_reads_registration_and_location_index(recorded, monkeypatch):
+    world, calls = recorded
+    _run_every_enable_case(world, monkeypatch)
+    assert ("s3AssetBuckets", "Query") in calls
+    assert ("asset/index/AssetLocationGSI", "Query") in calls

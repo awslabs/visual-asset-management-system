@@ -60,3 +60,18 @@ def test_ended_and_stale_open_runs_are_not_building():
     untimed = {"state": "enabled", "openRuns": [{"runId": "r1"}]}
     for record in (ended, stale, untimed):
         assert st.catalog_status(record, True, now_epoch=NOW) == "ready"
+
+
+# F14 (smoke D6, add-on off then on): the Glue database is new, the record still says ``enabled``.
+@pytest.mark.parametrize("record, current, expected", [
+    ({"state": "enabled", "catalogInstanceId": "2026-01-01T00:00:00Z"}, "2026-02-01T00:00:00Z", "building"),
+    ({"state": "enabled", "catalogInstanceId": "2026-01-01T00:00:00Z"}, "2026-01-01T00:00:00Z", "ready"),
+    ({"state": "enabled"}, "2026-02-01T00:00:00Z", "ready"),  # stamped by no asset sync yet: not judged
+    ({"state": "enabled", "catalogInstanceId": "2026-01-01T00:00:00Z"}, None, "ready"),  # the database was not read
+    ({"state": "enabled", "catalogInstanceId": "2026-01-01T00:00:00Z", "failureReason": "DataCatalogCommitFailed"},
+     "2026-02-01T00:00:00Z", "failed"),
+    ({"state": "deregistered", "catalogInstanceId": "2026-01-01T00:00:00Z"}, "2026-02-01T00:00:00Z", "deregistered"),
+])
+def test_an_enabled_record_of_another_glue_database_is_not_ready(record, current, expected):
+    assert st.catalog_status(record, True, now_epoch=NOW, current_instance_id=current) == expected
+    assert st.derive_catalog_status(record, True, NOW, current)[0] == expected

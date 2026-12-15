@@ -526,9 +526,10 @@ def test_a_failure_after_a_write_is_recorded_as_failed(asset_sync):
 
 def test_logs_carry_ids_and_counts_only(asset_sync):
     world = asset_sync
-    world.seed_asset()  # the capability is present and no ASSET record exists: the enable branch
+    world.seed_asset()  # the capability is present and no ASSET record exists: the enable path
+    world.glue.get_database.side_effect = RuntimeError("SECRET-GLUE-FAILURE")  # the enable path fails, so it is reported
     image = w.capability_image(True, assetName={"S": "SECRET-ASSET-NAME"}, description={"S": "SECRET-DESCRIPTION"})
-    body = stream(world, "INSERT", new_image=image)  # the enable branch reports it until Task 30b
+    body = stream(world, "INSERT", new_image=image)
     event = w.event_of(body)
     with patch.object(world.module, "logger") as logger:
         response = world.module.lambda_handler(event, MagicMock())
@@ -538,12 +539,3 @@ def test_logs_carry_ids_and_counts_only(asset_sync):
     assert not any("SECRET" in text for text in logged)
     assert logger.info.call_args_list[0].args == (event_log_summary(event),)
     assert logger.warning.call_args.args == (failed_records_log_line([{"itemIdentifier": "m1"}]),)
-
-
-@pytest.mark.temporary  # pins the stub enable branch Task 30b replaces
-def test_enable_branch_reports_failure_until_task_30b(asset_sync):
-    asset_sync.seed_asset()  # capability present, no ASSET record
-    assert failed_ids(deliver(asset_sync, w.reconcile_body())) == ["m1"]
-    assert asset_sync.partition() == [] and asset_sync.no_side_effects()
-    with pytest.raises(NotImplementedError):
-        asset_sync.module.reconcile_asset("db1", "a1")

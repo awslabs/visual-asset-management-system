@@ -420,6 +420,34 @@ describe("cross-calls and the sweep's self-invoke", () => {
         expect(holds(st, "sqs:SendMessage", (r) => r.includes("CatalogLaunchQueue"))).toBe(true);
     });
 
+    test("asset sync holds what the enable path calls (Task 30b)", () => {
+        const st = statementsOf(commercial, "assetDataCatalogAssetSync");
+        for (const a of [
+            "glue:GetDatabase",
+            "glue:GetTable",
+            "glue:CreateTable",
+            "glue:BatchCreatePartition",
+            "s3:ListBucket",
+            "s3:ListBucketVersions",
+            "s3:GetObject",
+        ]) {
+            expect([a, holds(st, a)]).toEqual([a, true]);
+        }
+        // It writes no object and changes no Glue table definition.
+        for (const a of ["s3:PutObject", "s3:DeleteObject", "glue:UpdateTable"]) {
+            expect([a, holds(st, a)]).toEqual([a, false]);
+        }
+    });
+
+    test("the status route reads the Glue database's creation time (F14)", () => {
+        const st = statementsOf(commercial, "assetDataCatalogService");
+        const glue = st.filter((x) => x.actions.some((a) => a.startsWith("glue:")));
+        expect(glue.flatMap((x) => x.actions).sort()).toEqual([
+            "glue:GetDatabase",
+            "glue:GetTable",
+        ]);
+    });
+
     test("the sweep holds the details cross-call and may invoke itself", () => {
         const st = statementsOf(commercial, "assetDataCatalogReconcileSweep");
         expect(holds(st, "glue:DeletePartition")).toBe(true);

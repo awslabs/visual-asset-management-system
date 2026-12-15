@@ -640,7 +640,9 @@ export function grantAssetDataCatalogFunctions(
             fns.dataCatalogQueryService,
             ["GetDatabase", "GetTable", "GetPartitions", "GetPartition", "BatchGetPartition"],
         ],
-        [fns.assetDataCatalogService, ["GetTable"]],
+        // A1 reads the database's creation time (`GetDatabase`) to tell a record of a replaced database (add-on
+        // switched off and on) from a current one; A2 and A5 read `GetTable`.
+        [fns.assetDataCatalogService, ["GetTable", "GetDatabase"]],
         [
             fns.assetDataCatalogAssetSync,
             [
