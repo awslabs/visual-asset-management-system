@@ -24,6 +24,20 @@ The add-on uses the AWS Glue Data Catalog in IAM-only mode. Accounts where AWS L
 -   [Catalog Pipeline](catalog-pipeline.md)
 -   [MCP Tools](mcp-tools.md)
 
+## Limits for producers
+
+A producer that writes files into asset folders meets these limits. [External Producers](external-producers.md#limits) lists them with their effect.
+
+-   **Burst.** More than 20 single-file launches for one asset within a 60 s window become one whole-asset run, and a later change is absorbed by that run until it has listed the asset.
+-   **Upload and key limits.** An upload request holds at most 1,000 files. An object key written directly to Amazon S3 is at most 1,024 UTF-8 bytes. A file sent through the upload API is staged under a longer key first, so its key is at most 998 UTF-8 bytes less the bucket's prefix.
+-   **Concurrency.** At most `launcher.maxConcurrency` catalog runs (5 by default) hold a slot at once. A launch with no free slot waits in the queue.
+
+## Glue tables and sessions
+
+Each table of each catalogued asset is one table in the add-on's Glue database, named from the asset's key and the table's name, so the number of Glue tables grows with the number of assets and the number of tables each declares or infers. AWS allows 200,000 tables per Glue database. The reconcile sweep logs a warning when the database holds more than 160,000 tables. Above the quota a table's registration fails with `glueTableQuotaExceeded` in the run report, and the asset records `DataCatalogTableRegistrationFailed`.
+
+A producer that creates one asset per session (one asset for each robot run or each recording, for example) adds that session's tables each time, so it reaches the quota sooner than one that appends to a long-lived asset. Put sessions of one dataset into folders of one asset when the data is queried together, and keep the number of tables a schema declares low.
+
 ## Run folders
 
 A table the pipeline owns (extracted tables and `file_index`) changes folder only when a commit rebuilds it; new files are appended into the current folder. A superseded folder is deleted `query.maxQueryRuntimeSeconds` + 60 seconds after the swap, about 11 minutes by default, so a file unarchived after that is extracted again rather than pointed at its old parts.

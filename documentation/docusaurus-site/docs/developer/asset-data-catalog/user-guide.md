@@ -211,6 +211,12 @@ A record the subscriber cannot read, because a registration lookup or an S3 read
 
 Catalog files count as asset content for compliance. The catalog's own writes carry the workflow stamp and are skipped as workflow output, but the prune function's deletions, or a table you provide yourself and write to, can start a compliance evaluation of the asset in a database whose bound schema evaluates automatically.
 
+## Observing catalog runs
+
+Each catalog run is a system run of the workflow `system-asset-data-catalog` with the trigger value `System-AssetDataCatalog`. Execution lists hide system runs, so an unscoped list does not show them. They appear when the list is scoped to the catalog workflow, filtered on the trigger value `System-AssetDataCatalog`, narrowed to a run's `groupId` (`ana-…`), or given `--include-system` (`includeSystem=true` in the API). The asset's execution history shows them the same way, and a run's details and results give its report and the files it wrote. The executions view refuses to re-run a system run, so a failed catalog run is started again with `POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess`, or with `vamscli data-catalog reprocess` once the add-on's CLI group is available.
+
+A whole-asset Download as Zip includes the asset's `catalog/` files, the schema file, your table files and the run folders of extracted tables, as it includes any other file of the asset. The archive leaves out only the `.previewFile.` companions and the files of other assets nested in the asset's folder, and it is refused whole when a selected file is archived or blocked. A table folder a run replaced stays in the asset until the grace of 660 seconds has passed.
+
 ## Coverage diff
 
 The coverage diff compares what an asset's folder holds with what the catalog-state rows say was catalogued, and repairs the difference. It runs when an asset is registered again after the add-on or the capability was switched off and on, and from the reconcile sweep for an asset whose `coverageCheckDue` flag is set (a catalog file was removed or changed by someone else, a run that was stopped left a file out, or a first upload was missed) or whose stored root the location index does not cover yet.

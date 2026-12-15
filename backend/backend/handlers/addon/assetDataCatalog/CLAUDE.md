@@ -60,6 +60,8 @@ This section records the add-on's pages under `docs/developer/asset-data-catalog
 
 The add-on's source folders `infra/lib/nestedStacks/addon/assetDataCatalog/`, `backend/backend/handlers/addon/assetDataCatalog/` and `backend/backend/models/addon/assetDataCatalog.py` map to `docs/developer/asset-data-catalog/`; the configuration reference section is `docs/deployment/configuration-reference.md`.
 
+The producer page `docs/developer/asset-data-catalog/external-producers.md` states the rules and limits of `dataCatalogFileRouting.py` (the key skips, the Region gate, provenance, the empty-segment rule), the burst constants of `dataCatalogLaunches.py` (`DATA_CATALOG_BURST_WINDOW_SECONDS`, `DATA_CATALOG_BURST_COALESCE_THRESHOLD`), the trigger value of `catalogLaunch.py` and the core upload and key limits (`MAX_FILES_PER_UPLOAD_REQUEST` in `models/assetsV3.py`, `MAX_S3_OBJECT_KEY_BYTES` in `common/validators.py`, and `RESERVED_S3_PREFIX_FOLDERS` and the upload staging-key overhead in `common/s3PathPatterns.py`). `infra/test/addon/assetDataCatalog/docs/assetDataCatalogProducerDocs.test.ts` holds the page to those values, and `backend/tests/handlers/addon/assetDataCatalog/test_external_producer_contract.py` pins each rule the subscriber enforces, one test per rule. Change a value in code and the page in the same commit.
+
 ## Tests
 
 This section records where the add-on's tests live and the invariant each pins.
