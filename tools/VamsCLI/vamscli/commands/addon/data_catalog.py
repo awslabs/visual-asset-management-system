@@ -213,8 +213,11 @@ def _format_results_table(body: Dict[str, Any]) -> str:
     rows = [[_cell_text(cell) for cell in row] for row in body.get("rows") or []]
     lines = [_table_text(columns, rows) if columns else "No columns returned."]
     lines.append(f"{len(rows)} row(s)")
+    # `truncated` reports only the query's limit (a part returned as many rows as its limit, or the counts are
+    # unknown), never that a next page exists: only a NextToken says that.
     if body.get("truncated"):
-        lines.append("The API truncated this page; read the next page for the remaining rows.")
+        lines.append("The query reached its limit, so more matching rows may exist. "
+                     "Start it again with a higher --limit or a narrower --where to see them.")
     if body.get("NextToken"):
         lines.append(f"Next page: --starting-token {body['NextToken']}")
     for warning in body.get("warnings") or []:
