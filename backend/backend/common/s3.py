@@ -491,11 +491,56 @@ def accelerated_presign_client_for_bucket(bucket_name: str, region: str = None):
     return s3_accelerated_client_for_region(region or bucket_region_for_name(bucket_name))
 
 
+# Regions read from S3 for a row that stores none, by bucket name: (Region or None, monotonic time).
+# A failed read is remembered as None for the same window, so a bucket the role cannot reach costs one
+# HeadBucket per window, not one per call.
+_discovered_bucket_regions = {}
+_discovering_bucket_regions = set()
+
+
+def discover_bucket_region(bucket_name: str):
+    """The Region S3 reports for ``bucket_name`` (the ``x-amz-bucket-region`` header of HeadBucket), or
+    None when it cannot be read. A row written without ``bucketRegion`` otherwise signs presigned URLs
+    for the deployment Region, which S3 rejects for a bucket in another one while the API calls of the
+    same bucket keep working through the SDK's redirect. The request carries no expected owner: it
+    asks only where the bucket is, and a refusal is not an owner mismatch."""
+    now = time.monotonic()
+    cached = _discovered_bucket_regions.get(bucket_name)
+    if cached is not None and now - cached[1] < BUCKET_REGION_CACHE_TTL_SECONDS:
+        return cached[0]
+    if bucket_name in _discovering_bucket_regions:
+        return None
+    _discovering_bucket_regions.add(bucket_name)
+    _owner_probe.active = True
+    region = None
+    try:
+        try:
+            headers = s3_client_for_region().head_bucket(Bucket=bucket_name) \
+                .get('ResponseMetadata', {}).get('HTTPHeaders', {})
+        except ClientError as e:
+            headers = (e.response.get('ResponseMetadata') or {}).get('HTTPHeaders') or {}
+        region = headers.get('x-amz-bucket-region') or None
+    except Exception as e:
+        logger.warning(f"Could not read the Region of bucket {bucket_name} from S3 ({type(e).__name__})")
+    finally:
+        _owner_probe.active = False
+        _discovering_bucket_regions.discard(bucket_name)
+    _discovered_bucket_regions[bucket_name] = (region, now)
+    if region is None:
+        logger.warning(
+            f"The registration of bucket {bucket_name} has no bucketRegion and S3 did not report one; "
+            f"presigned URLs are signed for the deployment Region. Set bucketRegion on the registration.")
+    return region
+
+
 def bucket_region(bucket_details) -> str:
-    """The Region of an asset bucket from its details or table row: the stored ``bucketRegion``, or
-    the deployment Region for a row written without one."""
+    """The Region of an asset bucket from its details or table row: the stored ``bucketRegion``; for a
+    row written without one, the Region S3 reports for the bucket, else the deployment Region."""
     region = (bucket_details or {}).get('bucketRegion')
-    return region if region else deployment_region()
+    if region:
+        return region
+    bucket_name = (bucket_details or {}).get('bucketName')
+    return (discover_bucket_region(bucket_name) if bucket_name else None) or deployment_region()
 
 
 def bucket_region_fields(bucket_row) -> dict:
@@ -598,7 +643,8 @@ def _lookup_bucket_region(bucket_name: str) -> str:
         return deployment_region()
     items = response.get('Items') or []
     if items:
-        region = items[0].get('bucketRegion') or deployment_region()
+        region = (items[0].get('bucketRegion') or discover_bucket_region(bucket_name)
+                  or deployment_region())
         _bucket_regions_by_name[bucket_name] = region
         register_bucket_owner(bucket_name, items[0].get('bucketAccountId'))
         register_bucket_accelerated(bucket_name, items[0].get('isAccelerated') is True)
