@@ -254,15 +254,17 @@ def _note_undrawn(prim, context):
 
 def _is_gaussian_splat(prim, time):
     """True for a Gaussian splat prim: a ParticleField prim, or a Volume marked as an NVIDIA NuRec volume
-    (``NUREC_VOLUME_ATTRIBUTE`` true). A Volume without the marker is not one."""
-    from pxr import UsdVol
+    (``NUREC_VOLUME_ATTRIBUTE`` is a bool attribute whose value is true). A Volume without the marker, or with
+    the marker of another type (a string, token or int) or with no value, is not one; nor is a marked prim of
+    another type."""
+    from pxr import Sdf, UsdVol
 
     if prim.GetTypeName().startswith(PARTICLE_FIELD_TYPE_PREFIX):
         return True
     if not prim.IsA(UsdVol.Volume):
         return False
     marker = prim.GetAttribute(NUREC_VOLUME_ATTRIBUTE)
-    return bool(marker and marker.Get(time))
+    return bool(marker) and marker.GetTypeName() == Sdf.ValueTypeNames.Bool and marker.Get(time) is True
 
 
 def _skipped_prim_summary(context, left_out):
