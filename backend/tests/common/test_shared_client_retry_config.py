@@ -120,6 +120,10 @@ DELIBERATE_DEPARTURES = {
     # Asset sync's abort invoke (synchronous, answers inside the API's 29 s) and its prune invoke (asynchronous) make one
     # attempt: the queue redelivers a failed record and both callees are idempotent. Read timeout 120 s.
     ("handlers/addon/assetDataCatalog/assetDataCatalogAssetSync.py", "invoke_config"),
+    # The reconcile sweep's prune and execution-details invokes make one attempt: both callees are idempotent, a
+    # failed call leaves its entry for the next pass, and a botocore retry after a read timeout would start a second
+    # prune beside the first. Its read timeout is 910 s, above the prune function's 900 s.
+    ("handlers/addon/assetDataCatalog/assetDataCatalogReconcileSweep.py", "invoke_config"),
     # The query lifecycle handler answers inside the API's 29 s, so no client may wait for the SDK's 60 s timeouts
     # or five adaptive attempts. Its Athena clients make one attempt with short timeouts (the handler repeats a lost
     # start itself, under the same client token, and answers an Athena TooManyRequestsException as the 429 it is),

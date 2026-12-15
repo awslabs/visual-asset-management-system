@@ -47,7 +47,7 @@ from common import assetLocations, bucketRegistrations, catalogPaths, fileAttrib
 from common.addonConstants import SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID
 from common.batchItemFailures import batch_item_identifier, failed_records_log_line
 from common.eventLogSummary import event_log_summary, exception_log_summary
-from common.indexing.envelopeWalker import RECONCILE_EVENT_SOURCE, walk_with_failures
+from common.indexing.envelopeWalker import walk_with_failures
 from common.indexing.fileEnumeration import is_excluded_s3_key, is_folder_marker
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import s3_asset_client
@@ -228,16 +228,12 @@ def asset_sync_clients() -> AssetSyncClients:
 
 def asset_reconcile_body(database_id: str, asset_id: str, deregister_pass: Optional[int] = None,
                          lease_waits: int = 0) -> Dict[str, Any]:
-    """The ``vams:reconcile`` asset body. The sweep sends it without a pass, so it reaches an asset whose row is
-    gone; the second pass of a deregistration carries ``deregisterPass: 2``; a body re-sent because a commit held the
-    asset's lease carries ``leaseWaits`` (how many times it has waited)."""
-    body: Dict[str, Any] = {"eventSource": RECONCILE_EVENT_SOURCE, "reconcileType": RECONCILE_TYPE_ASSET,
-                            "databaseId": database_id, "assetId": asset_id}
-    if deregister_pass is not None:
-        body["deregisterPass"] = deregister_pass
-    if lease_waits:
-        body["leaseWaits"] = lease_waits
-    return body
+    """The ``vams:reconcile`` asset body (``dataCatalogState.asset_reconcile_body``, shared with the sweep, which
+    must not import this module: it holds clients and table names the sweep's function is not given). The sweep
+    sends it without a pass, so it reaches an asset whose row is gone; the second pass of a deregistration carries
+    ``deregisterPass: 2``; a body re-sent because a commit held the asset's lease carries ``leaseWaits`` (how many
+    times it has waited)."""
+    return dataCatalogState.asset_reconcile_body(database_id, asset_id, deregister_pass, lease_waits)
 
 
 def _valid_database_id(value: Any) -> bool:
@@ -361,8 +357,11 @@ def _write_enabling(clients: AssetSyncClients, database_id: str, asset_id: str, 
     pending-run markers of the runs that were aborted. Returns the record as written."""
     attributes = _enabling_attributes(database_id, asset_id, instance_id)
     if record is None:
+        # ``coverageCheckDue``: a first upload that reached bucket sync before the asset was visible there is dropped
+        # by file sync (``unboundKey``, P11a M4 / R18). The sweep's coverage diff finds it, on its first pass after
+        # this record is written (within ``catalog.reconcileSweepIntervalHours``).
         item = {**_asset_key_of(database_id, asset_id), **attributes, "state": dataCatalogState.STATE_ENABLING,
-                "generation": 1, "dateModified": iso_now()}
+                "generation": 1, "dateModified": iso_now(), "coverageCheckDue": True}
         try:
             clients.state_table.put_item(Item=item, ConditionExpression="attribute_not_exists(recordKey)")
         except ClientError as error:

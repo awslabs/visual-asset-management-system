@@ -134,6 +134,18 @@ def test_first_enable_writes_enabling_with_the_catalog_keys(enable):
     assert record["catalogInstanceId"] == "2026-01-01T00:00:00Z"
 
 
+def test_a_new_record_asks_the_sweep_for_a_coverage_diff_to_catch_a_first_unbound_upload(enable):
+    enable.script.listing = [page(ROOT + "raw/x.csv")]
+    enable.module.reconcile_asset("db1", "a1")
+    assert enable.record()["coverageCheckDue"] is True
+
+
+def test_a_re_enabled_record_does_not_set_the_coverage_flag(enable):
+    seed_catalogued(enable)
+    enable.module.reconcile_asset("db1", "a1")
+    assert "coverageCheckDue" not in enable.record()
+
+
 def test_the_first_write_loses_a_race_with_a_concurrent_record(enable, monkeypatch):
     """The record appears between the read and the conditional put: the put is refused and the pass reads again."""
     real = dataCatalogState.get_asset_record

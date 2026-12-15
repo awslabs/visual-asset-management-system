@@ -22,6 +22,7 @@ from boto3.dynamodb.conditions import Key
 
 from common import assetLocations
 from common.bucketRegistrations import bucket_status, require_connected
+from common.indexing.envelopeWalker import RECONCILE_EVENT_SOURCE
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import bucket_region_fields
 from models.common import VAMSGeneralErrorResponse
@@ -32,6 +33,7 @@ from .catalogLaunch import SYSTEM_LAUNCH_SCHEMA_VERSION, CatalogLaunchMessageMod
 logger = safeLogger(service_name="AssetDataCatalogState")
 
 ASSET_RECORD_KEY = "ASSET"
+RECONCILE_TYPE_ASSET = "asset"
 STATE_ENABLING = "enabling"
 STATE_ENABLED = "enabled"
 STATE_DEREGISTERING = "deregistering"
@@ -59,6 +61,20 @@ _BATCH_WRITE_SIZE = 25
 
 class CatalogRecordMissingError(LookupError):
     """The asset has no ``ASSET`` record, so no pending run can be recorded on it."""
+
+
+def asset_reconcile_body(database_id: str, asset_id: str, deregister_pass: Optional[int] = None,
+                         lease_waits: int = 0) -> Dict[str, Any]:
+    """The ``vams:reconcile`` body that asks asset sync to reconcile one asset (``asset`` type, no pass, so it
+    reaches an asset whose row is gone). ``deregisterPass`` marks the second pass of a deregistration and
+    ``leaseWaits`` counts the times a body waited for a commit's lease."""
+    body: Dict[str, Any] = {"eventSource": RECONCILE_EVENT_SOURCE, "reconcileType": RECONCILE_TYPE_ASSET,
+                            "databaseId": database_id, "assetId": asset_id}
+    if deregister_pass is not None:
+        body["deregisterPass"] = deregister_pass
+    if lease_waits:
+        body["leaseWaits"] = lease_waits
+    return body
 
 
 def catalog_state_table_name() -> str:

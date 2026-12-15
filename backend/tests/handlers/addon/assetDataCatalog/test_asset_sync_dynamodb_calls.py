@@ -86,6 +86,10 @@ class Recorder:
         self.record("DeleteItem")
         return self._table.delete_item(**kwargs)
 
+    def scan(self, **kwargs):
+        self.record("Scan")
+        return self._table.scan(**kwargs)
+
 
 @pytest.fixture
 def recorded(asset_sync, monkeypatch):

@@ -214,6 +214,28 @@ describe("the subscriber queues", () => {
     );
 });
 
+describe("the reconcile storm is bounded", () => {
+    // The sweep sends one reconcile body per asset when the add-on is switched on over existing assets. Asset
+    // sync calls Glue, S3 and DynamoDB for each, so its mapping caps the concurrent invocations; file sync, which
+    // follows user uploads, is not capped.
+    test.each(ALL_TEMPLATES)(
+        "only the asset sync mapping carries a concurrency cap on %s",
+        (name) => {
+            const s = assetDataCatalogSynth(name);
+            const mappingOf = (f: string) =>
+                only(
+                    inAddon(s.ofType("AWS::Lambda::EventSourceMapping")).filter((m) =>
+                        refsTo(m.properties.FunctionName, fn(s, f).logicalId)
+                    )
+                );
+            expect(
+                mappingOf("assetDataCatalogAssetSync").properties.ScalingConfig.MaximumConcurrency
+            ).toBe(5);
+            expect(mappingOf("assetDataCatalogFileSync").properties.ScalingConfig).toBeUndefined();
+        }
+    );
+});
+
 describe("the consumers' IAM exists before their mappings", () => {
     // Lambda checks the execution role's SQS permissions when it creates a mapping, and neither synth nor
     // Nag can see a missing action or a missing ordering. The mapping names the function, and the function
