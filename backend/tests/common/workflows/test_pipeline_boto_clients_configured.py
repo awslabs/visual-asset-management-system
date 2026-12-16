@@ -75,7 +75,21 @@ _UPSTREAM_OWNED_FILES = {"build_models_tar.py"}
 # by `test_the_synced_directory_is_the_one_the_construct_writes`, which recovers the directory from the
 # TypeScript that performs the sync: move or rename it there and this list turns RED rather than
 # quietly exempting nothing.
-_UPSTREAM_SYNCED_RELDIRS = ("3dRecon/splatToolbox/container",)
+_UPSTREAM_SYNCED_RELDIRS = (
+    "3dRecon/splatToolbox/container",
+    "analysis/pointCloudLabeling/container",
+)
+
+# The splat container directory is the one the splat construct's `targetDir` names.
+_SPLAT_SYNCED_RELDIRS = ("3dRecon/splatToolbox/container",)
+
+# The point cloud labeling container keeps its VAMS package under `container/src/`, beside the synced
+# upstream package. `src` is otherwise skipped (it holds upstream source in other pipelines), so the walk
+# descends into `src` of these container directories and then only into the VAMS-owned packages named
+# here. The synced upstream package stays unexamined, so every client in VAMS code is held to the rule.
+_VAMS_PACKAGES_UNDER_SYNCED_SRC = {
+    "analysis/pointCloudLabeling/container": ("vams_pointcloud_labeling",),
+}
 
 
 def _upstream_synced_dirs():
@@ -97,12 +111,22 @@ def _is_upstream_owned(path, synced_dirs):
                for synced in synced_dirs)
 
 
+def _is_vams_src_dir(parent_rel, name):
+    """True for the `src` directory of a synced container that holds a VAMS-owned package."""
+    return name == "src" and parent_rel in _VAMS_PACKAGES_UNDER_SYNCED_SRC
+
+
 def _pipeline_modules():
     """Every shipped, VAMS-owned pipeline module, as (relative path, AST)."""
     out = []
     synced_dirs = _upstream_synced_dirs()
     for dirpath, dirnames, filenames in os.walk(_PIPELINES_DIR):
-        dirnames[:] = [d for d in dirnames if d not in _SKIP_PARTS]
+        rel_dir = os.path.relpath(dirpath, _PIPELINES_DIR).replace(os.sep, "/")
+        dirnames[:] = [d for d in dirnames
+                       if d not in _SKIP_PARTS or _is_vams_src_dir(rel_dir, d)]
+        for container_rel, packages in _VAMS_PACKAGES_UNDER_SYNCED_SRC.items():
+            if rel_dir == container_rel + "/src":
+                dirnames[:] = [d for d in dirnames if d in packages]
         for name in sorted(filenames):
             if not name.endswith(".py"):
                 continue
@@ -374,6 +398,17 @@ class TestPipelineBotoClientsAreConfigured:
         assert any("splatToolbox/container/vams_utils/" in r for r in examined), \
             "the VAMS support package vams_utils/ must still be examined"
 
+        # The VAMS package under a synced container's `src` is walked, and upstream's package beside it
+        # is not.
+        for container_rel, packages in _VAMS_PACKAGES_UNDER_SYNCED_SRC.items():
+            for package in packages:
+                prefix = f"backendPipelines/{container_rel}/src/{package}/"
+                assert any(r.startswith(prefix) for r in examined), (
+                    f"{prefix} is the VAMS package of a synced container and must be examined, but "
+                    f"the walk skipped it. Examined {len(examined)} modules.")
+            assert not any(r.startswith(f"backendPipelines/{container_rel}/src/pointcloud_detect/")
+                           for r in examined), "upstream's synced package must not be examined"
+
         # The exemption names exactly the files measured to be upstream's.
         exempted, present = [], []
         for directory in synced:
@@ -445,11 +480,44 @@ class TestPipelineBotoClientsAreConfigured:
             "the splat construct's targetDir builds no path under \"backendPipelines\"; the sync "
             "target can no longer be recovered from it and this arm would pass vacuously")
 
-        for declared in _UPSTREAM_SYNCED_RELDIRS:
+        for declared in _SPLAT_SYNCED_RELDIRS:
             assert declared in recovered, (
                 f"{declared!r} is declared upstream-synced but the splat construct builds no such "
                 f"path under backendPipelines. Paths it does build: "
                 f"{sorted(r for r in recovered if r.count('/') >= 2)}")
+
+    def test_the_point_cloud_labeling_synced_directory_is_the_one_its_nested_stack_writes(self):
+        """The point cloud labeling container directory is anchored to the TypeScript that syncs it.
+
+        Every file under the pipeline's infra folder is read for the quoted path segments that follow
+        "backendPipelines"; the declared directory must be among the paths they build, so a rename on
+        the construct side turns this red instead of leaving the exemption pointing at nothing.
+        """
+        infra_dir = os.path.join(
+            _REPO_ROOT, "infra", "lib", "nestedStacks", "pipelines", "analysis", "pointCloudLabeling")
+        assert os.path.isdir(infra_dir), (
+            f"{infra_dir} is missing; the synced directory cannot be anchored to its construct")
+        recovered = set()
+        for dirpath, _, names in os.walk(infra_dir):
+            for name in sorted(names):
+                if not name.endswith(".ts"):
+                    continue
+                with open(os.path.join(dirpath, name), encoding="utf-8") as handle:
+                    source = handle.read()
+                for expression in re.findall(r"path\.(?:resolve|join)\((.*?)\)", source, re.DOTALL):
+                    quoted = re.findall(r'"([^"\n]+)"', expression)
+                    if "backendPipelines" not in quoted:
+                        continue
+                    segments = []
+                    for following in quoted[quoted.index("backendPipelines") + 1:]:
+                        if not re.fullmatch(r"[A-Za-z0-9_.\-]+", following):
+                            break
+                        segments.append(following)
+                        recovered.add("/".join(segments))
+        declared = "analysis/pointCloudLabeling/container"
+        assert declared in recovered, (
+            f"{declared!r} is declared upstream-synced but the pipeline's infra folder builds no such "
+            f"path under backendPipelines. Paths it does build: {sorted(recovered)}")
 
     def test_no_pipeline_client_is_left_bare(self):
         offenders = []
