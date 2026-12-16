@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Industry Command Troubleshooting | Visual Asset Management System (VAMS)</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" name="twitter:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/img/logo.png"><meta data-rh="true" property="og:url" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/cli/troubleshooting/industry"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Industry Command Troubleshooting | Visual Asset Management System (VAMS)"><meta data-rh="true" name="description" content="This page covers issues encountered when running the VamsCLI industry commands: BOM assembly, PLM XML import, and spatial GLB combination."><meta data-rh="true" property="og:description" content="This page covers issues encountered when running the VamsCLI industry commands: BOM assembly, PLM XML import, and spatial GLB combination."><link data-rh="true" rel="icon" href="/visual-asset-management-system/release-2.7.0/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/cli/troubleshooting/industry"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/cli/troubleshooting/industry" hreflang="en"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.0/cli/troubleshooting/industry" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Industry","item":"https://awslabs.github.io/visual-asset-management-system/release-2.7.0/cli/troubleshooting/industry"}]}</script><link rel="stylesheet" href="/visual-asset-management-system/release-2.7.0/assets/css/styles.e6a99d95.css">
-<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.d8433dc0.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.0/assets/js/runtime~main.8b6679f7.js" defer="defer"></script>
 <script src="/visual-asset-management-system/release-2.7.0/assets/js/main.3c9acf7f.js" defer="defer"></script>
 </head>
 <body>
@@ -77,12 +77,12 @@
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="glb-combination-failures">GLB Combination Failures<a href="#glb-combination-failures" class="hash-link" aria-label="Direct link to GLB Combination Failures" title="Direct link to GLB Combination Failures" translate="no">​</a></h3>
 <p><strong>Symptoms:</strong></p>
 <ul>
-<li class=""><code>Warning: glbassetcombine failed for component_name: Failed to combine GLB files</code></li>
-<li class=""><code>Warning: No geometry found for node node_id: component_name</code></li>
+<li class=""><code>InvalidAssetDataError: No GLB files found in asset hierarchy. At least one GLB file is required to use this command.</code></li>
+<li class=""><code>GLBCombineError: Failed to merge GLB meshes: GLB file &#x27;file_name.glb&#x27; of asset &#x27;asset_id&#x27; was not found among the downloaded files in &lt;folder&gt;</code></li>
 <li class=""><code>GLB Combine Error: Failed to read GLB file: Invalid GLB header</code></li>
 </ul>
 <p><strong>Cause:</strong></p>
-<p>Per-node GLB retrieval relies on the spatial GLB combine step (see <a href="#spatial-glb-combine" class="">Spatial GLB Combine</a>). The component asset has no GLB files, or a GLB file is corrupt.</p>
+<p>Per-node GLB retrieval relies on the spatial GLB combine step (see <a href="#spatial-glb-combine" class="">Spatial GLB Combine</a>). The component asset has no GLB files, a GLB file cannot be found among the downloaded files, or a GLB file is corrupt. <code>bomassemble</code> stops at the first component that fails this step, with exit code 1, and writes no assembly.</p>
 <p><strong>Resolution:</strong></p>
 <ol>
 <li class="">
