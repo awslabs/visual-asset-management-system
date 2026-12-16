@@ -84,6 +84,7 @@ from common.s3 import (
 )
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
+from common.storageAccessDenied import StorageAccessDeniedError, STORAGE_ACCESS_DENIED_MESSAGE, raise_if_storage_access_denied
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
 from models.assetsV3 import (
     InitializeUploadRequestModel, InitializeUploadResponseModel, UploadPartModel, UploadFileResponseModel,
@@ -1731,16 +1732,20 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
             ))
         else:
             # Create multipart upload in temporary location with uploadId in metadata
-            resp = s3.create_multipart_upload(
-                Bucket=bucket_name,
-                Key=temp_s3_key,
-                ContentType='application/octet-stream',
-                # Grant the bucket owner full control so an object uploaded into a
-                # cross-account asset bucket is owned/readable by that account. The
-                # ACL is set on the multipart upload; completed parts inherit it.
-                ACL='bucket-owner-full-control',
-                Metadata=staged_metadata,
-            )
+            try:
+                resp = s3.create_multipart_upload(
+                    Bucket=bucket_name,
+                    Key=temp_s3_key,
+                    ContentType='application/octet-stream',
+                    # Grant the bucket owner full control so an object uploaded into a
+                    # cross-account asset bucket is owned/readable by that account. The
+                    # ACL is set on the multipart upload; completed parts inherit it.
+                    ACL='bucket-owner-full-control',
+                    Metadata=staged_metadata,
+                )
+            except ClientError as e:
+                raise_if_storage_access_denied(e, "an upload initialization")
+                raise
             s3_upload_id = resp['UploadId']
             
             # Generate presigned URLs for parts
@@ -3459,6 +3464,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': str(v)}, event=event)
     except BucketNotConnectedError as v:
         return bucket_not_connected_error(v, event)
+    except StorageAccessDeniedError:
+        return general_error(status_code=403, body={'message': STORAGE_ACCESS_DENIED_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         

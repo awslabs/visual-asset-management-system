@@ -219,8 +219,8 @@ class TestTheImagesAreTheFilesOwn:
         assert FILE_IMAGES_NOTE not in guarded and "decoded from this file" not in guarded
         assert FILE_IMAGES_SYSTEM.strip() not in guarded
         assert FILE_IMAGES_SYSTEM in bedrock.calls[0]["system"][0]["text"]
-        # The images still follow the text blocks as the guardrail path builds them, one guardContent each.
-        assert all("guardContent" in block and "image" in block["guardContent"] for block in content[3:])
+        # The images still follow the text blocks, as plain image blocks (#2778).
+        assert all(list(block) == ["image"] for block in content[3:])
         assert len(content) == 5
 
 
@@ -252,7 +252,7 @@ class TestTheRequestEndsWithTheInstructions:
 
     def test_with_a_guardrail_the_note_and_the_instruction_follow_the_guarded_text(self):
         _mod, _s3, bedrock = _analyse(env=gm_tests.GUARDRAIL_ENV)
-        assert _blocks(bedrock) == ["text", "guard-text", "text", "guard-image", "guard-image"]
+        assert _blocks(bedrock) == ["text", "guard-text", "text", "image", "image"]
         opening, guarded, closing = gm_tests._guarded_text_blocks(bedrock)
         vocabulary_opening, _options, vocabulary_closing = gm_tests.cv.vocabulary_prompt_parts(
             gm_tests.cv.DEFAULT_VOCABULARY)
@@ -295,7 +295,7 @@ class TestTheRequestEndsWithTheInstructions:
     def test_with_a_guardrail_and_no_asset_text_the_image_note_alone_closes_the_text(self):
         _mod, _s3, bedrock = _analyse(_envelope_with(asset_data={"assetName": "", "description": "", "tags": []}),
                                       env=gm_tests.GUARDRAIL_ENV)
-        assert _blocks(bedrock) == ["text", "guard-text", "text", "guard-image", "guard-image"]
+        assert _blocks(bedrock) == ["text", "guard-text", "text", "image", "image"]
         opening, guarded, closing = gm_tests._guarded_text_blocks(bedrock)
         assert closing == f"2 view(s) rendered from this 3D file follow. {FILE_IMAGES_NOTE}"
         assert guarded.startswith("Database: ") and CONTEXT_LABEL not in opening
