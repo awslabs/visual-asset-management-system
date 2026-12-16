@@ -290,7 +290,7 @@ You must accept the NVIDIA GR00T model license on HuggingFace before using this 
 :::
 
 :::warning[License Notice]
-The `nvidia/GR00T-N1.5-3B` base model is licensed under the [NVIDIA License](https://huggingface.co/nvidia/GR00T-N1.5-3B/blob/main/LICENSE), not the NVIDIA Open Model License of the Cosmos models. Section 3.3 of the license limits the model and any derivative works of it, including the checkpoints this pipeline fine-tunes from it, to non-commercial use, which the license defines as research or evaluation purposes only. Section 3.1 allows the model to be redistributed only under the same license and with a complete copy of it. Refer to your legal team before enabling this pipeline. See the `NOTICE.md` file at the repository root for details.
+The `nvidia/GR00T-N1.5-3B` base model is licensed under the [NVIDIA License](https://huggingface.co/nvidia/GR00T-N1.5-3B/blob/main/LICENSE), not the NVIDIA Open Model License of the Cosmos Predict, Reason and Transfer models. Section 3.3 of the license limits the model and any derivative works of it, including the checkpoints this pipeline fine-tunes from it, to non-commercial use, which the license defines as research or evaluation purposes only. Section 3.1 allows the model to be redistributed only under the same license and with a complete copy of it. Refer to your legal team before enabling this pipeline. See the `NOTICE.md` file at the repository root for details.
 :::
 
 -   **HuggingFace Account** -- Create an account at [huggingface.co](https://huggingface.co/).
