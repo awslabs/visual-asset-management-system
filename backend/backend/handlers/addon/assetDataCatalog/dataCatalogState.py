@@ -357,13 +357,24 @@ def open_run_is_active(entry: object, now_epoch: float) -> bool:
         return False
 
 
+def pending_run_is_live(asset_record: dict) -> bool:
+    """A pending whole-asset run counts toward ``building`` unless its ``openRuns`` entry carries ``endedAt``: a run that
+    ended without committing (an error exit) is over, and its marker must not hold the asset at ``building`` (D22).
+    A pending run with no entry yet (queued, not started) is live."""
+    pending = asset_record.get("pendingWholeAssetRunId")
+    if not pending:
+        return False
+    return not any(isinstance(run, dict) and run.get("runId") == pending and run.get("endedAt") is not None
+                   for run in asset_record.get("openRuns") or [])
+
+
 def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None,
                    database_created_at: Optional[str] = None, database_unreadable: bool = False) -> str:
     """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins (spec 9.1, 7.6): no record is
     ``notEnabled`` whether or not the capability is present (the record is written by asset sync, so an asset that
     just gained the capability has none yet); ``deregistering`` or ``deregistered`` is ``deregistered``; a
-    ``failureReason`` is ``failed``; ``enabling``, or ``enabled`` with a run still working (``open_run_is_active``), a pending whole-asset run or a
-    live reprocess marker, is ``building``; any other record is ``ready``. A stale reprocess marker is ignored
+    ``failureReason`` is ``failed``; ``enabling``, or ``enabled`` with a run still working (``open_run_is_active``), a pending whole-asset run that has not ended
+    (``pending_run_is_live``) or a live reprocess marker, is ``building``; any other record is ``ready``. A stale reprocess marker is ignored
     (see ``REPROCESS_MARKER_TTL_SECONDS``). ``capability_present`` does not change the answer: a record that
     outlives a removed capability is reported as the record says, and asset sync deregisters it.
 
@@ -396,7 +407,7 @@ def catalog_status(asset_record: Optional[dict], capability_present: bool, now_e
     now = datetime.now(timezone.utc).timestamp() if now_epoch is None else now_epoch
     if state == STATE_ENABLED and (
             any(open_run_is_active(run, now) for run in asset_record.get("openRuns") or [])
-            or asset_record.get("pendingWholeAssetRunId")
+            or pending_run_is_live(asset_record)
             or marker_is_live(asset_record.get("pendingReprocessRunId"),
                               asset_record.get("pendingReprocessSince"), now)):
         return STATUS_BUILDING
