@@ -40,6 +40,12 @@ class PermissionRuleTests(unittest.TestCase):
             self.assertTrue(statement_problems([allow("iam:PassRole", resource)]), resource)
         self.assertTrue(statement_problems([allow("sts:Assume*", "*")]))
 
+    def test_pass_role_on_a_pattern_that_matches_roles_outside_the_plan_is_refused(self):
+        acct = f"arn:aws:iam::{ACCOUNT}"
+        for resource in (f"{acct}:*", f"{acct}:role*", f"{acct}:r*", f"{acct}:role/?*", "arn:aws:*", [f"{acct}:role/vams-x", f"{acct}:*"]):
+            for action in ("iam:PassRole", "sts:AssumeRole"):
+                self.assertTrue(statement_problems([allow(action, resource)]), (action, resource))
+
     def test_assume_role_and_pass_role_on_a_named_or_prefixed_role_pass(self):
         for resource in (f"arn:aws:iam::{ACCOUNT}:role/vams-x", f"arn:aws:iam::{ACCOUNT}:role/vams-*"):
             self.assertEqual(statement_problems([allow("sts:AssumeRole", resource)]), [])
