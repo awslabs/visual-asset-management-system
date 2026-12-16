@@ -10,11 +10,15 @@ It reads the payload's documented top-level keys and nothing else: ``action``, `
 sections, ``truncated``, ``legacy`` and ``legacyType``. A key found anywhere else in the payload (inside
 ``changes``, ``requestParameters`` or ``details``, or in the name of an asset) is a value, never a
 fact about the record. The request echo is not read.
+
+One earlier-style key is read as well: a file upload denial that ``log_file_upload`` writes inside a
+request audit context keeps its reason in the top-level ``uploadDeniedReason`` and gains no ``reason``,
+so that is the row's reason when the record has none of its own (``_reason``).
 """
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from common.auditActionTypes import AuditLogGroup, KIND_READ, KIND_SEARCH
+from common.auditActionTypes import GROUP_FILE_UPLOAD, AuditLogGroup, KIND_READ, KIND_SEARCH
 from common.auditActions import audit_spec_for_action
 from common.auditSearch import redaction
 from common.auditSearch.parsers.base import (
@@ -44,6 +48,15 @@ def _search_text_mode(action: Any, legacy_type: Any) -> str:
     return "none"
 
 
+def _reason(payload: Dict[str, Any], group: AuditLogGroup) -> Optional[str]:
+    """The record's ``reason``; for a denied file upload without one, its ``uploadDeniedReason``, the key the
+    legacy file transfer adapter reads for the same record written outside a request audit context."""
+    reason = text_scalar(payload.get("reason"), 128)
+    if reason is None and group.key == GROUP_FILE_UPLOAD and payload.get("uploadDenied") is True:
+        reason = text_scalar(payload.get("uploadDeniedReason"), 128)
+    return reason
+
+
 def parse(record: Record, group: AuditLogGroup, timestamp: Any) -> AuditRow:
     """Read a record whose payload has ``auditVersion: 1``. ``record.payload`` is a dict."""
     payload: Dict[str, Any] = record.payload or {}
@@ -53,7 +66,7 @@ def parse(record: Record, group: AuditLogGroup, timestamp: Any) -> AuditRow:
     row.recordId = text_scalar(payload.get("recordId"), 128)
     row.action = action_name(payload.get("action"))
     row.outcome = outcome_name(payload.get("outcome"))
-    row.reason = text_scalar(payload.get("reason"), 128)
+    row.reason = _reason(payload, group)
 
     actor = payload.get("actor") if isinstance(payload.get("actor"), dict) else {}
     row.user = text_scalar(actor.get("userId"), 256) or row.prefixUser
