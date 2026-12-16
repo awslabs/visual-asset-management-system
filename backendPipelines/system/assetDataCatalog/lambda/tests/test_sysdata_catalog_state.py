@@ -214,6 +214,22 @@ def test_set_failure_reason_can_keep_the_code_a_step_recorded(state):
     assert module.get_asset_record(table, "db1", "none") is None
 
 
+def test_clear_pending_whole_asset_run_removes_only_the_marker_of_that_run(state):
+    module, table = state
+    pending = {"pendingWholeAssetRunId": "run-1", "pendingWholeAssetReason": "capabilityEnabled",
+               "pendingSince": "2026-12-16T00:00:00Z", "plannedAt": "2026-12-16T00:00:05Z"}
+    put_asset(table, **pending)
+    assert module.clear_pending_whole_asset_run(table, "db1", "a1", "run-2") is False   # another run's marker
+    assert module.get_asset_record(table, "db1", "a1")["pendingWholeAssetRunId"] == "run-1"
+    assert module.clear_pending_whole_asset_run(table, "db1", "a1", "run-1") is True
+    record = module.get_asset_record(table, "db1", "a1")
+    assert not set(pending) & set(record)
+    assert module.clear_pending_whole_asset_run(table, "db1", "a1", "run-1") is False   # already gone
+    assert module.clear_pending_whole_asset_run(table, "db1", "gone", "run-1") is False  # no record, none created
+    assert module.get_asset_record(table, "db1", "gone") is None
+    assert module.clear_pending_whole_asset_run(table, "db1", "a1", None) is False
+
+
 def test_state_constants_match_the_backend_module():
     constants = load_local("catalogConstants")
     path = os.path.join(REPO_ROOT, "backend", "backend", "handlers", "addon", "assetDataCatalog",
