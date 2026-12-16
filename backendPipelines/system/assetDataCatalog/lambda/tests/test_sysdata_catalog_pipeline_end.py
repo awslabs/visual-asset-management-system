@@ -152,3 +152,43 @@ def test_no_error_records_no_failure_code():
 
 def test_the_generic_code_is_a_catalog_code():
     assert load_handler("pipelineEnd").ERROR_CATALOG_RUN_FAILED in load_handler("executionStatus").CATALOG_ERROR_CODES
+
+
+RUN_STATE = dict(ERROR_STATE, run={"runId": "run-9", "executionId": "exec-1"})
+
+
+def test_a_caught_error_removes_the_pending_markers_of_its_run():
+    # D22: the marker stayed, so A1 said building and the next enable event believed a run was on its way.
+    m = _end_with_state_table()
+    m.lambda_handler(dict(RUN_STATE), None)
+    m.catalogState.clear_pending_whole_asset_run.assert_called_once_with(m.state_table, "db1", "a1", "run-9")
+
+
+def test_a_recorded_failure_removes_the_pending_markers_of_its_run():
+    m = _end_with_state_table()
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1",
+                      "run": {"runId": "run-9"}, "outcome": {"status": "failed", "error": "DataCatalogFolderConflict"}},
+                     None)
+    m.catalogState.clear_pending_whole_asset_run.assert_called_once_with(m.state_table, "db1", "a1", "run-9")
+
+
+def test_a_run_that_did_not_fail_keeps_its_pending_markers():
+    m = _end_with_state_table()
+    m.lambda_handler({"externalSfnTaskToken": "tok", "databaseId": "db1", "assetId": "a1", "run": {"runId": "run-9"},
+                      "outcome": {"status": "committed"}}, None)
+    m.catalogState.clear_pending_whole_asset_run.assert_not_called()
+
+
+def test_the_run_id_can_come_from_the_system_execution_context():
+    m = _end_with_state_table()
+    m.lambda_handler(dict(ERROR_STATE, systemExecutionContext={"runId": "run-7"}), None)
+    m.catalogState.clear_pending_whole_asset_run.assert_called_once_with(m.state_table, "db1", "a1", "run-7")
+
+
+def test_a_failure_to_clear_the_pending_markers_still_reports_the_token():
+    m = _end_with_state_table()
+    m.catalogState.clear_pending_whole_asset_run.side_effect = ClientError(
+        {"Error": {"Code": "Throttling", "Message": "x"}}, "UpdateItem")
+    m.lambda_handler(dict(RUN_STATE), None)
+    m.sfn.send_task_failure.assert_called_once()
+    m.catalogState.stamp_open_run_ended.assert_called_once()

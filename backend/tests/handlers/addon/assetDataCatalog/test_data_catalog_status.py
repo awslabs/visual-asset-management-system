@@ -94,3 +94,18 @@ def test_an_enabled_record_committed_before_the_glue_database_is_not_ready(recor
 ])
 def test_a_re_registration_time_counts_like_a_commit_time(record, expected):
     assert st.catalog_status(record, True, now_epoch=NOW, database_created_at=NEW) == expected
+
+
+@pytest.mark.parametrize("record, expected", [
+    # D22: the pending run of an enabled record has ended without committing, so it is not a run still working.
+    ({"state": "enabled", "pendingWholeAssetRunId": "r1",
+      "openRuns": [{"runId": "r1", "startedAt": NOW - 600, "endedAt": NOW - 500}]}, "ready"),
+    # A queued run (no entry yet), a running one, and another run's ended entry all still count.
+    ({"state": "enabled", "pendingWholeAssetRunId": "r1"}, "building"),
+    ({"state": "enabled", "pendingWholeAssetRunId": "r1", "openRuns": [{"runId": "r1", "startedAt": NOW - 60}]},
+     "building"),
+    ({"state": "enabled", "pendingWholeAssetRunId": "r1",
+      "openRuns": [{"runId": "r2", "startedAt": NOW - 600, "endedAt": NOW - 500}]}, "building"),
+])
+def test_a_pending_run_that_has_ended_does_not_hold_the_asset_at_building(record, expected):
+    assert st.catalog_status(record, True, now_epoch=NOW) == expected

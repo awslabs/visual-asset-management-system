@@ -186,6 +186,28 @@ def clear_reprocess_markers(table: Any, database_id: str, asset_id: str, run_id:
                 raise
 
 
+PENDING_WHOLE_ASSET_ATTRIBUTES = ("pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt")
+
+
+def clear_pending_whole_asset_run(table: Any, database_id: str, asset_id: str, run_id: Optional[str]) -> bool:
+    """Remove the pending whole-asset markers of ``run_id`` once that run ended without committing (D22): a marker
+    left behind makes A1 say ``building`` and makes the next enable event believe a run is on its way. The update is
+    conditioned on the marker still naming this run, so a newer run's marker is left alone. ``True`` when removed,
+    ``False`` when the marker names another run, is gone, or the record is missing."""
+    if not run_id:
+        return False
+    try:
+        table.update_item(Key=asset_record_key(database_id, asset_id),
+                          UpdateExpression="REMOVE " + ", ".join(PENDING_WHOLE_ASSET_ATTRIBUTES),
+                          ConditionExpression="pendingWholeAssetRunId = :r",
+                          ExpressionAttributeValues={":r": run_id})
+        return True
+    except ClientError as error:
+        if not _condition_failed(error):
+            raise
+        return False
+
+
 def set_planned_at(table: Any, database_id: str, asset_id: str, run_id: str, now_iso: str) -> bool:
     """Set ``plannedAt`` when the record's pending whole-asset run is ``run_id``: the run has listed the asset, so
     a later change launches its own run (spec 6.5). ``False`` when the pending run is another run or none."""
