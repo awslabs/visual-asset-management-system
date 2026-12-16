@@ -53,20 +53,24 @@ aws dynamodb export-table-to-point-in-time \
 To export all VAMS tables at once, use the following script, in the shell where `vams_stack_resources` is defined:
 
 ```bash
-STACK_NAME="<YOUR_STACK_NAME>"
+STACK_NAME="<VAMS_STACK_NAME>"
 BACKUP_BUCKET="<YOUR_BACKUP_BUCKET>"
 REGION="<YOUR_REGION>"
 ACCOUNT_ID="<YOUR_ACCOUNT_ID>"
 DATE=$(date +%Y%m%d)
 
-for TABLE in $(vams_stack_resources "${STACK_NAME}" AWS::DynamoDB::Table); do
-    echo "Exporting ${TABLE}..."
-    aws dynamodb export-table-to-point-in-time \
-        --table-arn "arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/${TABLE}" \
-        --s3-bucket "${BACKUP_BUCKET}" \
-        --s3-prefix "vams-backup/dynamodb/${DATE}/${TABLE}" \
-        --export-format DYNAMODB_JSON
-done
+if vams_stack_resources "${STACK_NAME}" AWS::DynamoDB::Table > vams-tables-to-back-up.txt; then
+    for TABLE in $(cat vams-tables-to-back-up.txt); do
+        echo "Exporting ${TABLE}..."
+        aws dynamodb export-table-to-point-in-time \
+            --table-arn "arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/${TABLE}" \
+            --s3-bucket "${BACKUP_BUCKET}" \
+            --s3-prefix "vams-backup/dynamodb/${DATE}/${TABLE}" \
+            --export-format DYNAMODB_JSON
+    done
+else
+    echo "The table list is incomplete: fix the error above, then run this script again."
+fi
 ```
 
 :::
@@ -805,7 +809,7 @@ If Amazon OpenSearch Service was enabled, delete the collection (Serverless) or 
 
 ### OpenSearch Serverless
 
-The collection, collection group and security policy names do not contain the stack name. Each is a fixed prefix followed by the start of a SHA-1 hash of the stack name, the account ID and a resource label (`generateUniqueNameHash` in `infra/lib/helper/security.ts`), so compute the exact names of the deployment. A redeploy with the same stack name in the same account uses the same names, so run these commands only when no stack of that name exists. On macOS, use `shasum -a 1` in place of `sha1sum`:
+The collection, collection group and security policy names do not contain the stack name. Each is a fixed prefix followed by the start of a SHA-1 hash of the stack name, the account ID and a resource label (`generateUniqueNameHash` in `infra/lib/helper/security.ts`), so compute the exact names of the deployment. A redeploy with the same stack name in the same account uses the same names, so run these commands only when no other deployment of that stack name exists. On macOS, use `shasum -a 1` in place of `sha1sum`:
 
 ```bash
 # Compute the deployment's resource names
