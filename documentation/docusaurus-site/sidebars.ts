@@ -94,6 +94,7 @@ const sidebars: SidebarsConfig = {
             collapsed: true,
             items: [
                 "developer/setup",
+                "developer/release-and-support-process",
                 "developer/agentic-development",
                 "developer/backend",
                 "developer/frontend",

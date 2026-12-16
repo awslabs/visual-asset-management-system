@@ -1,6 +1,10 @@
 # Support Policy
 
-This page describes which VAMS versions receive fixes, for how long, and what a fix for an older version contains.
+This page describes which VAMS versions receive fixes, for how long, and what a fix for an older version contains. The [Release and Support Process](../developer/release-and-support-process.md) page describes the branches, the release flow and how fixes are ported.
+
+:::note[Support is best effort]
+LTS and Maintenance support are a best-effort goal of the VAMS maintainers. They depend on the time the maintainers have and on contributions from the field and the community. They are not a service level agreement, a warranty or a commitment of AWS, and they do not create a right to a fix, a patch or a response time.
+:::
 
 ## Support lines
 
