@@ -812,6 +812,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Execution function IAM scope** — The workflow execution functions end Batch jobs on job ARNs of the deployment's account and Region. (PR #2493)
 -   **Pipeline state machine tag** — Pipelines deployed outside VAMS should carry the `vams:stackname` tag with the core stack name on their state machines, because a future version may restrict the stop permission to tagged state machines. (PR #2493)
 -   **CDK Nag suppression scope** — The CDK Nag suppression scope test covers every stack file, and the five catch-all suppressions it found are replaced by one reasoned entry per wildcard shape. (issue #2472)
+-   **Dependency security update: semver** — `semver` 7.8.6, 6.3.2 and 5.7.3 resolve a security advisory in `web/`, the documentation site, the root package, and the Veerum and VNTANA viewer installs. Lockfiles only.
 -   **Dependency security update: react-router** — `react-router` and `react-router-dom` 7.18.6 resolve security advisories (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj, GHSA-mjj8-rxh9-q8f5) in the web application. (issue #2158)
 -   **Dependency security update: fast-xml-parser, ws and terser** — `fast-xml-parser` 5.12.1, `ws` 8.23.0 and `terser` 5.51.4 resolve security advisories (GHSA-7cfw-w2rf-f3jc, GHSA-37g9-w4hg-h9qr, GHSA-6jpm-p5cq-9q44) in the web and ThatOpen IFC BIM viewer dependencies, the web test tooling and the viewer bundle builds. (issue #2179)
 -   **Dependency security update: cross-spawn** — `cross-spawn` 7.1.2 resolves security advisories in the lint and test tooling of the root, `infra/` and `web/`, and in the `web/customInstalls/*` viewer bundle builds. (PR #2427)
@@ -886,6 +887,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   The web build bundles older copies of the DOMPurify sanitizer inside third-party code, the Monaco editor and the robotics data viewer, than the release VAMS itself uses. The advisory they carry applies only with a sanitizer option that no built file sets. They are re-checked at the next viewer bundle scan.
 -   The NVIDIA Cosmos Transfer 2B model (`app.pipelines.useNvidiaCosmos.modelsTransfer.transfer2B`, off by default) was not run on a GPU for this release, because no GPU capacity was available for the test.
 -   Image to 3D: with a customer managed KMS key in the AWS China, AWS European Sovereign Cloud or ISO partitions, jobs cannot read the Hugging Face token and do not start. A fix is planned for a later release.
+-   The Image to 3D SAM 3D, Step1X-3D and TripoSR images in this release ship Pillow and Lightning versions that have published security advisories (for Pillow, among others the JPEG comment heap overflow, GHSA-g7cr-3p24-7wf7; for Lightning, unsafe checkpoint loading). The updated locks are on the development branch and planned for 2.7.1; Image to 3D is off by default (`app.pipelines.useImageTo3d.enabled`), so only deployments that enable it build these images.
 
 ### 2.6.9
 
