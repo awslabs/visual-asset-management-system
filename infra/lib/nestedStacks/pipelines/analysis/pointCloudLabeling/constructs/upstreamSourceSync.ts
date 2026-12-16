@@ -217,6 +217,13 @@ export function syncUpstreamSources(options: UpstreamSyncOptions): void {
             `${options.commit}\n`,
             "utf8"
         );
+        // A second copy under src/, which the image copies whole, so a run can report its commit.
+        fs.mkdirSync(path.join(options.targetDir, "src"), { recursive: true });
+        fs.writeFileSync(
+            path.join(options.targetDir, "src", SYNCED_COMMIT_FILE),
+            `${options.commit}\n`,
+            "utf8"
+        );
     } catch (error) {
         // Fail the synth rather than build from whatever is on disk: a stale container directory
         // would give an image that does not match the pinned commit, with no sign the sync never ran.
