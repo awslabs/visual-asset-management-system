@@ -233,7 +233,7 @@ class BodyDatabaseRoute(NamedTuple):
 # (route template, method) -> how a listing scoped to one database decides a route whose path names
 # no database: Tier 1 on the route as it is, then each check on an object built from the scope's
 # database alone, in the handler's order, as for SCOPED_TIER_TWO_CHECKS. A check that a rule on any
-# other field can decide (the new asset's name or tags) keeps the unscoped answer, which is the
+# other field can decide (the new asset's name, type or tags) keeps the unscoped answer, which is the
 # Tier 1 answer. A database id the handler's request model refuses is never listed.
 SCOPED_BODY_DATABASE_CHECKS: Dict[Tuple[str, str], BodyDatabaseRoute] = {
     # assets/createAsset.py: asset PUT on the new asset; CreateAssetRequestModel refuses GLOBAL and a
