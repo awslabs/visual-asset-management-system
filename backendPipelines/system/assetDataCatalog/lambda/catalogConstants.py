@@ -27,7 +27,7 @@ TERMINAL_EXECUTION_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "S
 # The `error` vamsExecute sends for a failure no catalog code names.
 TASK_FAILURE_ERROR = "AssetDataCatalogPipelineError"
 
-# The thirteen catalog pipeline codes (spec 9.3).
+# The fourteen catalog pipeline codes (spec 9.3 and the D21 generic code).
 ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG = "AssetNotSetForDataCatalog"
 ERROR_CATALOG_FOLDER_CONFLICT = "DataCatalogFolderConflict"
 ERROR_SCHEMA_INCOMPATIBLE = "DataCatalogSchemaIncompatible"
@@ -42,6 +42,9 @@ ERROR_TABLE_REGISTRATION_FAILED = "DataCatalogTableRegistrationFailed"
 ERROR_GLUE_CATALOG_ACCESS_DENIED = "DataCatalogGlueCatalogAccessDenied"
 # Another live asset is stored at this asset's location, so no key there can be attributed to one asset.
 ERROR_ASSET_LOCATION_SHARED = "DataCatalogAssetLocationShared"
+# A run that ended on an error no step recorded (the machine's catch-all): the run's end step records this generic code
+# so the asset shows ``failed``, not ``building``, and the next successful run clears it (D21).
+ERROR_CATALOG_RUN_FAILED = "DataCatalogRunFailed"
 
 CATALOG_ERROR_CODES = (
     ERROR_ASSET_NOT_SET_FOR_DATA_CATALOG,
@@ -57,6 +60,7 @@ CATALOG_ERROR_CODES = (
     ERROR_TABLE_REGISTRATION_FAILED,
     ERROR_GLUE_CATALOG_ACCESS_DENIED,
     ERROR_ASSET_LOCATION_SHARED,
+    ERROR_CATALOG_RUN_FAILED,
 )
 
 # Recorded skips, never a failureReason.
