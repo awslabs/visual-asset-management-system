@@ -79,7 +79,7 @@ httpcore==1.0.9
 httpx==0.28.1
 huggingface_hub==1.16.1
 hydra-core==1.4.0.dev10
-idna==3.10
+idna==3.15
 ImageIO==2.37.2
 imgui==2.0.0
 imgui-bundle==1.92.601
