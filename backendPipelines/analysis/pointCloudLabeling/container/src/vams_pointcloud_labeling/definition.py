@@ -3,10 +3,11 @@
 
 """The pipeline definition and the run options, loaded through allow-lists.
 
-The definition arrives from the construct-pipeline Lambda and is trusted for locations. The run options
+The definition arrives from the construct-pipeline Lambda and is trusted for locations. Its ``options``
 come from the saved template, which an operator can edit, so only the keys in ``ALLOWED_OPTION_KEYS``
-are read and each value is checked against its range. A key that names a weights file, a path, a bucket
-or a key is never read from the options.
+are read and each value is checked against its range again here. A key that names a weights file, a
+path, a bucket or a key is never read from the options. The weights location, the opt-in and the input
+size ceiling are the deployer's and are read only from the definition's own fields.
 """
 
 import json
@@ -36,15 +37,13 @@ ALLOWED_OPTION_KEYS = frozenset({
     "maxPoints",
     "useColor",
     "useIntensity",
+    "segmentation",
 })
 
 # A key naming a location or a weights file can never be an option, whatever the template says.
 _RESERVED_KEY_PATTERN = re.compile(
     r"weight|checkpoint|path|dir|bucket|key|uri|url|s3|file|folder|token|secret|sha|version", re.IGNORECASE)
 
-_ENV_WEIGHTS = "PCL_WEIGHTS_JSON"
-_ENV_ALLOW_NONCOMMERCIAL = "PCL_ALLOW_NONCOMMERCIAL"
-_ENV_MAX_INPUT_BYTES = "PCL_MAX_INPUT_BYTES"
 DEFAULT_MAX_INPUT_BYTES = 17179869184
 
 _TRUE_TEXT = frozenset({"1", "true", "yes"})
@@ -189,6 +188,9 @@ def parse_options(raw):
         options.use_color = _as_bool("useColor", raw["useColor"])
     if "useIntensity" in raw:
         options.use_intensity = _as_bool("useIntensity", raw["useIntensity"])
+    # Per-point segmentation is not offered; the definition may state it off, never on.
+    if "segmentation" in raw and _as_bool("segmentation", raw["segmentation"]):
+        raise DefinitionError("The option segmentation is not supported.")
     return options
 
 
@@ -212,7 +214,7 @@ def _weights_entry(architecture, raw):
 
 
 def parse_deployer(weights_json, allow_noncommercial, max_input_bytes):
-    """The deployer settings from the definition fields or the job environment."""
+    """The deployer settings: a weights map keyed by architecture, the opt-in and the input size ceiling."""
     weights = {}
     if weights_json not in (None, "", {}):
         try:
@@ -269,6 +271,7 @@ class PipelineDefinition:
     Keys it does not name are dropped when it is built from the launch parameters.
     """
 
+    definitionVersion: object = None
     jobName: str = ""
     stages: list = field(default_factory=list)
     externalSfnTaskToken: str = ""
@@ -278,9 +281,8 @@ class PipelineDefinition:
     bucketRegions: dict = field(default_factory=dict)
     inputAsset: dict = field(default_factory=dict)
     inputVersions: dict = field(default_factory=dict)
-    inputParameters: object = ""
-    inputConfigurationS3Location: str = ""
-    weightsJson: object = None
+    options: object = None
+    weights: object = None
     allowNonCommercial: object = None
     maxInputFileBytes: object = None
 
@@ -316,14 +318,16 @@ def params_from_argv(argv, environ=None):
     return raw
 
 
-def build_definition(pipeline_definition, stage, environ=None, fetch_text=None):
+def build_definition(pipeline_definition, stage):
     """The Definition for a launch from the received PipelineDefinition and its first stage.
 
-    ``fetch_text`` reads an ``s3://`` location, used only for an input configuration that travels by
-    location. Keys outside the allow-lists are dropped.
+    The run options are the definition's ``options`` and the weights its single resolved ``weights``
+    entry (absent or null when the deployer's opt-in supplies the model). Keys outside the allow-lists
+    are dropped.
     """
-    environ = os.environ if environ is None else environ
     raw = pipeline_definition
+    if raw.definitionVersion is not None and raw.definitionVersion != 1:
+        raise DefinitionError("The pipeline definition carries an unsupported definitionVersion.")
     if not isinstance(stage, dict):
         raise DefinitionError("The pipeline definition has no stage.")
     input_file = stage.get("inputFile") or {}
@@ -339,18 +343,9 @@ def build_definition(pipeline_definition, stage, environ=None, fetch_text=None):
     version_id = input_file.get("versionId") or by_stage.get(stage.get("type")) or ""
     asset = raw.inputAsset if isinstance(raw.inputAsset, dict) else {}
 
-    if raw.inputParameters not in (None, ""):
-        raw_options = raw.inputParameters
-    elif raw.inputConfigurationS3Location and fetch_text is not None:
-        raw_options = fetch_text(raw.inputConfigurationS3Location)
-    else:
-        raw_options = {}
-
-    deployer = parse_deployer(
-        raw.weightsJson if raw.weightsJson is not None else environ.get(_ENV_WEIGHTS),
-        raw.allowNonCommercial if raw.allowNonCommercial is not None else environ.get(_ENV_ALLOW_NONCOMMERCIAL),
-        raw.maxInputFileBytes if raw.maxInputFileBytes is not None else environ.get(_ENV_MAX_INPUT_BYTES),
-    )
+    options = parse_options(raw.options)
+    weights_map = {} if raw.weights in (None, "", {}) else {options.architecture: raw.weights}
+    deployer = parse_deployer(weights_map, raw.allowNonCommercial, raw.maxInputFileBytes)
     regions = raw.bucketRegions if isinstance(raw.bucketRegions, dict) else {}
     return Definition(
         job_name=str(raw.jobName or ""),
@@ -370,6 +365,6 @@ def build_definition(pipeline_definition, stage, environ=None, fetch_text=None):
         relative_path=str(asset.get("relativePath") or ""),
         asset_root_bucket=str(asset.get("assetRootBucket") or ""),
         asset_root_key=str(asset.get("assetRootS3Key") or ""),
-        options=parse_options(raw_options),
+        options=options,
         deployer=deployer,
     )

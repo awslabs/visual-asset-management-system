@@ -111,9 +111,9 @@ class Job:
             "bucketRegions": {"asset-bucket": "eu-west-1", "out-bucket": "eu-west-1"},
             "inputAsset": {"relativePath": "/survey/north/scan.laz", "assetRootS3Key": "assets/asset1/",
                            "assetRootBucket": "asset-bucket"},
-            "inputParameters": json.dumps({"definitionVersion": 1}),
-            "weightsJson": {"fcaf3d_scannet": {"bucket": "weights-bucket", "key": "models/model.pth",
-                                               "sha256": self.weights_sha, "versionId": "w-v1"}},
+            "options": {"architecture": "fcaf3d_scannet", "segmentation": False},
+            "weights": {"bucket": "weights-bucket", "key": "models/model.pth",
+                        "sha256": self.weights_sha, "versionId": "w-v1"},
             "allowNonCommercial": False,
             "maxInputFileBytes": 10 * 1024 ** 3,
         }

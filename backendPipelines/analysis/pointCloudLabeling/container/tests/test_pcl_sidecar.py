@@ -78,7 +78,7 @@ def test_label_raw_appears_only_when_the_pattern_replaced_the_label(job, up):
     stubs.write_checkpoint(job.weights_file, classes=["<img src=x>"] + stubs.CRAS9[1:])
     data = job.weights_file.read_bytes()
     job.store[("weights-bucket", "models/model.pth")] = data
-    job.params["weightsJson"]["fcaf3d_scannet"]["sha256"] = hashlib.sha256(data).hexdigest()
+    job.params["weights"]["sha256"] = hashlib.sha256(data).hexdigest()
     up.detections = [up.models.Detection("<img src=x>", 0.9, [0] * 3, [1] * 3, 0),
                      up.models.Detection("window", 0.9, [0] * 3, [1] * 3, 0)]
     assert job.run() == 0
@@ -89,7 +89,7 @@ def test_label_raw_appears_only_when_the_pattern_replaced_the_label(job, up):
 
 
 def test_a_non_default_frame_is_recorded(job, up):
-    job.params["inputParameters"] = json.dumps({"coordFrame": "y-up"})
+    job.params["options"] = {"coordFrame": "y-up"}
     assert job.run() == 0
     frame = job.output("out-bucket", SIDECAR_KEY)["frame"]
     assert frame["sourceFrame"] == "y-up" and frame["applied"] == "rotation" and frame["determinant"] == 1
