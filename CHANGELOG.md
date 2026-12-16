@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 -   Behavior changes to review before upgrading:
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. ([#2691](https://github.com/awslabs/visual-asset-management-system/issues/2691))
+    -   Scripts that read the text of the `400` a pipeline, workflow or template request gets for an unknown key: the allowed keys after `allowed:` and in `overrides may only contain` are listed as `allow, exclude` instead of as a Python tuple (`('allow', 'exclude')`). The `... has unknown key '<key>'` part is unchanged. ([#1147](https://github.com/awslabs/visual-asset-management-system/issues/1147))
 
 ### ⚠ BREAKING CHANGES
 
@@ -20,6 +21,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Documentation** The uninstall guide selects the DynamoDB tables, Amazon ECR repositories, Amazon Cognito user pool and provisioned OpenSearch domain from the AWS CloudFormation record of the stack, and computes the exact OpenSearch Serverless collection, collection group and security policy names, instead of matching names with `contains()`, which also selected the resources of other deployments whose names contain the stack name. ([#2766](https://github.com/awslabs/visual-asset-management-system/issues/2766))
 -   **Pipelines** The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step wrote, fails the step with a message saying the file is not an asset file yet and has no viewer data location, instead of `ValueError: not enough values to unpack` in `constructPipeline`. ([#2700](https://github.com/awslabs/visual-asset-management-system/issues/2700))
 -   **Pipelines** The SYSTEM GenAI metadata pipeline's 3D render step answers an input its reader cannot read, such as a text file named `.las` or `.ply`, a STEP file with no geometry, or an E57 or Draco file its library rejects, with its normal result: the render is skipped (`renderSkipped: "error"`), the analysis manifest carries the warning `The input could not be read as a <extension> file (<error type>)`, and the function logs it with a shortened detail at WARNING, instead of ending in an unhandled error with a traceback. A fault after the file was read, and any other load fault, still fails the step. ([#2666](https://github.com/awslabs/visual-asset-management-system/issues/2666))
+-   **Backend** Pipeline validation errors for an unknown key list the allowed keys as plain text (`allowed: allow, exclude`) instead of as a Python tuple (`allowed: ('allow', 'exclude')`). Which requests are refused does not change. ([#1147](https://github.com/awslabs/visual-asset-management-system/issues/1147))
 
 ### Chores
 

@@ -43,6 +43,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   Behavior changes to review before upgrading:
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm on the metric filter `{ $.event = "guardrail_intervention" }`: the filter also counts the video windows the Amazon Bedrock guardrail blocks, so the alarm can fire for a video upload. (issue #2691)
+    -   Scripts that read the text of the `400` a pipeline, workflow or template request gets for an unknown key: the allowed keys are listed as `allow, exclude` instead of as a Python tuple; the `... has unknown key '<key>'` part is unchanged. (issue #1147)
 
 **Breaking changes:**
 
@@ -55,6 +56,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Uninstall guide selects only its own deployment** — The uninstall guide reads the tables, repositories, user pool and OpenSearch domain to delete from the stack's AWS CloudFormation record and computes the OpenSearch Serverless names, rather than matching names with `contains()`, which also selected other deployments' resources. (issue #2766)
 -   **Potree viewer on a file an earlier step wrote** — The Point Cloud Potree Viewer pipeline, run as a later workflow step on a file an earlier step of the same run wrote, fails the step with a message that the file is not an asset file yet and has no viewer data location, instead of a `not enough values to unpack` error. (issue #2700)
 -   **Unreadable 3D input skips its render with a warning** — The SYSTEM GenAI metadata pipeline's 3D render step records a file its reader cannot read, such as a text file named `.las` or `.ply`, as a skipped render with the warning `The input could not be read as a <extension> file (<error type>)` in the analysis manifest, and logs it with a shortened detail at WARNING, instead of failing with an unhandled error. (issue #2666)
+-   **Unknown-key errors list the allowed keys as plain text** — Pipeline validation errors for an unknown key list the allowed keys as `allow, exclude` instead of as a Python tuple. Which requests are refused does not change. (issue #1147)
 
 **Other changes:**
 
