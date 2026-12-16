@@ -8,7 +8,8 @@ recorded in ``state["outcome"]`` (a gate refusal such as a folder conflict) is a
 ended normally and wrote its reason to the catalog state and the report, so the workflow does not retry it.
 
 A caught error also records the generic ``DataCatalogRunFailed`` code on the asset's record when it holds no
-``failureReason`` (D21), so A1 shows ``failed`` instead of ``building``.
+``failureReason`` (D21), so A1 shows ``failed`` instead of ``building``. Any failure exit, a recorded one included,
+also removes the pending whole-asset markers that name this run (D22).
 
 Every end stamps ``endedAt`` on the run's ``openRuns`` entry when one is still there (a committed run's entry is
 gone, so that is a no-op), so a failed run stops counting against the gate's cap while the entry stays for the
@@ -90,13 +91,31 @@ def _record_failure(state) -> None:
         logger.warning("Recording the run's failure failed", errorType=type(error).__name__)
 
 
-def _clear_reprocess(state) -> None:
-    """A run that ended with a failure clears the reprocess marker A3 set for its run id (live smoke F3), so the next
-    reprocess request starts a run instead of answering ``alreadyQueued`` for the marker window."""
+def _run_id(state):
     run_id = (state.get("run") or {}).get("runId")
     context = state.get("systemExecutionContext")
     if not run_id and isinstance(context, dict):
         run_id = context.get("runId")
+    return run_id
+
+
+def _clear_pending_run(state) -> None:
+    """A run that ended with a failure removes the pending whole-asset markers that name it (D22), so A1 does not say
+    ``building`` for a run that is over and the next enable event launches a run of its own. A marker of a newer run is
+    left alone."""
+    run_id = _run_id(state)
+    if state_table is None or not run_id or not state.get("databaseId") or not state.get("assetId"):
+        return
+    try:
+        catalogState.clear_pending_whole_asset_run(state_table, state["databaseId"], state["assetId"], run_id)
+    except Exception as error:  # never keeps the token from being reported; the reconcile sweep clears it instead
+        logger.warning("Clearing the pending run failed", errorType=type(error).__name__)
+
+
+def _clear_reprocess(state) -> None:
+    """A run that ended with a failure clears the reprocess marker A3 set for its run id (live smoke F3), so the next
+    reprocess request starts a run instead of answering ``alreadyQueued`` for the marker window."""
+    run_id = _run_id(state)
     if state_table is None or not run_id or not state.get("databaseId") or not state.get("assetId"):
         return
     try:
@@ -120,6 +139,7 @@ def lambda_handler(state, context):
         _record_failure(state)
     if error or outcome.get("status") == "failed":
         _clear_reprocess(state)
+        _clear_pending_run(state)
     _stamp_ended(state)
     if not token:
         logger.warning("The state carries no task token; nothing to report")
