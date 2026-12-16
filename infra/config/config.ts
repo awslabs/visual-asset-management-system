@@ -1291,6 +1291,93 @@ export function validateIsaacLabInstanceTypes(instanceTypes: unknown, configPath
 }
 
 /**
+ * Checks the instance types of the point cloud labeling compute environment against the job they
+ * must run.
+ *
+ * Throws for an empty list, an entry that is not a non-blank string, a known type with a GPU count
+ * other than the job's one, and a known type whose registered memory does not exceed the job's
+ * request. AWS Batch accepts such a compute environment and then leaves the job RUNNABLE with no
+ * error. Warns, rather than throwing, for a type whose GPU count or size the tables do not hold, so
+ * a newly released family can be tried.
+ */
+export function validatePointCloudLabelingInstanceTypes(
+    instanceTypes: unknown,
+    configPath: string
+) {
+    if (
+        !Array.isArray(instanceTypes) ||
+        instanceTypes.length === 0 ||
+        instanceTypes.some((t) => typeof t !== "string" || t.trim() === "")
+    ) {
+        throw new Error(
+            `Configuration Error: ${configPath} must be a non-empty list of EC2 instance type names ` +
+                `(for example g6e.2xlarge). AWS Batch cannot run the point cloud labeling job without one.`
+        );
+    }
+    for (const instanceType of instanceTypes as string[]) {
+        const gpus = GPU_COUNT_BY_INSTANCE_TYPE[instanceType];
+        const spec = ISAAC_LAB_CAPABLE_INSTANCE_SPECS[instanceType];
+        if (gpus !== undefined && gpus !== PCL_JOB_GPUS) {
+            throw new Error(
+                `Configuration Error: ${configPath} includes ${instanceType}, which has ${gpus} GPUs. ` +
+                    `The point cloud labeling job uses ${PCL_JOB_GPUS}, so a type with more leaves the ` +
+                    `others idle and billed, and a type with fewer can never run it. Use a single-GPU ` +
+                    `type (for example g6e.2xlarge).`
+            );
+        }
+        if (gpus === undefined || spec === undefined) {
+            console.warn(
+                `Configuration Warning: ${configPath} includes ${instanceType}, whose GPU count and size ` +
+                    `VAMS cannot verify. The point cloud labeling job needs ${PCL_JOB_VCPUS} vCPUs, ` +
+                    `${PCL_JOB_MEMORY_MIB} MiB of registered memory and ${PCL_JOB_GPUS} GPU. Confirm the ` +
+                    `type offers them, because AWS Batch leaves the job RUNNABLE on a type that does not.`
+            );
+            continue;
+        }
+        if (spec.vcpus < PCL_JOB_VCPUS) {
+            throw new Error(
+                `Configuration Error: ${configPath} includes ${instanceType}, which has ${spec.vcpus} ` +
+                    `vCPUs. The point cloud labeling job needs ${PCL_JOB_VCPUS}, so AWS Batch can never ` +
+                    `place it there. Use a type with at least ${PCL_JOB_VCPUS} vCPUs.`
+            );
+        }
+        const registeredMiB = estimatedRegisteredMemoryMiB(spec.memoryMiB);
+        if (registeredMiB <= PCL_JOB_MEMORY_MIB) {
+            throw new Error(
+                `Configuration Error: ${configPath} includes ${instanceType}, which has ${spec.memoryMiB} ` +
+                    `MiB of installed memory and registers about ${registeredMiB} MiB with Amazon ECS. The ` +
+                    `point cloud labeling job asks for ${PCL_JOB_MEMORY_MIB} MiB, so AWS Batch can never ` +
+                    `place it there. Use a type with more memory (for example g6e.xlarge or g5.4xlarge).`
+            );
+        }
+    }
+}
+
+/**
+ * Whether `name` is a valid S3 general purpose bucket name: 3 to 63 characters of lowercase letters,
+ * digits, hyphens and periods, starting and ending with a letter or digit, with no adjacent periods,
+ * not shaped like an IPv4 address and without a reserved prefix or suffix.
+ */
+export function isValidS3BucketName(name: string): boolean {
+    if (name.length < 3 || name.length > 63) return false;
+    if (!/^[a-z0-9][a-z0-9.-]*[a-z0-9]$/.test(name)) return false;
+    if (name.includes("..")) return false;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return false;
+    if (/^(xn--|sthree-|amzn-s3-demo-)/.test(name)) return false;
+    if (/(-s3alias|--ol-s3|\.mrap|--x-s3|--table-s3)$/.test(name)) return false;
+    return true;
+}
+
+/** Whether a weights object key is a plain relative S3 key (input validation at the config boundary). */
+export function isValidPointCloudLabelingWeightsKey(key: string): boolean {
+    if (key.length === 0 || key.length > 1024) return false;
+    if (key.startsWith("/")) return false;
+    if (key.includes("://")) return false;
+    if (/[\u0000-\u001f\u007f]/.test(key)) return false;
+    return !key.split("/").includes("..");
+}
+
+/**
  * The instance types that EVERY enabled model in a shared compute environment permits.
  *
  * Several Cosmos 3 model variants share one AWS Batch compute environment and one job queue. Batch has
@@ -2328,6 +2415,216 @@ export function getConfig(app: cdk.App): Config {
         );
     }
 
+    // Point cloud labeling (V1): backfill the block, then every field, so an upgraded config.json
+    // that predates the pipeline deploys with it off.
+    if (config.app.pipelines.usePointCloudLabeling == undefined) {
+        config.app.pipelines.usePointCloudLabeling = {
+            enabled: false,
+            useCodeBuild: true,
+            autoRegisterWithVAMS: true,
+            autoRegisterAutoTriggerOnFileUpload: false,
+            instanceTypes: [...DEFAULT_PCL_INSTANCE_TYPES],
+            maxVCpus: DEFAULT_PCL_MAX_VCPUS,
+            maxInputFileBytes: DEFAULT_PCL_MAX_INPUT_FILE_BYTES,
+            weights: {
+                existingBucketName: "",
+                models: { fcaf3d_scannet: { key: "", sha256: "", versionId: "" } },
+            },
+            pretrainedCheckpoints: {
+                allowNonCommercial: false,
+                acceptNonCommercialLicenseTerms: false,
+            },
+        };
+    }
+    {
+        const pcl = config.app.pipelines.usePointCloudLabeling;
+        if (pcl.enabled == undefined) pcl.enabled = false;
+        if (pcl.useCodeBuild == undefined) pcl.useCodeBuild = true;
+        if (pcl.autoRegisterAutoTriggerOnFileUpload == undefined) {
+            pcl.autoRegisterAutoTriggerOnFileUpload = false;
+        }
+        if (pcl.instanceTypes == undefined) pcl.instanceTypes = [...DEFAULT_PCL_INSTANCE_TYPES];
+        if (pcl.maxVCpus == undefined) pcl.maxVCpus = DEFAULT_PCL_MAX_VCPUS;
+        if (pcl.maxInputFileBytes == undefined) {
+            pcl.maxInputFileBytes = DEFAULT_PCL_MAX_INPUT_FILE_BYTES;
+        }
+        if (pcl.weights == undefined) {
+            pcl.weights = {
+                existingBucketName: "",
+                models: { fcaf3d_scannet: { key: "", sha256: "", versionId: "" } },
+            };
+        }
+        if (pcl.weights.existingBucketName == undefined) pcl.weights.existingBucketName = "";
+        if (pcl.weights.models == undefined) {
+            pcl.weights.models = { fcaf3d_scannet: { key: "", sha256: "", versionId: "" } };
+        }
+        for (const architecture of PCL_ARCHITECTURES) {
+            const model = pcl.weights.models[architecture];
+            if (model == undefined) {
+                pcl.weights.models[architecture] = { key: "", sha256: "", versionId: "" };
+                continue;
+            }
+            if (model.key == undefined) model.key = "";
+            if (model.sha256 == undefined) model.sha256 = "";
+            if (model.versionId == undefined) model.versionId = "";
+        }
+        if (pcl.pretrainedCheckpoints == undefined) {
+            pcl.pretrainedCheckpoints = {
+                allowNonCommercial: false,
+                acceptNonCommercialLicenseTerms: false,
+            };
+        }
+        if (pcl.pretrainedCheckpoints.allowNonCommercial == undefined) {
+            pcl.pretrainedCheckpoints.allowNonCommercial = false;
+        }
+        if (pcl.pretrainedCheckpoints.acceptNonCommercialLicenseTerms == undefined) {
+            pcl.pretrainedCheckpoints.acceptNonCommercialLicenseTerms = false;
+        }
+
+        const pclPath = "app.pipelines.usePointCloudLabeling";
+        const pclModels = pcl.weights.models as Record<
+            string,
+            { key: string; sha256: string; versionId: string }
+        >;
+        const pclHasWeights = PCL_ARCHITECTURES.some((a) => pclModels[a].key !== "");
+        const pclAllowsNonCommercial = pcl.pretrainedCheckpoints.allowNonCommercial === true;
+
+        if (pcl.enabled) {
+            // V5
+            validatePointCloudLabelingInstanceTypes(pcl.instanceTypes, `${pclPath}.instanceTypes`);
+            // V6
+            if (
+                !Number.isInteger(pcl.maxVCpus) ||
+                pcl.maxVCpus < PCL_JOB_VCPUS ||
+                pcl.maxVCpus > 1024
+            ) {
+                throw new Error(
+                    `Configuration Error: ${pclPath}.maxVCpus must be an integer from ${PCL_JOB_VCPUS} ` +
+                        `(one job) to 1024, got ${JSON.stringify(pcl.maxVCpus)}.`
+                );
+            }
+            // V15
+            if (
+                !Number.isInteger(pcl.maxInputFileBytes) ||
+                pcl.maxInputFileBytes < 1024 ** 3 ||
+                pcl.maxInputFileBytes > 100 * 1024 ** 3
+            ) {
+                throw new Error(
+                    `Configuration Error: ${pclPath}.maxInputFileBytes must be an integer from ` +
+                        `1073741824 (1 GiB) to 107374182400 (100 GiB), got ` +
+                        `${JSON.stringify(pcl.maxInputFileBytes)}.`
+                );
+            }
+            // V7
+            if (
+                pclAllowsNonCommercial &&
+                pcl.pretrainedCheckpoints.acceptNonCommercialLicenseTerms !== true
+            ) {
+                throw new Error(
+                    "Configuration Error: Point cloud labeling sets " +
+                        "'usePointCloudLabeling.pretrainedCheckpoints.allowNonCommercial' to true without " +
+                        "'usePointCloudLabeling.pretrainedCheckpoints.acceptNonCommercialLicenseTerms'. " +
+                        "The pretrained checkpoints were trained on ScanNet, S3DIS, nuScenes and KITTI under " +
+                        "non-commercial terms. Set 'acceptNonCommercialLicenseTerms' to true in your " +
+                        "config.json to acknowledge them, or turn 'allowNonCommercial' off."
+                );
+            }
+        }
+
+        // V10
+        const pclBucket = pcl.weights.existingBucketName;
+        if (
+            pcl.enabled &&
+            (typeof pclBucket !== "string" || (pclBucket !== "" && !isValidS3BucketName(pclBucket)))
+        ) {
+            throw new Error(
+                `Configuration Error: ${pclPath}.weights.existingBucketName must be empty or a valid ` +
+                    `S3 bucket name (3 to 63 lowercase letters, digits, hyphens and periods), got ` +
+                    `${JSON.stringify(pclBucket)}.`
+            );
+        }
+
+        // V14
+        for (const modelName of Object.keys(pcl.weights.models)) {
+            if (!(PCL_ARCHITECTURES as readonly string[]).includes(modelName)) {
+                throw new Error(
+                    `Configuration Error: ${pclPath}.weights.models names '${modelName}', which is not a ` +
+                        `supported architecture. Supported: ${PCL_ARCHITECTURES.join(", ")}.`
+                );
+            }
+        }
+
+        // V9
+        for (const architecture of PCL_ARCHITECTURES) {
+            const model = pclModels[architecture];
+            const modelPath = `${pclPath}.weights.models.${architecture}`;
+            if ((model.key === "") !== (model.sha256 === "")) {
+                throw new Error(
+                    `Configuration Error: ${modelPath} must set 'key' and 'sha256' together or leave ` +
+                        "both empty. The container refuses weights it cannot check against a digest."
+                );
+            }
+            if (model.sha256 !== "" && !/^[0-9a-f]{64}$/.test(model.sha256)) {
+                throw new Error(
+                    `Configuration Error: ${modelPath}.sha256 must be 64 lowercase hexadecimal ` +
+                        "characters (the SHA-256 of the weights file)."
+                );
+            }
+            if (model.key !== "" && !isValidPointCloudLabelingWeightsKey(model.key)) {
+                throw new Error(
+                    `Configuration Error: ${modelPath}.key must be a relative S3 object key of at most ` +
+                        "1024 characters: no leading '/', no '..' segment, no '://' and no control " +
+                        "character."
+                );
+            }
+        }
+
+        if (pcl.enabled) {
+            // V8
+            if (
+                pcl.pretrainedCheckpoints.acceptNonCommercialLicenseTerms === true &&
+                !pclAllowsNonCommercial
+            ) {
+                console.warn(
+                    `Configuration Warning: ${pclPath}.pretrainedCheckpoints.` +
+                        "acceptNonCommercialLicenseTerms is true while allowNonCommercial is false, so " +
+                        "the acknowledgement has no effect."
+                );
+            }
+            // V11
+            const pclMissingWeights = !pclHasWeights && !pclAllowsNonCommercial;
+            if (pclMissingWeights) {
+                console.warn(
+                    `Configuration Warning: ${pclPath} is enabled with no weights key under ` +
+                        "weights.models and allowNonCommercial off, so every run fails with the " +
+                        "missing-weights message. Set weights.models.fcaf3d_scannet.key and sha256, or " +
+                        "opt in to the non-commercial pretrained checkpoints."
+                );
+            }
+            // V12
+            if (
+                pcl.autoRegisterAutoTriggerOnFileUpload === true &&
+                pcl.autoRegisterWithVAMS !== true
+            ) {
+                console.warn(
+                    `Configuration Warning: ${pclPath}.autoRegisterAutoTriggerOnFileUpload is true but ` +
+                        "autoRegisterWithVAMS is not, so no registration and no upload trigger are created."
+                );
+            }
+            // V13
+            if (
+                pclMissingWeights &&
+                pcl.autoRegisterAutoTriggerOnFileUpload === true &&
+                pcl.autoRegisterWithVAMS === true
+            ) {
+                console.warn(
+                    `Configuration Warning: ${pclPath} arms the upload trigger with no weights available, ` +
+                        "so every upload starts a GPU job that fails."
+                );
+            }
+        }
+    }
+
     if (config.app.pipelines.usePreview3dThumbnail == undefined) {
         config.app.pipelines.usePreview3dThumbnail = {
             enabled: false,
@@ -3175,6 +3472,7 @@ export function getConfig(app: cdk.App): Config {
     defaultAutoRegisterFlags(config.app.pipelines.useRapidPipeline?.useEks);
     defaultAutoRegisterFlags(config.app.pipelines.useModelOps);
     defaultAutoRegisterFlags(config.app.pipelines.useIsaacLabTraining);
+    defaultAutoRegisterFlags(config.app.pipelines.usePointCloudLabeling, true);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos.modelsPredict?.text2world2B_v2);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos.modelsPredict?.video2world2B_v2);
     defaultAutoRegisterFlags(config.app.pipelines.useNvidiaCosmos.modelsPredict?.text2world14B_v2);
@@ -3682,6 +3980,7 @@ export function getConfig(app: cdk.App): Config {
             "useGenAiCadStepAgent",
             "useSplatToolbox",
             "useIsaacLabTraining",
+            "usePointCloudLabeling",
             "useNvidiaCosmos",
             "useNvidiaCosmos3",
             "useNvidiaGr00t",
@@ -3821,6 +4120,8 @@ export function getConfig(app: cdk.App): Config {
         vpcRequiringFeatures.push("pipelines.useModelOps");
     if (config.app.pipelines.useIsaacLabTraining.enabled)
         vpcRequiringFeatures.push("pipelines.useIsaacLabTraining");
+    if (config.app.pipelines.usePointCloudLabeling.enabled)
+        vpcRequiringFeatures.push("pipelines.usePointCloudLabeling");
     if (config.app.pipelines.usePreview3dThumbnail.enabled)
         vpcRequiringFeatures.push("pipelines.usePreview3dThumbnail");
     if (config.app.pipelines.useMediaPreviews.enabled)
@@ -4892,6 +5193,7 @@ export function getConfig(app: cdk.App): Config {
             config.app.pipelines.useModelOps.enabled ||
             config.app.pipelines.useSplatToolbox.enabled ||
             config.app.pipelines.useIsaacLabTraining.enabled ||
+            config.app.pipelines.usePointCloudLabeling.enabled ||
             config.app.pipelines.useNvidiaCosmos.enabled ||
             config.app.pipelines.useNvidiaCosmos3?.enabled ||
             config.app.pipelines.useNvidiaGr00t.enabled ||
