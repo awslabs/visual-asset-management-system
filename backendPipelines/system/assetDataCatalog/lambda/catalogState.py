@@ -203,13 +203,15 @@ def set_planned_at(table: Any, database_id: str, asset_id: str, run_id: str, now
         raise
 
 
-def set_failure_reason(table: Any, database_id: str, asset_id: str, code: str) -> bool:
-    """Record the run's failure code on the ``ASSET`` record. ``False`` (and nothing created) when it is missing."""
+def set_failure_reason(table: Any, database_id: str, asset_id: str, code: str, keep_existing: bool = False) -> bool:
+    """Record the run's failure code on the ``ASSET`` record. ``False`` (and nothing created) when it is missing, or,
+    with ``keep_existing``, when the record already holds a ``failureReason`` (a code a step recorded stays)."""
+    condition = "attribute_exists(#r)" + (" AND attribute_not_exists(failureReason)" if keep_existing else "")
     try:
         table.update_item(
             Key=asset_record_key(database_id, asset_id),
             UpdateExpression="SET failureReason = :code",
-            ConditionExpression="attribute_exists(#r)",
+            ConditionExpression=condition,
             ExpressionAttributeNames={"#r": SORT_ATTRIBUTE},
             ExpressionAttributeValues={":code": code},
         )

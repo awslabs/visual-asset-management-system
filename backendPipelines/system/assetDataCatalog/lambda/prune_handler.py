@@ -58,6 +58,7 @@ from catalogConstants import (CATALOG_WORKFLOW_ID, SKIP_BUCKET_NOT_CONNECTED, ST
                               STATE_DEREGISTERING, STATE_ENABLED, STATE_ENABLING)
 from catalogWrites import WriteRecord, catalog_stamp, copy_stamped_object, delete_version
 from customLogging.logger import safeLogger
+from s3MetadataEncoding import decode_metadata
 
 logger = safeLogger(service="AssetDataCatalogPrune")
 
@@ -280,7 +281,7 @@ def _entries(row: Optional[Dict[str, Any]], table: str) -> Tuple[List[Dict[str, 
 
 
 def _is_catalog_stamp(metadata: Dict[str, str], ctx: _Ctx) -> bool:
-    lowered = {str(k).lower(): v for k, v in (metadata or {}).items()}
+    lowered = decode_metadata({str(k).lower(): v for k, v in (metadata or {}).items()})
     return (lowered.get("vams-changeworkflowid") == CATALOG_WORKFLOW_ID
             and lowered.get("databaseid") == ctx.db and lowered.get("assetid") == ctx.asset)
 
