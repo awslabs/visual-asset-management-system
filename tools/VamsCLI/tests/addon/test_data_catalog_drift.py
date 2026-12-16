@@ -81,7 +81,7 @@ class TestFailureCodeDocs:
                  and node.targets[0].id.startswith("ERROR_") and isinstance(node.value, ast.Constant)]
         page = (root / "documentation/docusaurus-site/docs/developer/asset-data-catalog/cli-troubleshooting.md"
                 ).read_text(encoding="utf-8")
-        assert len(codes) == 13
+        assert len(codes) == 14
         for code in codes:
             assert f"`{code}`" in page, code
 
