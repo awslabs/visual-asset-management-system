@@ -208,11 +208,12 @@ AI and ML teams working with spatial data need to manage, curate, and label larg
 
 ### How VAMS Solves It
 
-VAMS provides structured dataset management with metadata schemas, versioning, and automated labeling pipelines. The SYSTEM GenAI metadata pipeline uses Amazon Bedrock to generate descriptive metadata for every uploaded file, and — with vector search enabled — embeds each file version so datasets can be searched by content. The search system enables ML engineers to discover and curate training datasets by querying across metadata fields.
+VAMS provides structured dataset management with metadata schemas, versioning, and automated labeling pipelines. The Point Cloud Labeling pipeline runs a 3D detection model, with weights you supply, over a point cloud and writes labeled 3D boxes beside the file, with the detection count and the classes found as file attributes. The SYSTEM GenAI metadata pipeline uses Amazon Bedrock to generate descriptive metadata for every uploaded file, and — with vector search enabled — embeds each file version so datasets can be searched by content. The search system enables ML engineers to discover and curate training datasets by querying across metadata fields.
 
 **Key features used:**
 
 -   SYSTEM GenAI metadata pipeline for automated file tagging and description via Amazon Bedrock
+-   Point Cloud Labeling pipeline for proposed 3D object boxes and class attributes on E57, LAS, LAZ and PLY point clouds
 -   Metadata schemas with typed fields for structured dataset annotation
 -   Asset versioning for tracking dataset iterations
 -   Amazon OpenSearch Service keyword search and natural-language (vector) search for dataset discovery and curation
