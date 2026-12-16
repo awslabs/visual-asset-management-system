@@ -44,6 +44,41 @@ A table the pipeline owns (extracted tables and `file_index`) changes folder onl
 
 A run's outputs manifest lists at most 10,000 of the objects it wrote; the rest are counted in `directWritesOmitted`.
 
+## Partitions
+
+AWS Glue and Amazon Athena are available in the `aws`, `aws-us-gov` and `aws-eusc` partitions. The add-on is on by default in the commercial templates and off in the GovCloud and EU Sovereign templates. Only the commercial partition is live-tested; the other two are checked by synthesizing the templates, so a deployment there is the operator's first run.
+
+| Concern                                                     | `aws`                                                  | `aws-us-gov`                                                                                                                                            | `aws-eusc`                         |
+| ----------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Athena active DML queries (queued and running)              | 200 in us-east-1, 20 elsewhere                         | 20                                                                                                                                                      | UNVERIFIED                         |
+| Export control                                              | not applicable                                         | database names, partition values and query strings must not carry export-controlled data; asset ids and folder names appear in AWS Glue table locations | not applicable                     |
+| Lambda event source mapping `Tags`                          | kept                                                   | removed (the add-on's mappings follow `app.govCloud.enabled`)                                                                                           | removed                            |
+| Lambda recursive-loop detection                             | on; off for the two functions that continue themselves | not available                                                                                                                                           | on; off for the same two functions |
+| Conditional S3 copy (`If-None-Match: *`) in the append path | supported                                              | UNVERIFIED (UA-09); if absent, a commit rebuilds every table it touches                                                                                 | UNVERIFIED (UA-09)                 |
+| Athena and AWS Glue VPC endpoint service names              | standard                                               | standard                                                                                                                                                | UNVERIFIED (U-18)                  |
+| Prices                                                      | published                                              | UNVERIFIED (U-22)                                                                                                                                       | UNVERIFIED (U-22)                  |
+
+The recursive-loop guarantee in every partition is the add-on's self-provenance skip, which ends a chain of catalog writes within three to four hops. Detection is not the guard.
+
+## Quotas and cost
+
+| Limit                              | Value                                      | Effect                                                                                                         |
+| ---------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| Athena query string                | 262,144 bytes                              | the query compiler stops at 250,000 bytes                                                                      |
+| Athena active DML queries          | 200 in us-east-1, 20 in every other Region | `query.maxConcurrentQueries` defaults to 5; the configuration check warns above 20; a `429` is a normal answer |
+| AWS Glue tables per database       | 200,000                                    | see [Glue tables and sessions](#glue-tables-and-sessions)                                                      |
+| AWS Glue partitions per table      | 10,000,000                                 | `file_index` holds one partition per asset                                                                     |
+| Outputs manifest of one run        | 10,000 listed objects                      | the rest are counted in `directWritesOmitted`                                                                  |
+| Step Functions payload and history | 256 KiB and 25,000 events                  | the pipeline passes locations, not content                                                                     |
+| Lambda                             | 900 s and a 6 MB synchronous payload       | bounds extraction routing and prune invocations                                                                |
+| Bulk download keys per request     | 1,500                                      | a larger request is split                                                                                      |
+
+Athena bills $5 per TB scanned, rounded up per MB with a 10 MB minimum per query, and it bills cancelled queries. With the default cutoff of 10 GiB, one query costs at most about $0.05, and the default budget of 100 GiB scanned per user per hour bounds one user at about $0.50 per hour plus queries already running. The first million objects in the AWS Glue Data Catalog are free; each catalogued asset adds one partition and one table for each table it holds.
+
+The add-on has no provisioned compute. Idle cost is storage: the catalog Parquet files in the asset buckets, query results for `query.resultsRetentionDays`, and the AWS Glue objects. Each catalog write costs one `GetObjectTagging` request and, unless the bucket registration turns object tagging off, one `PutObjectTagging` request, in addition to the S3 requests of the write. A commit that rebuilds a table copies each unchanged part again, so a rebuild costs in proportion to the table, and an append costs in proportion to the new parts. Every write to an asset record stamps its provenance, so the asset table stream carries more modify records than asset edits; the add-on's asset subscriber exits on a record whose capabilities are unchanged before it calls AWS Glue.
+
+Catalog writes launch no GenAI metadata run. The GenAI pipeline, its asset summary and their workflows and triggers exclude `/catalog/schema.json` and `/catalog/tables/*`. Other source files of a catalogued asset keep their ordinary GenAI run when that pipeline is enabled, which is a cost of that pipeline.
+
 ## Audit
 
 Each route that answers records one audit action, with the entity type shown:

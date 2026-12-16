@@ -51,7 +51,7 @@ _Use cases include:_
 -   **Compliance and audit** — Check assets against versioned compliance rules, quarantine assets that fail, and search the audit log
 -   **Bulk download** (optional) — Download selected files, folders or whole assets as one zip or tar archive
 -   **AI agent access** — An MCP server, run locally or self-hosted for remote clients with per-user OAuth sign-in, gives AI agents VAMS tools
--   **Optional add-ons** — Synchronize data to Garnet Framework or Physna, launch Amazon DCV desktops such as NVIDIA Isaac Sim through EDH Workstations, or stream USD files with Miris Spatial Streaming
+-   **Optional add-ons** — Synchronize data to Garnet Framework or Physna, launch Amazon DCV desktops such as NVIDIA Isaac Sim through EDH Workstations, stream USD files with Miris Spatial Streaming, or query the tabular and robotics files of an asset with Amazon Athena through the Asset Data Catalog
 -   **Multi-region deployment** — Deploy to AWS commercial regions, AWS GovCloud (US), or the AWS European Sovereign Cloud; available features differ by partition (see the [Configuration Reference](https://awslabs.github.io/visual-asset-management-system/deployment/configuration-reference))
 
 ## Screenshots
