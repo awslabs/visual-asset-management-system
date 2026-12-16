@@ -309,6 +309,7 @@ const sidebars: SidebarsConfig = {
             label: "Additional",
             collapsed: true,
             items: [
+                "additional/support-policy",
                 "additional/quotas",
                 "additional/partner-integrations",
                 "additional/viewer-plugins",
