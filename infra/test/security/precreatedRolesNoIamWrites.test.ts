@@ -50,6 +50,8 @@ function everyPipeline(c: any): void {
             useCodeBuild: true,
         };
     }
+    if (c.app.pipelines.usePointCloudLabeling)
+        c.app.pipelines.usePointCloudLabeling.useCodeBuild = true;
 }
 
 interface Cell {
@@ -123,6 +125,7 @@ const INSTANCE_PROFILE_PIPELINE_STACKS = [
     "IsaacLab",
     "Conversion3dBasic",
     "ModelOps",
+    "PointCloudLabeling",
     "RapidPipeline",
     "SplatToolbox",
 ];

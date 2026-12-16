@@ -173,6 +173,7 @@ describe("Batch/ECS/Fargate pipeline VPC condition blocks", () => {
         "useRapidPipeline.useEks",
         "useModelOps",
         "useSplatToolbox",
+        "usePointCloudLabeling",
         "useNvidiaCosmos",
         "useNvidiaCosmos3",
         "useNvidiaGr00t",
