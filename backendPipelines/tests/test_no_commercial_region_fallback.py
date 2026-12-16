@@ -28,10 +28,6 @@ EXCLUDED = {
         "Upstream source the CDK sync copies from the pinned point cloud detection repository at synth "
         "(gitignored, never edited here). The VAMS package beside it stays scanned."
     ),
-    "analysis/pointCloudLabeling/container/scripts": (
-        "Upstream build-time patch scripts the CDK sync copies from the pinned repository at synth "
-        "(gitignored, never edited here); the image build runs them, the deployed job does not."
-    ),
     "genAi/cadStepAgent/evaluation/run_offline.py": (
         "Offline evaluation harness run from a workstation, never deployed: the corpus names its Region, and "
         "us-east-1 is the harness's documented default when neither the shell nor the corpus sets one."
@@ -121,10 +117,18 @@ def test_every_exclusion_is_needed_and_says_why(entry):
     path = os.path.join(PIPELINES_DIR, entry)
     if not os.path.exists(path):
         # Only upstream source the CDK sync copies in at synth may be absent from a checkout.
-        gitignore = os.path.join(os.path.dirname(path), ".gitignore")
-        patterns = open(gitignore, encoding="utf-8").read() if os.path.isfile(gitignore) else ""
-        assert f"/{os.path.basename(path)}/*" in patterns, f"{entry} does not exist and is not synced upstream source"
-        return
+        # The ignore file sits in the entry's folder or in an ancestor below backendPipelines/; it names
+        # the entry (or the folder holding it) as `/<name>/*`, relative to that file's folder.
+        folder = os.path.dirname(path)
+        while folder.startswith(PIPELINES_DIR) and folder != PIPELINES_DIR:
+            gitignore = os.path.join(folder, ".gitignore")
+            patterns = open(gitignore, encoding="utf-8").read() if os.path.isfile(gitignore) else ""
+            relative = os.path.relpath(path, folder).replace(os.sep, "/")
+            if any(f"/{relative.rsplit('/', 1)[0] if depth else relative}/*" in patterns
+                   for depth in (0, 1) if depth == 0 or "/" in relative):
+                return
+            folder = os.path.dirname(folder)
+        raise AssertionError(f"{entry} does not exist and is not synced upstream source")
     files = [path] if os.path.isfile(path) else [
         os.path.join(root, name) for root, _, names in os.walk(path) for name in names if name.endswith(".py")
     ]
