@@ -79,9 +79,27 @@ def _expands_to_escalation(action: str) -> str | None:
     return next((name for name in sorted(ESCALATION_ACTIONS) if fnmatch.fnmatchcase(name, action.lower())), None)
 
 
+def _glob(pattern: str, text: str) -> bool:
+    """IAM pattern match: `*` and `?` only (fnmatch would also read `[...]` as a character class)."""
+    return re.fullmatch("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern), text, re.DOTALL) is not None
+
+
 def _covers_every_role(resource) -> bool:
-    """True for a resource that names every role of an account (`*`, `arn:...:role/*`, an account wildcard)."""
-    return isinstance(resource, str) and (resource == "*" or re.fullmatch(r"arn:[^:]*:iam::[^:]*:role/(.*/)?\*", resource) is not None or "::*:" in resource)
+    """True for a resource that matches a role the plan does not name (`*`, `arn:...:role/*`, `role/?*`, `<account>:*`, `arn:aws:*`).
+
+    The pattern is matched as an IAM glob against role ARNs of a name no plan uses, with and without a path.
+    The partition and account of the probe are the pattern's own when they are literal.
+    """
+    if not isinstance(resource, str):
+        return False
+    if resource == "*" or re.fullmatch(r"arn:[^:]*:iam::[^:]*:role/(.*/)?\*", resource):  # every role, or every role under a path
+        return True
+    parts = resource.split(":")
+    if len(parts) > 4 and re.search(r"[*?]", parts[4]):  # an account wildcard reaches roles of other accounts
+        return True
+    literal = lambda i, default: parts[i] if len(parts) > i and parts[i] and not re.search(r"[*?]", parts[i]) else default  # noqa: E731
+    base = f"arn:{literal(1, 'aws')}:iam::{literal(4, '123456789012')}:role/"
+    return any(_glob(resource, base + name) for name in ("zz9-outside-the-plan", "zz9/outside/the-plan"))
 
 
 def reviewed_allow(plan: dict) -> frozenset:
