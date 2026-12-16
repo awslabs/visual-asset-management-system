@@ -1,0 +1,13 @@
+# Files synced from the upstream detector at synth time. The VAMS package under src/ is tracked.
+Dockerfile.gpu
+.dockerignore
+pyproject.toml
+uv.lock
+README.md
+LICENSE
+NOTICE
+THIRD-PARTY-LICENSES
+/scripts/
+/src/*
+!/src/vams_pointcloud_labeling/
+.synced-commit
