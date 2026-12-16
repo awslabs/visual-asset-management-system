@@ -372,6 +372,9 @@ describe("V9: weights model entry", () => {
         ["a scheme", "s3://bucket/m.pth"],
         ["a control character", "weights/m\n.pth"],
         ["more than 1024 characters", "k".repeat(1025)],
+        ["an asterisk", "weights/*.pth"],
+        ["a question mark", "weights/m?.pth"],
+        ["a dollar sign", "weights/${aws:username}/m.pth"],
     ])("a key with %s throws", (_n, key) => {
         expect(loadConfig(setModel({ key }))).toThrow(/relative S3 object key/);
     });
@@ -515,5 +518,6 @@ describe("helpers", () => {
         expect(Config.isValidPointCloudLabelingWeightsKey("a/b/model.pth")).toBe(true);
         expect(Config.isValidPointCloudLabelingWeightsKey("")).toBe(false);
         expect(Config.isValidPointCloudLabelingWeightsKey("a/..")).toBe(false);
+        expect(Config.isValidPointCloudLabelingWeightsKey("a/*")).toBe(false);
     });
 });

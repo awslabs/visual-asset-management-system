@@ -607,7 +607,7 @@ function pclInstanceTypeProblem(instanceType: string): string | undefined {
     return undefined;
 }
 
-/** True when the weights key has no leading slash, no .. segment, no scheme, no control character and a bounded length. */
+/** True when the weights key has no leading slash, no .. segment, no scheme, no control character, none of * ? $ and a bounded length. */
 function pclWeightsKeyIsValid(key: string): boolean {
     return (
         key.length <= PCL_WEIGHTS_KEY_MAX_LENGTH &&
@@ -615,7 +615,8 @@ function pclWeightsKeyIsValid(key: string): boolean {
         !key.split("/").includes("..") &&
         !key.includes("://") &&
         // eslint-disable-next-line no-control-regex
-        !/[\u0000-\u001f\u007f]/.test(key)
+        !/[\u0000-\u001f\u007f]/.test(key) &&
+        !/[*?$]/.test(key)
     );
 }
 
@@ -1753,7 +1754,7 @@ const CORE_RULES: Rule[] = [
                 },
                 message:
                     `usePointCloudLabeling.weights.models.${arch}.key must be an object key with no leading ` +
-                    `slash, no ".." segment, no "://", no control character and at most ${PCL_WEIGHTS_KEY_MAX_LENGTH} characters.`,
+                    `slash, no ".." segment, no "://", no control character, none of "*", "?" or "$", and at most ${PCL_WEIGHTS_KEY_MAX_LENGTH} characters.`,
             },
         ];
     }),
