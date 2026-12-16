@@ -75,9 +75,9 @@ const actionsOf = (statement: any): string[] =>
 
 /** Every IAM statement of every policy and inline role policy in the template. */
 const allowStatements = (template: Template): any[] => {
-    const fromPolicies = (Object.values(template.findResources("AWS::IAM::Policy")) as any[]).flatMap(
-        (p) => p.Properties.PolicyDocument.Statement
-    );
+    const fromPolicies = (
+        Object.values(template.findResources("AWS::IAM::Policy")) as any[]
+    ).flatMap((p) => p.Properties.PolicyDocument.Statement);
     const fromRoles = (Object.values(template.findResources("AWS::IAM::Role")) as any[]).flatMap(
         (r) =>
             (r.Properties.Policies ?? []).flatMap((p: any) => p.PolicyDocument.Statement as any[])
@@ -92,7 +92,9 @@ describe("Point Cloud Labeling construct", () => {
     beforeAll(() => {
         ({ template } = build("PclConstructStack"));
         const buckets = template.findResources("AWS::S3::Bucket") as Record<string, any>;
-        const weights = Object.keys(buckets).filter((id) => /PointCloudLabelingWeightsBucket/.test(id));
+        const weights = Object.keys(buckets).filter((id) =>
+            /PointCloudLabelingWeightsBucket/.test(id)
+        );
         expect(weights).toHaveLength(1);
         weightsBucketId = weights[0];
     });
@@ -118,7 +120,9 @@ describe("Point Cloud Labeling construct", () => {
         test("mounts a volume of its own at /tmp, never a folder on the instance", () => {
             const mounts = (props.MountPoints ?? []).filter((m: any) => m.ContainerPath === "/tmp");
             expect(mounts).toHaveLength(1);
-            const volume = (props.Volumes ?? []).find((v: any) => v.Name === mounts[0].SourceVolume);
+            const volume = (props.Volumes ?? []).find(
+                (v: any) => v.Name === mounts[0].SourceVolume
+            );
             expect(volume).toBeDefined();
             expect(volume.Host).toBeUndefined();
         });
@@ -192,7 +196,9 @@ describe("Point Cloud Labeling construct", () => {
             const mutating = allowStatements(template).filter(
                 (s) =>
                     JSON.stringify(s.Resource ?? "").includes(weightsBucketId) &&
-                    actionsOf(s).some((a) => /^s3:(Put|Delete|\*|Replicate|Restore)/.test(a) || a === "*")
+                    actionsOf(s).some(
+                        (a) => /^s3:(Put|Delete|\*|Replicate|Restore)/.test(a) || a === "*"
+                    )
             );
             expect(mutating).toEqual([]);
         });
@@ -207,11 +213,13 @@ describe("Point Cloud Labeling construct", () => {
                 )
             );
             expect(containerRoles.size).toBe(2);
-            const offending = (
-                Object.values(template.findResources("AWS::IAM::Role")) as any[]
-            )
-                .filter((r, i) => containerRoles.has(Object.keys(template.findResources("AWS::IAM::Role"))[i]))
-                .flatMap((r) => (r.Properties.Policies ?? []).flatMap((p: any) => p.PolicyDocument.Statement))
+            const offending = (Object.values(template.findResources("AWS::IAM::Role")) as any[])
+                .filter((r, i) =>
+                    containerRoles.has(Object.keys(template.findResources("AWS::IAM::Role"))[i])
+                )
+                .flatMap((r) =>
+                    (r.Properties.Policies ?? []).flatMap((p: any) => p.PolicyDocument.Statement)
+                )
                 .filter((s: any) => actionsOf(s).some((a) => forbidden.test(a)));
             expect(offending).toEqual([]);
         });
@@ -253,7 +261,9 @@ describe("Point Cloud Labeling construct", () => {
         });
 
         test("refuses requests that are not over TLS", () => {
-            const policies = Object.values(template.findResources("AWS::S3::BucketPolicy")) as any[];
+            const policies = Object.values(
+                template.findResources("AWS::S3::BucketPolicy")
+            ) as any[];
             const forWeights = policies.filter((p) =>
                 JSON.stringify(p.Properties.Bucket).includes(weightsBucketId)
             );
@@ -341,7 +351,11 @@ describe("Point Cloud Labeling construct", () => {
         test("the launch function receives the weights, opt-in and size ceiling", () => {
             const env = envOf(template, "vamsExecutePointCloudLabelingPipeline.lambda_handler");
             expect(Object.keys(env)).toEqual(
-                expect.arrayContaining(["PCL_WEIGHTS_JSON", "PCL_ALLOW_NONCOMMERCIAL", "PCL_MAX_INPUT_BYTES"])
+                expect.arrayContaining([
+                    "PCL_WEIGHTS_JSON",
+                    "PCL_ALLOW_NONCOMMERCIAL",
+                    "PCL_MAX_INPUT_BYTES",
+                ])
             );
             expect(env.PCL_ALLOW_NONCOMMERCIAL).toBe("false");
             expect(env.PCL_MAX_INPUT_BYTES).toBe("17179869184");
@@ -350,10 +364,11 @@ describe("Point Cloud Labeling construct", () => {
 
         test("the construct function receives the weights and the opt-in, not the size ceiling", () => {
             const env = envOf(template, "constructPipeline.lambda_handler");
-            expect(Object.keys(env).filter((k) => k.startsWith("PCL_")).sort()).toEqual([
-                "PCL_ALLOW_NONCOMMERCIAL",
-                "PCL_WEIGHTS_JSON",
-            ]);
+            expect(
+                Object.keys(env)
+                    .filter((k) => k.startsWith("PCL_"))
+                    .sort()
+            ).toEqual(["PCL_ALLOW_NONCOMMERCIAL", "PCL_WEIGHTS_JSON"]);
         });
 
         test("the opt-in reaches the environment only when both keys are set", () => {
@@ -366,7 +381,9 @@ describe("Point Cloud Labeling construct", () => {
                     },
                 })
             ).template;
-            expect(envOf(both, "constructPipeline.lambda_handler").PCL_ALLOW_NONCOMMERCIAL).toBe("true");
+            expect(envOf(both, "constructPipeline.lambda_handler").PCL_ALLOW_NONCOMMERCIAL).toBe(
+                "true"
+            );
             const half = build(
                 "PclHalfOptInStack",
                 pclBlock({
@@ -376,11 +393,15 @@ describe("Point Cloud Labeling construct", () => {
                     },
                 })
             ).template;
-            expect(envOf(half, "constructPipeline.lambda_handler").PCL_ALLOW_NONCOMMERCIAL).toBe("false");
+            expect(envOf(half, "constructPipeline.lambda_handler").PCL_ALLOW_NONCOMMERCIAL).toBe(
+                "false"
+            );
         });
 
         test("no function receives the Region list of the isolated-subnet pipelines", () => {
-            for (const fn of Object.values(template.findResources("AWS::Lambda::Function")) as any[]) {
+            for (const fn of Object.values(
+                template.findResources("AWS::Lambda::Function")
+            ) as any[]) {
                 expect(Object.keys(fn.Properties.Environment?.Variables ?? {})).not.toContain(
                     "CROSS_REGION_S3_ENDPOINT_REGIONS"
                 );
@@ -470,10 +491,15 @@ describe("Point Cloud Labeling registration", () => {
     });
 
     test("registers the contract ids with the upload trigger off by default", () => {
-        const { template } = build("PclRegistrationStack", pclBlock({ autoRegisterWithVAMS: true }));
+        const { template } = build(
+            "PclRegistrationStack",
+            pclBlock({ autoRegisterWithVAMS: true })
+        );
         const text = JSON.stringify(template.toJSON());
         expect(text).toContain("analysis-point-cloud-labeling");
-        expect(text).toMatch(/"?triggerEnabled"?:\s*(false|"false")|TriggerEnabled":\s*(false|"false")/i);
+        expect(text).toMatch(
+            /"?triggerEnabled"?:\s*(false|"false")|TriggerEnabled":\s*(false|"false")/i
+        );
         expect(text).not.toMatch(/TriggerEnabled":\s*(true|"true")/i);
         void registrations;
     });

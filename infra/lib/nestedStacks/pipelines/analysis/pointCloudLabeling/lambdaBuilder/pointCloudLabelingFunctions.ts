@@ -81,7 +81,9 @@ function grantCallbackReport(fun: lambda.Function, config: Config.Config): void 
         new iam.PolicyStatement({
             actions: ["states:SendTaskSuccess", "states:SendTaskFailure"],
             resources: [
-                `arn:${ServiceHelper.Partition()}:states:${config.env.region}:${config.env.account}:*`,
+                `arn:${ServiceHelper.Partition()}:states:${config.env.region}:${
+                    config.env.account
+                }:*`,
             ],
         })
     );

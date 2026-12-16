@@ -108,10 +108,12 @@ describe("upstream source sync", () => {
 
     test("never overwrites a VAMS-owned path", () => {
         syncUpstreamSources({ repoUrl: upstream, commit, targetDir: target });
-        expect(fs.readFileSync(path.join(target, "src/vams_pointcloud_labeling/__init__.py"), "utf8")).toBe(
-            "# vams\n"
+        expect(
+            fs.readFileSync(path.join(target, "src/vams_pointcloud_labeling/__init__.py"), "utf8")
+        ).toBe("# vams\n");
+        expect(fs.readFileSync(path.join(target, "buildspec.yml"), "utf8")).toBe(
+            "vams buildspec\n"
         );
-        expect(fs.readFileSync(path.join(target, "buildspec.yml"), "utf8")).toBe("vams buildspec\n");
         expect(fs.readFileSync(path.join(target, ".gitignore"), "utf8")).toBe("vams ignore\n");
         expect(fs.existsSync(path.join(target, "tests/test_vams.py"))).toBe(true);
         expect(fs.existsSync(path.join(target, "tests/test_upstream.py"))).toBe(false);
@@ -128,20 +130,24 @@ describe("upstream source sync", () => {
             args.includes("rev-parse")
                 ? `${"0".repeat(40)}\n`
                 : execFileSync("git", args, { encoding: "utf8" });
-        expect(() => syncUpstreamSources({ repoUrl: upstream, commit, targetDir: target, runGit })).toThrow(
-            /does not match the requested/
-        );
+        expect(() =>
+            syncUpstreamSources({ repoUrl: upstream, commit, targetDir: target, runGit })
+        ).toThrow(/does not match the requested/);
         expect(fs.existsSync(path.join(target, SYNCED_COMMIT_FILE))).toBe(false);
         expect(fs.existsSync(path.join(target, "Dockerfile.gpu"))).toBe(false);
     });
 
     test("leaves no clone behind on success or failure", () => {
-        const before = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("point-cloud-labeling-"));
+        const before = fs
+            .readdirSync(os.tmpdir())
+            .filter((n) => n.startsWith("point-cloud-labeling-"));
         syncUpstreamSources({ repoUrl: upstream, commit, targetDir: target });
         expect(() =>
             syncUpstreamSources({ repoUrl: upstream, commit: "f".repeat(40), targetDir: target })
         ).toThrow(/sync failed/);
-        const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("point-cloud-labeling-"));
+        const after = fs
+            .readdirSync(os.tmpdir())
+            .filter((n) => n.startsWith("point-cloud-labeling-"));
         expect(after).toEqual(before);
     });
 
@@ -152,8 +158,15 @@ describe("upstream source sync", () => {
         git(repo, "config", "user.email", "test@example.com");
         git(repo, "config", "user.name", "test");
         git(repo, "config", "uploadpack.allowAnySHA1InWant", "true");
-        fs.cpSync(upstream, repo, { recursive: true, filter: (s) => !s.includes(`${path.sep}.git`) });
-        write(repo, "Dockerfile.gpu", `${PINNED_DOCKERFILE}RUN git clone https://github.com/example/Floating.git /tmp/f\n`);
+        fs.cpSync(upstream, repo, {
+            recursive: true,
+            filter: (s) => !s.includes(`${path.sep}.git`),
+        });
+        write(
+            repo,
+            "Dockerfile.gpu",
+            `${PINNED_DOCKERFILE}RUN git clone https://github.com/example/Floating.git /tmp/f\n`
+        );
         git(repo, "add", "-A");
         git(repo, "commit", "-q", "-m", "unpinned");
         const unpinnedCommit = git(repo, "rev-parse", "HEAD");
@@ -164,23 +177,28 @@ describe("upstream source sync", () => {
     });
 
     describe("input validation", () => {
-        test.each(["main", "v1.0", "7bb1133", "7BB113336D5D25931524100EF669DAE11F99F53".padEnd(40, "A"), `${"a".repeat(39)}`])(
-            "refuses a revision that is not a full lowercase commit hash: %s",
-            (revision) => {
-                expect(() => assertCommitHash(revision)).toThrow(/40-character/);
-            }
-        );
+        test.each([
+            "main",
+            "v1.0",
+            "7bb1133",
+            "7BB113336D5D25931524100EF669DAE11F99F53".padEnd(40, "A"),
+            `${"a".repeat(39)}`,
+        ])("refuses a revision that is not a full lowercase commit hash: %s", (revision) => {
+            expect(() => assertCommitHash(revision)).toThrow(/40-character/);
+        });
 
         test("accepts a full commit hash", () => {
             expect(() => assertCommitHash("a".repeat(40))).not.toThrow();
         });
 
-        test.each(["http://example.com/r.git", "git@example.com:r.git", "relative/path", "https://x/y;rm -rf"])(
-            "refuses a repository that is neither https nor an absolute path: %s",
-            (url) => {
-                expect(() => assertRepoUrl(url)).toThrow(/https URL or an absolute path/);
-            }
-        );
+        test.each([
+            "http://example.com/r.git",
+            "git@example.com:r.git",
+            "relative/path",
+            "https://x/y;rm -rf",
+        ])("refuses a repository that is neither https nor an absolute path: %s", (url) => {
+            expect(() => assertRepoUrl(url)).toThrow(/https URL or an absolute path/);
+        });
 
         test("the allow-list holds no VAMS-owned path and none leaves the directory", () => {
             for (const entry of UPSTREAM_SYNC_ALLOW_LIST) {
@@ -188,12 +206,13 @@ describe("upstream source sync", () => {
             }
         });
 
-        test.each([...VAMS_OWNED_CONTAINER_PATHS, "src/vams_pointcloud_labeling/x.py", "tests/a/b.py"])(
-            "refuses to write below a VAMS-owned path: %s",
-            (owned) => {
-                expect(() => assertNotVamsOwned(target, owned)).toThrow(/VAMS-owned/);
-            }
-        );
+        test.each([
+            ...VAMS_OWNED_CONTAINER_PATHS,
+            "src/vams_pointcloud_labeling/x.py",
+            "tests/a/b.py",
+        ])("refuses to write below a VAMS-owned path: %s", (owned) => {
+            expect(() => assertNotVamsOwned(target, owned)).toThrow(/VAMS-owned/);
+        });
 
         test("refuses a path that leaves the container directory", () => {
             expect(() => assertNotVamsOwned(target, "../outside")).toThrow(/leaves the container/);
