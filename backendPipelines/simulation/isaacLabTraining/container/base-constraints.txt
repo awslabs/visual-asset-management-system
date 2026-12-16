@@ -210,7 +210,7 @@ PyYAML==6.0.3
 qpsolvers==4.13.0
 referencing==0.37.0
 regex==2026.7.19
-requests==2.32.3
+requests==2.33.0
 rerun-sdk==0.31.4
 resolve-robotics-uri-py==0.5.1
 retrying==1.4.2
