@@ -47,7 +47,10 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 MANIFEST_PATH_PIPELINES = {
     "analysis/pointCloudLabeling": {
         "vamsExecute": ["vamsExecutePointCloudLabelingPipeline.py"],
-        "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".laz"},
+        "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".laz",
+        # The launch is refused before the open-pipeline invoke when no weights are configured.
+        "env": {"PCL_WEIGHTS_JSON": json.dumps({"fcaf3d_scannet": {
+            "bucket": "weights", "key": "models/model.pth", "sha256": "ab" * 32, "versionId": ""}})}},
     "preview/3dThumbnail": {
         "vamsExecute": ["vamsExecutePreview3dThumbnailPipeline.py"],
         "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".glb"},

@@ -40,7 +40,7 @@ class Reporter:
         self._s3 = s3
         self._results_bucket = results_bucket
         self._results_dir = results_dir
-        self._region = region or os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "us-east-1"
+        self._region = region or os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
         self._sfn_factory = sfn_factory or self._boto_sfn
         self._sfn = None
         self.reported = False
