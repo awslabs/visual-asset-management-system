@@ -570,6 +570,73 @@ function isaacLabInstanceTypes(cfg: ConfigShape): unknown[] | undefined {
     return types === undefined ? undefined : Array.isArray(types) ? types : [];
 }
 
+// What one point cloud labeling Batch job reserves, mirroring PCL_JOB_VCPUS / PCL_JOB_MEMORY_MIB /
+// PCL_JOB_GPUS / PCL_ARCHITECTURES in infra/config/config.ts. The memory request sits below 32,768 MiB
+// because a 32 GiB instance registers less than that with Amazon ECS.
+const PCL_JOB_VCPUS = 4;
+const PCL_JOB_MEMORY_MIB = 28000;
+const PCL_JOB_GPUS = 1;
+const PCL_ARCHITECTURES: readonly string[] = ["fcaf3d_scannet"];
+const PCL_MAX_VCPUS_LIMIT = 1024;
+const PCL_MIN_INPUT_FILE_BYTES = 1024 ** 3;
+const PCL_MAX_INPUT_FILE_BYTES = 100 * 1024 ** 3;
+const PCL_WEIGHTS_KEY_MAX_LENGTH = 1024;
+const PCL = "app.pipelines.usePointCloudLabeling";
+
+/** The point cloud labeling instanceTypes entries, or undefined when the field is absent (getConfig() defaults it). */
+function pclInstanceTypes(cfg: ConfigShape): unknown[] | undefined {
+    const types = g(cfg, `${PCL}.instanceTypes`);
+    return types === undefined ? undefined : Array.isArray(types) ? types : [];
+}
+
+/**
+ * Why a KNOWN point cloud labeling instance type can never run the job, or undefined when it can (or when
+ * its GPU count is not in the table). Mirrors validatePointCloudLabelingInstanceTypes in config.ts: one
+ * GPU, and more registered memory than the job reserves.
+ */
+function pclInstanceTypeProblem(instanceType: string): string | undefined {
+    const gpus = GPU_COUNT_BY_INSTANCE_TYPE[instanceType];
+    if (gpus === undefined) return undefined;
+    if (gpus !== PCL_JOB_GPUS) {
+        return `${instanceType} has ${gpus} GPUs and the job uses ${PCL_JOB_GPUS}`;
+    }
+    const spec = ISAAC_LAB_CAPABLE_INSTANCE_SPECS[instanceType];
+    if (spec !== undefined && estimatedRegisteredMemoryMiB(spec.memoryMiB) <= PCL_JOB_MEMORY_MIB) {
+        return `${instanceType} registers ${PCL_JOB_MEMORY_MIB} MiB or less of memory with Amazon ECS`;
+    }
+    return undefined;
+}
+
+/** True when the weights key has no leading slash, no .. segment, no scheme, no control character and a bounded length. */
+function pclWeightsKeyIsValid(key: string): boolean {
+    return (
+        key.length <= PCL_WEIGHTS_KEY_MAX_LENGTH &&
+        !key.startsWith("/") &&
+        !key.split("/").includes("..") &&
+        !key.includes("://") &&
+        // eslint-disable-next-line no-control-regex
+        !/[\u0000-\u001f\u007f]/.test(key)
+    );
+}
+
+/** True when the name is a valid general purpose S3 bucket name (3 to 63 characters, lowercase letters, digits, hyphens and periods). */
+function isValidS3BucketName(name: string): boolean {
+    return (
+        /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(name) &&
+        !name.includes("..") &&
+        !/^\d{1,3}(\.\d{1,3}){3}$/.test(name)
+    );
+}
+
+/** True when the enabled pipeline has no weights key set and non-commercial checkpoints are not allowed. */
+function pclNoWeightsSource(cfg: ConfigShape): boolean {
+    return (
+        !!g(cfg, `${PCL}.enabled`) &&
+        !g(cfg, `${PCL}.pretrainedCheckpoints.allowNonCommercial`) &&
+        PCL_ARCHITECTURES.every((arch) => isBlank(g(cfg, `${PCL}.weights.models.${arch}.key`)))
+    );
+}
+
 // The families in GPU_COUNT_BY_INSTANCE_TYPE whose GPU has 24 GB of memory or less, mirroring
 // GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES in infra/config/config.ts. The default GR00T fine-tune runs
 // out of memory at step 0 on them. A family outside that table (g6f, gr6f) is not checked.
@@ -636,6 +703,7 @@ function usesPrivateSubnetPipeline(cfg: ConfigShape): boolean {
         usesContainerVpcPipeline(cfg) ||
         !!g(cfg, "app.pipelines.useSplatToolbox.enabled") ||
         !!g(cfg, "app.pipelines.useIsaacLabTraining.enabled") ||
+        !!g(cfg, `${PCL}.enabled`) ||
         !!g(cfg, "app.pipelines.useNvidiaCosmos.enabled") ||
         !!g(cfg, "app.pipelines.useNvidiaCosmos3.enabled") ||
         !!g(cfg, "app.pipelines.useNvidiaGr00t.enabled")
@@ -990,6 +1058,12 @@ const VPC_REQUIRING_FEATURES: VpcRequiringFeature[] = [
         label: "pipelines.useIsaacLabTraining",
         fieldPaths: ["app.pipelines.useIsaacLabTraining.enabled"],
         appliesWhen: (c) => !!g(c, "app.pipelines.useIsaacLabTraining.enabled"),
+    },
+    {
+        id: "vpc-required-point-cloud-labeling",
+        label: "pipelines.usePointCloudLabeling",
+        fieldPaths: ["app.pipelines.usePointCloudLabeling.enabled"],
+        appliesWhen: (c) => !!g(c, "app.pipelines.usePointCloudLabeling.enabled"),
     },
     {
         id: "vpc-required-media-previews",
@@ -1524,6 +1598,214 @@ const CORE_RULES: Rule[] = [
             "does not.",
     },
 
+    // ----- Point Cloud Labeling
+    // (config.ts: the useCodeBuild partition warning over `codeBuildPipelinePaths`;
+    // validatePointCloudLabelingInstanceTypes and the usePointCloudLabeling validation block) -----
+    {
+        id: "pcl-codebuild-partition",
+        severity: "warning",
+        fieldPaths: [`${PCL}.useCodeBuild`],
+        appliesWhen: (c) => {
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return (
+                !!g(c, `${PCL}.enabled`) &&
+                g(c, `${PCL}.useCodeBuild`) === true &&
+                partition !== undefined &&
+                partition !== "aws" &&
+                partition !== "aws-us-gov"
+            );
+        },
+        message:
+            "useCodeBuild is true for app.pipelines.usePointCloudLabeling while deploying outside the aws and " +
+            "aws-us-gov partitions. The in-account CodeBuild container build is supported only in those " +
+            "partitions; build the image out of band and supply an existing Amazon ECR repository instead.",
+    },
+    {
+        id: "pcl-instance-types",
+        severity: "error",
+        fieldPaths: [`${PCL}.instanceTypes`],
+        appliesWhen: (c) => {
+            if (!g(c, `${PCL}.enabled`)) return false;
+            const types = pclInstanceTypes(c);
+            if (types === undefined) return false;
+            return (
+                types.length === 0 ||
+                types.some((t) => typeof t !== "string" || t.trim() === "") ||
+                types.some((t) => pclInstanceTypeProblem(String(t)) !== undefined)
+            );
+        },
+        message:
+            "usePointCloudLabeling.instanceTypes must be a non-empty list of instance types that can each run " +
+            `the job: exactly ${PCL_JOB_GPUS} GPU and more than ${PCL_JOB_MEMORY_MIB} MiB of registered memory. ` +
+            "Multi-GPU sizes such as g6e.12xlarge leave GPUs idle, and a 16 GiB type such as g5.xlarge is too " +
+            "small. AWS Batch otherwise leaves the job RUNNABLE without an error.",
+    },
+    {
+        id: "pcl-instance-types-unverified",
+        severity: "warning",
+        fieldPaths: [`${PCL}.instanceTypes`],
+        appliesWhen: (c) =>
+            !!g(c, `${PCL}.enabled`) &&
+            (pclInstanceTypes(c) || []).some(
+                (t) =>
+                    typeof t === "string" &&
+                    t.trim() !== "" &&
+                    GPU_COUNT_BY_INSTANCE_TYPE[t] === undefined
+            ),
+        message:
+            "usePointCloudLabeling.instanceTypes includes an instance type whose GPU count cannot be verified " +
+            `here. The job needs ${PCL_JOB_VCPUS} vCPUs, ${PCL_JOB_MEMORY_MIB} MiB of registered memory and ` +
+            `${PCL_JOB_GPUS} GPU. Confirm the type offers them, because AWS Batch leaves the job RUNNABLE on ` +
+            "one that does not.",
+    },
+    {
+        id: "pcl-max-vcpus",
+        severity: "error",
+        fieldPaths: [`${PCL}.maxVCpus`],
+        appliesWhen: (c) => {
+            const v = g(c, `${PCL}.maxVCpus`);
+            if (v === undefined) return false;
+            return (
+                typeof v !== "number" ||
+                !Number.isInteger(v) ||
+                v < PCL_JOB_VCPUS ||
+                v > PCL_MAX_VCPUS_LIMIT
+            );
+        },
+        message: `usePointCloudLabeling.maxVCpus must be an integer from ${PCL_JOB_VCPUS} (one job's vCPUs) to ${PCL_MAX_VCPUS_LIMIT}.`,
+    },
+    {
+        id: "pcl-max-input-file-bytes",
+        severity: "error",
+        fieldPaths: [`${PCL}.maxInputFileBytes`],
+        appliesWhen: (c) => {
+            const v = g(c, `${PCL}.maxInputFileBytes`);
+            if (v === undefined) return false;
+            return (
+                typeof v !== "number" ||
+                !Number.isInteger(v) ||
+                v < PCL_MIN_INPUT_FILE_BYTES ||
+                v > PCL_MAX_INPUT_FILE_BYTES
+            );
+        },
+        message: `usePointCloudLabeling.maxInputFileBytes must be an integer from ${PCL_MIN_INPUT_FILE_BYTES} (1 GiB) to ${PCL_MAX_INPUT_FILE_BYTES} (100 GiB).`,
+    },
+    {
+        id: "pcl-non-commercial-terms",
+        severity: "error",
+        fieldPaths: [
+            `${PCL}.enabled`,
+            `${PCL}.pretrainedCheckpoints.allowNonCommercial`,
+            `${PCL}.pretrainedCheckpoints.acceptNonCommercialLicenseTerms`,
+        ],
+        appliesWhen: (c) =>
+            !!g(c, `${PCL}.enabled`) &&
+            !!g(c, `${PCL}.pretrainedCheckpoints.allowNonCommercial`) &&
+            !g(c, `${PCL}.pretrainedCheckpoints.acceptNonCommercialLicenseTerms`),
+        message:
+            "usePointCloudLabeling.pretrainedCheckpoints.allowNonCommercial is true without " +
+            "pretrainedCheckpoints.acceptNonCommercialLicenseTerms. The pretrained checkpoints were trained on " +
+            "ScanNet, S3DIS, nuScenes and KITTI under non-commercial terms. Set " +
+            "acceptNonCommercialLicenseTerms to true, or turn allowNonCommercial off.",
+    },
+    {
+        id: "pcl-non-commercial-terms-without-opt-in",
+        severity: "warning",
+        fieldPaths: [
+            `${PCL}.pretrainedCheckpoints.allowNonCommercial`,
+            `${PCL}.pretrainedCheckpoints.acceptNonCommercialLicenseTerms`,
+        ],
+        appliesWhen: (c) =>
+            g(c, `${PCL}.pretrainedCheckpoints.acceptNonCommercialLicenseTerms`) === true &&
+            !g(c, `${PCL}.pretrainedCheckpoints.allowNonCommercial`),
+        message:
+            "usePointCloudLabeling.pretrainedCheckpoints.acceptNonCommercialLicenseTerms is true while " +
+            "allowNonCommercial is false, so the acknowledgement has no effect.",
+    },
+    ...PCL_ARCHITECTURES.flatMap((arch): Rule[] => {
+        const base = `${PCL}.weights.models.${arch}`;
+        return [
+            {
+                id: `pcl-weights-key-sha256-pair-${arch}`,
+                severity: "error",
+                fieldPaths: [`${base}.key`, `${base}.sha256`],
+                appliesWhen: (c) =>
+                    isBlank(g(c, `${base}.key`)) !== isBlank(g(c, `${base}.sha256`)),
+                message: `usePointCloudLabeling.weights.models.${arch}: key and sha256 must both be set or both be empty.`,
+            },
+            {
+                id: `pcl-weights-sha256-shape-${arch}`,
+                severity: "error",
+                fieldPaths: [`${base}.sha256`],
+                appliesWhen: (c) => {
+                    const v = g(c, `${base}.sha256`);
+                    return !isBlank(v) && !(typeof v === "string" && /^[0-9a-f]{64}$/.test(v));
+                },
+                message: `usePointCloudLabeling.weights.models.${arch}.sha256 must be 64 lowercase hexadecimal characters.`,
+            },
+            {
+                id: `pcl-weights-key-shape-${arch}`,
+                severity: "error",
+                fieldPaths: [`${base}.key`],
+                appliesWhen: (c) => {
+                    const v = g(c, `${base}.key`);
+                    return !isBlank(v) && !(typeof v === "string" && pclWeightsKeyIsValid(v));
+                },
+                message:
+                    `usePointCloudLabeling.weights.models.${arch}.key must be an object key with no leading ` +
+                    `slash, no ".." segment, no "://", no control character and at most ${PCL_WEIGHTS_KEY_MAX_LENGTH} characters.`,
+            },
+        ];
+    }),
+    {
+        id: "pcl-weights-unknown-architecture",
+        severity: "error",
+        fieldPaths: [`${PCL}.weights.models`],
+        appliesWhen: (c) => {
+            const models = g(c, `${PCL}.weights.models`);
+            return (
+                models !== null &&
+                typeof models === "object" &&
+                Object.keys(models).some((k) => !PCL_ARCHITECTURES.includes(k))
+            );
+        },
+        message: `usePointCloudLabeling.weights.models names an architecture the pipeline does not ship. Supported: ${PCL_ARCHITECTURES.join(
+            ", "
+        )}.`,
+    },
+    {
+        id: "pcl-weights-bucket-name",
+        severity: "error",
+        fieldPaths: [`${PCL}.weights.existingBucketName`],
+        appliesWhen: (c) => {
+            const v = g(c, `${PCL}.weights.existingBucketName`);
+            return !isBlank(v) && !(typeof v === "string" && isValidS3BucketName(v));
+        },
+        message:
+            "usePointCloudLabeling.weights.existingBucketName must be a valid Amazon S3 bucket name: 3 to 63 " +
+            "characters of lowercase letters, digits, hyphens and periods, starting and ending with a letter or digit.",
+    },
+    {
+        id: "pcl-no-weights",
+        severity: "warning",
+        fieldPaths: [`${PCL}.enabled`, `${PCL}.weights.models`],
+        appliesWhen: (c) => pclNoWeightsSource(c),
+        message:
+            "usePointCloudLabeling is enabled with no weights key set and allowNonCommercial off, so every " +
+            "labeling job fails until a weights file is configured. Set weights.models.fcaf3d_scannet.key and " +
+            "sha256.",
+    },
+    {
+        id: "pcl-armed-trigger-no-weights",
+        severity: "warning",
+        fieldPaths: [`${PCL}.autoRegisterAutoTriggerOnFileUpload`, `${PCL}.weights.models`],
+        appliesWhen: (c) =>
+            pclNoWeightsSource(c) && !!g(c, `${PCL}.autoRegisterAutoTriggerOnFileUpload`),
+        message:
+            "usePointCloudLabeling.autoRegisterAutoTriggerOnFileUpload is true with no weights key set and " +
+            "allowNonCommercial off, so every point cloud upload starts a GPU job that fails.",
+    },
+
     // ----- Pipeline upload trigger without registration
     // (config.ts: "The upload trigger ships with the VamsSchemaRegistration custom resource") -----
     //
@@ -1539,6 +1821,7 @@ const CORE_RULES: Rule[] = [
             "usePreviewPcPotreeViewer",
             "usePreview3dThumbnail",
             "useSystemGenAiMetadata",
+            "usePointCloudLabeling",
         ] as const
     ).map((name): Rule => {
         const base = `app.pipelines.${name}`;
@@ -2929,7 +3212,7 @@ const CORE_RULES: Rule[] = [
             usesPrivateSubnetPipeline(c) &&
             isUnset(g(c, "app.useGlobalVpc.optionalExternalPrivateSubnetIds")),
         message:
-            "Must define at least one private subnet ID when using an external VPC with a pipeline that requires private subnets (RapidPipeline, ModelOps, Splat Toolbox, Isaac Lab Training, or an NVIDIA pipeline).",
+            "Must define at least one private subnet ID when using an external VPC with a pipeline that requires private subnets (RapidPipeline, ModelOps, Splat Toolbox, Isaac Lab Training, Point Cloud Labeling, or an NVIDIA pipeline).",
     },
     {
         id: "vpc-public-subnets",
