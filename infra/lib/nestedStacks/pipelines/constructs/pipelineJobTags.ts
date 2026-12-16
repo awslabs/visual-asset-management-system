@@ -65,6 +65,7 @@ export const VAMS_PIPELINE_TAG_VALUES = {
     imageTo3d: "imageTo3d",
     videoSopBom: "videoSopBom",
     splatToolbox: "splatToolbox",
+    pointCloudLabeling: "pointCloudLabeling",
     systemGenAiMetadata: "systemGenAiMetadata",
     nvidiaCosmos3: "nvidiaCosmos3",
     nvidiaCosmosPredict: "nvidiaCosmosPredict",
