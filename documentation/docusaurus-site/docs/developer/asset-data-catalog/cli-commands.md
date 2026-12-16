@@ -21,9 +21,9 @@ An AI agent can run the same operations through the VAMS MCP server; see [MCP to
 
 The feature switch is read from the deployment at `vamscli auth login` and stored in the profile, so an add-on enabled after you logged in becomes visible only after another `vamscli auth login`. Check with `vamscli features check ASSET_DATA_CATALOG_ADDON`.
 
-| Feature                      | Description                                                              |
-| ---------------------------- | ------------------------------------------------------------------------ |
-| `ASSET_DATA_CATALOG_ADDON`   | Asset Data Catalog add-on (catalog status, schemas, queries, reprocess) |
+| Feature                    | Description                                                             |
+| -------------------------- | ----------------------------------------------------------------------- |
+| `ASSET_DATA_CATALOG_ADDON` | Asset Data Catalog add-on (catalog status, schemas, queries, reprocess) |
 
 ---
 
@@ -35,10 +35,10 @@ Every command takes `--json-output`, which prints the API's response body unchan
 
 Show an asset's catalog status: `catalogStatus`, `generation`, the registered tables and any `failureReason`. See [CLI troubleshooting](cli-troubleshooting.md) for the failure reasons.
 
-| Option                | Description          |
-| --------------------- | -------------------- |
+| Option                | Description            |
+| --------------------- | ---------------------- |
 | `-d`, `--database-id` | Database ID (required) |
-| `-a`, `--asset-id`    | Asset ID (required)  |
+| `-a`, `--asset-id`    | Asset ID (required)    |
 
 ```bash
 vamscli data-catalog status -d my-db -a my-asset
@@ -62,10 +62,10 @@ vamscli data-catalog schema -d my-db
 
 Queue a catalog rebuild for an asset, or for one of its files. A reprocess that is already queued for the asset exits 0 and says so.
 
-| Option                | Description                                                       |
-| --------------------- | ----------------------------------------------------------------- |
-| `-d`, `--database-id` | Database ID (required)                                            |
-| `-a`, `--asset-id`    | Asset ID (required)                                               |
+| Option                | Description                                                      |
+| --------------------- | ---------------------------------------------------------------- |
+| `-d`, `--database-id` | Database ID (required)                                           |
+| `-a`, `--asset-id`    | Asset ID (required)                                              |
 | `--file`              | Relative file key (for example `/runs/a.csv`) to reprocess alone |
 
 ```bash
@@ -78,18 +78,18 @@ Start a query on one asset (`-a`) or across the database's cataloged assets. A q
 
 A query is a JSON document in the query DSL, never SQL. The DSL is described in the add-on's [user guide](user-guide.md). Give it with `--json-input` (a JSON string or a file path), or build a simple one with `--table`, `--select` and `--where`.
 
-| Option                | Description                                                                                               |
-| --------------------- | --------------------------------------------------------------------------------------------------------- |
-| `-d`, `--database-id` | Database ID (required)                                                                                    |
-| `-a`, `--asset-id`    | Asset ID. Without it the query reads the database's cataloged assets                                      |
-| `--json-input`        | The query as a JSON string or the path of a JSON file. Not combined with the shorthand options            |
-| `--table`             | Table to query: lowercase letters, digits and underscores, starting with a letter                         |
-| `--select`            | Comma-separated lowercase column names (1 to 64)                                                          |
-| `--where`             | A clause `<column> <op> <value>`. Repeat it to combine clauses with AND (up to 20)                        |
-| `--mode`              | `rows`, `aggregate` or `files`. `files` lists matching asset files for `query resolve`                    |
-| `--limit`             | Most rows to return (1 to 10000). With `--mode files` the API refuses more than 1,500                     |
-| `--wait`              | Poll until the query ends and show its final status                                                       |
-| `--timeout`           | Seconds `--wait` polls before it stops waiting (default 900). The query keeps running                     |
+| Option                | Description                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `-d`, `--database-id` | Database ID (required)                                                                         |
+| `-a`, `--asset-id`    | Asset ID. Without it the query reads the database's cataloged assets                           |
+| `--json-input`        | The query as a JSON string or the path of a JSON file. Not combined with the shorthand options |
+| `--table`             | Table to query: lowercase letters, digits and underscores, starting with a letter              |
+| `--select`            | Comma-separated lowercase column names (1 to 64)                                               |
+| `--where`             | A clause `<column> <op> <value>`. Repeat it to combine clauses with AND (up to 20)             |
+| `--mode`              | `rows`, `aggregate` or `files`. `files` lists matching asset files for `query resolve`         |
+| `--limit`             | Most rows to return (1 to 10000). With `--mode files` the API refuses more than 1,500          |
+| `--wait`              | Poll until the query ends and show its final status                                            |
+| `--timeout`           | Seconds `--wait` polls before it stops waiting (default 900). The query keeps running          |
 
 The `--where` shorthand supports `=`, `!=`, `<`, `<=`, `>`, `>=`. The column name is lowercase. The value is a number, `true`, `false` or a double-quoted string, so write strings as `name = "abc"`. `null`, lists, objects, `NaN`, `Infinity` and numbers too large to be finite (such as `1e400`) are refused. Integers keep every digit. Anything else (`in`, `between`, `or`, text matching) goes through `--json-input`.
 
@@ -127,10 +127,10 @@ Show one page of a `SUCCEEDED` query's rows as a table. Two separate signals fol
 
 With `--json-output` the body is printed as returned, with no hint text.
 
-| Option             | Description                    |
-| ------------------ | ------------------------------ |
+| Option             | Description                      |
+| ------------------ | -------------------------------- |
 | `--starting-token` | `NextToken` of the previous page |
-| `--page-size`      | Rows per page (1 to 1000)      |
+| `--page-size`      | Rows per page (1 to 1000)        |
 
 ```bash
 vamscli data-catalog query results QUERY_ID --page-size 500
@@ -141,10 +141,10 @@ vamscli data-catalog query results QUERY_ID --starting-token TOKEN --json-output
 
 List the asset files a `--mode files` query matched, one page at a time.
 
-| Option             | Description                    |
-| ------------------ | ------------------------------ |
+| Option             | Description                      |
+| ------------------ | -------------------------------- |
 | `--starting-token` | `NextToken` of the previous page |
-| `--page-size`      | Files per page (1 to 1000)     |
+| `--page-size`      | Files per page (1 to 1000)       |
 
 ```bash
 vamscli data-catalog query resolve QUERY_ID --page-size 200
@@ -160,10 +160,10 @@ Start with `--wait --json-output`, check the exit code, then page the results. A
 
 ```json
 {
-  "error": "Too many concurrent queries. Retry later.",
-  "error_type": "DataCatalogConcurrencyLimitError",
-  "code": "DATA_CATALOG_CONCURRENCY_LIMIT",
-  "retryAfterSeconds": 5
+    "error": "Too many concurrent queries. Retry later.",
+    "error_type": "DataCatalogConcurrencyLimitError",
+    "code": "DATA_CATALOG_CONCURRENCY_LIMIT",
+    "retryAfterSeconds": 5
 }
 ```
 
