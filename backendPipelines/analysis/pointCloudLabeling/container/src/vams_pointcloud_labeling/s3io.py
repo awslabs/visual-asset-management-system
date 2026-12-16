@@ -29,7 +29,7 @@ class S3Access:
     def __init__(self, bucket_regions=None, default_region=None, client_factory=None):
         self.bucket_regions = dict(bucket_regions or {})
         self.default_region = default_region or os.environ.get("AWS_REGION") or os.environ.get(
-            "AWS_DEFAULT_REGION") or "us-east-1"
+            "AWS_DEFAULT_REGION")
         self._factory = client_factory or self._boto_client
         self._clients = {}
 
