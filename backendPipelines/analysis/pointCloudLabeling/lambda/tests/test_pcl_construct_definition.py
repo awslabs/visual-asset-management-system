@@ -113,8 +113,8 @@ class TestWeightsComeFromTheEnvironmentOnly:
         assert definition["allowNonCommercial"] is False
 
     def test_the_entry_version_is_carried(self):
-        env = {"PCL_WEIGHTS_JSON": json.dumps({"bucket": "b", "models": {"fcaf3d_scannet": {
-            "key": "m.pth", "sha256": "c" * 64, "versionId": "ver1"}}})}
+        env = {"PCL_WEIGHTS_JSON": json.dumps({"fcaf3d_scannet": {"bucket": "b",
+            "key": "m.pth", "sha256": "c" * 64, "versionId": "ver1"}})}
         assert _definition(env=env)["weights"]["versionId"] == "ver1"
 
     def test_the_opt_in_without_weights_has_no_weights_entry(self):

@@ -42,8 +42,8 @@ BASE_ENV = {
 
 WEIGHTS_SHA256 = "ab" * 32
 WEIGHTS_JSON = json.dumps({
-    "bucket": "weights-bkt",
-    "models": {"fcaf3d_scannet": {"key": "models/fcaf3d/model.pth", "sha256": WEIGHTS_SHA256, "versionId": ""}},
+    "fcaf3d_scannet": {"bucket": "weights-bkt", "key": "models/fcaf3d/model.pth", "sha256": WEIGHTS_SHA256,
+                       "versionId": ""},
 })
 
 
