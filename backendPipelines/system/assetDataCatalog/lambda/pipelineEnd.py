@@ -7,6 +7,9 @@ A caught error (``state["error"]`` with ``Error`` and ``Cause``) is a failure of
 recorded in ``state["outcome"]`` (a gate refusal such as a folder conflict) is a success of the task: the run
 ended normally and wrote its reason to the catalog state and the report, so the workflow does not retry it.
 
+A caught error also records the generic ``DataCatalogRunFailed`` code on the asset's record when it holds no
+``failureReason`` (D21), so A1 shows ``failed`` instead of ``building``.
+
 Every end stamps ``endedAt`` on the run's ``openRuns`` entry when one is still there (a committed run's entry is
 gone, so that is a no-op), so a failed run stops counting against the gate's cap while the entry stays for the
 reconcile sweep (spec 6.9 as amended 2026-12-14). On a caught error the step also releases every extraction claim the run holds (carry-forward hard requirement 3),
@@ -24,6 +27,7 @@ import catalogClaims
 import catalogClients
 import catalogState
 import executionLogKeys
+from catalogConstants import ERROR_CATALOG_RUN_FAILED
 from customLogging.logger import safeLogger
 
 logger = safeLogger(service="PipelineEnd-AssetDataCatalog")
@@ -72,6 +76,20 @@ def _stamp_ended(state) -> None:
         logger.warning("Stamping the run's end failed", errorType=type(error).__name__)
 
 
+def _record_failure(state) -> None:
+    """A caught error no step recorded leaves the asset's record ``enabling`` with no ``failureReason``, so A1 says
+    ``building`` for good (D21). The generic code makes it ``failed``; a code a step already recorded stays, and the
+    next successful commit clears it. The record is never created here."""
+    database_id, asset_id = state.get("databaseId"), state.get("assetId")
+    if state_table is None or not database_id or not asset_id:
+        return
+    try:
+        catalogState.set_failure_reason(state_table, database_id, asset_id, ERROR_CATALOG_RUN_FAILED,
+                                        keep_existing=True)
+    except Exception as error:  # never keeps the token from being reported; the sweep ends the run's entry instead
+        logger.warning("Recording the run's failure failed", errorType=type(error).__name__)
+
+
 def _clear_reprocess(state) -> None:
     """A run that ended with a failure clears the reprocess marker A3 set for its run id (live smoke F3), so the next
     reprocess request starts a run instead of answering ``alreadyQueued`` for the marker window."""
@@ -99,6 +117,7 @@ def lambda_handler(state, context):
     error = state.get("error")
     if error:
         _release_claims(state)
+        _record_failure(state)
     if error or outcome.get("status") == "failed":
         _clear_reprocess(state)
     _stamp_ended(state)

@@ -1,7 +1,7 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""execution.status.json carries only the thirteen catalog codes (R27)."""
+"""execution.status.json carries only the fourteen catalog codes (R27)."""
 
 import os
 import re
@@ -30,7 +30,7 @@ def test_other_values_are_refused(error):
 def test_every_catalog_code_is_accepted():
     m = load_local("executionStatus")
     codes = load_local("catalogConstants").CATALOG_ERROR_CODES
-    assert len(codes) == 13 and "DataCatalogAssetLocationShared" in codes
+    assert len(codes) == 14 and "DataCatalogAssetLocationShared" in codes
     for code in codes:
         assert m.failed_status(code, "c")["error"] == code
 
