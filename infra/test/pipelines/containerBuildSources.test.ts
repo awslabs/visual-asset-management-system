@@ -439,7 +439,7 @@ function pipelineDockerfiles(dir: string = PIPELINES_DIR): string[] {
         if (entry.isDirectory()) {
             if (["node_modules", "__pycache__", ".venv", ".git"].includes(entry.name)) continue;
             out.push(...pipelineDockerfiles(full));
-        } else if (/^Dockerfile([._].+)?$/.test(entry.name) && full !== SPLAT_SYNCED_DOCKERFILE) {
+        } else if (/^Dockerfile([._].+)?$/.test(entry.name) && !SYNCED_DOCKERFILES.includes(full)) {
             out.push(full);
         }
     }
@@ -458,6 +458,21 @@ const SPLAT_SYNCED_DOCKERFILE = path.join(
     "container",
     "Dockerfile"
 );
+
+/**
+ * Not a tracked file either: the point cloud labeling construct syncs `Dockerfile.gpu` from the pinned upstream
+ * and the folder's `.gitignore` ignores it. A pin audit of its own covers it.
+ */
+const POINT_CLOUD_LABELING_SYNCED_DOCKERFILE = path.join(
+    PIPELINES_DIR,
+    "analysis",
+    "pointCloudLabeling",
+    "container",
+    "Dockerfile.gpu"
+);
+
+/** Dockerfiles that exist only in a synthesized tree. */
+const SYNCED_DOCKERFILES = [SPLAT_SYNCED_DOCKERFILE, POINT_CLOUD_LABELING_SYNCED_DOCKERFILE];
 
 /**
  * Pipeline Dockerfiles the digest rule does not check, each with the reason. A new Dockerfile is checked
