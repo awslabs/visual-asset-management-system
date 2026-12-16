@@ -83,9 +83,9 @@ def test_the_attribute_exists_in_the_pinned_upstream_tree_when_present(container
                                   {"downsampleVoxelM": 0, "coordFrame": "ros"}, {"confidence": 0.9}])
 @pytest.mark.parametrize("optin", [False, True])
 def test_non_reversible_flags(job, up, opts, optin):
-    job.params["inputParameters"] = json.dumps(opts)
+    job.params["options"] = opts
     if optin:
-        job.params["weightsJson"] = {}
+        job.params["weights"] = None
         job.params["allowNonCommercial"] = True
     captured = {}
     original = up.pipeline.run_pipeline
@@ -138,7 +138,7 @@ def test_nothing_in_the_package_imports_the_worker_or_segmentation_backend(packa
 
 def test_the_whole_route_passes_the_cap(job, up):
     up.plan = (False, [0] * 3, [0] * 3)
-    job.params["inputParameters"] = json.dumps({"maxPoints": 3_000_000})
+    job.params["options"] = {"maxPoints": 3_000_000}
     assert job.run() == 0
     assert ("plan", None) in up.calls and ("run", 3_000_000) in up.calls
     sampling = job.output("out-bucket", SIDECAR_KEY)["sampling"]
@@ -150,7 +150,7 @@ def test_the_whole_route_passes_the_cap(job, up):
 
 def test_the_streaming_route_does_not_pass_the_cap_and_records_why(job, up):
     up.plan = (True, [0] * 3, [0] * 3)
-    job.params["inputParameters"] = json.dumps({"maxPoints": 3_000_000})
+    job.params["options"] = {"maxPoints": 3_000_000}
     assert job.run() == 0
     assert ("run", None) in up.calls
     sampling = job.output("out-bucket", SIDECAR_KEY)["sampling"]

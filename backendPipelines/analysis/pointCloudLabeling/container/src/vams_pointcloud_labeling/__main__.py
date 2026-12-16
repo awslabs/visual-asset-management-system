@@ -30,14 +30,6 @@ WORK_ROOT = "/tmp"
 __all__ = ["PipelineDefinition", "run", "main", "self_check"]
 
 
-def _fetch_text(s3, location):
-    if not location.startswith("s3://"):
-        return location
-    bucket, _, key = location[len("s3://"):].partition("/")
-    response = s3.client_for(bucket).get_object(Bucket=bucket, Key=key)
-    return response["Body"].read().decode("utf-8")
-
-
 def run(params, work_root=WORK_ROOT, environ=None, s3=None, reporter=None):
     """Run one labeling job from the launch parameters and return the process exit code.
 
@@ -54,7 +46,7 @@ def run(params, work_root=WORK_ROOT, environ=None, s3=None, reporter=None):
     try:
         if s3 is None:
             s3 = S3Access(bucket_regions=definition.bucketRegions if isinstance(definition.bucketRegions, dict) else {})
-        launch = build_definition(definition, stage, environ, lambda location: _fetch_text(s3, location))
+        launch = build_definition(definition, stage)
         if reporter is None:
             reporter = Reporter(token, s3, launch.results_bucket, launch.results_dir)
         reporter.install_sigterm_handler()

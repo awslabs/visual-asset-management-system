@@ -73,3 +73,42 @@ def test_repr_never_carries_the_token(up):
     definition = pcl("definition")
     pd = definition.PipelineDefinition.from_params({"jobName": "j", "externalSfnTaskToken": "SECRET", "bogus": 1})
     assert "SECRET" not in repr(pd) and "SECRET" not in str(pd)
+
+
+def _stage():
+    return {"type": "POINT_CLOUD_LABELING",
+            "inputFile": {"bucketName": "in", "objectKey": "a/scan.laz", "versionId": "v1"},
+            "outputFiles": {"bucketName": "out", "objectDir": "o/files"}}
+
+
+def test_definition_reads_options_and_one_resolved_weights_entry(up):
+    definition = pcl("definition")
+    entry = {"bucket": "w", "key": "m/model.pth", "sha256": "a" * 64, "versionId": "wv"}
+    received = definition.PipelineDefinition.from_params({
+        "definitionVersion": 1, "jobName": "j", "workflowExecutionId": "exec-9",
+        "options": {"architecture": "fcaf3d_scannet", "confidence": 0.3, "segmentation": False},
+        "weights": entry, "allowNonCommercial": False, "maxInputFileBytes": 2048})
+    launch = definition.build_definition(received, _stage())
+    assert launch.options.confidence == 0.3 and launch.execution_id == "exec-9"
+    assert launch.deployer.weights["fcaf3d_scannet"].key == "m/model.pth"
+    assert launch.deployer.weights["fcaf3d_scannet"].version_id == "wv"
+    assert launch.deployer.max_input_bytes == 2048 and launch.deployer.allow_noncommercial is False
+
+
+def test_null_weights_under_the_opt_in_and_no_environment_fallback(up, monkeypatch):
+    definition = pcl("definition")
+    monkeypatch.setenv("PCL_WEIGHTS_JSON", json.dumps({"fcaf3d_scannet": {"bucket": "e", "key": "k", "sha256": "b" * 64}}))
+    monkeypatch.setenv("PCL_ALLOW_NONCOMMERCIAL", "true")
+    received = definition.PipelineDefinition.from_params({"jobName": "j", "weights": None, "allowNonCommercial": True})
+    launch = definition.build_definition(received, _stage())
+    assert launch.deployer.weights == {} and launch.deployer.allow_noncommercial is True
+    plain = definition.build_definition(definition.PipelineDefinition.from_params({"jobName": "j"}), _stage())
+    assert plain.deployer.weights == {} and plain.deployer.allow_noncommercial is False
+
+
+@pytest.mark.parametrize("params", [
+    {"definitionVersion": 2}, {"options": {"segmentation": True}}, {"options": {"maxPoints": 5}}])
+def test_definition_refuses_an_unsupported_version_or_option(up, params):
+    definition = pcl("definition")
+    with pytest.raises(pcl("errors").DefinitionError):
+        definition.build_definition(definition.PipelineDefinition.from_params({"jobName": "j", **params}), _stage())

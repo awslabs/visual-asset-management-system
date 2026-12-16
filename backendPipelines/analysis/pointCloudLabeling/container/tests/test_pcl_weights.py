@@ -36,14 +36,14 @@ def test_weights_are_fetched_at_the_configured_version_and_the_digest_reaches_th
 
 
 def test_a_digest_mismatch_deletes_the_file_and_exits_16(job, up):
-    job.params["weightsJson"]["fcaf3d_scannet"]["sha256"] = "0" * 64
+    job.params["weights"]["sha256"] = "0" * 64
     assert job.run() == 16
     assert job.sfn.failures and "[exit 16]" in job.sfn.failures[0]["cause"]
     assert not [p for p in job.tmp_path.iterdir() if p.name.startswith("pcl-")]
 
 
 def test_no_weights_and_no_optin_exits_10_with_both_remedies(job):
-    job.params["weightsJson"] = {}
+    job.params["weights"] = None
     assert job.run() == 10
     cause = job.sfn.failures[0]["cause"]
     errors = pcl("errors")
@@ -117,7 +117,7 @@ def test_an_epoch_checkpoint_is_refused_with_the_export_message(job):
     data = job.weights_file.read_bytes()
     import hashlib
     job.store[("weights-bucket", "models/model.pth")] = data
-    job.params["weightsJson"]["fcaf3d_scannet"]["sha256"] = hashlib.sha256(data).hexdigest()
+    job.params["weights"]["sha256"] = hashlib.sha256(data).hexdigest()
     assert job.run() == 11
     cause = job.sfn.failures[0]["cause"]
     assert "model.pth" in cause and "epoch_*.pth" in cause and "HistoryBuffer" in cause
@@ -148,7 +148,7 @@ def test_key_or_shape_mismatch_exits_17_and_never_loads(job, up, kwargs):
     import hashlib
     data = job.weights_file.read_bytes()
     job.store[("weights-bucket", "models/model.pth")] = data
-    job.params["weightsJson"]["fcaf3d_scannet"]["sha256"] = hashlib.sha256(data).hexdigest()
+    job.params["weights"]["sha256"] = hashlib.sha256(data).hexdigest()
     assert job.run() == 17
     assert not up.stub_backend_used
 
@@ -159,7 +159,7 @@ def test_a_head_that_does_not_match_the_class_count_exits_17(job, up):
     import hashlib
     data = job.weights_file.read_bytes()
     job.store[("weights-bucket", "models/model.pth")] = data
-    job.params["weightsJson"]["fcaf3d_scannet"]["sha256"] = hashlib.sha256(data).hexdigest()
+    job.params["weights"]["sha256"] = hashlib.sha256(data).hexdigest()
     assert job.run() == 17
     assert "shape mismatch" in job.sfn.failures[0]["cause"]
 
@@ -170,7 +170,7 @@ def test_missing_or_malformed_class_meta_exits_17(job, classes):
     import hashlib
     data = job.weights_file.read_bytes()
     job.store[("weights-bucket", "models/model.pth")] = data
-    job.params["weightsJson"]["fcaf3d_scannet"]["sha256"] = hashlib.sha256(data).hexdigest()
+    job.params["weights"]["sha256"] = hashlib.sha256(data).hexdigest()
     assert job.run() == 17
 
 
@@ -186,7 +186,7 @@ def test_no_skip_and_continue_path_exists(package_dir):
 
 
 def test_the_opt_in_uses_the_parent_loader_and_the_builtin_classes(job, up):
-    job.params["weightsJson"] = {}
+    job.params["weights"] = None
     job.params["allowNonCommercial"] = True
     assert job.run() == 0
     assert up.parent_load_called
