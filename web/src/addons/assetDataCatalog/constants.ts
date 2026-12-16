@@ -17,7 +17,7 @@ export function isAssetDataCatalogFeatureEnabled(): boolean {
 
 /**
  * The plain-words text of each catalog pipeline code the status route reports in `failureReason`.
- * The keys are the thirteen PascalCase codes of catalogConstants.py (a test reads that file).
+ * The keys are the fourteen PascalCase codes of catalogConstants.py (a test reads that file).
  */
 export const FAILURE_REASON_TEXT: Record<string, string> = {
     AssetNotSetForDataCatalog: `This ${Synonyms.asset} is not set for Data Catalog, or lost it while the run was queued. Add the capability again. If its id cannot be used, ask an administrator.`,
@@ -36,6 +36,7 @@ export const FAILURE_REASON_TEXT: Record<string, string> = {
     DataCatalogGlueCatalogAccessDenied:
         "Data Catalog cannot use this account's AWS Glue Data Catalog. Ask an administrator to grant the access.",
     DataCatalogAssetLocationShared: `Another ${Synonyms.asset} is stored at this ${Synonyms.asset}'s location, which Data Catalog does not support.`,
+    DataCatalogRunFailed: `The last catalog build stopped on an unexpected error and did not finish. Reprocess the ${Synonyms.asset}. If it repeats, ask an administrator to check the catalog pipeline's logs.`,
 };
 
 /** Shown for a `failureReason` this web app has no text for. */
