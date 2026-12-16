@@ -402,12 +402,13 @@ Six rules for writing one:
    `Template.fromStack(root)` sees ~17 resources out of ~600.
 4. **Flatten `Fn::Join` before matching a property value.** A raw substring search finds the literal prefix
    and then a token boundary, so the assertion passes while checking nothing. Use `SynthResult.flatten()`.
-5. **Enabling `useSplatToolbox` requires `useCodeBuild: true`.** Splat is the only one of the seventeen
-   pipeline Dockerfiles that is **not in the repository** (recompute as
-   `git ls-files backendPipelines | grep -c Dockerfile` tracked files plus the one gitignored splat file;
-   an on-disk `find` over-counts whenever a sync has left the splat file behind) —
+5. **Enabling `useSplatToolbox` or `usePointCloudLabeling` requires `useCodeBuild: true`.** Splat Toolbox and
+   Point Cloud Labeling are the two pipelines whose Dockerfile is **not in the repository**
+   (`git ls-files backendPipelines | grep Dockerfile` lists every other one; an on-disk `find` over-counts
+   whenever a sync has left a synced file behind) — each arrives from an upstream sync.
    `backendPipelines/3dRecon/splatToolbox/container/.gitignore` ignores `Dockerfile` under "Pipeline Source
-   Download Ignore", because it arrives from an upstream sync. With the flag false,
+   Download Ignore", and `backendPipelines/analysis/pointCloudLabeling/container/.gitignore` ignores
+   `Dockerfile.gpu` with the other synced paths. With the flag false,
    `batch-gpu-pipeline.ts:179` takes the `AssetImage.fromAsset(..., {file: dockerfileName})` branch, which
    resolves that path when the construct is built — before any bundling-skip logic, so rule 2's Docker stub
    does not help — and a fresh checkout has no such file. That makes it a **CI-only failure**: locally a
@@ -415,10 +416,10 @@ Six rules for writing one:
    machine and red on a runner with `«CannotFindFile»` pointing at `addContainer` rather than at the config.
    `templateSynth.ts` now refuses the configuration up front (`assertNoUntrackedDockerAsset`) so it fails
    locally too, and it checks the CONFIG rather than whether the file happens to be present — a presence
-   check passes on any machine that synthesized splat recently, which is the trap itself. Setting the flag
+   check passes on any machine that synthesized either pipeline recently, which is the trap itself. Setting the flag
    changes nothing a subnet, endpoint or Batch assertion looks at: the public/private subnet condition
-   (`vpcBuilder-nestedStack.ts:348`) and `needsEcsPrivate` (`:750`) both key on `useSplatToolbox.enabled`
-   alone, and only the image source moves.
+   (`vpcBuilder-nestedStack.ts:348`) and `needsEcsPrivate` (`:750`) both key on the pipeline's own `enabled` flag
+   alone (`useSplatToolbox.enabled`, `usePointCloudLabeling.enabled`), and only the image source moves.
 6. **The worker pool is bounded in `jest.config.js`** (`maxWorkers`, lower again under `CI`), with
    `workerIdleMemoryLimit` recycling a worker whose heap grew across files. Jest's default is one worker per
    core minus one, and 72 files synthesize the whole app, so a 32-core host ran 31 concurrent full synths: one
@@ -1905,7 +1906,7 @@ What every built-in emits (the `register_sub_execution` helper in each `openPipe
     write through the `awslogs` driver to a VAMS-owned,
     KMS-encrypted `/aws/vendedlogs/Pipelines/<Name><hash>` group, and
     register **that** group;
-    the **GPU** Batch pipelines (NVIDIA Cosmos, GR00T, Isaac Lab, Splat Toolbox) set no log configuration,
+    the **GPU** Batch pipelines (NVIDIA Cosmos, GR00T, Isaac Lab, Splat Toolbox, Point Cloud Labeling) set no log configuration,
     so theirs is AWS Batch's default `/aws/batch/job`. In both families the stream is
     `<jobDefinitionName>/default/<ecs-task-id>` — the Fargate construct sets `awslogs-stream-prefix` to the
     physical (hashed) job definition name, the same string the producer's derived `*_JOB_DEFINITION_NAME`
@@ -2272,7 +2273,7 @@ pin is decorative: `--build-arg <NAME>_COMMIT=main` checks out a moving ref and 
 succeeds. The same holds for `COPY --from=<image>:<tag>` and for any installer URL that omits a
 version. Coverage: the `UPSTREAM_CLONE_DOCKERFILES` block of
 `infra/test/pipelines/containerBuildSources.test.ts`, which names the Dockerfiles explicitly because
-a `**/Dockerfile` glob passes locally and fails in CI on the gitignored splat Dockerfile.
+a `**/Dockerfile` glob passes locally and fails in CI on the gitignored Dockerfiles a sync writes (Splat Toolbox's `Dockerfile` and Point Cloud Labeling's `Dockerfile.gpu`).
 
 #### **Pinning a Container's Dependencies**
 
@@ -2599,7 +2600,7 @@ The agent's notes and self-assessment go on the execution through `GenerationRes
 
     Isolated-subnet flags (block 2 only): `useConversion3dBasic.batchTier`, `useConversionCoordinateTransform`, `useCogConversion`, `useGenAiVideoSopBom`, `useMediaPreviews`, `usePreview3dThumbnail`, `usePreviewPcPotreeViewer`, `useSystemGenAiMetadata.useFargateRenderer`, `useZipDownloads`. The batchTier flag is keyed on the pipeline being enabled and batchTier.enabled together.
 
-    Private-subnet flags (all three blocks): `useGenAiCadStepAgent.runtime`, `useImageTo3d`, `useModelOps`, `useNvidiaCosmos`, `useNvidiaCosmos3`, `useNvidiaGr00t`, `useRapidPipeline.useEcs`, `useRapidPipeline.useEks`, `useSplatToolbox`.
+    Private-subnet flags (all three blocks): `useGenAiCadStepAgent.runtime`, `useImageTo3d`, `useModelOps`, `useNvidiaCosmos`, `useNvidiaCosmos3`, `useNvidiaGr00t`, `usePointCloudLabeling`, `useRapidPipeline.useEcs`, `useRapidPipeline.useEks`, `useSplatToolbox`.
 
     The GenAI CAD STEP agent is keyed on `useGenAiCadStepAgent.runtime` because only its `fargate` runtime runs a Batch job; its `agentcore` runtime appears in no block. `useIsaacLabTraining` places its compute in private subnets (blocks 1 and 2) but takes the ECS endpoint through `needsEcsIsolated`, so it appears in neither list. The 3D Basic Conversion native CAD converter on its default GPU instances (`nvidiaCadConverter.enabled` without `cpuOnlyWithLicense`, EC2 launch type in the isolated subnets) takes the ECS endpoint through `needsEcsForCadGpu` and adds the ECS Agent and ECS Telemetry endpoints, so it is in neither list; `infra/test/vpc/nvidiaCadGpuEcsEndpoints.test.ts` covers both modes. `useConversion3dBasic` (with `batchTier` off) and `useSystemGenAiMetadata.enabled` are Lambda-only and appear in no block; the SYSTEM GenAI metadata pipeline's Amazon Bedrock Runtime endpoint is keyed on `useForAllLambdas` and `vectorSearch.enabled`, not on the renderer sub-flag. A container that calls a service with no interface endpoint yet also gets a service-endpoint gate beside the Bedrock Runtime `if` (block 4): the Bedrock Runtime endpoint is created when `bedrockFromAllLambdas` (`useForAllLambdas` with the SYSTEM GenAI metadata pipeline or vector search), `bedrockFromSearch` (vector search with the search Lambdas in the VPC) or `bedrockRuntimeFromContainer` (`useGenAiVideoSopBom.enabled`) holds, and the Transcribe endpoint when `bedrockRuntimeFromContainer` holds. Regression coverage: `infra/test/pipelines/coordinateTransformVpcPlacement.test.ts` asserts both directions — no NAT for an isolated-subnet pipeline, NAT present for a private-subnet one — and `infra/test/pipelines/videoSopBomVpcPlacement.test.ts` asserts that block 4's container gate creates `.transcribe` and `.bedrock-runtime` without `useForAllLambdas`. `infra/test/security/vpcEndpointsAndAuthGrants.test.ts` asserts each flag's block membership from its `privateSubnetBatchFlags` / `isolatedSubnetBatchFlags` lists — add a new pipeline's flag to the matching list.
 
@@ -2629,6 +2630,8 @@ The agent's notes and self-assessment go on the execution through `GenerationRes
 
     `.gitignore` does **not** identify them — it lists only `Dockerfile`, `/src/*`, `LOCAL_DEBUG_README.md` and `.synced-commit`, so a tracked file such as `build_models_tar.py` looks VAMS-owned and is not. The observable proxy is the mtime: after a sync, upstream's files carry the marker's timestamp while VAMS additions (`__main__.py`, `vams_utils/`, `vams_bake_models.py`) keep their own. To change behaviour in an upstream-owned file, use a **programmatic injection** after the copy — the pattern the sync already applies to the Dockerfile — anchored on a pattern that throws when the anchor is missing.
 
+    Point Cloud Labeling syncs too: `infra/lib/nestedStacks/pipelines/analysis/pointCloudLabeling/constructs/upstreamSourceSync.ts` clones the pinned commit, checks `git rev-parse HEAD` against it, and copies an allow-list of upstream paths over `backendPipelines/analysis/pointCloudLabeling/container/` (`Dockerfile.gpu`, `pyproject.toml`, `uv.lock`, `src/pointcloud_detect/`, the scripts the image reads, the licence files and `.synced-commit`). It never writes `src/vams_pointcloud_labeling/`, which is VAMS-owned, and that directory's `.gitignore` lists only the synced paths. The boto3 retry rule reads only the VAMS package there: `test_pipeline_boto_clients_configured.py` lists `analysis/pointCloudLabeling/container` beside the Splat Toolbox directory in `_UPSTREAM_SYNCED_RELDIRS`.
+
 13. **Adaptive Retry Configuration on Every Client**: every `boto3.client(...)` and `boto3.resource(...)` in `backendPipelines/` takes `config=Config(retries={'max_attempts': 5, 'mode': 'adaptive'})`. A pipeline Lambda or container calls Step Functions, Amazon S3, and EventBridge for the length of a job — hours on the GPU pipelines — so a bare client sits on botocore's default retry mode with no client-side rate limiting, and a sustained burst surfaces as a throttling error rather than being smoothed.
 
     Declare the constant **above the first client**, not merely after the imports: a few modules interleave imports with executable code (`multi/rapidPipelineEKS/lambda/consolidated_handler.py` builds a client and then keeps importing), and a constant placed after the last import lands below the client that uses it — `NameError` at module import, which in a Lambda is a cold-start 500 on every request. A deliberate departure (a non-idempotent call a retry would duplicate) needs a comment saying why, because the ratchet cannot tell it from an oversight. Coverage: `backend/tests/common/workflows/test_pipeline_boto_clients_configured.py`.
@@ -2644,7 +2647,7 @@ The agent's notes and self-assessment go on the execution through `GenerationRes
 
 #### **A Batch GPU Compute Environment's Instance Types Must Be Able to Run Its Job**
 
-AWS Batch accepts a compute environment whose instance types cannot hold the job and then leaves the job `RUNNABLE` with no error, so the check is made at synthesis. Two precedents in `infra/config/config.ts`: the Cosmos 3 tiers (`validateInstanceTypeGpuCount()`, against `GPU_COUNT_BY_INSTANCE_TYPE`) and Isaac Lab (`validateIsaacLabInstanceTypes()`, against `ISAAC_LAB_CAPABLE_INSTANCE_SPECS` and the `ISAAC_LAB_JOB_*` constants that the job definition also reads). Each type must offer the job's vCPUs, GPUs and **registered** memory (`estimatedRegisteredMemoryMiB()`: the ECS agent registers about 97% of installed memory less 32 MiB, so a 32 GiB type never holds a 32,768 MiB job). A type the tables do not know is a warning, a known-too-small type is an error. Set `useOptimalInstanceClasses: false` on a GPU-only environment, or the CDK adds the CPU-only `optimal` class. Size a warm floor (`minvCpus`) from the job, not from one instance type's name. A new accelerated size goes into both tables and into `documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts`, which mirrors them by hand. Tests: `infra/test/pipelines/isaacLabInstancePool.test.ts`, `infra/test/pipelines/cosmos3InstanceTypeGpuCount.test.ts`.
+AWS Batch accepts a compute environment whose instance types cannot hold the job and then leaves the job `RUNNABLE` with no error, so the check is made at synthesis. Three precedents in `infra/config/config.ts`: the Cosmos 3 tiers (`validateInstanceTypeGpuCount()`, against `GPU_COUNT_BY_INSTANCE_TYPE`), Isaac Lab (`validateIsaacLabInstanceTypes()`, against `ISAAC_LAB_CAPABLE_INSTANCE_SPECS` and the `ISAAC_LAB_JOB_*` constants that the job definition also reads) and Point Cloud Labeling (`validatePointCloudLabelingInstanceTypes()`, which requires exactly one GPU per known type and registered memory above the `PCL_JOB_*` constants that the job definition also reads). Each type must offer the job's vCPUs, GPUs and **registered** memory (`estimatedRegisteredMemoryMiB()`: the ECS agent registers about 97% of installed memory less 32 MiB, so a 32 GiB type never holds a 32,768 MiB job). A type the tables do not know is a warning, a known-too-small type is an error. Set `useOptimalInstanceClasses: false` on a GPU-only environment, or the CDK adds the CPU-only `optimal` class. Size a warm floor (`minvCpus`) from the job, not from one instance type's name. A new accelerated size goes into both tables and into `documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts`, which mirrors them by hand. Tests: `infra/test/pipelines/isaacLabInstancePool.test.ts`, `infra/test/pipelines/cosmos3InstanceTypeGpuCount.test.ts`.
 
 Claude Code counterpart: `infra/CLAUDE.md`, "A Batch GPU Compute Environment's Instance Types Must Be Able to Run Its Job".
 
