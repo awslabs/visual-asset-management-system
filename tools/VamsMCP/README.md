@@ -606,7 +606,7 @@ in a parameter position (for example `starts_with` `/database/projA/`), a route 
 be left out although calls on those concrete paths are allowed, or listed although
 they are refused with 403; constraints on literal segments are reflected exactly.
 Pass `database_id` (and `asset_id`, which needs `database_id`) to have every route
-with a `{databaseId}` segment decided for that database or asset. `search_assets` and `search_files` accept a `geo_search` filter
+with a `{databaseId}` segment, and `POST /assets`, decided for that database or asset. `search_assets` and `search_files` accept a `geo_search` filter
 (point + radius, bounding box, or GeoJSON) against the `geo_MD_location` field,
 plus `from_offset` for paging past `size` hits and `sort_field` / `sort_desc` for
 ordering by an indexed field instead of relevance (relevance order cannot answer
