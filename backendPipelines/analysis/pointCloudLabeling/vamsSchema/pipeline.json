@@ -1,0 +1,29 @@
+{
+    "pipelineName": "Point Cloud Labeling",
+    "category": "Point Cloud Analysis",
+    "description": "Detects objects in a point cloud (.e57, .las, .laz, .ply) with a 3D detection model and writes labeled 3D boxes beside the source file as a detections sidecar, with the detection count and the classes found on the file as attributes.",
+    "executionConfig": {
+        "executionType": "Lambda",
+        "waitForCallback": "Enabled",
+        "taskTimeout": "14400",
+        "taskHeartbeatTimeout": "",
+        "lambda": {}
+    },
+    "systemConfig": {
+        "inputFileArity": "one",
+        "assetScope": {
+            "wholeAsset": false
+        },
+        "metadataInputs": {
+            "assetMetadata": false,
+            "fileMetadata": false,
+            "fileAttributes": false
+        },
+        "requireTemplate": true,
+        "allowCustomTemplateOverride": true,
+        "inputFileFilters": {
+            "allow": ["*.e57", "*.las", "*.laz", "*.ply"],
+            "exclude": []
+        }
+    }
+}
