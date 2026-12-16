@@ -24,6 +24,14 @@ EXCLUDED = {
         "here). Its two AWS_DEFAULT_REGION reads with a us-east-1 default run only when a DynamoDB table name is "
         "set, which VAMS never configures."
     ),
+    "analysis/pointCloudLabeling/container/src/pointcloud_detect": (
+        "Upstream source the CDK sync copies from the pinned point cloud detection repository at synth "
+        "(gitignored, never edited here). The VAMS package beside it stays scanned."
+    ),
+    "analysis/pointCloudLabeling/container/scripts": (
+        "Upstream build-time patch scripts the CDK sync copies from the pinned repository at synth "
+        "(gitignored, never edited here); the image build runs them, the deployed job does not."
+    ),
     "genAi/cadStepAgent/evaluation/run_offline.py": (
         "Offline evaluation harness run from a workstation, never deployed: the corpus names its Region, and "
         "us-east-1 is the harness's documented default when neither the shell nor the corpus sets one."
