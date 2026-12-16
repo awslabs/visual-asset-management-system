@@ -268,6 +268,30 @@ Unlike the other two textured models, the Hunyuan3D-2 image installs no `nvdiffr
 
 **Pinned versions:** each image checks its model's upstream repository (and StableNormal, in the `stable3dgen` image) out at a fixed commit and installs a fixed PyTorch build. `NOTICE.md` lists the commits and versions.
 
+### Point Cloud Labeling Pipeline Model and Dataset Notice
+
+The Point Cloud Labeling pipeline builds the [sample-point-cloud-object-detection-on-aws](https://github.com/aws-samples/sample-point-cloud-object-detection-on-aws) project into its container image from a pinned commit. The project is licensed under MIT-0. VAMS adds its own entry-point package to the image and changes nothing in the project's source.
+
+**VAMS ships no model weights and no dataset.** The detector needs a weights file, which the deployer supplies from a bucket they own. The terms of that file depend on how it was made:
+
+-   **Weights you train.** Weights trained from scratch inherit the terms of the training data and no pretrained-checkpoint terms. The [training recipe](../pipelines/point-cloud-labeling-training.md) uses the CRAS-lab indoor point cloud dataset, which is licensed under Creative Commons Attribution 4.0 (CC BY 4.0). The license requires attribution for the data and for weights and results derived from it. Keep this citation with the weights and with anything you publish from them: Abreu, N., Souza, R., Pinto, A., Matos, A., & Pires, M. (2023). _Indoor point cloud dataset for BIM related applications_. Zenodo. [https://doi.org/10.5281/zenodo.7948116](https://doi.org/10.5281/zenodo.7948116) (CC BY 4.0). The training itself runs outside VAMS, in your own AWS account.
+-   **Pretrained OpenMMLab checkpoints (opt-in only).** The pipeline fetches no pretrained checkpoint unless the deployer sets both `app.pipelines.usePointCloudLabeling.pretrainedCheckpoints.allowNonCommercial` and `acceptNonCommercialLicenseTerms`. The checkpoints' code is Apache-2.0, and the weights were trained on ScanNet, S3DIS, nuScenes and KITTI, whose terms restrict them to non-commercial use. nuScenes is published under CC BY-NC-SA 4.0 and KITTI under CC BY-NC-SA 3.0. Opt in only when your use is permitted by those terms.
+
+:::warning[Non-commercial weights]
+Weights trained on ScanNet, S3DIS, nuScenes or KITTI data are not licensed for commercial use. A deployment that serves commercial work leaves the opt-in off and supplies its own weights.
+:::
+
+The container image carries these components under their own licenses: PyTorch and torchvision (BSD-3-Clause), the OpenMMLab detector stack (mmcv, mmengine, mmdet and mmdet3d, Apache-2.0), MinkowskiEngine (MIT, built from source), and the NVIDIA CUDA runtime wheels that PyTorch installs (NVIDIA Software License Agreement, which is not an open source license). The build stage uses an AWS Deep Learning Containers base image, which carries the NVIDIA Deep Learning Container License and the CUDA Toolkit EULA, and it is not part of the shipped image. The runtime image is built on Ubuntu, whose packages carry their own licenses.
+
+These points call for a note:
+
+-   `orjson` (MPL-2.0 AND (Apache-2.0 OR MIT)) and `certifi` (MPL-2.0) carry weak copyleft terms. The image uses them unmodified, as installed packages.
+-   `nuscenes-devkit` is Apache-2.0 by its license file, but its package metadata names the nuScenes dataset's CC BY-NC-SA 4.0, so a metadata scanner flags it.
+-   `plyfile` (GPL-3.0-or-later) and `lyft-dataset-sdk` (CC BY-NC-SA 4.0) are installed as requirements of `mmdet3d` and removed from the image in the same build. The image does not ship them.
+-   `pye57` bundles libE57Format (Boost Software License 1.0) and Apache Xerces-C (Apache-2.0) in its wheel.
+
+The per-package list is in the repository's `NOTICE.md`.
+
 ### GPL-Licensed Mesh Repair Components
 
 The Image to 3D pipeline's print-readiness cleanup runs a ladder of mesh repair backends. Two of them — `trimesh` (MIT) and `manifold3d` (Apache-2.0) — are permissively licensed. The other two, **pymeshfix** (0.18.1) and **PyMeshLab** (2025.7.post1), are licensed under GPL-3.0. All four packages are installed in every Image to 3D container image, and the `REPAIR_BACKENDS` pipeline setting selects which of them a given run uses. That setting defaults to the full ladder, so the GPL-3.0 backends run whenever the permissively licensed rungs leave a mesh unrepaired, unless an operator narrows the selection to the permissively licensed backends.
@@ -282,6 +306,8 @@ Because **pymeshfix** and **PyMeshLab** are present in every Image to 3D contain
 
 -   **Image to 3D:** the TRELLIS.2 image builds the CuMesh and FlexGEMM CUDA extensions from source (both MIT); the TRELLIS.2 and Blender agent images install `opencv-python-headless` (packaging MIT, OpenCV Apache-2.0, bundled FFmpeg LGPL-2.1); and the Stable3DGen image installs `xformers` 0.0.34 (BSD-3-Clause).
 -   **Potree viewer:** the PDAL image builds on the conda-forge `condaforge/mambaforge` and `condaforge/miniforge3` base images (BSD-3-Clause), whose conda packages each carry their own license.
+
+-   **Point Cloud Labeling:** the image builds MinkowskiEngine (MIT) from a pinned commit and mmcv (Apache-2.0) from its source distribution, and installs the OpenMMLab detector stack and PyTorch.
 
 See `NOTICE.md` for the versions.
 
