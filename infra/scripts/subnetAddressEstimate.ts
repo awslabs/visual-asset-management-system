@@ -196,6 +196,7 @@ function buildOptions(config: any): Option[] {
         on(p.useModelOps) ||
         on(p.useSplatToolbox) ||
         on(p.useIsaacLabTraining) ||
+        on(p.usePointCloudLabeling) ||
         on(p.useNvidiaCosmos) ||
         on(p.useNvidiaCosmos3) ||
         on(p.useNvidiaGr00t) ||
@@ -214,6 +215,7 @@ function buildOptions(config: any): Option[] {
     const image = p.useImageTo3d;
     const splat = on(p.useSplatToolbox);
     const isaac = on(p.useIsaacLabTraining);
+    const pcl = on(p.usePointCloudLabeling);
     const rapidEcs = on(p.useRapidPipeline?.useEcs);
     const rapidEks = on(p.useRapidPipeline?.useEks);
     const modelOps = on(p.useModelOps);
@@ -262,6 +264,8 @@ function buildOptions(config: any): Option[] {
     }
     if (splat) add("private", 2, "spread");
     if (isaac) add("private", 16, "spread");
+    // One address per GPU instance at the compute environment's maximum (the smallest listed type has 4 vCPUs).
+    if (pcl) add("private", scaled(48, p.usePointCloudLabeling.maxVCpus, 192), "spread");
     if (cadFargate) add("private", 64, "spread");
     if (rapidEcs) add("private", 5, "spread");
     if (modelOps) add("private", 5, "spread");
@@ -288,6 +292,7 @@ function buildOptions(config: any): Option[] {
         rapidEcs ||
         rapidEks ||
         splat ||
+        pcl ||
         on(cosmos) ||
         on(cosmos3) ||
         on(gr00t) ||
@@ -299,9 +304,10 @@ function buildOptions(config: any): Option[] {
     if (allLambdas) {
         // Lambda pairings of the private-subnet pipelines (one pairing, the VPC endpoint security group,
         // is shared by all of them and counted once).
-        const sharedPrivate = splat || efsCosmos || on(gr00t) || on(image) || isaac;
+        const sharedPrivate = splat || pcl || efsCosmos || on(gr00t) || on(image) || isaac;
         if (sharedPrivate) add("private", 1);
         if (splat) add("private", 2);
+        if (pcl) add("private", 2);
         add("private", 2 * cosmosModelCount);
         if (on(gr00t)) add("private", 2);
         if (on(image)) add("private", 2);
