@@ -3,175 +3,278 @@
 
 """The single asset link GET and the asset link PUT decide Tier 2 on both ends before either is missing.
 
-`GET /asset-links/single/{assetLinkId}` and `PUT /asset-links/{assetLinkId}`: a caller refused either
-linked asset gets the same 403 and body whichever ends exist. A missing end is decided on the link's
-stored ids for it. Only a caller granted both ends is told that a linked asset no longer exists (400,
-as before). A link id that names no link still answers "Asset link not found" first, since the link
-names no asset until it is read.
+A caller refused either linked asset gets the same 403 and body whether or not the linked assets
+still exist: each end is decided on its record, or on the link's stored ids when the asset is gone.
+Only a caller allowed both ends is told "One or both linked assets no longer exist" (400). A link
+id that names no link still answers "Asset link not found" first, since the link names no asset
+until it is read.
 """
 
 import json
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from backend.backend.handlers.assetLinks import assetLinksService as svc
+from backend.backend.handlers.assetLinks import assetLinksService
 
-_OPEN = "dbopen"      # a database the caller is granted
-_CLOSED = "dbclosed"  # a database the caller is refused
-_LINK = "3f8c1a2e-5b7d-4e6f-9a0b-1c2d3e4f5a6b"
+_LINK = "11111111-2222-3333-4444-555555555555"
+_OPEN = "open-db"      # a database the caller is granted
+_CLOSED = "closed-db"  # a database the caller is refused
 _FROM = (_OPEN, "from-asset")
 _TO = (_CLOSED, "to-asset")
-_METHODS = ["GET", "PUT"]
-AUTHENTICATED = {"tokens": ["some-user"], "roles": ["role"], "mfaEnabled": False}
 
 
-class _Table:
-    def __init__(self, key_fields, *rows):
-        self.key_fields = key_fields
-        self.rows = {tuple(row[f] for f in key_fields): dict(row) for row in rows}
-        self.update_item = MagicMock()
-        self.put_item = MagicMock()
-
-    def get_item(self, Key):
-        row = self.rows.get(tuple(Key[f] for f in self.key_fields))
-        return {"Item": dict(row)} if row else {}
-
-
-def _asset(end):
-    return {"databaseId": end[0], "assetId": end[1], "assetName": end[1], "tags": []}
-
-
-def _link():
+def _link_row():
     return {"assetLinkId": _LINK, "fromAssetDatabaseId": _FROM[0], "fromAssetId": _FROM[1],
             "toAssetDatabaseId": _TO[0], "toAssetId": _TO[1], "relationshipType": "related", "tags": []}
 
 
-class _Run:
-    def __init__(self, monkeypatch, assets, granted=(_OPEN,), links=(_link(),)):
-        self.granted = set(granted)
-        self.decided = []
-        enforcer = MagicMock()
-        enforcer.return_value.enforceAPI.return_value = True
-        enforcer.return_value.enforce.side_effect = self._decide
-        self.links = _Table(("assetLinkId",), *links)
-        monkeypatch.setattr(svc, "asset_links_table", self.links)
-        monkeypatch.setattr(svc, "asset_storage_table", _Table(("databaseId", "assetId"), *assets))
-        monkeypatch.setattr(svc, "CasbinEnforcer", enforcer)
-        monkeypatch.setattr(svc, "request_to_claims", lambda event: AUTHENTICATED)
+class _AssetTable:
+    def __init__(self, *ends):
+        self.rows = {end: {"databaseId": end[0], "assetId": end[1], "assetName": end[1]} for end in ends}
 
-    def _decide(self, obj, action):
-        self.decided.append((dict(obj), action))
-        return obj.get("databaseId") in self.granted
+    def get_item(self, Key):
+        row = self.rows.get((Key["databaseId"], Key["assetId"]))
+        return {"Item": dict(row)} if row else {}
 
-    def call(self, method):
-        path = f"/asset-links/single/{_LINK}" if method == "GET" else f"/asset-links/{_LINK}"
-        event = {
-            "requestContext": {"http": {"method": method, "path": path}},
-            "pathParameters": {"assetLinkId": _LINK},
-            "queryStringParameters": None,
-            "body": json.dumps({"tags": ["t"]}) if method == "PUT" else None,
-        }
-        return svc.lambda_handler(event, MagicMock())
 
-    def wrote(self):
-        return self.links.update_item.called or self.links.put_item.called
+class _LinkTable:
+    def __init__(self, *rows):
+        self.rows = {row["assetLinkId"]: dict(row) for row in rows}
+        self.update_item = MagicMock()
+
+    def get_item(self, Key):
+        row = self.rows.get(Key["assetLinkId"])
+        return {"Item": dict(row)} if row else {}
+
+
+def _event(method):
+    if method == "GET":
+        return {"pathParameters": {"assetLinkId": _LINK}, "queryStringParameters": None,
+                "requestContext": {"http": {"method": "GET", "path": f"/asset-links/single/{_LINK}"}}}
+    return {"pathParameters": {"assetLinkId": _LINK}, "queryStringParameters": None,
+            "body": json.dumps({"tags": ["t1"]}),
+            "requestContext": {"http": {"method": "PUT", "path": f"/asset-links/{_LINK}"}}}
+
+
+def _call(method, ends=(), links=(), granted=(_OPEN,)):
+    decided = []
+
+    def _enforce(obj, act):
+        decided.append((dict(obj), act))
+        return obj.get("databaseId") in granted
+
+    enforcer = MagicMock()
+    enforcer.return_value.enforceAPI.return_value = True
+    enforcer.return_value.enforce.side_effect = _enforce
+    link_table = _LinkTable(*links)
+    with patch.object(assetLinksService, "asset_storage_table", _AssetTable(*ends)), \
+            patch.object(assetLinksService, "asset_links_table", link_table), \
+            patch.object(assetLinksService, "CasbinEnforcer", enforcer), \
+            patch.object(assetLinksService, "log_action", MagicMock()), \
+            patch.object(assetLinksService, "request_to_claims",
+                         return_value={"tokens": ["alice"], "roles": []}):
+        response = assetLinksService.lambda_handler(_event(method), MagicMock())
+    return response, decided, link_table
 
 
 def _answer(response):
     return response["statusCode"], json.loads(response["body"]).get("message")
 
 
+_METHODS = ["GET", "PUT"]
+
+
 @pytest.mark.unit
-@pytest.mark.parametrize("method", _METHODS)
-class TestAssetLinkGetAndPut:
+class TestLinkEndsAuthorizedBeforeExistence:
+    @pytest.mark.parametrize("method", _METHODS)
     @pytest.mark.parametrize("present", [
-        ("from missing", False, True), ("to missing", True, False), ("both missing", False, False),
+        ("to missing", (_FROM,)), ("from missing", (_TO,)), ("both missing", ()),
     ], ids=lambda p: p[0])
-    def test_a_caller_refused_one_end_gets_the_same_answer_whichever_end_exists(self, monkeypatch, method, present):
-        _label, from_exists, to_exists = present
-        both_run = _Run(monkeypatch, [_asset(_FROM), _asset(_TO)])
-        both = both_run.call(method)
+    def test_a_caller_refused_one_end_gets_the_same_answer_whichever_end_exists(self, method, present):
+        _label, ends = present
+        both, _, both_links = _call(method, ends=(_FROM, _TO), links=[_link_row()])
+        response, decided, links = _call(method, ends=ends, links=[_link_row()])
         assert both["statusCode"] == 403, both
-        assets = ([_asset(_FROM)] if from_exists else []) + ([_asset(_TO)] if to_exists else [])
-        run = _Run(monkeypatch, assets)
-        assert _answer(run.call(method)) == _answer(both)
-        assert not run.wrote()
+        assert _answer(response) == _answer(both)
+        assert _CLOSED in {obj["databaseId"] for obj, _act in decided}
+        both_links.update_item.assert_not_called()
+        links.update_item.assert_not_called()
 
-    def test_a_missing_end_is_decided_on_the_links_ids_for_it(self, monkeypatch, method):
-        run = _Run(monkeypatch, [_asset(_FROM)])
-        run.call(method)
-        assert run.decided[-1] == ({"databaseId": _CLOSED, "assetId": "to-asset", "object__type": "asset"}, method)
+    @pytest.mark.parametrize("method", _METHODS)
+    def test_the_missing_end_is_decided_on_the_links_stored_ids(self, method):
+        _response, decided, _ = _call(method, ends=(_FROM,), links=[_link_row()])
+        assert ({"databaseId": _CLOSED, "assetId": "to-asset", "object__type": "asset"}, method) in decided
 
-    def test_a_caller_granted_both_ends_is_told_an_end_no_longer_exists(self, monkeypatch, method):
-        run = _Run(monkeypatch, [_asset(_FROM)], granted=(_OPEN, _CLOSED))
-        assert _answer(run.call(method)) == (400, "One or both linked assets no longer exist")
-        assert [(o["databaseId"], a) for o, a in run.decided] == [(_OPEN, method), (_CLOSED, method)]
-        assert not run.wrote()
+    @pytest.mark.parametrize("method", _METHODS)
+    def test_a_caller_allowed_both_ends_is_told_an_end_no_longer_exists(self, method):
+        response, decided, links = _call(method, ends=(_FROM,), links=[_link_row()], granted=(_OPEN, _CLOSED))
+        assert _answer(response) == (400, "One or both linked assets no longer exist")
+        assert [obj["databaseId"] for obj, _act in decided] == [_OPEN, _CLOSED]
+        links.update_item.assert_not_called()
 
-    def test_a_link_id_that_does_not_exist_is_not_found(self, monkeypatch, method):
-        run = _Run(monkeypatch, [], links=())
-        assert _answer(run.call(method)) == (400, "Asset link not found")
-        assert run.decided == []
+    @pytest.mark.parametrize("method", _METHODS)
+    def test_a_link_id_that_names_no_link_is_not_found(self, method):
+        response, decided, _ = _call(method, ends=(_FROM, _TO), granted=(_OPEN, _CLOSED))
+        assert _answer(response) == (400, "Asset link not found")
+        assert decided == []
 
-
-@pytest.mark.unit
-class TestAllowedCallers:
-    def test_a_caller_granted_both_existing_ends_gets_the_link(self, monkeypatch):
-        response = _Run(monkeypatch, [_asset(_FROM), _asset(_TO)], granted=(_OPEN, _CLOSED)).call("GET")
+    def test_a_caller_allowed_both_ends_reads_the_link(self):
+        response, decided, _ = _call("GET", ends=(_FROM, _TO), links=[_link_row()], granted=(_OPEN, _CLOSED))
         assert response["statusCode"] == 200, response
         assert json.loads(response["body"])["assetLink"]["assetLinkId"] == _LINK
+        assert [(obj["assetName"], act) for obj, act in decided] == [("from-asset", "GET"), ("to-asset", "GET")]
 
-    def test_a_caller_granted_both_existing_ends_updates_the_link(self, monkeypatch):
-        run = _Run(monkeypatch, [_asset(_FROM), _asset(_TO)], granted=(_OPEN, _CLOSED))
-        response = run.call("PUT")
+    def test_a_caller_allowed_both_ends_updates_the_link(self):
+        response, decided, links = _call("PUT", ends=(_FROM, _TO), links=[_link_row()], granted=(_OPEN, _CLOSED))
         assert response["statusCode"] == 200, response
-        assert run.wrote()
+        links.update_item.assert_called_once()
+        assert [act for _obj, act in decided] == ["PUT", "PUT"]
 
 
-# `GET /database/{databaseId}/assets/{assetId}/asset-links`: the per-asset link list decides the asset first.
-_ASSET = (_CLOSED, "listed-asset")
+# The per-asset link list: GET /database/{databaseId}/assets/{assetId}/asset-links
+_TARGET = (_CLOSED, "target-asset")
+_OWN = (_OPEN, "own-asset")
 
 
-class _ListRun(_Run):
-    """The asset links list for one asset, with the link GSI queries recorded."""
-
-    def __init__(self, monkeypatch, assets, granted=(_OPEN,)):
-        super().__init__(monkeypatch, assets, granted=granted, links=())
-        self.queries = []
-        monkeypatch.setattr(svc, "query_all_items", lambda table, **kwargs: self.queries.append(kwargs) or [])
-
-    def list(self, end=_ASSET):
-        database_id, asset_id = end
-        event = {
+def _list_event(database_id, asset_id):
+    return {"pathParameters": {"databaseId": database_id, "assetId": asset_id}, "queryStringParameters": None,
             "requestContext": {"http": {"method": "GET",
-                                        "path": f"/database/{database_id}/assets/{asset_id}/asset-links"}},
-            "pathParameters": {"databaseId": database_id, "assetId": asset_id},
-            "queryStringParameters": None,
-        }
-        return svc.lambda_handler(event, MagicMock())
+                                        "path": f"/database/{database_id}/assets/{asset_id}/asset-links"}}}
+
+
+def _related(link_id, other):
+    return {"assetLinkId": link_id, "fromAssetDatabaseId": _OWN[0], "fromAssetId": _OWN[1],
+            "toAssetDatabaseId": other[0], "toAssetId": other[1], "relationshipType": "related"}
+
+
+class _LinkIndex:
+    """The link table's GSIs: the from-index lists ``links``, the to-index nothing."""
+
+    def __init__(self, links=()):
+        self.links = list(links)
+        self.queries = 0
+
+    def query(self, **kwargs):
+        self.queries += 1
+        return {"Items": [dict(link) for link in self.links] if kwargs["IndexName"] == "fromAssetGSI" else []}
+
+
+def _list(target, ends=(), links=(), granted=(_OPEN,)):
+    decided = []
+
+    def _enforce(obj, act):
+        decided.append((dict(obj), act))
+        return obj.get("databaseId") in granted
+
+    enforcer = MagicMock()
+    enforcer.return_value.enforceAPI.return_value = True
+    enforcer.return_value.enforce.side_effect = _enforce
+    assets = _AssetTable(*ends)
+    index = _LinkIndex(links)
+    details = {":".join(end): assets.rows[end] for end in ends}
+    with patch.object(assetLinksService, "asset_storage_table", assets), \
+            patch.object(assetLinksService, "asset_links_table", index), \
+            patch.object(assetLinksService, "batch_get_asset_details", return_value=(details, [])), \
+            patch.object(assetLinksService, "CasbinEnforcer", enforcer), \
+            patch.object(assetLinksService, "log_action", MagicMock()), \
+            patch.object(assetLinksService, "request_to_claims",
+                         return_value={"tokens": ["alice"], "roles": []}):
+        response = assetLinksService.lambda_handler(_list_event(*target), MagicMock())
+    return response, decided, index
 
 
 @pytest.mark.unit
-class TestAssetLinksListForAnAsset:
-    def test_a_refused_caller_gets_the_same_answer_for_a_missing_asset(self, monkeypatch):
-        existing = _ListRun(monkeypatch, [_asset(_ASSET)]).list()
+class TestAssetLinkListAuthorizedBeforeExistence:
+    def test_a_refused_caller_gets_the_same_answer_for_a_missing_asset(self):
+        existing, _, existing_index = _list(_TARGET, ends=(_TARGET,))
+        missing, decided, missing_index = _list(_TARGET)
         assert existing["statusCode"] == 403, existing
-        missing_run = _ListRun(monkeypatch, [])
-        assert _answer(missing_run.list()) == _answer(existing)
-        assert missing_run.decided == [({"databaseId": _CLOSED, "assetId": "listed-asset", "object__type": "asset"},
-                                        "GET")]
-        assert missing_run.queries == []
+        assert _answer(missing) == _answer(existing)
+        assert decided == [({"databaseId": _CLOSED, "assetId": "target-asset", "object__type": "asset"}, "GET")]
+        assert existing_index.queries == missing_index.queries == 0
 
-    def test_an_allowed_caller_is_told_the_asset_is_missing(self, monkeypatch):
-        run = _ListRun(monkeypatch, [], granted=(_CLOSED,))
-        assert _answer(run.list()) == (400, "Asset not found in database")
-        assert [o["databaseId"] for o, _a in run.decided] == [_CLOSED]
-        assert run.queries == []
+    def test_an_allowed_caller_is_told_the_asset_is_missing(self):
+        response, decided, index = _list(_OWN)
+        assert _answer(response) == (400, "Asset not found in database")
+        assert decided == [({"databaseId": _OPEN, "assetId": "own-asset", "object__type": "asset"}, "GET")]
+        assert index.queries == 0
 
-    def test_an_allowed_caller_on_an_existing_asset_gets_its_links(self, monkeypatch):
-        run = _ListRun(monkeypatch, [_asset(_ASSET)], granted=(_CLOSED,))
-        response = run.list()
+    def test_the_per_link_filtering_is_unchanged(self):
+        """A link whose other end the caller may not see, or that no longer exists, is left out and counted."""
+        visible = (_OPEN, "visible-asset")
+        refused = (_CLOSED, "refused-asset")
+        gone = (_OPEN, "gone-asset")
+        response, _, _ = _list(_OWN, ends=(_OWN, visible, refused), links=[
+            _related("l-visible", visible), _related("l-refused", refused), _related("l-gone", gone)])
         assert response["statusCode"] == 200, response
-        assert run.decided[0][0]["assetName"] == "listed-asset"
-        assert len(run.queries) == 2
+        body = json.loads(response["body"])
+        assert [node["assetLinkId"] for node in body["related"]] == ["l-visible"]
+        assert body["unauthorizedCounts"]["related"] == 2
+
+
+# Creating a link: POST /asset-links
+def _create_event():
+    body = {"fromAssetId": _FROM[1], "fromAssetDatabaseId": _FROM[0],
+            "toAssetId": _TO[1], "toAssetDatabaseId": _TO[0], "relationshipType": "related"}
+    return {"body": json.dumps(body), "requestContext": {"http": {"method": "POST", "path": "/asset-links"}},
+            "headers": {"Authorization": "Bearer test-token"}}
+
+
+def _create(ends=(), granted=(_OPEN,)):
+    from backend.backend.handlers.assetLinks import createAssetLink
+
+    decided = []
+
+    def _enforce(obj, act):
+        decided.append((dict(obj), act))
+        return obj.get("databaseId") in granted
+
+    enforcer = MagicMock()
+    enforcer.return_value.enforceAPI.return_value = True
+    enforcer.return_value.enforce.side_effect = _enforce
+    links = MagicMock()
+    links.query.return_value = {"Items": []}
+    with patch.object(createAssetLink, "asset_storage_table", _AssetTable(*ends)), \
+            patch.object(createAssetLink, "asset_links_table", links), \
+            patch.object(createAssetLink, "CasbinEnforcer", enforcer), \
+            patch.object(createAssetLink, "log_action", MagicMock()), \
+            patch.object(createAssetLink, "request_to_claims",
+                         return_value={"tokens": ["alice"], "roles": []}):
+        response = createAssetLink.lambda_handler(_create_event(), MagicMock())
+    return response, decided, links
+
+
+@pytest.mark.unit
+class TestCreateLinkAuthorizedBeforeExistence:
+    @pytest.mark.parametrize("refused", [
+        ("target refused", (_OPEN,), "target"), ("source refused", (_CLOSED,), "source"),
+    ], ids=lambda r: r[0])
+    @pytest.mark.parametrize("present", [
+        ("to missing", (_FROM,)), ("from missing", (_TO,)), ("both missing", ()),
+    ], ids=lambda p: p[0])
+    def test_a_caller_refused_one_end_gets_the_same_answer_whichever_end_exists(self, present, refused):
+        _label, ends = present
+        _refused_label, granted, end_name = refused
+        both, _, both_links = _create(ends=(_FROM, _TO), granted=granted)
+        response, _decided, links = _create(ends=ends, granted=granted)
+        assert _answer(both) == (403, f"Not authorized to create links for the {end_name} asset")
+        assert _answer(response) == _answer(both)
+        both_links.put_item.assert_not_called()
+        links.put_item.assert_not_called()
+
+    def test_a_missing_end_is_decided_on_the_requested_ids(self):
+        _response, decided, _ = _create(ends=(_FROM,))
+        assert ({"databaseId": _CLOSED, "assetId": "to-asset", "object__type": "asset"}, "POST") in decided
+
+    def test_a_caller_allowed_both_ends_is_told_an_end_does_not_exist(self):
+        response, decided, links = _create(ends=(_FROM,), granted=(_OPEN, _CLOSED))
+        assert _answer(response) == (400, "One or both assets do not exist")
+        assert [(obj["databaseId"], act) for obj, act in decided] == [(_OPEN, "POST"), (_CLOSED, "POST")]
+        links.put_item.assert_not_called()
+
+    def test_a_caller_allowed_both_ends_creates_the_link(self):
+        response, decided, links = _create(ends=(_FROM, _TO), granted=(_OPEN, _CLOSED))
+        assert response["statusCode"] == 200, response
+        links.put_item.assert_called_once()
+        assert [act for _obj, act in decided] == ["POST", "POST"]

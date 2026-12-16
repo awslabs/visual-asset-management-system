@@ -5,7 +5,7 @@
 
 import boto3
 import json
-from datetime import datetime
+from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config
@@ -15,6 +15,7 @@ from common.resourceNames import get_table_name, ResourceKeys
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler, log_action
 from common.validators import validate
 from common.tagScope import GLOBAL_SCOPE, normalize_scope
 from common.dynamodb import (
@@ -23,6 +24,9 @@ from common.dynamodb import (
     MAX_PAGINATION_PAGE_SIZE,
 )
 from common.constants import STANDARD_JSON_RESPONSE
+from common.pagingToken import (
+    bind_request, issue_token, read_optional_token, PagingTokenUnavailableError,
+)
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.tag import (
     GetTagsRequestModel, TagResponseModel, TagOperationResponseModel
@@ -59,6 +63,10 @@ tag_type_table = dynamodb.Table(tag_type_db_table_name)
 #######################
 # Business Logic Functions
 #######################
+
+
+class TagAccessDenied(Exception):
+    """The caller may not perform this tag operation (raised so no success path runs)."""
 
 
 def _query_all_in_partition(table, scope):
@@ -140,6 +148,9 @@ def get_tags(query_params):
     try:
         requested_database_id = query_params.get('databaseId')
         scope = query_params.get('scope')  # 'global' | 'all' | None
+        # Read before choosing a branch: the scoped branches return their whole partition and issue
+        # no token, so a token sent with them was issued for another request and is refused.
+        starting_token = read_optional_token(query_params.get('startingToken'))
 
         # Get tag types for required tags designation
         tag_types = get_tag_types()
@@ -157,12 +168,13 @@ def get_tags(query_params):
             # build_full_result() accumulates pages until MaxItems is reached, so the budget is
             # bounded at the shared ceiling here as well as by the caller's validation -- the list
             # handler falls back to raw query parameters when the request model rejects them.
+            # The startingToken carries the paginator's own NextToken, sealed (common.pagingToken).
             page_iterator_tags = paginator.paginate(
                 TableName=tag_db_table_name,
                 PaginationConfig={
                     'MaxItems': min(int(query_params['maxItems']), MAX_PAGINATION_MAX_ITEMS),
                     'PageSize': min(int(query_params['pageSize']), MAX_PAGINATION_PAGE_SIZE),
-                    'StartingToken': query_params.get('startingToken')
+                    'StartingToken': starting_token
                 }
             ).build_full_result()
             raw_tags = [
@@ -170,7 +182,7 @@ def get_tags(query_params):
                 for tag in page_iterator_tags["Items"]
             ]
             if 'NextToken' in page_iterator_tags:
-                next_token = page_iterator_tags['NextToken']
+                next_token = issue_token(page_iterator_tags['NextToken'])
 
         authorized_tags = []
 
@@ -202,7 +214,9 @@ def get_tags(query_params):
 
         return result
         
-    except VAMSGeneralErrorResponse:
+    except (VAMSGeneralErrorResponse, PagingTokenUnavailableError):
+        # A refused pagination token carries its own caller-facing message, and a token that cannot
+        # be issued or read is a server error; the catch-all below would replace either.
         raise
     except Exception as e:
         logger.exception(f"Error getting tags: {e}")
@@ -248,10 +262,10 @@ def delete_tag(tag_name, claims_and_roles, database_id=None):
             "databaseId": stored_scope,
         })
         if len(claims_and_roles["tokens"]) == 0:
-            return authorization_error()
+            raise TagAccessDenied()
         casbin_enforcer = CasbinEnforcer(claims_and_roles)
         if not casbin_enforcer.enforce(tag, "DELETE"):
-            return authorization_error()
+            raise TagAccessDenied()
 
         # Delete the tag
         logger.info(f"Deleting tag: {tag_name}")
@@ -261,7 +275,7 @@ def delete_tag(tag_name, claims_and_roles, database_id=None):
         )
         
         # Return success response
-        now = datetime.utcnow().isoformat()
+        now = utc_now().isoformat()
         return TagOperationResponseModel(
             success=True,
             message=f"Tag {tag_name} deleted successfully",
@@ -270,7 +284,7 @@ def delete_tag(tag_name, claims_and_roles, database_id=None):
             timestamp=now
         )
         
-    except VAMSGeneralErrorResponse:
+    except (VAMSGeneralErrorResponse, TagAccessDenied):
         raise
     except Exception as e:
         logger.exception(f"Error deleting tag: {e}")
@@ -326,6 +340,9 @@ def handle_get_request(event):
         if 'NextToken' in tags_result:
             response['NextToken'] = tags_result['NextToken']
         
+        log_action(event, "tagList", item_count=len(formatted_items),
+                   request_parameters={key: value for key, value in query_params.items() if value is not None})
+
         # Wrap in "message" for backwards compatibility with tagTypeService format
         return success(body={"message": response})
         
@@ -359,20 +376,26 @@ def handle_delete_request(event):
 
         # Delete the tag
         result = delete_tag(tag_name, claims_and_roles, database_id)
-        
+        log_action(event, "tagDelete", tagId=tag_name, database_id=database_id)
+
         # Return success response
         return success(body=result.dict())
-        
+
+    except TagAccessDenied:
+        return authorization_error()
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
         logger.exception(f"Error handling DELETE request: {e}")
         return internal_error(event=event)
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for tag service APIs"""
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

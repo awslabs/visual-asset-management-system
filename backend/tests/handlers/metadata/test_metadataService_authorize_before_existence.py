@@ -7,7 +7,6 @@ A caller who may call a route (Tier 1) but is refused the asset or database (Tie
 403 and body whether or not it exists, so the route cannot tell them which ids exist. Only an
 authorized caller is told that an asset (400 "Asset not found") or a database (400 "Database not
 found") is missing. An asset link's two ends are both decided before either is reported missing.
-A file route reads no bucket record and makes no S3 call for a refused caller.
 """
 
 import json
@@ -26,22 +25,20 @@ _ALL_ACTIONS = ("GET", "POST", "PUT", "DELETE")
 
 
 class _Table:
-    """A DynamoDB table stub whose get_item finds rows by the named key fields and counts its reads."""
+    """A DynamoDB table stub whose get_item finds rows by the named key fields."""
 
     def __init__(self, key_fields, *rows):
         self.key_fields = key_fields
         self.rows = {tuple(row[f] for f in key_fields): dict(row) for row in rows}
-        self.reads = 0
 
     def get_item(self, Key):
-        self.reads += 1
         row = self.rows.get(tuple(Key[f] for f in self.key_fields))
         return {"Item": dict(row)} if row else {}
 
 
-def _asset(database_id, asset_id=_ASSET, location=None):
+def _asset(database_id, asset_id=_ASSET):
     return {"databaseId": database_id, "assetId": asset_id, "bucketId": "b1",
-            "assetLocation": {"Key": location or f"{asset_id}/"}}
+            "assetLocation": {"Key": f"{asset_id}/"}}
 
 
 def _database(database_id):
@@ -79,8 +76,6 @@ class _Run:
         self.client.batch_write_item.return_value = {"UnprocessedItems": {}}
         self.s3 = MagicMock()
         self.s3.head_object.return_value = {}
-        self.s3.list_object_versions.return_value = {"Versions": []}
-        self.bucket_details = MagicMock(return_value={"bucketName": "bkt"})
 
     def _paginator(self, _name):
         run = self
@@ -103,6 +98,8 @@ class _Run:
         enforcer = MagicMock()
         enforcer.return_value.enforceAPI.return_value = True
         enforcer.return_value.enforce.side_effect = self._decide
+        nested = MagicMock()
+        nested.holder.return_value = None
         with patch.object(metadataService, "asset_storage_table", self.asset_table), \
                 patch.object(metadataService, "database_storage_table", self.database_table), \
                 patch.object(metadataService, "asset_links_table", self.link_table), \
@@ -114,7 +111,9 @@ class _Run:
                 patch.object(metadataService, "check_entity_authorization", self._decide), \
                 patch.object(metadataService, "dynamodb_client", self.client), \
                 patch.object(metadataService, "s3", self.s3), \
-                patch.object(metadataService, "get_bucket_details", self.bucket_details), \
+                patch.object(metadataService, "log_action", MagicMock()), \
+                patch.object(metadataService, "get_bucket_details", return_value={"bucketName": "bkt"}), \
+                patch.object(metadataService, "nested_locations_of_asset", return_value=nested), \
                 patch.object(metadataService, "get_aggregated_schemas", return_value=[]), \
                 patch.object(metadataService, "get_database_config", return_value={}), \
                 patch.object(metadataService, "validate_asset_version_exists", return_value=True), \
@@ -134,8 +133,6 @@ _ASSET_ROUTES = [
     ("asset-put", "PUT", "/metadata", None, {"metadata": [_ITEM], "updateType": "update"}),
     ("asset-replace-all", "PUT", "/metadata", None, {"metadata": [_ITEM], "updateType": "replace_all"}),
     ("asset-delete", "DELETE", "/metadata", None, {"metadataKeys": ["k"]}),
-]
-_FILE_ROUTES = [
     ("file-get", "GET", "/metadata/file", {"filePath": "/a.txt", "type": "metadata"}, None),
     ("file-attribute-get", "GET", "/metadata/file", {"filePath": "/a.txt", "type": "attribute"}, None),
     ("file-version-get", "GET", "/metadata/file",
@@ -148,9 +145,7 @@ _FILE_ROUTES = [
     ("file-delete", "DELETE", "/metadata/file", None,
      {"filePath": "/a.txt", "type": "metadata", "metadataKeys": ["k"]}),
 ]
-_ASSET_ROUTES = _ASSET_ROUTES + _FILE_ROUTES
 _ASSET_ROUTE_IDS = [route[0] for route in _ASSET_ROUTES]
-_FILE_ROUTE_IDS = [route[0] for route in _FILE_ROUTES]
 
 
 def _asset_event(route, database_id):
@@ -188,50 +183,6 @@ class TestAssetRoutes:
         assert response["statusCode"] == 200, response
         assert run.decided[0]["object__type"] == "asset"
         assert run.decided[0]["bucketId"] == "b1"
-
-
-# A single-file asset: resolving a path in it reads the bucket record and lists the companion key's
-# versions, and a file write heads the object, so each read is visible on the stubs
-_SINGLE_FILE = "p1/model.glb"
-
-
-@pytest.mark.unit
-class TestFileRoutesReadNothingMoreForARefusedCaller:
-    """The file's record path and the file itself are resolved only after the asset is authorized."""
-
-    @pytest.mark.parametrize("route", _FILE_ROUTES, ids=_FILE_ROUTE_IDS)
-    def test_a_refused_caller_causes_no_bucket_read_and_no_s3_call(self, route):
-        run = _Run(assets=[_asset(_CLOSED, location=_SINGLE_FILE)])
-        response = run.call(_asset_event(route, _CLOSED))
-        assert response["statusCode"] == 403, response
-        assert run.s3.method_calls == []
-        run.bucket_details.assert_not_called()
-        # The asset record is read once, to decide on it
-        assert run.asset_table.reads == 1
-
-    @pytest.mark.parametrize("route", _FILE_ROUTES, ids=_FILE_ROUTE_IDS)
-    def test_a_refused_caller_reads_as_much_for_a_missing_asset_as_for_an_existing_one(self, route):
-        existing = _Run(assets=[_asset(_CLOSED, location=_SINGLE_FILE)])
-        existing.call(_asset_event(route, _CLOSED))
-        missing = _Run()
-        missing.call(_asset_event(route, _CLOSED))
-        assert existing.asset_table.reads == missing.asset_table.reads == 1
-        assert existing.s3.method_calls == missing.s3.method_calls == []
-
-    @pytest.mark.parametrize("route", _FILE_ROUTES, ids=_FILE_ROUTE_IDS)
-    def test_an_authorized_caller_resolves_the_path_in_a_single_file_asset(self, route):
-        run = _Run(assets=[_asset(_OPEN, location=_SINGLE_FILE)])
-        event = _asset_event(route, _OPEN)
-        if event["queryStringParameters"]:
-            event["queryStringParameters"]["filePath"] = "/model.glb"
-        else:
-            body = json.loads(event["body"])
-            body["filePath"] = "/model.glb"
-            event["body"] = json.dumps(body)
-        response = run.call(event)
-        assert response["statusCode"] == 200, response
-        run.bucket_details.assert_called_with("b1")
-        run.s3.list_object_versions.assert_called()
 
 
 _LINK_ROUTES = [

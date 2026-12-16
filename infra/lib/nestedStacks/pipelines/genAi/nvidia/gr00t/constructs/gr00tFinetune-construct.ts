@@ -38,10 +38,19 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
-import { populateHuggingFaceTokenSecret } from "../../customResources/populateHuggingFaceTokenSecret";
+import {
+    pipelineJobTags,
+    suppressBatchJobTaggingNag,
+    TaggedBatchSubmitJob,
+    VAMS_PIPELINE_TAG_VALUES,
+} from "../../../../constructs/pipelineJobTags";
+import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
+import { NVIDIA_BATCH_ATTEMPT_DURATION, NVIDIA_HF_CACHE_STALE_ENV } from "../../hfCacheStale";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
+import { stateMachineLogs } from "../../../../../../helper/stateMachineLogging";
 
 export interface Gr00tFinetuneConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -73,7 +82,6 @@ export class Gr00tFinetuneConstruct extends Construct {
         props = { ...defaultProps, ...props };
 
         const region = Stack.of(this).region;
-        const account = Stack.of(this).account;
         const gr00tConfig = props.config.app.pipelines.useNvidiaGr00t;
 
         /**
@@ -83,38 +91,15 @@ export class Gr00tFinetuneConstruct extends Construct {
          * resource that carries the token in its code asset, so the token never lands in the
          * synthesized CloudFormation template.
          */
-        const hfTokenSecret = new secretsmanager.Secret(this, "Gr00tHfTokenSecret", {
+        const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaGr00t", {
+            secretId: "Gr00tHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
+            populateId: "Gr00tHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading NVIDIA Gr00t models",
-            // Imported by ARN, not passed as the key object: the grants CDK derives from
-            // grantRead/grantWrite then land only on each grantee's own policy. Passing the object
-            // writes those grantees into the key's resource policy, which makes the storage stack
-            // that owns the key reference this pipeline stack and forms a circular dependency.
-            encryptionKey: props.storageResources.encryption.kmsKey
-                ? kms.Key.fromKeyArn(
-                      this,
-                      "HfTokenSecretKmsKeyRef",
-                      props.storageResources.encryption.kmsKey.keyArn
-                  )
-                : undefined,
+            literalToken: gr00tConfig.huggingFaceToken,
+            secretArn: gr00tConfig.huggingFaceTokenSecretArn,
+            kmsKeyArn: props.storageResources.encryption.kmsKey?.keyArn,
         });
-
-        populateHuggingFaceTokenSecret(
-            this,
-            "Gr00tHfTokenSecretPopulate",
-            hfTokenSecret,
-            gr00tConfig.huggingFaceToken
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            hfTokenSecret,
-            [
-                {
-                    id: "AwsSolutions-SMG4",
-                    reason: "HuggingFace API token is externally managed by the user. Automatic rotation is not applicable as the token lifecycle is controlled by the HuggingFace account holder, not AWS.",
-                },
-            ],
-            true
-        );
+        const hfTokenSecret = hfToken.secret;
 
         /**
          * Shared Gr00t resources (provided by Gr00tCommonConstruct)
@@ -216,7 +201,7 @@ export class Gr00tFinetuneConstruct extends Construct {
         });
 
         // Grant execution role access to read the HF token secret (required for Batch secrets injection)
-        hfTokenSecret.grantRead(containerExecutionRole);
+        hfToken.grantRead(containerExecutionRole);
 
         const efsClientPolicy = new iam.PolicyDocument({
             statements: [
@@ -307,6 +292,7 @@ yum install -y amazon-efs-utils
 mkdir -p /mnt/efs/gr00t-models
 mount -t efs -o tls ${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models
 echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /etc/fstab
+chown -R 10000:10000 /mnt/efs/gr00t-models
 
 --==MYBOUNDARY==--
 `;
@@ -441,9 +427,17 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
          * Resource requirements sized for the SMALLEST instance type in the config
          * (default: g6e.4xlarge with 16 vCPU, 64GB RAM, 1 GPU).
          * Batch BEST_FIT_PROGRESSIVE will pick larger instances when available.
-         * The container's numGpus parameter controls multi-GPU at runtime via torchrun.
+         *
+         * Not privileged, and no device list (#1840): the GPU resource requirement is what gives a job
+         * its card, through the ECS GPU AMI's NVIDIA runtime, which maps the devices of the card(s)
+         * Batch assigned. A privileged container saw every card of the host, and a fixed /dev/nvidia0
+         * mapping named the first card whichever one the job was given, so two jobs on a multi-GPU
+         * instance trained on the same card. The image's USER (uid 10000) is what runs. A job reserves
+         * GPUS_PER_JOB GPU: the vamsExecute Lambda refuses a larger numGpus (its GPUS_PER_JOB mirrors
+         * this value, pinned by a test).
          */
-        const gpuCount = 1;
+        const GPUS_PER_JOB = 1;
+        const gpuCount = GPUS_PER_JOB;
         const memoryMb = 60000;
         const vcpus = 8;
         const sharedMemoryMb = 32768;
@@ -455,7 +449,6 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
             jobRoleArn: containerJobRole.roleArn,
             executionRoleArn: containerExecutionRole.roleArn,
             command: ["python", "__main__.py"],
-            privileged: true,
             resourceRequirements: [
                 {
                     type: "GPU",
@@ -464,22 +457,6 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
             ],
             linuxParameters: {
                 sharedMemorySize: sharedMemoryMb,
-                devices: Array.from({ length: gpuCount }, (_, i) => ({
-                    hostPath: `/dev/nvidia${i}`,
-                    containerPath: `/dev/nvidia${i}`,
-                    permissions: ["READ", "WRITE", "MKNOD"],
-                })).concat([
-                    {
-                        hostPath: "/dev/nvidiactl",
-                        containerPath: "/dev/nvidiactl",
-                        permissions: ["READ", "WRITE", "MKNOD"],
-                    },
-                    {
-                        hostPath: "/dev/nvidia-uvm",
-                        containerPath: "/dev/nvidia-uvm",
-                        permissions: ["READ", "WRITE", "MKNOD"],
-                    },
-                ]),
             },
             environment: [
                 { name: "AWS_REGION", value: region },
@@ -540,7 +517,8 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
             {
                 name: "NVIDIA_DRIVER_CAPABILITIES",
                 value: "compute,utility,graphics",
-            }
+            },
+            NVIDIA_HF_CACHE_STALE_ENV
         );
 
         const batchJobDefinition = new batch.CfnJobDefinition(this, "BatchJobDef-gr00tN1_5_3B", {
@@ -551,7 +529,7 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
                 attempts: 1,
             },
             timeout: {
-                attemptDurationSeconds: 28800, // 8 hours
+                attemptDurationSeconds: NVIDIA_BATCH_ATTEMPT_DURATION.toSeconds(),
             },
         });
 
@@ -623,7 +601,8 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
             resultPath: "$.error",
         });
 
-        const batchJob = new tasks.BatchSubmitJob(this, "Gr00tBatchJob", {
+        const batchJob = new TaggedBatchSubmitJob(this, "Gr00tBatchJob", {
+            jobTags: pipelineJobTags(props.config, VAMS_PIPELINE_TAG_VALUES.nvidiaGr00tFinetune),
             jobName: sfn.JsonPath.stringAt("$.jobName"),
             jobDefinitionArn: batchJobDefinition.attrJobDefinitionArn,
             jobQueueArn: batchJobQueue.ref,
@@ -664,14 +643,11 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
             // job reaches its own failure path — and the task-token callback — rather than
             // being cut short by the state machine.
             timeout: Duration.hours(9),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 
+        suppressBatchJobTaggingNag(pipelineStateMachine);
         // The Batch `.sync` integration polls the submitted job and cancels it when the
         // execution stops. Batch job ids are runtime-generated with no name pattern to
         // scope on, so both actions take a wildcard resource.
@@ -869,7 +845,7 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
         );
 
         // State machine role suppression
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/Gr00tFinetune-StateMachine/Role/DefaultPolicy/Resource`,
             [
@@ -879,7 +855,9 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
                     appliesTo: [
                         "Resource::*",
                         "Action::kms:GenerateDataKey*",
-                        `Resource::arn:<AWS::Partition>:batch:${region}:${account}:job-definition/*`,
+                        {
+                            regex: "/^Resource::arn:<AWS::Partition>:batch:(?:[a-z0-9-]+|<AWS::Region>):(?:\\d{12}|<AWS::AccountId>):job-definition\\/\\*$/g",
+                        },
                         {
                             regex: "/^Resource::<.*Function.*.Arn>:.*$/g",
                         },

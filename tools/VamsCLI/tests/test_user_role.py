@@ -47,6 +47,9 @@ class TestUserRoleListCommand:
         assert result.exit_code == 0
         assert 'List all user role assignments' in result.output
         assert '--page-size' in result.output
+        # GET /user-roles pages on maxItems only, so the option is documented as having no effect
+        assert 'has no effect on this command' in " ".join(result.output.split())
+        assert '--page-size 200' not in result.output
         assert '--auto-paginate' in result.output
         assert '--json-output' in result.output
 

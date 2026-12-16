@@ -8,7 +8,8 @@ import Controls from "./components/Controls";
 import SceneGraph from "./components/SceneGraph";
 import MaterialLibrary from "./components/MaterialLibrary";
 import { MaterialLibraryItem } from "./ThreeJSMaterialLibrary";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { KeptSceneTreeHeight } from "../../components/useKeptSceneTreeHeight";
+import { VIEWER_LAYER, PANEL_BOTTOM } from "../../core/viewerLayers";
 
 interface ThreeJSPanelProps {
     scene: any;
@@ -48,6 +49,8 @@ interface ThreeJSPanelProps {
     animationPaused?: boolean;
     onToggleAnimation?: (paused: boolean) => void;
     activeTabRef?: React.MutableRefObject<"sceneGraph" | "materialLibrary" | "controls">;
+    // Scene tree height the user picked, kept by the viewer while the scene graph tab is closed
+    keptTreeHeight?: KeptSceneTreeHeight;
     // The panel's root element, which the viewer measures against its info box
     panelRef?: React.Ref<HTMLDivElement>;
 }
@@ -88,6 +91,7 @@ const ThreeJSPanel: React.FC<ThreeJSPanelProps> = ({
     animationPaused,
     onToggleAnimation,
     activeTabRef,
+    keptTreeHeight,
 }) => {
     const [activeTab, setActiveTab] = useState<"sceneGraph" | "materialLibrary" | "controls">(
         "sceneGraph"
@@ -126,7 +130,7 @@ const ThreeJSPanel: React.FC<ThreeJSPanelProps> = ({
                 position: "fixed",
                 top: "20px",
                 left: "10px",
-                bottom: "20px",
+                bottom: PANEL_BOTTOM,
                 backgroundColor: "rgba(0, 0, 0, 0.85)",
                 color: "white",
                 borderRadius: "8px",
@@ -268,6 +272,7 @@ const ThreeJSPanel: React.FC<ThreeJSPanelProps> = ({
                         onMakeUnique={onMakeUnique}
                         onCreateAndAssign={onCreateAndAssign}
                         onEditMaterial={handleEditMaterialWithTabSwitch}
+                        keptTreeHeight={keptTreeHeight}
                     />
                 </div>
             )}

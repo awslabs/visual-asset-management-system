@@ -66,7 +66,12 @@ class _KeyBoundS3:
     """The moto S3 client, with S3's binding of a multipart upload id to the key it was created under.
 
     A multipart call for an upload id this client created, sent for another key, answers NoSuchUpload
-    as S3 does. Every other call goes to moto unchanged. `puts` records the keys of PutObject calls."""
+    as S3 does. Every other call goes to moto unchanged. `puts` records the keys of PutObject calls.
+
+    Calls reach moto one at a time, under `moto`, which the final copy (`_copy_on`) shares. moto writes a
+    new version by reading the key's version list and writing back a longer copy without a lock, so two
+    completions copying onto one key at once can lose a version. The completions still run together;
+    only moto's part of each call waits for the lock."""
 
     _BOUND = ("list_parts", "abort_multipart_upload", "complete_multipart_upload", "upload_part")
 
@@ -74,28 +79,33 @@ class _KeyBoundS3:
         self._client = client
         self._keys = {}
         self.puts = []
+        self.moto = threading.Lock()
 
     def create_multipart_upload(self, **kwargs):
-        response = self._client.create_multipart_upload(**kwargs)
+        with self.moto:
+            response = self._client.create_multipart_upload(**kwargs)
         self._keys[response["UploadId"]] = kwargs["Key"]
         return response
 
     def put_object(self, **kwargs):
         self.puts.append(kwargs["Key"])
-        return self._client.put_object(**kwargs)
+        with self.moto:
+            return self._client.put_object(**kwargs)
 
     def __getattr__(self, name):
         attr = getattr(self._client, name)
-        if name not in self._BOUND:
+        if not callable(attr):
             return attr
 
-        def bound(**kwargs):
-            key = self._keys.get(kwargs.get("UploadId"))
-            if key is not None and key != kwargs.get("Key"):
-                raise ClientError({"Error": {"Code": "NoSuchUpload",
-                                             "Message": "The specified upload does not exist."}}, name)
-            return attr(**kwargs)
-        return bound
+        def call(*args, **kwargs):
+            if name in self._BOUND:
+                key = self._keys.get(kwargs.get("UploadId"))
+                if key is not None and key != kwargs.get("Key"):
+                    raise ClientError({"Error": {"Code": "NoSuchUpload",
+                                                 "Message": "The specified upload does not exist."}}, name)
+            with self.moto:
+                return attr(*args, **kwargs)
+        return call
 
 
 class _Interleaved:
@@ -142,16 +152,18 @@ class _Interleaved:
         return response
 
 
-def _copy_on(client):
+def _copy_on(client, moto):
     """The final copy's effect, on moto: a new version of the destination with the body of the staged
     object's current version, or False when the staged object is gone. These tests are about where a
-    file is staged; how the copy itself is made has its own tests."""
+    file is staged; how the copy itself is made has its own tests. The copy holds the S3 client's
+    `moto` lock (`_KeyBoundS3`)."""
     def copy(source_bucket, source_key, dest_bucket, dest_key, database_id, asset_id, extra_metadata=None,
              source_head=None):
         try:
-            client.copy_object(CopySource={"Bucket": source_bucket, "Key": source_key}, Bucket=dest_bucket,
-                               Key=dest_key, MetadataDirective="REPLACE",
-                               Metadata={"databaseid": database_id, "assetid": asset_id})
+            with moto:
+                client.copy_object(CopySource={"Bucket": source_bucket, "Key": source_key}, Bucket=dest_bucket,
+                                   Key=dest_key, MetadataDirective="REPLACE",
+                                   Metadata={"databaseid": database_id, "assetid": asset_id})
         except ClientError:
             return False
         return True
@@ -175,7 +187,7 @@ def env():
         s3 = _KeyBoundS3(client)
         p = lambda *a, **k: stack.enter_context(patch.object(*a, **k))  # noqa: E731
         p(uf, "s3", s3)
-        p(uf, "copy_s3_object", side_effect=_copy_on(client))
+        p(uf, "copy_s3_object", side_effect=_copy_on(client, s3.moto))
         p(uf, "asset_upload_table", table)
         p(uf, "claims_and_roles", CLAIMS, create=True)
         p(uf, "check_user_rate_limit", return_value=True)
@@ -183,10 +195,12 @@ def env():
         p(uf, "get_database_details", return_value={"databaseId": DATABASE_ID})
         p(uf, "get_default_bucket_details", return_value={
             "bucketId": "bucket-1", "bucketName": BUCKET, "baseAssetsPrefix": "", "bucketRegion": REGION})
+        p(uf, "upload_path_refusal", return_value=None)
         # The name blocklist, stubbed to refuse .exe (the module is replaced by a mock in the suite).
         p(uf, "validateUnallowedFileExtensionAndContentType",
           side_effect=lambda key, content_type: not key.lower().endswith(".exe"))
         p(uf, "validateS3AssetExtensionsAndContentType", return_value=True)
+        p(uf, "nested_locations_for_asset_type", return_value=None)
         p(uf, "determine_asset_type", return_value="folder")
         p(uf, "update_asset_attributes")
         p(uf, "send_subscription_email")

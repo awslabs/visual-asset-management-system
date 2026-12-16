@@ -13,6 +13,7 @@ import os
 import re
 import boto3
 import json
+from typing import Optional
 from customLogging.logger import safeLogger
 import manifestHelper
 from botocore.config import Config
@@ -27,7 +28,7 @@ retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 logger = safeLogger(service="VamsExecuteGr00tFinetunePipeline")
 lambda_client = boto3.client('lambda', config=retry_config)
 s3_client = boto3.client('s3', config=retry_config)
-sfn_client = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'), config=retry_config)
+sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 
 # The HuggingFace owners a base model may be pulled from. The container hands baseModelPath to
@@ -54,6 +55,27 @@ def allowed_base_model_owners():
         if owner and _MODEL_PATH_SEGMENT.fullmatch(owner) and owner not in owners:
             owners.append(owner)
     return tuple(owners)
+
+
+# The GPUs one job reserves: the Batch job definition's GPU resource requirement
+# (gr00tFinetune-construct.ts GPUS_PER_JOB). Without a reservation a job sees no further card, and a
+# job that reserved only one but claimed a second one's device would share it with another job (#1840).
+GPUS_PER_JOB = 1
+
+
+def validate_num_gpus(num_gpus):
+    """The number of training processes this run may start, as an int, or None when the run names none.
+
+    One job reserves ``GPUS_PER_JOB`` GPU, so a larger value cannot run: it is refused here with the
+    reason, where the container's own check would fail the job after it waited for an instance."""
+    if num_gpus is None or (isinstance(num_gpus, str) and not num_gpus.strip()):
+        return None
+    text = str(num_gpus).strip()
+    if isinstance(num_gpus, bool) or not text.isdigit() or not 1 <= int(text) <= GPUS_PER_JOB:
+        raise Exception(
+            f"Gr00t numGpus '{num_gpus}' is not usable: numGpus must be {GPUS_PER_JOB}, because each "
+            f"fine-tune job uses {GPUS_PER_JOB} GPU.")
+    return int(text)
 
 
 def validate_base_model_path(base_model_path):
@@ -91,14 +113,95 @@ def validate_base_model_path(base_model_path):
         "an absolute path to a model already available to the container.")
 
 
+# The preview file marker, `{file}.previewFile.{ext}` (the backend's `s3PathPatterns`).
+PREVIEW_FILE_PATTERN = ".previewFile."
+
+
+# `normalize_location`, `_is_preview_of` and `contains` repeat the backend's location rule
+# (`common/assetLocations.py`), because pipeline code cannot import `backend/`;
+# `backendPipelines/tests/test_gr00t_location_rule_matches_core.py` holds them to it.
+def normalize_location(key: Optional[str]) -> str:
+    """The location key in its stored S3 form: no leading ``/``; empty for no location."""
+    return (key or "").lstrip("/")
+
+
+def _is_preview_of(base_key: str, object_key: str) -> bool:
+    """Whether ``object_key`` is ``{base_key}.previewFile.{ext}``, a preview directly beside the base key."""
+    stem = base_key + PREVIEW_FILE_PATTERN
+    if not object_key.startswith(stem):
+        return False
+    extension = object_key[len(stem):]
+    return bool(extension) and "/" not in extension
+
+
+def contains(location: Optional[str], object_key: Optional[str]) -> bool:
+    """Whether an S3 object key belongs to an asset location.
+
+    A folder location contains every key that starts with it, the folder marker
+    itself included. A single-file location contains its own key, every key under
+    ``{file key}/`` and its own previews. An empty location contains nothing.
+    """
+    loc = normalize_location(location)
+    if not loc or not object_key:
+        return False
+    if loc.endswith("/"):
+        return object_key.startswith(loc)
+    return object_key == loc or object_key.startswith(loc + "/") or _is_preview_of(loc, object_key)
+
+
+def nested_locations_of_root(manifest, bucket, root):
+    """The stored locations of other assets nested in the run asset's location (``root`` in ``bucket``),
+    from the manifest's ``assetNestedLocations``, which VAMS writes when the execution starts: ``[]`` when
+    none are. None when the manifest does not say (no such field, or a record VAMS could not complete), so
+    a file of the asset named by a run setting cannot be shown to be the asset's own."""
+    records = manifest.get("assetNestedLocations") if isinstance(manifest, dict) else None
+    if not isinstance(records, list) or not bucket or not normalize_location(root):
+        return None
+    root = normalize_location(root)
+    for record in records:
+        if (isinstance(record, dict) and record.get("bucket") == bucket
+                and normalize_location(record.get("assetRootS3Key")) == root):
+            locations = record.get("locations")
+            if not isinstance(locations, list) or not all(isinstance(loc, str) for loc in locations):
+                return None
+            return locations
+    return []
+
+
+def held_by_nested(nested_locations, object_key):
+    """Whether a location of another asset nested in the run asset's holds ``object_key``: the key is
+    that asset's file."""
+    return any(contains(location, object_key) for location in nested_locations or ())
+
+
+# The launch function reports the refusal as the task failure cause, which Step Functions holds to 256 characters.
+NESTED_LOCATIONS_UNKNOWN = ("The run cannot start: VAMS could not list the assets stored inside the run's asset. "
+                            "The asset location index may not be ready (run the assetLocationIndex migration "
+                            "step), the read failed (run again), or more than 2,000 are stored there.")
+
+
+def nested_locations_error(input_prefix, root_bucket, root_key, nested_locations):
+    """The reason the run cannot start on ``input_prefix`` (an ``s3://`` prefix) because of the assets stored
+    inside its asset, or None. The container checks again; this fails the run before its GPU job is queued."""
+    if nested_locations is None:
+        return NESTED_LOCATIONS_UNKNOWN
+    bucket, _, key = (input_prefix or "").partition("s3://")[2].partition("/")
+    if bucket == root_bucket and held_by_nested(nested_locations, key.rstrip("/") + "/"):
+        return ("The input folder is stored inside another asset, so it cannot be read through this asset. "
+                "Run the pipeline on that asset instead.")
+    return None
+
+
 def resolve_input_asset_prefix(resolved):
     """The S3 PREFIX this pipeline trains on.
 
     Gr00t fine-tuning consumes the WHOLE asset, so the container needs a prefix, not an object key. A
     whole-asset selection already resolves to a prefix and is used as-is. A single-FILE selection
     resolves to an object key, and appending "/" to that would produce a prefix matching nothing — so
-    the asset root recorded on the manifest's first input file (``assetRootS3Key``) is used instead.
-    With no manifest entry to read, fall back to the file's parent prefix.
+    the asset root recorded on the manifest's first input file (``assetRootS3Key``, in the bucket
+    ``assetRootBucket``) is used instead. An entry an earlier step's output shadows is read from the
+    run bucket, so ``bucket`` is not the asset root's bucket; a manifest without ``assetRootBucket``
+    pairs the root with ``bucket``. With no manifest entry to read, fall back to the file's parent prefix.
     """
     path = (resolved or {}).get("inputS3AssetFilePath") or ""
     if not path:
@@ -107,7 +210,7 @@ def resolve_input_asset_prefix(resolved):
         return path
     input_files = (resolved or {}).get("inputFiles") or []
     first = input_files[0] if input_files else {}
-    bucket = first.get("bucket") or ""
+    bucket = first.get("assetRootBucket") or first.get("bucket") or ""
     asset_root = first.get("assetRootS3Key") or ""
     if bucket and asset_root:
         return f"s3://{bucket}/{asset_root.lstrip('/')}"
@@ -119,7 +222,8 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, outpu
                       inputOutput_s3_assetAuxiliary_files_path, input_metadata_s3_location, input_configuration_s3_location,
                       orchestration_event_prefix, external_task_token,
                       executing_userName, executing_requestContext, asset_id, database_id, groot_config,
-                      mode="finetune"):
+                      mode="finetune", input_bucket_region="", output_bucket_region="",
+                      input_asset_root_bucket="", input_asset_root_s3_key="", input_manifest_s3_location=""):
     """
     Execute the Gr00t Fine-Tuning pipeline by invoking the openPipeline Lambda.
     Asset-level pipeline: downloads entire asset, not a single file.
@@ -139,6 +243,15 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, outpu
         "executingRequestContext": executing_requestContext,
         "assetId": asset_id,
         "databaseId": database_id,
+        # The Regions of the input and output asset buckets, from the manifest (empty when a bucket
+        # is in the deployment Region), so the Batch container addresses each bucket in its Region.
+        "inputBucketRegion": input_bucket_region,
+        "outputBucketRegion": output_bucket_region,
+        # Where the input sits in its asset, and the step's manifest, from which the container reads the
+        # stored locations of the assets nested in it (never from this payload).
+        "inputAssetRootBucket": input_asset_root_bucket,
+        "inputAssetRootS3Key": input_asset_root_s3_key,
+        "inputManifestS3Location": input_manifest_s3_location,
         "gr00tConfig": json.dumps(groot_config) if isinstance(groot_config, dict) else groot_config,
         # Lifted out of the resolved config so constructPipeline can name the Batch job and the
         # container can branch. 'finetune' unless a template asked for 'evaluate'.
@@ -190,9 +303,22 @@ def lambda_handler(event, context):
         else:
             raise Exception("VAMS Workflow TaskToken not found in pipeline input. Make sure to register this pipeline in VAMS as needing a task token callback.")
 
-        resolved = manifestHelper.resolve_pipeline_inputs(data, s3_client)
+        # The manifest is read once: it carries the inputs and the asset's nested locations.
+        manifest_location = manifestHelper.manifest_location(data)
+        manifest = manifestHelper.fetch_manifest(s3_client, manifest_location)
+        resolved = manifestHelper.resolve_inputs(data, manifest)
         # Single input file per execution today (SFN/manifest layer is multi-file-ready).
         manifestHelper.enforce_single_input_file(resolved)
+        first_input = (resolved.get('inputFiles') or [{}])[0]
+        root_bucket = first_input.get('assetRootBucket') or first_input.get('bucket') or ""
+        root_key = first_input.get('assetRootS3Key') or ""
+        input_prefix = resolve_input_asset_prefix(resolved)
+        # The run reads the whole asset, so the files of assets stored inside it must be left out: fail
+        # before the GPU job is queued when they cannot be listed.
+        nested_error = nested_locations_error(
+            input_prefix, root_bucket, root_key, nested_locations_of_root(manifest, root_bucket, root_key))
+        if nested_error:
+            raise Exception(nested_error)
 
         # Source input configuration (3rd priority) and asset metadata (2nd priority) from S3,
         # falling back to inline payload fields for the legacy/transition path.
@@ -300,6 +426,12 @@ def lambda_handler(event, context):
                 f"Gr00t pipeline mode must be 'finetune' or 'evaluate', got '{mode}'.")
         logger.info(f"Gr00t pipeline mode: {mode}")
 
+        # The MERGED numGpus is checked against the GPUs a job reserves (#1840), inside the guarded region
+        # for the same reason as the base model below.
+        if "numGpus" in groot_config:
+            if validate_num_gpus(groot_config["numGpus"]) is None:
+                groot_config.pop("numGpus")
+
         # The MERGED baseModelPath is what the container loads, whichever source supplied it, so the
         # allowlist check runs here — inside the guarded region, so a rejection reaches
         # send_task_failure below rather than leaving the workflow task waiting on its token. A blank
@@ -316,7 +448,7 @@ def lambda_handler(event, context):
         executing_requestContext = data.get('executingRequestContext', '')
 
         execute_pipeline(
-            resolve_input_asset_prefix(resolved),
+            input_prefix,
             resolved['outputS3AssetFilesPath'],
             resolved['outputS3AssetPreviewPath'],
             resolved['outputS3AssetMetadataPath'],
@@ -330,7 +462,12 @@ def lambda_handler(event, context):
             resolved['assetId'],
             resolved['databaseId'],
             groot_config,
-            mode
+            mode,
+            input_bucket_region=resolved['inputBucketRegion'],
+            output_bucket_region=resolved['outputBucketRegion'],
+            input_asset_root_bucket=root_bucket,
+            input_asset_root_s3_key=root_key,
+            input_manifest_s3_location=manifest_location,
         )
 
         return {

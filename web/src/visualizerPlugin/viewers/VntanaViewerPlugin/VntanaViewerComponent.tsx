@@ -5,9 +5,11 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { downloadAsset } from "../../../services/APIService";
+import { downloadFailureMessage } from "../../core/streamFailure";
 import { VntanaDependencyManager } from "./dependencies";
-import { VntanaViewerProps, VntanaViewerElement } from "./types/viewer.types";
+import { VntanaViewerProps, VntanaViewerElement, VntanaErrorEvent } from "./types/viewer.types";
 import LoadingSpinner from "../../components/LoadingSpinner";
+import "./VntanaViewerComponent.css";
 
 const VntanaViewerComponent: React.FC<VntanaViewerProps> = ({
     assetId,
@@ -58,17 +60,10 @@ const VntanaViewerComponent: React.FC<VntanaViewerProps> = ({
                     setLoadingMessage("Creating viewer...");
                     const viewer = document.createElement("vntana-viewer") as VntanaViewerElement;
 
-                    // Set viewer properties for optimal visibility
-                    // Check file extension to determine which property to use
-                    const fileExtension = assetKey.toLowerCase().split(".").pop();
-                    if (fileExtension === "usdz") {
-                        viewer.usdzSrc = assetUrl;
-                        console.log("VNTANA Viewer: Loading USDZ file using usdzSrc");
-                    } else {
-                        // Default to src for GLB and other formats
-                        viewer.src = assetUrl;
-                        console.log("VNTANA Viewer: Loading file using src (GLB or other format)");
-                    }
+                    // Set viewer properties for optimal visibility. The entry in
+                    // addonViewerConfig.json offers this viewer for .glb only, so the file
+                    // always goes to `src`.
+                    viewer.src = assetUrl;
                     viewer.loading = "eager";
 
                     // Lighting settings
@@ -113,8 +108,13 @@ const VntanaViewerComponent: React.FC<VntanaViewerProps> = ({
                     });
 
                     viewer.addEventListener("error", (event: Event) => {
-                        const errorEvent = event as any;
-                        const errorMessage = errorEvent.detail?.message || "Failed to load model";
+                        const errorEvent = event as VntanaErrorEvent;
+                        // @vntana/viewer 3.x reports what failed in `detail.type`; keep reading
+                        // `detail.message` for any build that still sends one.
+                        const errorMessage =
+                            errorEvent.detail?.message ||
+                            errorEvent.detail?.type ||
+                            "Failed to load model";
                         console.error("VNTANA Viewer: Error loading model:", errorMessage);
                         setError(errorMessage);
                         setIsLoading(false);
@@ -200,9 +200,8 @@ const VntanaViewerComponent: React.FC<VntanaViewerProps> = ({
                         }, 500);
                     }
                 } else {
-                    console.error("VNTANA Viewer: Failed to download asset");
-                    setError("Failed to download asset");
-                    setIsLoading(false);
+                    // A refused download names why, from the API's answer (#1211, D166).
+                    throw new Error(downloadFailureMessage(response, "Failed to download asset"));
                 }
             } catch (error) {
                 console.error("VNTANA Viewer: Initialization error:", error);

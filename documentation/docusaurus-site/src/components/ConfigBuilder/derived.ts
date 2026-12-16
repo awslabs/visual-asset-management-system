@@ -6,28 +6,36 @@
 /**
  * Derived-state engine.
  *
- * `getConfig()` does not rewrite the operator's configuration to satisfy a
- * constraint. Where a feature combination is invalid it rejects the configuration
- * and names the offending fields, so a change in deployment topology is never made
- * on the operator's behalf without their seeing it. The builder mirrors that
- * posture: it derives nothing, and every such constraint surfaces as a validation
- * error instead (see `validation.ts`).
+ * `getConfig()` rejects an invalid feature combination and names the offending fields rather than
+ * rewriting the operator's configuration, so a change in deployment topology is never made on the
+ * operator's behalf without their seeing it. Those rejections surface here as validation errors (see
+ * `validation.ts`), and the VPC requirement is the worked example.
  *
- * `applyDerived()` is therefore a pass-through. It is kept because
- * `ConfigBuilder.commitConfig()` funnels every field edit through it, which is the
- * single place a `getConfig()` auto-mutation would be mirrored if one existed.
- * Anything added here must correspond to an assignment `getConfig()` actually
- * performs on the operator's config — see the sync steps in the component README.
+ * `applyDerived()` carries the assignments `getConfig()` does make. Each one corresponds to a
+ * normalization `getConfig()` performs, quoted by its warning text; an add-on's normalizations live
+ * in its module under `addon/`, which `applyAddonDerived()` runs. Anything added must correspond to an
+ * assignment `getConfig()` actually performs on the operator's config, and a normalization
+ * `getConfig()` stops performing has to be deleted here — see the sync steps in the component README.
+ * `ConfigBuilder.commitConfig()` funnels every field edit through it and shows the forced fields to
+ * the user.
  *
- * The GovCloud CloudFront/Location constraints are not applied here either: they
- * are hard errors in `getConfig()`, and flipping the operator's front-end choice
- * would be fighting them. They surface as validation errors, alongside the
- * user-initiated "Apply GovCloud-safe defaults" action in the UI, which is
- * `applyGovCloudSafeDefaults()` below.
+ * The GovCloud CloudFront/Location constraints are not applied here: they are hard errors in
+ * `getConfig()`, and flipping the operator's front-end choice would be fighting them. They surface as
+ * validation errors, alongside the user-initiated "Apply GovCloud-safe defaults" action in the UI,
+ * which is `applyGovCloudSafeDefaults()` below.
+ *
+ * The asset layout default (`{databaseId}/{assetId}` for a new registration, #1979) is not an assignment:
+ * `getConfig()` leaves `assetLayout` unset and resolves it per registration (`assetLayoutOf`), because a
+ * layout written into the configuration counts as the operator's choice. So nothing is applied here.
  */
 
 import type { ConfigShape, DerivedChange } from "./types";
-import { setByPath } from "./pathUtils";
+import { getByPath, setByPath } from "./pathUtils";
+import { applyAddonDerived } from "./addon";
+import {
+    SYSTEM_GENAI_DEFAULT_TEMPERATURE,
+    bedrockModelRejectsTemperature,
+} from "./fields/bedrockModelFormats";
 
 export interface DerivedResult {
     config: ConfigShape;
@@ -35,12 +43,45 @@ export interface DerivedResult {
 }
 
 /**
- * Apply implied state. Returns the config plus the list of fields that were forced,
- * for visible "auto-adjusted" feedback in the UI. Idempotent, and currently forces
- * nothing, so `changes` is always empty.
+ * Apply implied state. Returns the config plus the list of fields that were forced, for visible
+ * "auto-adjusted" feedback in the UI. Idempotent; the input is not mutated.
  */
 export function applyDerived(input: ConfigShape): DerivedResult {
-    return { config: input, changes: [] };
+    const changes: DerivedChange[] = [];
+    let config = applySystemGenAiTemperatureDefault(input, changes);
+    config = applyAddonDerived(config, changes);
+    return { config, changes };
+}
+
+/**
+ * getConfig() resolves an absent `bedrockModels.inference.temperature` to null (none sent) when the
+ * analysis or text model refuses a temperature (`BEDROCK_MODELS_WITHOUT_TEMPERATURE`), and 0.2
+ * otherwise. The builder has no absent state for the field: each preset carries the 0.2 default, and a
+ * cleared field is "". So when such a model is chosen and the field still holds one of those two, the
+ * builder writes the null getConfig() would resolve. Any other number is the operator's own and is kept;
+ * getConfig() refuses it, and validation.ts flags it (`system-genai-temperature-refused-by-model`).
+ */
+function applySystemGenAiTemperatureDefault(
+    config: ConfigShape,
+    changes: DerivedChange[]
+): ConfigShape {
+    const models = "app.pipelines.useSystemGenAiMetadata.bedrockModels";
+    const temperature = getByPath(config, `${models}.inference.temperature`);
+    if (temperature !== SYSTEM_GENAI_DEFAULT_TEMPERATURE && temperature !== "") return config;
+    const refusing = ["analysisModelId", "textModelId"].find((field) =>
+        bedrockModelRejectsTemperature(getByPath(config, `${models}.${field}`))
+    );
+    if (!refusing) return config;
+    changes.push({
+        path: `${models}.inference.temperature`,
+        to: null,
+        reason: `bedrockModels.${refusing} names a model that refuses a temperature, so none is sent (getConfig() resolves an absent temperature the same way).`,
+    });
+    return setByPath(
+        config,
+        "app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature",
+        null
+    );
 }
 
 /**

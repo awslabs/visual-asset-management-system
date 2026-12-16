@@ -165,6 +165,7 @@ def _wire(m, s3_attr, record, api_allowed=True, object_allowed=True):
     m.get_default_bucket_details = MagicMock(return_value={
         "bucketId": "bucket-1", "bucketName": "test-bucket", "baseAssetsPrefix": "",
     })
+    m.check_quarantine_block = MagicMock()
     m.validateUnallowedFileExtensionAndContentType = MagicMock(return_value=True)
     for name in ("log_file_download", "log_file_download_bulk", "log_file_download_streamed"):
         if hasattr(m, name):
@@ -205,13 +206,14 @@ class TestRefusedCaller:
     @pytest.mark.parametrize("record_kind", sorted(RECORDS))
     def test_refused_caller_gets_the_generic_403_whatever_the_asset_state(
             self, surface, file_name, s3_attr, event_factory, record_kind, tier):
-        response, body, s3, _enforcer, _m = _call(
+        response, body, s3, _enforcer, m = _call(
             file_name, s3_attr, event_factory, record_kind, **_refused_by(tier))
         assert response["statusCode"] == 403
         assert body == _NOT_AUTHORIZED
         s3.get_object.assert_not_called()
         s3.head_object.assert_not_called()
         s3.generate_presigned_url.assert_not_called()
+        m.check_quarantine_block.assert_not_called()
 
     def test_a_missing_asset_is_decided_on_the_request_ids(
             self, surface, file_name, s3_attr, event_factory):

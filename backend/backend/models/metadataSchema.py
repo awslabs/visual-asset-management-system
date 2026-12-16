@@ -9,6 +9,7 @@ from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, va
 from enum import Enum
 import json
 from customLogging.logger import safeLogger
+from common.validators import trim_name
 from models.metadata import (
     MetadataValueType,
     validate_metadata_value_common,
@@ -17,7 +18,7 @@ from models.metadata import (
     MAX_PAGINATION_TOKEN_LENGTH,
 )
 
-logger = safeLogger(service_name="MetadataSchemaModels")
+logger = safeLogger()
 
 #######################
 # Request Bounds
@@ -105,7 +106,7 @@ class MetadataSchemaFieldModel(BaseModel, extra='ignore'):
             return v.lower()
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_field_definition(cls, values):
         """Validate field definition constraints"""
         from common.validators import validate
@@ -157,7 +158,7 @@ class MetadataSchemaFieldsModel(BaseModel, extra='ignore'):
     """Container for metadata schema fields"""
     fields: List[MetadataSchemaFieldModel] = Field(..., min_items=1, max_items=MAX_SCHEMA_FIELDS, description="Array of field definitions")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_unique_field_names(cls, values):
         """Ensure all field names are unique"""
         # Validate min_length constraint
@@ -210,7 +211,7 @@ class GetMetadataSchemasRequestModel(BaseModel, extra='ignore'):
             return v
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate databaseId if provided"""
         if values.get('databaseId'):
@@ -237,6 +238,9 @@ class CreateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
     fields: MetadataSchemaFieldsModel = Field(..., description="Field definitions")
     enabled: bool = Field(default=True, description="Whether schema is enabled")
 
+    # Trimmed before validation, so 'Name' and 'Name ' are one name for the uniqueness check.
+    _trim_names = validator('schemaName', pre=True, allow_reuse=True)(trim_name)
+
     @validator('metadataSchemaEntityType', pre=True)
     def normalize_entity_type(cls, v):
         """Accept case-insensitive input and map to correct camelCase enum value"""
@@ -257,7 +261,7 @@ class CreateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
             return v
         return v
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate schema constraints"""
         from common.validators import validate
@@ -293,9 +297,14 @@ class CreateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
             # Validate format (comma-delimited extensions)
             _validate_file_extension_list(values.get('fileKeyTypeRestriction'))
         
-        # For fileAttribute entity type, validate that all fields are STRING type
+        # For fileAttribute entity type, validate that all fields are STRING type.
+        # Guard None: when `fields` fails nested validation, pydantic v1 still runs
+        # this root_validator with fields=None and would otherwise raise AttributeError → 500.
         if values.get('metadataSchemaEntityType') == MetadataSchemaEntityType.FILE_ATTRIBUTE:
-            for field in values.get('fields').fields:
+            fields_model = values.get('fields')
+            if fields_model is None:
+                raise ValueError("fields is required")
+            for field in fields_model.fields:
                 if field.metadataFieldValueType != MetadataValueType.STRING:
                     raise ValueError("fileAttribute schemas support only the 'string' metadataFieldValueType")
         
@@ -310,7 +319,10 @@ class UpdateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
     fields: Optional[MetadataSchemaFieldsModel] = Field(None, description="Field definitions")
     enabled: Optional[bool] = Field(None, description="Whether schema is enabled")
 
-    @root_validator
+    # Trimmed before validation, as on create.
+    _trim_names = validator('schemaName', pre=True, allow_reuse=True)(trim_name)
+
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         """Validate update constraints"""
         from common.validators import validate

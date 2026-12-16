@@ -157,7 +157,7 @@ class TestInitializeUploadResolvedKeyLength:
             with pytest.raises(uf.VAMSGeneralErrorResponse) as err:
                 uf.initialize_upload(_upload_request(SHORT_FILE_KEY, LONG_FILE_KEY), CLAIMS)
 
-        assert str(err.value) == "VAMS General Error: " + _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
+        assert err.value.user_message == _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
         mock_s3.create_multipart_upload.assert_not_called()
         mock_s3.abort_multipart_upload.assert_not_called()
 
@@ -179,7 +179,7 @@ class TestInitializeUploadResolvedKeyLength:
             with pytest.raises(uf.VAMSGeneralErrorResponse) as err:
                 uf.initialize_upload(_upload_request(TEMP_ONLY_FILE_KEY), CLAIMS)
 
-        assert str(err.value) == "VAMS General Error: " + _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
+        assert err.value.user_message == _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
         mock_s3.create_multipart_upload.assert_not_called()
 
     def test_the_guard_measures_bytes_not_characters(self):
@@ -187,7 +187,7 @@ class TestInitializeUploadResolvedKeyLength:
             with pytest.raises(uf.VAMSGeneralErrorResponse) as err:
                 uf.initialize_upload(_upload_request(SHORT_FILE_KEY, MULTIBYTE_FILE_KEY), CLAIMS)
 
-        assert str(err.value) == "VAMS General Error: " + _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
+        assert err.value.user_message == _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
         mock_s3.create_multipart_upload.assert_not_called()
 
     def test_a_short_key_at_the_same_base_still_initializes(self):
@@ -212,7 +212,7 @@ class TestInitializeUploadResolvedKeyLength:
             with pytest.raises(uf.VAMSGeneralErrorResponse) as err:
                 uf.initialize_upload(_upload_request(SHORT_FILE_KEY, OLD_BOUND_FILE_KEY), CLAIMS)
 
-        assert str(err.value) == "VAMS General Error: " + _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
+        assert err.value.user_message == _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
         _assert_not_echoed(str(err.value), OLD_BOUND_FILE_KEY)
         mock_s3.create_multipart_upload.assert_not_called()
 
@@ -221,7 +221,7 @@ class TestInitializeUploadResolvedKeyLength:
             with pytest.raises(uf.VAMSGeneralErrorResponse) as err:
                 uf.initialize_upload(_upload_request(OVER_BOUND_FILE_KEY), CLAIMS)
 
-        assert str(err.value) == "VAMS General Error: " + _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
+        assert err.value.user_message == _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
         mock_s3.create_multipart_upload.assert_not_called()
 
     def test_a_final_key_at_the_per_upload_staging_bound_initializes(self):
@@ -255,7 +255,7 @@ class TestInitializeUploadResolvedKeyLength:
         assert response.uploadId
         assert created, "no multipart upload was created"
         assert all(len(key.encode("utf-8")) == S3_KEY_LIMIT_BYTES for key in created)
-        assert str(err.value) == "VAMS General Error: " + _upload_message(993)
+        assert err.value.user_message == _upload_message(993)
         _assert_not_echoed(str(err.value), over_bound)
 
     def test_the_bound_is_measured_in_bytes(self):
@@ -268,7 +268,7 @@ class TestInitializeUploadResolvedKeyLength:
             with pytest.raises(uf.VAMSGeneralErrorResponse) as err:
                 uf.initialize_upload(_upload_request(key), CLAIMS)
 
-        assert str(err.value) == "VAMS General Error: " + _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
+        assert err.value.user_message == _upload_message(MAX_UPLOAD_FINAL_KEY_BYTES)
         mock_s3.create_multipart_upload.assert_not_called()
 
 
@@ -295,6 +295,8 @@ def _wire_file_ops(monkeypatch):
     are in play. Returns (module, s3 client mock)."""
     af = asset_files._load_asset_files()
     mock_s3 = MagicMock()
+    # No other asset's location lies inside or at this asset's (the nested-location lookup is not under test)
+    monkeypatch.setattr(af, "nested_locations_for", lambda *args, **kwargs: af.NestedLocations(""))
     monkeypatch.setattr(af, "get_asset_with_permissions",
                         lambda databaseId, assetId, op, claims: _file_ops_asset())
     monkeypatch.setattr(af, "get_asset_s3_location", lambda asset: (BUCKET, ASSET_BASE_KEY))

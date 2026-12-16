@@ -331,7 +331,55 @@ describe("selectionErrorsFor", () => {
         expect(errors.some((e) => e.includes('Pipeline "conv"'))).toBe(true);
     });
 
+    it("judges a preset selection against the first step only (#715)", () => {
+        // obj -> glb conversion, then a glb-only step: the obj preset runs; the later step receives
+        // the glb when the run reaches it.
+        const chain: Workflow = {
+            ...CONVERT,
+            specifiedPipelines: [
+                { pipelineDatabaseId: "GLOBAL", pipelineId: "objToGlb" },
+                { pipelineDatabaseId: "GLOBAL", pipelineId: "glbOnly" },
+            ],
+        };
+        const pipelines: Record<string, Pipeline> = {
+            "GLOBAL:objToGlb": {
+                ...PIPELINES["GLOBAL:conv"],
+                pipelineId: "objToGlb",
+                systemConfig: { inputFileFilters: { allow: ["*.obj"] } },
+            } as Pipeline,
+            "GLOBAL:glbOnly": {
+                ...PIPELINES["GLOBAL:conv"],
+                pipelineId: "glbOnly",
+                systemConfig: { inputFileFilters: { allow: ["*.glb"] } },
+            } as Pipeline,
+        };
+        expect(
+            selectionErrorsFor(chain, pipelines, [
+                { databaseId: "db1", assetId: "a1", relativeFileKey: "/model.obj" },
+            ])
+        ).toEqual([]);
+    });
+
     it("keys a workflow by database and id", () => {
         expect(workflowKey(CONVERT)).toBe("db1:wf1");
+    });
+
+    it("says the list is loading rather than that no workflows are available", () => {
+        renderPicker({ workflows: [], loading: true });
+        expect(screen.getByText("Loading workflows…")).toBeInTheDocument();
+        expect(screen.queryByText("No workflows available.")).not.toBeInTheDocument();
+    });
+
+    it("says the list could not be loaded and offers Retry", async () => {
+        const onRetry = jest.fn();
+        renderPicker({ workflows: [], loadFailed: true, onRetry });
+        expect(screen.getByText("Workflows could not be loaded.")).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+        expect(onRetry).toHaveBeenCalled();
+    });
+
+    it("still says no workflows are available once the list loaded empty", () => {
+        renderPicker({ workflows: [] });
+        expect(screen.getByText("No workflows available.")).toBeInTheDocument();
     });
 });

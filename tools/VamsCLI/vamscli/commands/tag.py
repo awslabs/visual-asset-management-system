@@ -408,6 +408,9 @@ def delete(ctx: click.Context, tag_name: str, confirm: bool, database_id: Option
         
         return result
         
+    except InvalidTagDataError as e:
+        output_error(e, json_output, error_type="Invalid Tag Data")
+        raise click.ClickException(str(e))
     except TagNotFoundError as e:
         output_error(
             e,

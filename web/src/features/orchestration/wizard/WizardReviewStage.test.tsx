@@ -424,10 +424,10 @@ describe("WizardReviewStage inputs at scale", () => {
             { databaseId: "db1", assetId: "a", relativeFileKey: "/" },
         ]);
         expect(screen.getByTestId("review-input-count")).toHaveTextContent(
-            "2 files across 1 asset"
+            "1 file, 1 whole asset (all files) across 1 asset"
         );
         expect(screen.getByText("db1 / a / /x.glb (vv9)")).toBeInTheDocument();
-        expect(screen.getByText("db1 / a / /")).toBeInTheDocument();
+        expect(screen.getByText("db1 / a / Whole asset (all files)")).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
         // One asset: no per-asset breakdown to add to the count.
         expect(screen.queryByText(/— 2 files/)).not.toBeInTheDocument();

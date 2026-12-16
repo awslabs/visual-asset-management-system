@@ -7,7 +7,7 @@ import jwt as pyjwt
 
 oauth2_routes = Blueprint('oauth', __name__)
 
-jwt_secret = 'secret'  # pragma: allowlist secret
+jwt_secret = 'secret'  # pragma: allowlist secret - signing key of the local mock sign-in server, not a deployed secret
 
 @oauth2_routes.after_request
 def after_request(response):
@@ -27,7 +27,7 @@ def authorize():
   code_challenges[request.args.get('code_challenge')] = 'n/a'
   print('code_challenges', code_challenges)
 
-  return redirect(f'/login?{request.query_string.decode()}') # nosemgrep: open-redirect
+  return redirect(f'/login?{request.query_string.decode()}') # nosemgrep: open-redirect -- fixed same-origin target /login, only the query string is passed on; local mock sign-in server run by hand, never deployed
 
 @oauth2_routes.route('/login', methods=['GET'])
 def loginForm():
@@ -165,9 +165,10 @@ def wellKnown():
 
 if __name__ == '__main__':
   app = Flask(__name__, template_folder='localDev_oauth2_templates')
-  app.secret_key = 'development'  # pragma: allowlist secret
+  app.secret_key = 'development'  # pragma: allowlist secret - session key of the local mock sign-in server, not a deployed secret
   app.register_blueprint(oauth2_routes)
-  # Local-development server only: run by hand under __main__, never packaged or deployed; 0.0.0.0
-  # and debug=True are intentional for the dev loop (bandit B201 already annotated).
-  # nosemgrep: python.flask.security.audit.app-run-param-config.avoid_app_run_with_bad_host, python.flask.security.audit.debug-enabled.debug-enabled
-  app.run(debug=True, port=9031, ssl_context='adhoc', host='0.0.0.0') # nosec B201
+  # Local-development server only: run by hand under __main__, never packaged or deployed. It listens on
+  # 127.0.0.1 only; from another machine, use an SSH tunnel (ssh -L 9031:127.0.0.1:9031 <host>).
+  # debug=True is intentional for the dev loop.
+  # nosemgrep: python.flask.security.audit.debug-enabled.debug-enabled -- local mock sign-in server run by hand and listening on 127.0.0.1 only; the debugger is for the dev loop
+  app.run(debug=True, port=9031, ssl_context='adhoc', host='127.0.0.1') # nosec B201 - local mock sign-in server run by hand under __main__, listening on 127.0.0.1 only

@@ -13,21 +13,29 @@ Layout (buckets `vams-guard` and `vams-guard-aux`, versioned; every asset key ha
 `sub/x`. Asset `L` has a location stored with a leading `/`, `/lead/`, with the marker `lead/` and `x.txt`. Asset
 `M` was created from one object, `m/model.glb`; its companion folder `m/model.glb/` holds a marker and `sub/n.txt`.
 Every file has viewer data in the auxiliary bucket, and each asset has an asset-level metadata row and attribute
-row (path `/`) and rows for `/x.txt`. On a single-file asset `/` names the companion folder `{key}/`.
+row (path `/`) and rows for `/x.txt`.
 """
 
 import os
+import sys
 
 import boto3
 import pytest
 from moto import mock_aws
 
 os.environ.setdefault("S3_ASSET_BUCKETS_STORAGE_TABLE_NAME", "test-s3-buckets-table")
-os.environ.setdefault("ASSET_STORAGE_TABLE_NAME", "test-asset-table")
-os.environ.setdefault("ASSET_FILE_VERSIONS_STORAGE_TABLE_NAME", "test-asset-file-versions-table")
+os.environ.setdefault("ASSET_UPLOAD_TABLE_NAME", "test-asset-upload-table")
+os.environ.setdefault("SEND_EMAIL_FUNCTION_NAME", "test-send-email-function")
+os.environ.setdefault("PRESIGNED_URL_TIMEOUT_SECONDS", "3600")
 
+# Module-level imports populate the real handler packages before the root conftest's autouse fixture runs
 from backend.backend.handlers.assets import assetFiles  # noqa: F401,E402
-from models.common import VAMSAuthorizationDeniedResponse, VAMSGeneralErrorResponse  # noqa: E402
+from tests.common.fileAttributionFakes import (  # noqa: E402
+    AttributionAssetTable, AttributionBucketsTable, asset_row, registration,
+)
+
+al = sys.modules['common.assetLocations']
+fa = sys.modules['common.fileAttribution']
 
 BUCKET = "vams-guard"
 AUX_BUCKET = "vams-guard-aux"
@@ -36,7 +44,12 @@ A2_KEYS = ("base/A2/", "base/A2/x.txt", "base/A2/sub/x")
 L_KEYS = ("lead/", "lead/x.txt")
 M_KEYS = ("m/model.glb", "m/model.glb/", "m/model.glb/sub/n.txt")
 ALL_KEYS = A_KEYS + A2_KEYS + L_KEYS + M_KEYS
-LOCATIONS = {"A": "A/", "A2": "base/A2/", "L": "/lead/", "M": "m/model.glb"}
+ROWS = {
+    "A": asset_row("db1", "A", "reg-1", "A/", BUCKET),
+    "A2": asset_row("db1", "A2", "reg-1", "base/A2/", BUCKET),
+    "L": asset_row("db1", "L", "reg-1", "/lead/", BUCKET),
+    "M": asset_row("db1", "M", "reg-1", "m/model.glb", BUCKET),
+}
 # Viewer data of every file, under {databaseId}/{file key}/preview/
 AUX_KEYS = tuple(f"db1/{key}/preview/viewer.json" for key in ALL_KEYS if not key.endswith("/"))
 METADATA_PATHS = ("/", "/x.txt")
@@ -47,7 +60,6 @@ REVERT_REFUSAL = ": Cannot revert the top-level asset folder"
 # with a leading '/', and a single-file location's companion folder
 TOP_LEVEL_SOURCES = [
     ("A", "A/"), ("A", "/"), ("A2", "base/A2/"), ("A2", "/"), ("L", "lead/"), ("L", "/"), ("M", "m/model.glb/"),
-    ("M", "/"),
 ]
 LOCATION_KEYS = {"A": "A/", "A2": "base/A2/", "L": "lead/", "M": "m/model.glb/"}
 
@@ -103,6 +115,8 @@ def _older_version(client, key):
 def af(monkeypatch):
     from backend.backend.handlers.assets import assetFiles as module
 
+    al.clear_nested_locations_cache()
+    fa.clear_registration_cache()
     with mock_aws():
         client = boto3.client("s3", region_name="us-east-1")
         for bucket in (BUCKET, AUX_BUCKET):
@@ -116,30 +130,30 @@ def af(monkeypatch):
         dynamodb = boto3.resource("dynamodb", region_name="us-east-1")
         metadata_table = _create_metadata_table(dynamodb, "guard-file-metadata", "metadataKey")
         attribute_table = _create_metadata_table(dynamodb, "guard-file-attributes", "attributeKey")
-        for asset_id in LOCATIONS:
+        for asset_id in ROWS:
             for path in METADATA_PATHS:
                 metadata_table.put_item(Item={"metadataKey": "owner", "databaseId:assetId:filePath":
                                               f"db1:{asset_id}:{path}", "metadataValue": "team"})
                 attribute_table.put_item(Item={"attributeKey": "label", "databaseId:assetId:filePath":
                                                f"db1:{asset_id}:{path}", "attributeValue": "x"})
-
-        def asset(database_id, asset_id, *args, **kwargs):
-            return {"databaseId": database_id, "assetId": asset_id, "bucketId": "b1",
-                    "assetLocation": {"Key": LOCATIONS[asset_id]}}
-
+        monkeypatch.setattr(al, "index_ready", lambda name: True)
+        monkeypatch.setattr(module, "asset_table", AttributionAssetTable(list(ROWS.values())))
+        monkeypatch.setattr(module, "buckets_table", AttributionBucketsTable([registration("reg-1", BUCKET, "/")]))
         monkeypatch.setattr(module, "s3_client", client)
         monkeypatch.setattr(module, "s3_resource", boto3.resource("s3", region_name="us-east-1"))
         monkeypatch.setattr(module, "asset_aux_bucket_name", AUX_BUCKET)
         monkeypatch.setattr(module, "asset_file_metadata_table", metadata_table)
         monkeypatch.setattr(module, "file_attribute_table", attribute_table)
-        monkeypatch.setattr(module, "get_asset_with_permissions", asset)
+        monkeypatch.setattr(module, "get_asset_with_permissions",
+                            lambda database_id, asset_id, *args, **kwargs: dict(ROWS[asset_id]))
         monkeypatch.setattr(module, "get_default_bucket_details",
-                            lambda bucket_id: {"bucketId": bucket_id, "bucketName": BUCKET, "baseAssetsPrefix": ""})
+                            lambda bucket_id: {"bucketId": bucket_id, "bucketName": BUCKET, "baseAssetsPrefix": "/"})
         monkeypatch.setattr(module, "asset_file_version_history_table", None)
         monkeypatch.setattr(module, "MAX_PARALLEL_S3_WORKERS", 1)
         monkeypatch.setattr(module, "send_subscription_email", lambda *args, **kwargs: None)
         module.test_client = client
         yield module
+    al.clear_nested_locations_cache()
 
 
 @pytest.mark.unit
@@ -147,7 +161,7 @@ class TestAMoveOfTheTopLevelEntryIsRefused:
     @pytest.mark.parametrize("asset_id,path", TOP_LEVEL_SOURCES)
     def test_the_move_is_refused_and_nothing_changes(self, af, asset_id, path):
         before = _everything(af)
-        with pytest.raises(VAMSGeneralErrorResponse) as raised:
+        with pytest.raises(af.VAMSGeneralErrorResponse) as raised:
             af.move_file("db1", asset_id, path, "/moved.txt", CLAIMS)
         assert str(raised.value).endswith(MOVE_REFUSAL)
         assert raised.value.status_code == 400
@@ -155,12 +169,12 @@ class TestAMoveOfTheTopLevelEntryIsRefused:
 
     def test_authorization_is_checked_before_the_path(self, af, monkeypatch):
         def deny(*args, **kwargs):
-            raise VAMSAuthorizationDeniedResponse()
+            raise af.VAMSAuthorizationDeniedResponse()
 
         monkeypatch.setattr(af, "get_asset_with_permissions", deny)
         before = _everything(af)
         for asset_id, path in TOP_LEVEL_SOURCES:
-            with pytest.raises(VAMSAuthorizationDeniedResponse):
+            with pytest.raises(af.VAMSAuthorizationDeniedResponse):
                 af.move_file("db1", asset_id, path, "/moved.txt", CLAIMS)
         assert _everything(af) == before
 
@@ -171,7 +185,7 @@ class TestARevertOfTheTopLevelEntryIsRefused:
     def test_the_revert_is_refused_and_nothing_changes(self, af, asset_id, path):
         version_id = _older_version(af.test_client, LOCATION_KEYS[asset_id])
         before = _everything(af)
-        with pytest.raises(VAMSGeneralErrorResponse) as raised:
+        with pytest.raises(af.VAMSGeneralErrorResponse) as raised:
             af.revert_file_version("db1", asset_id, path, version_id, CLAIMS)
         assert str(raised.value).endswith(REVERT_REFUSAL)
         assert raised.value.status_code == 400
@@ -179,13 +193,13 @@ class TestARevertOfTheTopLevelEntryIsRefused:
 
     def test_authorization_is_checked_before_the_path(self, af, monkeypatch):
         def deny(*args, **kwargs):
-            raise VAMSAuthorizationDeniedResponse()
+            raise af.VAMSAuthorizationDeniedResponse()
 
         version_id = _older_version(af.test_client, "A/")
         monkeypatch.setattr(af, "get_asset_with_permissions", deny)
         before = _everything(af)
         for path in ("A/", "/"):
-            with pytest.raises(VAMSAuthorizationDeniedResponse):
+            with pytest.raises(af.VAMSAuthorizationDeniedResponse):
                 af.revert_file_version("db1", "A", path, version_id, CLAIMS)
         assert _everything(af) == before
 

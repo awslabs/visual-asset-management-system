@@ -1,0 +1,48 @@
+{
+    "metadata": {
+        "name": "Data Classification Schema",
+        "description": "Requires classification, handling-instruction and data-steward metadata on every asset, and records dissemination markings. It checks that the fields are present, not their values.",
+        "version": "2.0.0"
+    },
+    "schemaName": "data-classification",
+    "description": "Checks that classification, handling-instruction and data-steward metadata are present, and records whether dissemination markings are. The values are not checked.",
+    "schemaBody": {
+        "schemaFormat": "vams-rules-v1",
+        "rules": {
+            "classification-labels": {
+                "ruleType": "metadata",
+                "enforcement": "quarantine",
+                "metadataSchemaRef": {
+                    "schemaName": "defaultAsset"
+                },
+                "checks": [
+                    {
+                        "name": "classification-fields-present",
+                        "description": "The asset carries a security classification level, handling instructions and an accountable data steward.",
+                        "validateRequired": true,
+                        "validateTypes": true,
+                        "additionalRequiredFields": [
+                            "classification",
+                            "handling_instructions",
+                            "data_steward"
+                        ]
+                    }
+                ]
+            },
+            "dissemination-markings": {
+                "ruleType": "metadata",
+                "enforcement": "inform",
+                "metadataSchemaRef": {
+                    "schemaName": "defaultAsset"
+                },
+                "checks": [
+                    {
+                        "name": "dissemination-controls-recorded",
+                        "description": "Dissemination control markings and the originating agency are recorded.",
+                        "additionalRequiredFields": ["dissemination_controls", "originating_agency"]
+                    }
+                ]
+            }
+        }
+    }
+}

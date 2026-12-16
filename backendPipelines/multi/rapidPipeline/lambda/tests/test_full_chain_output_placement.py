@@ -286,29 +286,22 @@ class TestTheIdentifiersSurviveEveryHop(_Chain):
         """Hop 1. This is the hop that shipped inert: the invoke payload is an explicit key list, and
         for three waves it named neither identifier, so nothing downstream could forward one."""
         run = self.run("/parts/housing/model.obj")
-        assert run.invoke_payload["inputManifestS3Location"] == MANIFEST_LOCATION
+        assert run.invoke_payload["inputRelativePath"] == "/parts/housing/model.obj"
         assert run.invoke_payload["assetId"] == ASSET_ID
 
     def test_open_pipeline_forwards_the_same_values_it_was_handed(self):
         """Hop 2. Compared against hop 1's payload rather than the constant, so a rename on either
         side of the hop fails here instead of silently resolving to no subdirectory."""
         run = self.run("/parts/housing/model.obj")
-        assert run.sfn_input["inputManifestS3Location"] == \
-            run.invoke_payload["inputManifestS3Location"]
+        assert run.sfn_input["inputRelativePath"] == run.invoke_payload["inputRelativePath"]
         assert run.sfn_input["assetId"] == run.invoke_payload["assetId"]
 
-    def test_construct_pipeline_reads_them_through_its_own_accessor(self):
-        """Hop 3. Read back through ``manifestHelper.manifest_location`` -- the function
-        constructPipeline itself calls -- so the assertion tracks the reader, not the key name."""
+    def test_construct_pipeline_never_reads_the_manifest(self):
+        """Hop 3. The relative path arrives on the state input, so the state makes no manifest read
+        (a failed read there has no catch and used to be swallowed)."""
         run = self.run("/parts/housing/model.obj")
-        assert mh.manifest_location(run.sfn_input) == run.invoke_payload["inputManifestS3Location"]
         assert run.sfn_input.get("assetId") == run.invoke_payload["assetId"]
-
-    def test_construct_pipeline_actually_fetched_the_manifest_it_was_handed(self):
-        """The pointer was not merely present: the object it names is the one read, so the
-        subdirectory below comes from the threaded value rather than from a coincidence."""
-        run = self.run("/parts/housing/model.obj")
-        assert f"{EXECUTION_INPUTS}manifest.json" in run.fetched_keys, run.fetched_keys
+        assert f"{EXECUTION_INPUTS}manifest.json" not in run.fetched_keys, run.fetched_keys
 
     def test_the_threaded_values_place_the_output(self):
         """The payoff: the end of the chain is the composed key, asserted exactly."""

@@ -1,72 +1,92 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pin collision-safe SNS topic naming for asset IDs."""
+"""Pin collision-free SNS topic naming for asset topics."""
 
 import hashlib
 import importlib
+import re
 
 import pytest
 
 snsTopicNames = importlib.import_module("common.snsTopicNames")
 
+MARKER = "/vams-core-us-east-1/resourceNames"
+OTHER_MARKER = "/vams-other-us-east-1/resourceNames"
 
-def _digest(asset_id: str) -> str:
-    return hashlib.sha256(asset_id.encode('utf-8')).hexdigest()[:16]
+
+def _digest(marker: str, database_id: str, asset_id: str) -> str:
+    def part(value: str) -> str:
+        return f"{len(value.encode('utf-8'))}:{value}"
+    material = "|".join(part(p) for p in (marker, database_id, asset_id))
+    return hashlib.sha256(material.encode('utf-8')).hexdigest()[:20]
+
+
+def _name(database_id, asset_id, marker=MARKER):
+    return snsTopicNames.asset_sns_topic_name(database_id, asset_id, marker)
 
 
 @pytest.mark.unit
 class TestAssetSnsTopicName:
-    def test_already_safe_id_includes_digest(self):
-        assert snsTopicNames.asset_sns_topic_name("db1", "asset_id-1") == (
-            f"AssetTopicdb1-asset_id-1-{_digest('asset_id-1')}")
+    def test_safe_ids_carry_the_digest(self):
+        assert _name("db1", "asset_id-1") == f"AssetTopicdb1-asset_id-1-{_digest(MARKER, 'db1', 'asset_id-1')}"
 
-    def test_disallowed_chars_replaced_and_digested(self):
-        assert snsTopicNames.asset_sns_topic_name("db1", "x-r.1") == (
-            f"AssetTopicdb1-x-r-1-{_digest('x-r.1')}")
+    def test_disallowed_characters_become_hyphens(self):
+        assert _name("db1", "x-r.1") == f"AssetTopicdb1-x-r-1-{_digest(MARKER, 'db1', 'x-r.1')}"
 
-    def test_colliding_sanitized_ids_are_distinct(self):
-        names = {
-            snsTopicNames.asset_sns_topic_name("db1", "a.b"),
-            snsTopicNames.asset_sns_topic_name("db1", "a-b"),
-            snsTopicNames.asset_sns_topic_name("db1", "a b"),
-        }
-        assert names == {
-            f"AssetTopicdb1-a-b-{_digest('a.b')}",
-            f"AssetTopicdb1-a-b-{_digest('a-b')}",
-            f"AssetTopicdb1-a-b-{_digest('a b')}",
-        }
+    def test_ids_that_differ_only_in_a_replaced_character_get_different_names(self):
+        names = {_name("db1", a) for a in ("a.b", "a-b", "a b")}
+        assert len(names) == 3
 
-    def test_name_stays_within_sns_limit(self):
-        asset_id = "a." + ("b" * 300)
-        name = snsTopicNames.asset_sns_topic_name("db1", asset_id)
+    def test_database_and_asset_ids_that_join_to_the_same_text_get_different_names(self):
+        assert _name("abc", "d-x") != _name("abc-d", "x")
+
+    def test_same_pair_in_two_deployments_gets_different_names(self):
+        assert _name("db1", "a1", MARKER) != _name("db1", "a1", OTHER_MARKER)
+
+    def test_marker_trailing_slash_is_ignored(self):
+        assert _name("db1", "a1", MARKER + "/") == _name("db1", "a1", MARKER)
+
+    def test_name_is_deterministic(self):
+        assert _name("db1", "a1") == _name("db1", "a1")
+
+    def test_long_periodic_asset_id_in_databases_that_differ_by_a_segment_gets_different_names(self):
+        asset_id = "d-" * 140
+        first = _name("abc", asset_id)
+        second = _name("abc-d", asset_id)
+        assert first != second
+        assert len(first) <= 256 and len(second) <= 256
+
+    @pytest.mark.parametrize("database_id,asset_id", [
+        ("db1", "a" * 300),
+        ("d" * 63, "x" * 256),
+        ("db1", "é" * 200),
+        ("db1", "a. b" * 100),
+    ])
+    def test_name_is_within_limit_and_charset_and_keeps_the_digest(self, database_id, asset_id):
+        name = _name(database_id, asset_id)
         assert len(name) <= snsTopicNames.SNS_TOPIC_NAME_MAX_LEN
-        assert name.startswith("AssetTopicdb1-")
-        assert name.endswith(_digest(asset_id))
-        assert all(c.isalnum() or c in "_-" for c in name)
+        assert re.fullmatch(r"AssetTopic[A-Za-z0-9_-]+", name)
+        assert name.endswith(f"-{_digest(MARKER, database_id, asset_id)}")
+        assert name.startswith(f"AssetTopic{database_id}-")
 
-    @pytest.mark.parametrize("digest_length", [10, 16])
-    def test_safe_id_matching_a_hashed_id_has_its_own_topic(self, digest_length):
-        asset_id = "a.b"
-        digest = hashlib.sha256(asset_id.encode('utf-8')).hexdigest()[:digest_length]
-        chosen_id = f"a-b-{digest}"
+    def test_long_ids_with_a_shared_prefix_keep_distinct_names(self):
+        first = _name("db1", "a" * 300 + "x")
+        second = _name("db1", "a" * 300 + "y")
+        assert first != second
+        assert len(first) == len(second) == 256
 
-        assert snsTopicNames.asset_sns_topic_name("db1", asset_id) != (
-            snsTopicNames.asset_sns_topic_name("db1", chosen_id))
+    def test_marker_comes_from_the_environment(self, monkeypatch):
+        monkeypatch.setenv("VAMS_RESOURCE_PARAM_PREFIX", MARKER + "/")
+        assert snsTopicNames.asset_sns_topic_name("db1", "a1") == _name("db1", "a1")
 
-    def test_long_safe_ids_with_shared_prefix_keep_distinct_digest_suffixes(self):
-        ids = ("a" * 243 + "x", "a" * 243 + "y")
-        names = [snsTopicNames.asset_sns_topic_name("db1", asset_id) for asset_id in ids]
+    @pytest.mark.parametrize("value", ["", "/"])
+    def test_missing_marker_raises(self, monkeypatch, value):
+        monkeypatch.setenv("VAMS_RESOURCE_PARAM_PREFIX", value)
+        with pytest.raises(ValueError):
+            snsTopicNames.asset_sns_topic_name("db1", "a1")
 
-        assert names[0] != names[1]
-        for asset_id, name in zip(ids, names):
-            assert len(name) == 256
-            assert name.endswith(f"-{_digest(asset_id)}")
-
-    def test_maximum_database_id_preserves_digest_at_the_limit(self):
-        asset_id = "x" * 256
-        name = snsTopicNames.asset_sns_topic_name("d" * 63, asset_id)
-
-        assert len(name) == 256
-        assert name.startswith(f"AssetTopic{'d' * 63}-")
-        assert name.endswith(f"-{_digest(asset_id)}")
+    def test_unset_marker_raises(self, monkeypatch):
+        monkeypatch.delenv("VAMS_RESOURCE_PARAM_PREFIX", raising=False)
+        with pytest.raises(ValueError):
+            snsTopicNames.asset_sns_topic_name("db1", "a1")

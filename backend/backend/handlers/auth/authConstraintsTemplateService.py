@@ -7,7 +7,7 @@ import boto3
 import json
 import re
 import uuid
-from datetime import datetime
+from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
@@ -24,7 +24,7 @@ from common.validators import validate
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_auth_changes
+from customLogging.auditLogging import log_auth_changes, audited_handler
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2, internal_error, success,
@@ -35,6 +35,7 @@ from models.roleConstraints import (
     ImportConstraintsTemplateRequestModel,
     ImportConstraintsTemplateResponseModel
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -179,22 +180,28 @@ def find_unreplaced_variables(constraints_data):
     return unreplaced
 
 
-def validate_constraint_role_exists(group_id):
-    """Validate that a role/group exists in the roles table
+class RoleLookupError(Exception):
+    """The roles table could not be read, so the role's existence is unknown."""
 
-    Args:
-        group_id: The role/group ID to validate
 
-    Returns:
-        True only when the lookup succeeds and the role exists; False when the role
-        is absent or the lookup could not be completed
+class TemplateRoleNotFound(Exception):
+    """The role named by the template does not exist."""
+
+
+def lookup_role_exists(group_id):
+    """Look up a role. True if present, False if confirmed absent.
+
+    Raises RoleLookupError when the lookup could not be completed, so an unknown answer is never
+    reported as either "present" or "absent".
     """
+    if roles_table is None:
+        raise RoleLookupError("roles table is not available")
     try:
         role_response = roles_table.get_item(Key={'roleName': group_id})
-        return 'Item' in role_response
     except Exception as e:
         logger.exception(f"Could not validate groupId '{group_id}': {e}")
-        return False
+        raise RoleLookupError(str(e)) from e
+    return 'Item' in role_response
 
 
 def _transform_to_denormalized_format(constraint_data):
@@ -221,10 +228,10 @@ def _transform_to_denormalized_format(constraint_data):
         'groupPermissions': json.dumps(constraint_data.get('groupPermissions', [])),
         'userPermissions': json.dumps(constraint_data.get('userPermissions', [])),
         # Metadata
-        'dateCreated': constraint_data.get('dateCreated', datetime.utcnow().isoformat()),
-        'dateModified': datetime.utcnow().isoformat(),
-        'createdBy': constraint_data.get('createdBy', 'SYSTEM_USER'),
-        'modifiedBy': constraint_data.get('modifiedBy', 'SYSTEM_USER'),
+        'dateCreated': constraint_data.get('dateCreated', utc_now().isoformat()),
+        'dateModified': utc_now().isoformat(),
+        'createdBy': constraint_data.get('createdBy', SYSTEM_USER_ID),
+        'modifiedBy': constraint_data.get('modifiedBy', SYSTEM_USER_ID),
     }
 
     # Create one item per UNIQUE groupId (not per permission)
@@ -275,8 +282,8 @@ def build_constraint_data(constraint, role_name, claims_and_roles):
         Dictionary in API constraint format ready for DynamoDB
     """
     constraint_id = str(uuid.uuid4())
-    now = datetime.utcnow().isoformat()
-    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else "SYSTEM_USER"
+    now = utc_now().isoformat()
+    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else SYSTEM_USER_ID
 
     # Map template groupPermissions to API format
     group_permissions = []
@@ -317,7 +324,7 @@ def import_template_constraints(template_data, claims_and_roles):
     1. Extract variableValues and ROLE_NAME
     2. Substitute variables in all constraint fields
     3. Check for unreplaced variables
-    4. Validate role exists (warn if not)
+    4. Validate the role exists (refuse with 400 if absent; nothing is written)
     5. For each constraint: build API payload, write to DynamoDB
     6. Return response with count and list of created constraintIds
 
@@ -359,12 +366,13 @@ def import_template_constraints(template_data, claims_and_roles):
     # Check the criteria values that are about to be stored, not the ones that were submitted
     validate_substituted_criteria_values(substituted_constraints)
 
-    # Validate role exists (warn but don't block). The check reports False both when the role
-    # is absent and when the lookup could not be completed, so the warning covers either.
-    role_exists = validate_constraint_role_exists(role_name)
-    if not role_exists:
-        logger.warning(f"Role '{role_name}' could not be confirmed in the roles table. "
-                       f"Constraints will be created but may not be effective until the role exists.")
+    # Validate the role exists before any write. An absent role refuses the whole import (400);
+    # a lookup that cannot be completed is an internal error, never a success.
+    if not lookup_role_exists(role_name):
+        logger.warning(f"Template import refused: role '{role_name}' does not exist")
+        raise TemplateRoleNotFound(
+            f"Role '{role_name}' does not exist. Create the role first, then import the template. "
+            f"No constraints were created.")
 
     # Create each constraint
     created_constraint_ids = []
@@ -384,7 +392,7 @@ def import_template_constraints(template_data, claims_and_roles):
         logger.info(f"Successfully wrote {len(denormalized_items)} denormalized items for constraint {constraint_id}")
         created_constraint_ids.append(constraint_id)
 
-    now = datetime.utcnow().isoformat()
+    now = utc_now().isoformat()
     template_header = template_data.get('metadata') or template_data.get('template') or {}
     template_name = template_header.get('name') or 'unknown'
 
@@ -401,6 +409,8 @@ def import_template_constraints(template_data, claims_and_roles):
 # Lambda Handler
 #######################
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for auth constraints template import API"""
     global claims_and_roles
@@ -461,6 +471,10 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             "roleName": request_model.variableValues.get('ROLE_NAME', 'unknown'),
             "constraintsCreated": result.constraintsCreated,
             "constraintIds": result.constraintIds
+        }, item_count=result.constraintsCreated, changes={
+            "templateName": template_header.name if template_header else None,
+            "variableValues": request_model.variableValues,
+            "constraintIds": result.constraintIds,
         })
 
         # Return success response
@@ -469,6 +483,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except TemplateRoleNotFound as v:
+        logger.warning(f"Refusing template import: {v}")
+        return validation_error(body={'message': str(v)}, event=event)
+    except RoleLookupError:
+        return internal_error(event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

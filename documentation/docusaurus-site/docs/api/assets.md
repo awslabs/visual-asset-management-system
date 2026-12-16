@@ -15,6 +15,7 @@ Surrounding whitespace is removed from a submitted `description` before the leng
 -   **Asset**: A logical container for one or more files within a database. Assets have metadata, tags, version history, and storage locations.
 -   **Database**: A logical grouping of assets. Each database has an associated S3 bucket for storage.
 -   **Asset Version**: A point-in-time snapshot of an asset's files. A version is recorded when the asset is created (version 0), by Create Version (web interface, API or CLI), and by a revert to an earlier version; uploading or changing files never creates one. See [Files and Versions](../concepts/files-and-versions.md).
+-   **Disconnected bucket**: When a bucket registration is removed from the deployment's configuration, the assets on it keep their records (asset get, list, metadata, tags, links, comments, subscriptions) but every action that needs the bucket (files, upload, download, workflows, archive, unarchive, delete) answers `409`, after authorization. Adding the bucket back reconnects it. See [Disconnected bucket registrations](../deployment/external-s3-setup.md#disconnected-bucket-registrations).
 -   **Archive**: Soft-deletion of an asset. Archived assets can be unarchived. Permanent deletion removes all data.
 
 ---
@@ -68,16 +69,20 @@ Returns a paginated list of all assets in the specified database. By default, ar
             }
         }
     ],
-    "NextToken": "eyJ..."
+    "NextToken": "v1.8KqzN0pW...",
+    "truncated": true
 }
 ```
 
+`NextToken` and `truncated: true` are returned together when more assets remain; `maxItems` caps the assets one response returns.
+
 **Error Responses:**
 
-| Status | Description            |
-| ------ | ---------------------- |
-| `404`  | Database not found.    |
-| `500`  | Internal server error. |
+| Status | Description                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid `databaseId`, query parameters or pagination token.                                            |
+| `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`). |
+| `500`  | Internal server error.                                                                                 |
 
 ---
 
@@ -111,9 +116,12 @@ Returns a paginated list of all assets across all databases that the user has pe
             "tags": ["architecture"]
         }
     ],
-    "NextToken": "eyJ..."
+    "NextToken": "v1.8KqzN0pW...",
+    "truncated": true
 }
 ```
+
+`NextToken` and `truncated: true` are returned together when more assets remain; `maxItems` caps the assets one response returns.
 
 **Error Responses:**
 
@@ -141,15 +149,15 @@ Creates a new asset in the specified database. This endpoint creates the asset r
 }
 ```
 
-| Field               | Type          | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ------------------- | ------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `databaseId`        | string        | Yes      | Target database identifier.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `assetName`         | string        | Yes      | Display name for the asset (1-256 characters).                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `description`       | string        | Yes      | Asset description (4-256 characters).                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `isDistributable`   | boolean       | Yes      | Whether the asset can be downloaded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `assetId`           | string        | No       | Explicit asset identifier (2-255 characters), ASCII characters only. Cannot contain forward slashes. Cannot be `pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace` or `workspaces`. Must not be the ID of another asset in any database, including an archived asset. Auto-generated if omitted.                                                                                                                                                                            |
-| `tags`              | array[string] | No       | Tags for categorization. Each name must resolve in the asset's database or `GLOBAL`, and every required tag type that has tags must be represented. See [Tags](../concepts/tags.md).                                                                                                                                                                                                                                                                                                                               |
-| `bucketExistingKey` | string        | No       | Existing key in the database default Amazon S3 bucket to associate with the new asset. A key ending in `/` is a folder; any other key is one object with its folder `{key}/` and previews; the file routes list and address that object at `/{file name}` (see [Files](files.md#list-files)). A key with a VAMS system folder (`pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace` or `workspaces`) as any path segment under the bucket's base prefix is refused with 400. |
+| Field               | Type          | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------- | ------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`        | string        | Yes      | Target database identifier.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `assetName`         | string        | Yes      | Display name for the asset (1-256 characters).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `description`       | string        | Yes      | Asset description (4-256 characters).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `isDistributable`   | boolean       | Yes      | Whether the asset can be downloaded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `assetId`           | string        | No       | Explicit asset identifier (2-255 characters), ASCII characters only. Cannot contain forward slashes or two dots in a row (`..`). Cannot be `pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace`, `workspaces`, `vams.preparedDownloads`. Auto-generated if omitted.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `tags`              | array[string] | No       | Tags for categorization. Each name must resolve in the asset's database or `GLOBAL`, and every required tag type that has tags must be represented. See [Tags](../concepts/tags.md). At most 50 tags; more returns `400`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `bucketExistingKey` | string        | No       | Existing folder in the database default Amazon S3 bucket that holds the new asset's files. A key ending in `/` names that folder; a key without it names the folder `{key}/` when nothing is stored at the key itself. A key that names a file is refused with 400. A key with a VAMS system folder (`pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace`, `workspaces` or `vams.preparedDownloads`) as any path segment under the bucket's base prefix is refused with 400. On a bucket registration with the `{databaseId}/{assetId}` layout, the key names a folder inside the database's own folder, `{baseAssetsPrefix}{databaseId}/`; any other key, and that folder itself, is refused with 400. |
 
 **Response:**
 
@@ -162,12 +170,12 @@ Creates a new asset in the specified database. This endpoint creates the asset r
 
 **Error Responses:**
 
-| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid parameters or validation error, including `The specified bucketExistingKey is inside a folder VAMS reserves for system use. Choose another location.`, `The specified assetId is the name of a folder VAMS reserves for system use. Choose another asset ID.` and, for an `assetId` that another asset already uses in any database, including an archived asset, `Asset with specified ID already exists`. |
-| `403`  | Not authorized to create assets in this database.                                                                                                                                                                                                                                                                                                                                                                   |
-| `404`  | Database not found.                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                                                              |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid parameters or validation error, including a `message` that contains `The specified bucketExistingKey is inside a folder VAMS reserves for system use. Choose another location.`, `The specified bucketExistingKey is already in use by another asset of this database in a different bucket.` (another asset of the same database, live or archived, holds a location in another bucket that equals, contains or lies inside the requested one; a single file also conflicts with a folder of its own name), `This storage location is already in use by another asset of this database in a different bucket.` (the same rule for the folder a bucket registration derives for a new asset, when no `bucketExistingKey` is sent), `This storage location cannot be checked against the other storage buckets. Choose a narrower or shallower location.` (another storage bucket of this deployment holds more assets inside the location than the check reads, or the location is nested more than 32 folder levels deep, counting the bucket's base prefix), `The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files.`, `The specified bucketExistingKey must name a folder inside this database's own folder (the folder named after the database ID) in the database default S3 bucket location.` or `The specified assetId is the name of a folder VAMS reserves for system use. Choose another asset ID.`, and an `assetId` with two dots in a row (`message` `Asset identifier cannot contain two dots in a row ('..')`). |
+| `403`  | Not authorized to create assets in this database.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `404`  | Database not found.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 ---
 
@@ -184,25 +192,29 @@ The endpoint runs in two stages against the same path, distinguished by the pres
 
 Both stages require `PUT` permission on the asset (`objectType: "asset"`) in addition to route access.
 
+When the complete stage finds no asset, it checks the upload before it creates the asset: an `uploadId` that is unknown, already completed, initialized for another asset or database, or expired is refused with `400` and nothing is created.
+
+Likewise, when the initialize stage finds no asset, it checks the file names first: a file with a blocked extension, an extension the database does not allow, or a `.previewFile.` file with a disallowed extension is refused with `400` and the asset is not created.
+
 #### Initialize request body
 
-| Field             | Type          | Required | Description                                                                                                                                                                                                                    |
-| ----------------- | ------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `databaseId`      | string        | Yes      | Target database identifier (4-63 characters of letters, numbers, `-` and `_`).                                                                                                                                                 |
-| `assetId`         | string        | Yes      | Asset identifier (2-255 characters), ASCII characters only. Every file's `relativeKey` must begin with `{assetId}/`. An identifier that an asset in another database uses, including an archived asset, is refused with `400`. |
-| `assetName`       | string        | Yes      | Display name for the asset (1-256 characters).                                                                                                                                                                                 |
-| `description`     | string        | Yes      | Asset description (4-256 characters).                                                                                                                                                                                          |
-| `files`           | array         | Yes      | Files to upload; at least one entry, each with a unique `relativeKey`.                                                                                                                                                         |
-| `isDistributable` | boolean       | No       | Whether the asset can be downloaded. Defaults to `true`.                                                                                                                                                                       |
-| `tags`            | array[string] | No       | Tags for categorization, applied when the asset is created. See [Tags](../concepts/tags.md).                                                                                                                                   |
+| Field             | Type          | Required | Description                                                                                                                                                                            |
+| ----------------- | ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`      | string        | Yes      | Target database identifier (4-63 characters of letters, numbers, `-` and `_`).                                                                                                         |
+| `assetId`         | string        | Yes      | Asset identifier (2-255 characters), ASCII characters only. Every file's `relativeKey` must begin with `{assetId}/`. A new asset's identifier cannot contain two dots in a row (`..`). |
+| `assetName`       | string        | Yes      | Display name for the asset (1-256 characters).                                                                                                                                         |
+| `description`     | string        | Yes      | Asset description (4-256 characters).                                                                                                                                                  |
+| `files`           | array         | Yes      | Files to upload; at least one entry, each with a unique `relativeKey`.                                                                                                                 |
+| `isDistributable` | boolean       | No       | Whether the asset can be downloaded. Defaults to `true`.                                                                                                                               |
+| `tags`            | array[string] | No       | Tags for categorization, applied when the asset is created. See [Tags](../concepts/tags.md). At most 50 tags; more returns `400`.                                                      |
 
 Each entry in `files` is an object:
 
-| Field         | Type    | Required | Description                                                                           |
-| ------------- | ------- | -------- | ------------------------------------------------------------------------------------- |
-| `relativeKey` | string  | Yes      | Relative file path for the upload. Must begin with `{assetId}/`.                      |
-| `file_size`   | integer | No       | File size in bytes. Either `file_size` or `num_parts` must be provided.               |
-| `num_parts`   | integer | No       | Number of multipart upload parts. Either `file_size` or `num_parts` must be provided. |
+| Field         | Type    | Required | Description                                                                                                                                                                                   |
+| ------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `relativeKey` | string  | Yes      | Relative file path for the upload. Must begin with `{assetId}/`; the rest is the file's path in the asset, stored in the asset's folder whatever the bucket registration's prefix and layout. |
+| `file_size`   | integer | No       | File size in bytes. Either `file_size` or `num_parts` must be provided.                                                                                                                       |
+| `num_parts`   | integer | No       | Number of multipart upload parts. Either `file_size` or `num_parts` must be provided.                                                                                                         |
 
 A file's key, including its asset location, is held to the same bound as an upload: 998 bytes of UTF-8 in a bucket registered at its root, less the bucket's base prefix otherwise. A longer key is refused with `400` at the initialize stage. That check needs the asset's bucket, so a missing asset has already been created when it runs. See [Upload File](files.md#upload-file).
 
@@ -297,13 +309,13 @@ Repeat the asset fields from the initialize request, and add:
 
 **Error Responses:**
 
-| Status | Description                                                                                                                                                               |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid parameters, a `relativeKey` that does not begin with `{assetId}/`, duplicate keys, a database that does not exist, or a failure creating the asset or the upload. |
-| `403`  | Not authorized to write this asset, or the upload step refused the request.                                                                                               |
-| `404`  | The upload step reported its target as not found.                                                                                                                         |
-| `429`  | Rate limit exceeded: more than 20 upload initializations by the user in one minute. The response carries a `Retry-After` header (seconds).                                |
-| `500`  | Internal server error.                                                                                                                                                    |
+| Status | Description                                                                                                                                                                                                                                                                                                            |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, a `relativeKey` that does not begin with `{assetId}/`, duplicate keys, a database that does not exist, a file the upload step refuses for its name (initialize), an upload that cannot be completed (complete; no asset is created in either case), or a failure creating the asset or the upload. |
+| `403`  | Not authorized to write this asset, or the upload step refused the request.                                                                                                                                                                                                                                            |
+| `404`  | The upload step reported its target as not found.                                                                                                                                                                                                                                                                      |
+| `429`  | Rate limit exceeded: more than 20 upload initializations by the user in one minute. The response carries a `Retry-After` header (seconds).                                                                                                                                                                             |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                 |
 
 ---
 
@@ -335,6 +347,7 @@ Retrieves detailed information about a specific asset, including version informa
     "status": "active",
     "bucketId": "bucket-001",
     "bucketName": "vams-asset-bucket",
+    "bucketStatus": "active",
     "assetLocation": {
         "Key": "my-database/asset-001"
     },
@@ -350,6 +363,8 @@ Retrieves detailed information about a specific asset, including version informa
     }
 }
 ```
+
+`bucketStatus` is `active`, or `disconnected` when the bucket registration that stores the asset's files was removed from the deployment's configuration. The asset record still answers; every action that needs the bucket answers `409` (see [Disconnected bucket registrations](../deployment/external-s3-setup.md#disconnected-bucket-registrations)). The asset list items carry the same field.
 
 **Error Responses:**
 
@@ -385,12 +400,12 @@ Updates the editable fields of an existing asset. Only the provided fields are u
 }
 ```
 
-| Field             | Type          | Required | Description                                                                                                                                                                                     |
-| ----------------- | ------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `assetName`       | string        | No       | Updated asset name.                                                                                                                                                                             |
-| `description`     | string        | No       | Updated description.                                                                                                                                                                            |
-| `isDistributable` | boolean       | No       | Updated distributable flag.                                                                                                                                                                     |
-| `tags`            | array[string] | No       | Updated tags (replaces existing tags). Only newly added names are checked for existence, so an asset keeps a tag that was deleted; required tag types that have tags must still be represented. |
+| Field             | Type          | Required | Description                                                                                                                                                                                                                          |
+| ----------------- | ------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `assetName`       | string        | No       | Updated asset name.                                                                                                                                                                                                                  |
+| `description`     | string        | No       | Updated description.                                                                                                                                                                                                                 |
+| `isDistributable` | boolean       | No       | Updated distributable flag.                                                                                                                                                                                                          |
+| `tags`            | array[string] | No       | Updated tags (replaces existing tags). Only newly added names are checked for existence, so an asset keeps a tag that was deleted; required tag types that have tags must still be represented. At most 50 tags; more returns `400`. |
 
 **Response:**
 
@@ -462,12 +477,12 @@ An empty JSON object (`{}`) is sufficient. Both fields are optional.
 
 **Error Responses:**
 
-| Status | Description                           |
-| ------ | ------------------------------------- |
-| `400`  | Invalid parameters or missing body.   |
-| `403`  | Not authorized to archive this asset. |
-| `404`  | Asset not found.                      |
-| `500`  | Internal server error.                |
+| Status | Description                                                                                                                                                                                                    |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters or missing body, or the asset's stored location is not valid (a `message` that contains `The asset's storage location is not valid, so its files cannot be changed. Nothing was changed.`). |
+| `403`  | Not authorized to archive this asset.                                                                                                                                                                          |
+| `404`  | Asset not found.                                                                                                                                                                                               |
+| `500`  | Internal server error.                                                                                                                                                                                         |
 
 ---
 
@@ -501,11 +516,34 @@ Restores a previously archived asset record, making it active again. The asset's
 
 **Error Responses:**
 
-| Status | Description                                                                                                    |
-| ------ | -------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid parameters or missing body, asset not found or not archived, or the asset's database has been deleted. |
-| `403`  | Not authorized to unarchive this asset.                                                                        |
-| `500`  | Internal server error.                                                                                         |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid parameters or missing body, asset not found or not archived, the asset's database has been deleted, `unarchiveFiles` is `true` and the asset's stored location is not valid (a `message` that contains `The asset's storage location is not valid, so its files cannot be changed. Nothing was changed.`), or another live asset of the same database in another bucket holds an overlapping location (a `message` that contains `This storage location is already in use by another asset of this database in a different bucket.`; nothing is restored). |
+| `403`  | Not authorized to unarchive this asset.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+
+Authorization is decided before the asset's existence and archive state. An archived asset is evaluated on its stored `{databaseId}#deleted` record and a live one on its own record; an asset ID with no asset record is evaluated as an archived asset of the database would be. A caller who may not unarchive the database's archived assets therefore gets `403` for an unknown asset ID as for an archived one, and only a caller who may gets `400` "Asset not found".
+
+---
+
+### Reading an archived asset
+
+An archived asset stays readable until it is unarchived or permanently deleted. Its versions, file versions, metadata, relationships, and comments are kept under the asset's original database ID, and each read route below finds the archived asset when the request carries `showArchived=true`:
+
+| Route                                                                                           | Reads                                                                                                                             |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /database/{databaseId}/assets/{assetId}`                                                   | The asset record, with `status: archived`, `archivedAt`, `archivedBy`, and `archivedReason`.                                      |
+| `GET /database/{databaseId}/assets/{assetId}/listFiles`                                         | The file list. Archiving the asset archives every file, so the list always includes archived files, each with `isArchived: true`. |
+| `GET /database/{databaseId}/assets/{assetId}/fileInfo`                                          | One file's details.                                                                                                               |
+| `GET /database/{databaseId}/assets/{assetId}/getVersions` and `.../getVersion/{assetVersionId}` | The asset's versions.                                                                                                             |
+| `GET /database/{databaseId}/assets/{assetId}/metadata` and `.../metadata/file`                  | Asset and file metadata.                                                                                                          |
+| `GET /database/{databaseId}/assets/{assetId}/asset-links`                                       | The asset's relationships.                                                                                                        |
+| `GET /asset-links/{assetLinkId}/metadata`                                                       | The metadata of a link whose linked asset is archived.                                                                            |
+| `GET /comments/database/{databaseId}/assets/{assetId}` (with `assetVersionId` for one version)  | The asset's comments.                                                                                                             |
+
+`showArchived` accepts `true`, `false`, `1`, `0`, `yes`, and `no`; any other value is rejected with `400`. Without it, each route answers for an archived asset as it does for an asset that does not exist.
+
+An archived asset is read-only. Write routes ignore `showArchived` and refuse every change to an archived asset, its files, versions, metadata, relationships, and comments, until it is restored with [Unarchive Asset](#unarchive-asset). Authorization evaluates the stored archived record, whose `databaseId` reads `{databaseId}#deleted`. A permission constraint on `databaseId` with the `equals` operator therefore does not match an archived asset, while a wildcard, `starts_with`, or `contains` constraint can. With `showArchived=true`, authorization is decided before the asset's existence, so a caller who may not read the database's archived assets is refused for an id that does not exist exactly as for an archived one.
 
 ---
 
@@ -513,9 +551,13 @@ Restores a previously archived asset record, making it active again. The asset's
 
 `DELETE /database/{databaseId}/assets/{assetId}/deleteAsset`
 
-Permanently deletes an asset, including all associated files, metadata, versions, and every version of its auxiliary data. The temporary working files a workflow execution writes to the auxiliary bucket under `pipelines/{pipelineName}/{executionId}/`, and staged export payloads under `assetExports/`, are not deleted.
+Permanently deletes an asset, including all associated files, metadata, versions, every version of its auxiliary data, and every user's [zip downloads](zip-downloads.md) of it. The temporary working files a workflow execution writes to the auxiliary bucket under `pipelines/{pipelineName}/{executionId}/`, and staged export payloads under `vams.assetExports/`, are not deleted.
 
 Asset subscribers are notified by email when the asset is archived. A permanent delete removes the asset's subscriptions and notification topic and sends no email.
+
+The asset's Amazon S3 objects are deleted before any of its records. When Amazon S3 does not delete every object version (for example, access to the bucket is denied or the objects are locked), the request returns `400` and the asset keeps its records and its remaining files, so the delete can be retried once the cause is fixed. The files that were deleted lose their metadata, attributes, version records and auxiliary data. An asset whose bucket no longer exists is deleted.
+
+An asset the upgrade step `assetLocationFileToFolder` converted with a `move` also loses the old versions the move left outside its location: at its former file key and that file's previews only, the versions the moved copies name, then the delete markers of a key left with no version. They are deleted first, so a refused delete keeps them for the retry. A version written at the former key after the move is not the asset's and stays. While such a move is still `pending`, the delete returns `400` naming the upgrade step, and nothing is deleted; run the step again to finish the move.
 
 :::danger[Irreversible Operation]
 This operation permanently removes the asset and all its data. It cannot be undone. Consider using [Archive Asset](#archive-asset) for soft-deletion instead.
@@ -558,12 +600,12 @@ A body is required; `confirmPermanentDelete` must be `true`. An empty body retur
 
 **Error Responses:**
 
-| Status | Description                                                 |
-| ------ | ----------------------------------------------------------- |
-| `400`  | Missing body or `confirmPermanentDelete` not set to `true`. |
-| `403`  | Not authorized to delete this asset.                        |
-| `404`  | Asset not found.                                            |
-| `500`  | Internal server error.                                      |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Missing body or `confirmPermanentDelete` not set to `true`, or Amazon S3 did not delete every object version of the asset, or the asset's zip downloads could not all be removed; the asset is kept and the delete can be retried. Also returned while the asset's upgrade `move` is still `pending`, and when the asset's stored location is not valid (a `message` that contains `The asset's storage location is not valid, so its files cannot be changed. Nothing was changed.`); nothing is deleted. |
+| `403`  | Not authorized to delete this asset.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `404`  | Asset not found.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 ---
 
@@ -571,7 +613,7 @@ A body is required; `confirmPermanentDelete` must be `true`. An empty body retur
 
 `POST /database/{databaseId}/assets/{assetId}/download`
 
-Generates presigned S3 URLs for downloading files from an asset. The URLs are time-limited and provide direct access to the files in S3. A request can target a single file (`key`) or multiple files of the same asset in one call (`keys`, up to 1,500 per request).
+Generates presigned S3 URLs for downloading files from an asset. The URLs are time-limited and provide direct access to the files in S3. A request can target a single file (`key`) or multiple files of the same asset in one call (`keys`, up to 1,500 per request). Because every URL carries its file's key, a `keys` request whose response is over 6 MiB less 64 KiB (6,225,920 bytes) is refused with `400` ("Download request too large; split the keys across several requests") even inside that limit; this can happen when long keys use non-ASCII or other percent-encoded characters. Send such a request as several smaller ones.
 
 **Request Parameters:**
 
@@ -579,6 +621,8 @@ Generates presigned S3 URLs for downloading files from an asset. The URLs are ti
 | ------------ | -------- | ------ | -------- | -------------------- |
 | `databaseId` | path     | string | Yes      | Database identifier. |
 | `assetId`    | path     | string | Yes      | Asset identifier.    |
+
+A key that names a folder (ending in `/`, `/` for the asset's own folder, or no key on a folder asset) answers `400` with `A folder cannot be downloaded with downloadType assetFile; list the folder and download each file, or use Download as Zip.` before any Amazon S3 call. In a bulk request it is that key's failure.
 
 **Request Body (single file):**
 
@@ -608,17 +652,20 @@ Generates presigned S3 URLs for downloading files from an asset. The URLs are ti
 }
 ```
 
-| Field                 | Type               | Required | Description                                                                                                                                                              |
-| --------------------- | ------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `key`                 | string             | No       | Relative file path within the asset. If omitted, the asset's primary file is used. Mutually exclusive with `keys`.                                                       |
-| `keys`                | (string\|object)[] | No       | Files to generate URLs for in bulk (max 1,500 per request; `assetFile` only). Each entry is a path string (latest) or `{key, versionId}`. Mutually exclusive with `key`. |
-| `versionId`           | string             | No       | S3 version ID for a single `key`. Cannot be combined with `keys` (put versions on individual keys instead).                                                              |
-| `assetVersionId`      | string             | No       | VAMS asset version ID. Resolves the S3 version from the version snapshot for all requested file(s).                                                                      |
-| `assetVersionIdAlias` | string             | No       | Named version alias. Resolves to an asset version ID, then to the S3 version.                                                                                            |
+| Field                 | Type               | Required | Description                                                                                                                                                                                                                             |
+| --------------------- | ------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `downloadType`        | string             | Yes      | `assetFile` for the asset's files or `assetPreview` for its preview image.                                                                                                                                                              |
+| `key`                 | string             | No       | The file's path in the asset with its leading `/` ([file path](files.md#concepts)). If omitted, the asset's primary file is used. Mutually exclusive with `keys`. Ignored for `assetPreview`, which signs the preview the asset stores. |
+| `keys`                | (string\|object)[] | No       | Files to generate URLs for in bulk (max 1,500 per request; `assetFile` only). Each entry is a path string (latest) or `{key, versionId}`, read by the [file path](files.md#concepts) rule. Mutually exclusive with `key`.               |
+| `versionId`           | string             | No       | S3 version ID for a single `key`. Cannot be combined with `keys` (put versions on individual keys instead).                                                                                                                             |
+| `assetVersionId`      | string             | No       | VAMS asset version ID. Resolves the S3 version from the version snapshot for all requested file(s).                                                                                                                                     |
+| `assetVersionIdAlias` | string             | No       | Named version alias. Resolves to an asset version ID, then to the S3 version.                                                                                                                                                           |
 
 :::warning[Version Resolution and Exclusivity]
 Version resolution is applied per file: `assetVersionId`/`assetVersionIdAlias` pins **all** files to that asset version snapshot; otherwise a per-file `versionId` (or the single `versionId` for a single `key`) selects that S3 version; with no version specified the **latest** file version is returned. Only one of `versionId`, `assetVersionId`, or `assetVersionIdAlias` can be specified at the request level. Per-file `versionId`s in `keys` cannot be combined with `assetVersionId`/`assetVersionIdAlias`. Version parameters are not allowed for asset preview downloads, and `key`/`keys` are mutually exclusive.
 :::
+
+A `key` or `keys` entry that contains two dots in a row (`..`) anywhere is refused with `400` (`key is invalid. Cannot contain '..'.`). Name a file of an asset whose ID contains `..` (an ID an earlier release accepted) by its path in the asset, with its leading `/`.
 
 **Response (single file):**
 
@@ -666,13 +713,17 @@ Every `assetFile` URL downloads its file as an attachment: Amazon S3 answers wit
 
 **Error Responses:**
 
-| Status | Description                                                                                                                                                                                                                             |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid parameters, multiple version parameters specified, `key`/`keys` combined, over 1,500 keys, no URLs generatable, version parameters used with preview downloads, asset version or file not found, or asset is not distributable. |
-| `403`  | Not authorized to download this asset. A caller who may not download it receives `403` whether or not the asset exists.                                                                                                                 |
-| `404`  | Asset not found (`message` "Asset not found"); answered only to a caller allowed to download the asset.                                                                                                                                 |
-| `410`  | The requested file version has been archived and cannot be downloaded.                                                                                                                                                                  |
-| `500`  | Internal server error.                                                                                                                                                                                                                  |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, multiple version parameters specified, `key`/`keys` combined, over 1,500 keys, a `keys` response over 6 MiB less 64 KiB (a `message` ending "Download request too large; split the keys across several requests"), no URLs generatable, version parameters used with preview downloads, asset version or file not found, asset is not distributable, or the asset is quarantined without an exception and the deployment sets `app.compliance.quarantineBlocksDownload` (`message` "Asset is quarantined and cannot be downloaded"). Preview images are still served for a quarantined asset: `downloadType: assetPreview`, and a single `key` naming a file's `{file}.previewFile.{ext}` preview image with an allowed image extension and no version parameter. |
+| `403`  | Not authorized to download this asset. A caller who may not download it receives `403` whether or not the asset exists.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `404`  | Asset not found (`message` "Asset not found"); answered only to a caller allowed to download the asset.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `410`  | The requested file version has been archived and cannot be downloaded.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+
+:::tip[One archive instead of many URLs]
+To download files, folders, or a whole asset as a single zip, tar, or tar.gz file, create a zip download job with `POST /database/{databaseId}/assets/{assetId}/download/zip`. The archive is built in the background and can reach 5 TiB. See the [Zip Downloads API](zip-downloads.md).
+:::
 
 ---
 
@@ -758,6 +809,8 @@ Exports comprehensive asset data including the asset hierarchy (child relationsh
 }
 ```
 
+Each file's preview path in the export is chosen the way the file listing chooses it: the newest `.previewFile.` object that is not archived, or, with `includeArchivedFiles: true`, the newest archived one when the file has no other.
+
 :::note[A Large Asset Is Returned Over Several Pages]
 `maxFiles` bounds the files one page returns across all of its assets, so a page can end before `maxAssets` assets when the budget runs out. An asset holding more files than the budget is returned over successive pages: its entry sets `files_truncated` to `true`, and `NextToken` resumes that asset's file list where the page stopped rather than moving on to the next asset.
 
@@ -770,7 +823,7 @@ A serialized payload of 100KB or less is returned inline with status `200`, as s
 ```json
 {
     "message": "Export payload exceeds the inline response size and is available at the redirect target",
-    "presignedExportPayloadUrl": "https://<auxiliary-bucket>.s3.<region>.amazonaws.com/assetExports/...",
+    "presignedExportPayloadUrl": "https://<auxiliary-bucket>.s3.<region>.amazonaws.com/vams.assetExports/...",
     "presignedExportPayloadExpiresIn": 3600
 }
 ```
@@ -782,17 +835,17 @@ Two constraints apply to the redirect target:
 -   **Send no `Authorization` header to the presigned URL.** It carries its own authorization in the query string, and Amazon S3 rejects a request presenting two authorization mechanisms. Standard clients strip the header automatically on a cross-host redirect.
 -   **Issue a `GET`, not a `POST`.** The status is `303` rather than `307` precisely so that redirect-following clients switch the method; the URL is signed for a `GET` and rejects any other verb.
 
-`presignedExportPayloadExpiresIn` reports the longest the URL can remain valid, in seconds, taken from the deployment's presigned-URL timeout. The URL stops working earlier if the Lambda role credentials that signed it expire first, so request the payload promptly.
+`presignedExportPayloadExpiresIn` reports the longest the URL can remain valid, in seconds, taken from the deployment's presigned-URL timeout. The URL stops working earlier if the Lambda role credentials that signed it expire first, so request the payload promptly. The staged object is deleted automatically 8 days after it is written, by which time no presigned URL for it still works.
 :::
 
 **Error Responses:**
 
-| Status | Description                          |
-| ------ | ------------------------------------ |
-| `400`  | Invalid parameters.                  |
-| `403`  | Not authorized to export this asset. |
-| `404`  | Asset not found.                     |
-| `500`  | Internal server error.               |
+| Status | Description                                                                                                                                                                                                                                                   |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, or `generatePresignedUrls` was requested for an asset on the page that is quarantined without an exception and the deployment sets `app.compliance.quarantineBlocksDownload` (`message` "Asset is quarantined and cannot be downloaded"). |
+| `403`  | Not authorized to export this asset.                                                                                                                                                                                                                          |
+| `404`  | Asset not found.                                                                                                                                                                                                                                              |
+| `500`  | Internal server error.                                                                                                                                                                                                                                        |
 
 ---
 
@@ -802,7 +855,7 @@ Two constraints apply to the redirect target:
 
 Returns the lifecycle history records for an asset, newest first. Each record captures one lifecycle operation (create, edit, archive, unarchive, or permanent delete) with the acting user, the origin of the change, and an open-schema snapshot of the asset fields as they stood after the operation.
 
-History records persist across permanent deletion. If an asset is permanently deleted and later recreated with the same asset ID, the prior history (including the `permanentDelete` record) is returned again for that ID. When no asset record exists (live or archived) for the ID, the endpoint returns `404`.
+History records persist across permanent deletion. If an asset is permanently deleted and later recreated with the same asset ID, the prior history (including the `permanentDelete` record) is returned again for that ID. When no asset record exists (live or archived) for the ID, the endpoint returns `403` to a caller without read access (the same answer as for an existing asset they may not read) and `404` only to a caller who may read the asset's archived record (for example an admin or a database-admin role).
 
 **Request Parameters:**
 
@@ -866,12 +919,12 @@ The `assetSnapshot` object is open-schema: snapshot fields may grow over time, a
 
 **Error Responses:**
 
-| Status | Description                                  |
-| ------ | -------------------------------------------- |
-| `400`  | Invalid parameters or pagination token.      |
-| `403`  | Not authorized to view this asset's history. |
-| `404`  | Asset not found.                             |
-| `500`  | Internal server error.                       |
+| Status | Description                                                                                                             |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters or pagination token.                                                                                 |
+| `403`  | Not authorized to view this asset's history. A caller without read access also gets this for a missing asset.           |
+| `404`  | Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role). |
+| `500`  | Internal server error.                                                                                                  |
 
 ---
 
@@ -879,6 +932,7 @@ The `assetSnapshot` object is open-schema: snapshot fields may grow over time, a
 
 -   [Databases API](databases.md) -- Manage the databases assets belong to
 -   [Files API](files.md) -- Upload, move, and stream an asset's files
+-   [Zip Downloads API](zip-downloads.md) -- Download files, folders, or a whole asset as one archive
 -   [Asset Versions API](asset-versions.md) -- Create, inspect, and revert asset versions
 -   [Comments API](comments.md) -- Attach review comments to an asset version
 -   [Metadata API](metadata.md) -- Manage asset and file metadata

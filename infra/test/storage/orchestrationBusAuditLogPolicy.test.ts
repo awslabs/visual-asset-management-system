@@ -91,17 +91,8 @@ describe.each(CELLS)("$label: orchestration bus audit log permission", (cell) =>
     test("no account-level CloudWatch Logs resource policy grants EventBridge", () => {
         // Each account-level policy counts against the 10-per-Region account limit.
         expect(synth.countOfType("AWS::Logs::ResourcePolicy")).toBe(0);
-        const accountLevel = synth.ofType("Custom::CloudwatchLogResourcePolicy");
-        for (const policy of accountLevel) {
-            expect(JSON.stringify(policy.raw)).not.toContain("events.amazonaws.com");
-        }
-        // The only remaining account-level policy is the one the CDK OpenSearch Domain construct
-        // creates for a provisioned domain's slow/application logs (one per domain), tracked separately.
-        const provisionedDomains = synth.countOfType("AWS::OpenSearchService::Domain");
-        expect(accountLevel.length).toBe(provisionedDomains);
-        for (const policy of accountLevel) {
-            expect(JSON.stringify(policy.raw)).toContain("es.amazonaws.com");
-        }
+        // A provisioned OpenSearch domain publishes its logs through log-group-scoped policies too (#1287).
+        expect(synth.countOfType("Custom::CloudwatchLogResourcePolicy")).toBe(0);
     });
 
     test("the audit log group grants EventBridge write access through its own resource policy", () => {

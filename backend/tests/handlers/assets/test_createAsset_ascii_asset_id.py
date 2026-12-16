@@ -58,7 +58,6 @@ def _wire_create(m):
     m.check_s3_prefix_exists = lambda *a, **k: False
     m.create_prefix_folder = lambda *a, **k: None
     m.create_initial_version_record = lambda *a, **k: "v0"
-    m.create_sns_topic_for_asset = lambda *a, **k: "arn:sns"
     m.save_asset_details = lambda item, *a, **k: m.saved.append(item)
     m.update_asset_count = lambda *a, **k: None
     m.validate_tags_exist = lambda *a, **k: True
@@ -73,17 +72,11 @@ class _Recorder:
     def __init__(self, get_item_result=None):
         self.get_item_calls = []
         self.put_item_calls = []
-        self.query_calls = []
         self._get_item_result = get_item_result if get_item_result is not None else {}
 
     def get_item(self, **kwargs):
         self.get_item_calls.append(kwargs)
         return self._get_item_result
-
-    def query(self, **kwargs):
-        # No asset in any database carries the id: the assetIdGSI read finds nothing.
-        self.query_calls.append(kwargs)
-        return {"Items": []}
 
     def put_item(self, **kwargs):
         self.put_item_calls.append(kwargs)
@@ -141,6 +134,54 @@ class TestANonAsciiAssetIdIsRefusedAtCreate:
             m.create_asset(_request_model(m, NON_ASCII_ASSET_ID), {"tokens": ["user1"]})
         assert m.asset_table.get_item_calls == []
         assert m.database_table.get_item_calls == []
+
+
+@pytest.mark.unit
+class TestALastCharacterTheNewRuleRefusesIsRefusedAtCreate:
+    @pytest.mark.parametrize("asset_id", ["pump%", "pump)", "pump!"])
+    def test_it_raises_a_value_error_naming_the_last_character_rule(self, asset_id):
+        m = _load(fresh=True)
+        _wire_create(m)
+        with pytest.raises(ValueError) as excinfo:
+            m.create_asset(_request_model(m, asset_id), {"tokens": ["user1"]})
+        assert "must end with" in str(excinfo.value)
+
+    def test_nothing_is_written(self):
+        m = _load(fresh=True)
+        _wire_create(m)
+        with pytest.raises(ValueError):
+            m.create_asset(_request_model(m, "pump%"), {"tokens": ["user1"]})
+        assert m.saved == []
+        assert m.asset_table.put_item_calls == []
+
+
+@pytest.mark.unit
+class TestTwoDotsInARowAreRefusedAtCreate:
+    """A new id with '..' would give the asset a location the file-path validators refuse."""
+
+    @pytest.mark.parametrize("asset_id", ["..vp2089", "a..b", "...x"])
+    def test_it_raises_a_value_error_stating_the_rule(self, asset_id):
+        m = _load(fresh=True)
+        _wire_create(m)
+        with pytest.raises(ValueError) as excinfo:
+            m.create_asset(_request_model(m, asset_id), {"tokens": ["user1"]})
+        assert str(excinfo.value) == "Asset identifier cannot contain two dots in a row ('..')"
+
+    def test_nothing_is_read_or_written(self):
+        m = _load(fresh=True)
+        _wire_create(m)
+        with pytest.raises(ValueError):
+            m.create_asset(_request_model(m, "..vp2089"), {"tokens": ["user1"]})
+        assert m.saved == []
+        assert m.asset_table.get_item_calls == []
+        assert m.asset_table.put_item_calls == []
+
+    def test_a_single_leading_dot_still_creates(self):
+        m = _load(fresh=True)
+        _wire_create(m)
+        response = m.create_asset(_request_model(m, ".vp2089"), {"tokens": ["user1"]})
+        assert response.assetId == ".vp2089"
+        assert [item["assetId"] for item in m.saved] == [".vp2089"]
 
 
 @pytest.mark.unit

@@ -431,19 +431,23 @@ class TestPweDomainErrorMappingIsReachable:
             with pytest.raises(ExecutionInProgressError):
                 client.permanent_delete_execution("e1")
 
-    def test_asset_and_database_methods_keep_the_shared_conversion(self):
-        """The opt-out is per call: everything else still gets the generic APIError wrapper."""
-        from vamscli.utils.exceptions import APIError
+    def test_asset_methods_map_their_own_statuses_and_keep_the_generic_text_for_the_rest(self):
+        """Issue #372: a method that maps statuses opts in, so its 400 reaches its own arm, and any
+        other status still reads as the generic `_make_request` text."""
+        from vamscli.utils.exceptions import APIError, InvalidAssetDataError
 
         client = self._client()
         with patch.object(client.session, "request",
                           return_value=self._response(400, {"message": "bad asset data"})):
-            with pytest.raises(APIError) as excinfo:
-                # create_asset maps 400 itself, but only ever sees the converted error, so the
-                # generic wrapper is what surfaces.
+            with pytest.raises(InvalidAssetDataError) as excinfo:
                 client.create_asset({"databaseId": "db1"})
+        assert "bad asset data" in str(excinfo.value)
 
-        assert "Invalid request (400): bad asset data" in str(excinfo.value)
+        with patch.object(client.session, "request",
+                          return_value=self._response(500, {"message": "boom"})):
+            with pytest.raises(APIError) as excinfo:
+                client.create_asset({"databaseId": "db1"})
+        assert "Server error (500): boom" in str(excinfo.value)
 
 
 class TestPweEnvelopeAsymmetry:

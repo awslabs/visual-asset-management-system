@@ -43,7 +43,6 @@ def _load():
     saved = {name: sys.modules.get(name) for name in stub_names}
     create_asset_stub = types.ModuleType("handlers.assets.createAsset")
     create_asset_stub.create_asset = MagicMock()
-    create_asset_stub.AssetIdInUseError = type("AssetIdInUseError", (Exception,), {})
     sys.modules["handlers.assets.createAsset"] = create_asset_stub
     asset_count_stub = types.ModuleType("handlers.assets.assetCount")
     asset_count_stub.update_asset_count = MagicMock()
@@ -162,7 +161,7 @@ class TestProcessS3RecordCreateGuard:
         m.create_new_asset = MagicMock(return_value="x-asset-1")
         m.object_still_exists = MagicMock(return_value=object_exists)
         # Neutralize post-create work so the test focuses on the guard.
-        m.update_s3_metadata = MagicMock(return_value=True)
+        m.tag_version = MagicMock(return_value=None)
         m.update_asset_type = MagicMock(return_value=True)
 
     def test_skips_creation_when_object_gone(self):
@@ -174,6 +173,16 @@ class TestProcessS3RecordCreateGuard:
         success, should_index, message = m.process_s3_record(self._record())
         m.create_new_asset.assert_not_called()
         assert success is True and should_index is True
+
+    def test_resolves_no_database_when_object_gone(self):
+        # The existence check runs before the database is resolved, which can create the registration's
+        # auto-generated database: a stale event leaves no empty database behind (#2709).
+        m = _load()
+        self._wire_create_branch(m, object_exists=False)
+        m.get_or_create_fallback_database = MagicMock(return_value="db-1")
+        m.process_s3_record(self._record())
+        m.get_or_create_database_for_bucket.assert_not_called()
+        m.get_or_create_fallback_database.assert_not_called()
 
     def test_creates_when_object_present(self):
         m = _load()

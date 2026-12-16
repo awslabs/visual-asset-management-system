@@ -10,10 +10,12 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.resourceNames import ResourceKeys, get_table_name
 from common.apiRoutes import API_GET_ASSET_HISTORY
+from common.dynamodb import asset_authorization_object
 from common.validators import validate
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler, log_action
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2, internal_error, success,
@@ -88,6 +90,8 @@ def get_asset_history(event, database_id, asset_id, request_model):
         ).decode('utf-8')
 
     response_model = GetAssetHistoryResponseModel(Items=records, NextToken=next_token)
+    log_action(event, "assetHistoryGet", database_id=database_id, asset_id=asset_id, item_count=len(records),
+               request_parameters=request_model.dict(exclude_none=True))
     body = {'message': 'Success'}
     body.update(response_model.dict())
     return success(body=body)
@@ -121,18 +125,21 @@ def handle_get_request(event):
     # Object-level authorization against the asset record (live, then
     # archived). History of a permanently deleted asset is not exposed via
     # the API until an asset with the same ID exists again.
+    # Authorization is decided before existence is reported: on the record, or on the requested ids
+    # (archived stand-in) when there is none, so a refused caller gets the same 403 for an existing
+    # and a missing asset.
     asset = get_asset_for_authorization(database_id, asset_id)
+    casbin_enforcer = CasbinEnforcer(claims_and_roles)
+    if not casbin_enforcer.enforce(
+            asset_authorization_object(asset, database_id, asset_id, include_archived=True), "GET"):
+        return authorization_error()
     if not asset:
         return general_error(status_code=404, body={'message': "Asset not found"}, event=event)
-
-    asset['object__type'] = 'asset'
-    casbin_enforcer = CasbinEnforcer(claims_and_roles)
-    if not casbin_enforcer.enforce(asset, "GET"):
-        return authorization_error()
 
     return get_asset_history(event, database_id, asset_id, request_model)
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for asset history APIs"""
     global claims_and_roles

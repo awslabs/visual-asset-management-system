@@ -59,8 +59,7 @@ describe("date value inside the scrolling table", () => {
             </div>
         );
 
-        // On this release the calendar button has no accessible name (no i18nStrings on the picker).
-        fireEvent.click(screen.getByRole("button", { name: "" }));
+        fireEvent.click(screen.getByRole("button", { name: "Choose date for Release date" }));
 
         const calendar = screen.getByRole("dialog");
         expect(screen.getByTestId("scroller")).not.toContainElement(calendar);
@@ -93,6 +92,10 @@ describe("MetadataTable column widths", () => {
 
         const table = screen.getByRole("table");
         expect(table.parentElement).toHaveStyle({ overflowX: "auto" });
+        // The scrolling region is focusable and named, so a keyboard user can scroll it sideways.
+        expect(table.parentElement).toHaveAttribute("tabindex", "0");
+        expect(table.parentElement).toHaveAttribute("role", "region");
+        expect(table.parentElement).toHaveAttribute("aria-label");
 
         const [key, type, value, actions] = Array.from(table.querySelectorAll("col"));
         expect(value.style.width).toBe("");

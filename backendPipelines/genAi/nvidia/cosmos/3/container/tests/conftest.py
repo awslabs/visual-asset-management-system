@@ -53,6 +53,9 @@ def load_container_entrypoint():
 ASSET_BUCKET = "vams-assets-bucket"
 AUXILIARY_BUCKET = "vams-auxiliary-bucket"
 ASSET_ID = "xASSET1"
+RUN_MANIFEST = f"s3://{ASSET_BUCKET}/pipelines/workflowExecutionInputs/E1/pipeline1/manifest.json"
+# What VAMS writes for an asset with no other asset stored inside it.
+NO_NESTED_ASSETS = {"assetNestedLocations": []}
 
 
 def base_definition(**overrides):
@@ -78,6 +81,11 @@ def transfer_definition(**overrides):
     definition = base_definition(
         taskMode="transfer",
         inputS3AssetFilePath=f"s3://{ASSET_BUCKET}/{ASSET_ID}/source.mp4",
+        # The run's asset root, from manifest entry 0.
+        inputAssetRootS3Key=f"{ASSET_ID}/",
+        inputAssetRootBucket=ASSET_BUCKET,
+        # The step's manifest, which lists the locations of assets stored inside the run's asset.
+        inputManifestS3Location=RUN_MANIFEST,
         cosmosControlType="edge",
     )
     definition.update(overrides)
@@ -125,7 +133,7 @@ def run_container(container, monkeypatch, tmp_path):
     still assert how far it got.
     """
 
-    def _run(definition, artifacts=("video.mp4",), allowed_input_buckets=None):
+    def _run(definition, artifacts=("video.mp4",), allowed_input_buckets=None, manifest=NO_NESTED_ASSETS):
         record = ContainerRun()
         _run.last = record
         monkeypatch.setattr(container, "INPUT_DIR", tmp_path / "input")
@@ -135,8 +143,11 @@ def run_container(container, monkeypatch, tmp_path):
                             lambda **kwargs: record.model_restores.append(kwargs))
         monkeypatch.setattr(container.manifest_io, "fetch_input_configuration",
                             lambda *args, **kwargs: {})
+        read_json = container.manifest_io._get_json
+        monkeypatch.setattr(container.manifest_io, "_get_json",
+                            lambda location: manifest if location == RUN_MANIFEST else read_json(location))
 
-        def download(s3_uri, local_path):
+        def download(s3_uri, local_path, version_id=""):
             # The stub WRITES: a recorder alone would leave every "the file was there" assertion
             # below satisfied by nothing.
             record.downloads.append(s3_uri)

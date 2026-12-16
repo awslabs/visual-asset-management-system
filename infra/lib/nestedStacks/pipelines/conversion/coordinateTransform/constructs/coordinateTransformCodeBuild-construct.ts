@@ -9,18 +9,27 @@ import * as ecr from "aws-cdk-lib/aws-ecr";
 import * as codebuild from "aws-cdk-lib/aws-codebuild";
 import * as s3assets from "aws-cdk-lib/aws-s3-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as kms from "aws-cdk-lib/aws-kms";
 import * as cr from "aws-cdk-lib/custom-resources";
 import * as path from "path";
 import { Stack, RemovalPolicy, Duration } from "aws-cdk-lib";
 import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../../../../config/config";
 import { contentImageTag } from "../../../../../helper/containerImageTag";
+import {
+    NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY,
+    NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+    addIamNagSuppressions,
+} from "../../../../../helper/security";
+import { codeBuildTriggerCode } from "../../../constructs/codeBuildTrigger";
 
 export interface CoordinateTransformCodeBuildConstructProps extends cdk.StackProps {
     config: Config.Config;
     vpc: ec2.IVpc;
     pipelineSubnets: ec2.ISubnet[];
     pipelineSecurityGroups: ec2.ISecurityGroup[];
+    /** `storageResources.encryption.kmsKey`: the shared VAMS key, undefined when the CMK is off. */
+    kmsKey?: kms.IKey;
 }
 
 export class CoordinateTransformCodeBuildConstruct extends Construct {
@@ -65,12 +74,35 @@ export class CoordinateTransformCodeBuildConstruct extends Construct {
         // either get different repositories, and only an orphan left by a failed teardown of the SAME
         // configuration can conflict. removalPolicy DESTROY + emptyOnDelete means an ordinary teardown
         // removes it.
-        const repositoryName = [props.config.name, props.config.app.baseStackName, "coordtransform"]
+        //
+        // Amazon ECR cannot change a repository's encryption after it is created, so turning
+        // useKmsCmkEncryption on or off replaces the repository, and AWS CloudFormation cannot replace
+        // a custom-named resource under the same name. The name therefore carries `-kms` when the key
+        // is used: a flip creates the repository under the other name, the build trigger re-fires on
+        // its new URI, and the old repository is deleted in the cleanup phase.
+        const repositoryName = [
+            props.config.name,
+            props.config.app.baseStackName,
+            "coordtransform",
+            ...(props.kmsKey ? ["kms"] : []),
+        ]
             .join("-")
             .toLowerCase();
 
+        // Imported by ARN, not passed as the key object, so no grant CDK derives can land in the key
+        // policy of the storage nested stack (infra/CLAUDE.md, encryption trap 2). Amazon ECR creates
+        // its own grants on the key when the repository is created; pushing and pulling need no
+        // permission on the key.
+        const encryptionKey = props.kmsKey
+            ? kms.Key.fromKeyArn(this, "CoordTransformEcrKmsKeyRef", props.kmsKey.keyArn)
+            : undefined;
+
         this.repository = new ecr.Repository(this, "EcrRepo-CoordTransform", {
             repositoryName,
+            encryption: encryptionKey
+                ? ecr.RepositoryEncryption.KMS
+                : ecr.RepositoryEncryption.AES_256,
+            encryptionKey,
             removalPolicy: RemovalPolicy.DESTROY,
             emptyOnDelete: true,
             imageScanOnPush: true,
@@ -153,24 +185,7 @@ export class CoordinateTransformCodeBuildConstruct extends Construct {
             runtime: cdk.aws_lambda.Runtime.PYTHON_3_12,
             handler: "index.handler",
             timeout: Duration.minutes(1),
-            code: cdk.aws_lambda.Code.fromInline(`
-import boto3
-import cfnresponse
-
-def handler(event, context):
-    try:
-        request_type = event.get("RequestType", "")
-        if request_type in ("Create", "Update"):
-            project_name = event["ResourceProperties"]["ProjectName"]
-            client = boto3.client("codebuild")
-            response = client.start_build(projectName=project_name)
-            build_id = response["build"]["id"]
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {"BuildId": build_id})
-        else:
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
-    except Exception as e:
-        cfnresponse.send(event, context, cfnresponse.FAILED, {"Error": str(e)})
-`),
+            code: codeBuildTriggerCode(),
         });
 
         triggerFunction.addToRolePolicy(
@@ -192,7 +207,8 @@ def handler(event, context):
         //
         // MEASURED on the reference deployment: after the rename, the new repository held 0 images while
         // the job definition referenced tag `f0462...`, and the build had to be started by hand. Including
-        // the URI makes the rename itself the thing that re-fires the build.
+        // the URI makes the rename itself the thing that re-fires the build, including the `-kms` rename
+        // of a CMK flip.
         new cdk.CustomResource(this, "BuildTriggerCR-CoordTransform", {
             serviceToken: triggerProvider.serviceToken,
             properties: {
@@ -229,10 +245,6 @@ def handler(event, context):
             triggerProvider,
             [
                 {
-                    id: "AwsSolutions-IAM4",
-                    reason: "Custom resource provider framework uses AWS managed policies for basic Lambda execution. This is CDK-managed infrastructure.",
-                },
-                {
                     id: "AwsSolutions-IAM5",
                     reason: "Custom resource provider framework requires wildcard permissions for log group creation. This is CDK-managed infrastructure.",
                 },
@@ -243,14 +255,18 @@ def handler(event, context):
             ],
             true
         );
+        addIamNagSuppressions(triggerProvider, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "Custom resource provider framework uses AWS managed policies for basic Lambda execution. This is CDK-managed infrastructure.",
+                appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
+            },
+            NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+        ]);
 
         NagSuppressions.addResourceSuppressions(
             triggerFunction,
             [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
-                },
                 {
                     id: "AwsSolutions-IAM5",
                     reason: "Build trigger Lambda role requires wildcard for log stream creation under its log group.",
@@ -258,5 +274,13 @@ def handler(event, context):
             ],
             true
         );
+        addIamNagSuppressions(triggerFunction, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
+                appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
+            },
+            NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+        ]);
     }
 }

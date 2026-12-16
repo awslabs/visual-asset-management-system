@@ -18,16 +18,19 @@ import {
 } from "@cloudscape-design/components";
 import Popover from "@cloudscape-design/components/popover";
 import { downloadAsset, revertFileVersion } from "../../../services/APIService";
+import { downloadRefusalReason } from "../../../visualizerPlugin/core/streamFailure";
 import { fetchFileVersions } from "../../../services/AssetVersionService";
-import { getChangeSourceLabel } from "../utils/changeSourceLabels";
+import { getProvenanceLabel } from "../utils/changeSourceLabels";
 import {
     EXECUTION_DETAILS_API_ROUTE,
     executionDetailPath,
     linkedExecutionId,
 } from "../utils/executionLinks";
 import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
+import { routeDisabledReason } from "../../../features/orchestration/permissions/routeDisabledReason";
 import { useNavigate } from "react-router";
 import Synonyms from "../../../synonyms";
+import { useAssetArchived } from "../../../context/ArchivedAssetContext";
 
 // TypeScript interfaces
 interface FileVersion {
@@ -48,12 +51,20 @@ interface FileVersion {
     changeDatabaseIdFrom?: string;
     changeAssetFilePathFrom?: string;
     changeAssetFileVersionFrom?: string;
+    relocatedBy?: string;
 }
+
+const DOWNLOAD_API_ROUTE = "/database/{databaseId}/assets/{assetId}/download";
+const REVERT_API_ROUTE = "/database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}";
 
 interface FileVersionsTableProps {
     databaseId: string;
     assetId: string;
+    // The file's path in the asset with its leading "/", as every request of the table names it
     filePath: string;
+    // How a file page link names the file: its path in the asset with its leading "/", or the form the
+    // hosting page's own link uses. Defaults to filePath. The API decides what either form names.
+    linkFilePath?: string;
     fileName: string;
     currentVersionId?: string; // For ViewFile context
     onVersionRevert?: () => void; // Refresh callback
@@ -62,6 +73,9 @@ interface FileVersionsTableProps {
     assetVersionId?: string; // Current asset version context for highlighting
     previewFile?: string; // The file's preview file, when the hosting page holds it; carried to the page a version opens
     onNavigateAway?: () => void; // Called before a row link leaves the page (closes a hosting modal)
+    // False when the hosting page knows the asset is not distributable: the download API refuses it,
+    // so Download is shown disabled. Left unset, nothing is known and Download follows the route only.
+    isDistributable?: boolean;
 }
 
 interface RevertConfirmationModalProps {
@@ -142,6 +156,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
     databaseId,
     assetId,
     filePath,
+    linkFilePath,
     fileName,
     currentVersionId,
     onVersionRevert,
@@ -150,12 +165,40 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
     assetVersionId,
     previewFile,
     onNavigateAway,
+    isDistributable,
 }) => {
     const navigate = useNavigate();
     // The "View execution" row link is hidden when the caller may not read execution details,
     // the same Tier-1 gate the orchestration pages apply. Fail-closed while loading.
-    const { can: canCallRoute } = useAllowedRoutes();
+    const {
+        loading: routesLoading,
+        failed: routesFailed,
+        can: canCallRoute,
+    } = useAllowedRoutes({ databaseId, assetId });
     const canViewExecution = canCallRoute("GET", EXECUTION_DETAILS_API_ROUTE);
+    // Download and Revert To are offered only when the API listed their routes for the role (the
+    // API still authorizes each call); Download is also held back for a non-distributable asset.
+    const downloadDisabledReason =
+        isDistributable === false
+            ? `This ${Synonyms.asset} is not distributable.`
+            : routeDisabledReason(
+                  routesLoading,
+                  routesFailed,
+                  canCallRoute("POST", DOWNLOAD_API_ROUTE),
+                  `Your role does not allow downloading from this ${Synonyms.asset}.`
+              );
+    // Cloudscape shows a disabled button's reason only on the normal, primary and icon variants, so a
+    // control refused for a reason is drawn as a normal button and the reason is read on hover or
+    // focus; an available control stays a link.
+    const revertDisabledReason = routeDisabledReason(
+        routesLoading,
+        routesFailed,
+        canCallRoute("POST", REVERT_API_ROUTE),
+        `Your role does not allow reverting files of this ${Synonyms.asset}.`
+    );
+    // An archived asset's file versions are listed read-only: downloading, viewing and reverting
+    // all need it unarchived
+    const assetArchived = useAssetArchived();
 
     // State management
     const [versions, setVersions] = useState<FileVersion[]>([]);
@@ -177,7 +220,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
         if (visible && databaseId && assetId && filePath) {
             loadFileVersions();
         }
-    }, [visible, databaseId, assetId, filePath]);
+    }, [visible, databaseId, assetId, filePath, assetArchived]);
 
     const loadFileVersions = async () => {
         setLoading(true);
@@ -188,6 +231,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                 databaseId,
                 assetId,
                 filePath,
+                showArchived: assetArchived,
             });
 
             if (success && response?.versions) {
@@ -208,20 +252,25 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
     // Handle download version
     const handleDownloadVersion = async (versionId: string) => {
         try {
-            const [success, downloadUrl] = (await downloadAsset({
+            const response = await downloadAsset({
                 databaseId,
                 assetId,
                 key: filePath,
                 versionId: versionId,
                 downloadType: "assetFile",
-            })) as [boolean, any];
+            });
+            const [success, downloadUrl] = (Array.isArray(response) ? response : [false]) as [
+                boolean,
+                any
+            ];
 
             if (success && downloadUrl) {
                 const link = document.createElement("a");
                 link.href = downloadUrl;
                 link.click();
             } else {
-                setError("Failed to download file version");
+                // A download the API refused shows the API's reason (D166).
+                setError(downloadRefusalReason(response) ?? "Failed to download file version");
             }
         } catch (err: any) {
             setError(err.message || "An error occurred while downloading the file");
@@ -233,17 +282,9 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
         // Find the version to get its isArchived status
         const version = versions.find((v) => v.versionId === versionId);
 
-        // Get the relative path from the file path
-        // The filePath format is typically: assetId/relativePath
-        // We need to extract just the relativePath part
-        const pathParts = filePath.split("/");
-        let relativePath = filePath;
-        if (pathParts.length > 1 && pathParts[0] === assetId) {
-            relativePath = pathParts.slice(1).join("/");
-        }
-
-        // Encode the path for URL
-        const encodedPath = encodeURIComponent(relativePath);
+        // The link names the file as the hosting page does (its path in the asset with its leading
+        // "/", or its key). No path is derived from the key here: the API reads either form (#1943)
+        const encodedPath = encodeURIComponent(linkFilePath || filePath);
 
         // Build URL with version query parameter
         const url = `/databases/${databaseId}/assets/${encodeURIComponent(
@@ -389,7 +430,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
             id: "change",
             header: "Change Source",
             cell: (item: FileVersion) => {
-                const changeSourceLabel = getChangeSourceLabel(item.changeSource);
+                const changeSourceLabel = getProvenanceLabel(item.changeSource, item.relocatedBy);
 
                 // Build the list of populated provenance detail rows. Each field is
                 // independent — any one of them may be present without the others.
@@ -516,9 +557,10 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
             cell: (item: FileVersion) => (
                 <SpaceBetween direction="horizontal" size="xs">
                     <Button
-                        variant="link"
+                        variant={!item.isArchived && downloadDisabledReason ? "normal" : "link"}
                         onClick={() => handleDownloadVersion(item.versionId)}
-                        disabled={item.isArchived}
+                        disabled={item.isArchived || !!downloadDisabledReason}
+                        disabledReason={item.isArchived ? undefined : downloadDisabledReason}
                     >
                         Download
                     </Button>
@@ -532,7 +574,12 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                         </Button>
                     )}
                     {!item.isLatest && !item.isArchived && (
-                        <Button variant="link" onClick={() => handleRevertVersion(item.versionId)}>
+                        <Button
+                            variant={revertDisabledReason ? "normal" : "link"}
+                            onClick={() => handleRevertVersion(item.versionId)}
+                            disabled={!!revertDisabledReason}
+                            disabledReason={revertDisabledReason}
+                        >
                             Revert To
                         </Button>
                     )}
@@ -566,7 +613,11 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                 ) : (
                     <>
                         <Table
-                            columnDefinitions={columnDefinitions}
+                            columnDefinitions={
+                                assetArchived
+                                    ? columnDefinitions.filter((column) => column.id !== "actions")
+                                    : columnDefinitions
+                            }
                             items={currentVersions}
                             loadingText="Loading versions"
                             sortingDisabled

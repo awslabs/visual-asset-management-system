@@ -63,8 +63,13 @@ const loadConfig = (mutate?: (c: any) => void) => {
     config.app.baseStackName = "vamstest";
     if (config.app.useAlb?.enabled) {
         config.app.useAlb.domainHost = "vams.example.com";
-        config.app.useAlb.certificateArn =
-            "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+        config.app.useAlb.certificateArn = `arn:${
+            config.env.region.startsWith("us-gov")
+                ? "aws-us-gov"
+                : config.env.region.startsWith("eusc")
+                ? "aws-eusc"
+                : "aws"
+        }:acm:${config.env.region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
     }
     mutate?.(config);
     serveConfig(config);
@@ -118,7 +123,7 @@ describe("useRapidPipeline.useEks.eksClusterVersion validation", () => {
     test("a not-yet-released minor is accepted", () => {
         // Pins the deliberate choice NOT to validate against a list of known versions: adopting a new
         // EKS minor must be a config edit, not a code change.
-        expect(withEks("1.99")).not.toThrow(VERSION_MESSAGE);
+        expect(withEks("1.99")).not.toThrow();
     });
 
     test.each([
@@ -145,11 +150,11 @@ describe("useRapidPipeline.useEks.eksClusterVersion validation", () => {
             c.app.pipelines.useRapidPipeline.useEks.enabled = false;
             c.app.pipelines.useRapidPipeline.useEks.eksClusterVersion = "not-a-version";
         });
-        expect(run).not.toThrow(VERSION_MESSAGE);
+        expect(run).not.toThrow();
     });
 
     test("the shipped govcloud template passes as-is", () => {
         // Guards against the rule firing on an untouched shipped config.
-        expect(loadConfig()).not.toThrow(VERSION_MESSAGE);
+        expect(loadConfig()).not.toThrow();
     });
 });

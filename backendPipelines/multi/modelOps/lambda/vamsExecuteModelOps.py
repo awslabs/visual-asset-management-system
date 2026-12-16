@@ -23,11 +23,12 @@ OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 logger = safeLogger(service="VamsExecuteModelOps")
 lambda_client = boto3.client('lambda', config=retry_config)
 s3_client = boto3.client('s3', config=retry_config)
-sfn_client = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'), config=retry_config)
+sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 
 def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, output_s3_asset_preview_path, output_s3_asset_metadata_path
                                         , inputOutput_s3_assetAuxiliary_files_path, input_metadata_s3_location, input_configuration_s3_location, external_task_token
-                                        , executing_userName, executing_requestContext, orchestration_event_prefix="", asset_id=""):
+                                        , executing_userName, executing_requestContext, orchestration_event_prefix="", asset_id="", input_version_id="",
+                                        input_asset=None):
 
     # Create the object message to be sent
     messagePayload = {
@@ -45,7 +46,14 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, outpu
         # The asset the run's input file belongs to. constructPipeline locates the file's
         # subdirectory within the asset with it, so the converted file is described - and written -
         # beside its source rather than at the asset root.
-        "assetId": asset_id
+        "assetId": asset_id,
+        # The S3 version the run reads its input at, recorded at launch; "" reads the current object.
+        "inputVersionId": input_version_id,
+        # Where the input sits in its asset, from its manifest entry (empty without one): its
+        # asset-relative path, whose folder is the output subfolder, and the asset root.
+        "inputRelativePath": (input_asset or {}).get("relativePath") or "",
+        "inputAssetRootS3Key": (input_asset or {}).get("assetRootS3Key") or "",
+        "inputAssetRootBucket": (input_asset or {}).get("assetRootBucket") or "",
     }
 
     # Invoke the pipeline construct pipeline lambda
@@ -84,22 +92,6 @@ def abort_external_workflow(error, task_token):
         logger.info("Sent task failure callback to Step Functions")
     except Exception as e:
         logger.error(f"Failed to send task failure callback: {e}")
-
-
-SINGLE_FILE_ASSET_OBJECT_MESSAGE = (
-    "The ModelOps pipeline does not process the file of an asset created on a single existing object "
-    "(a location without a trailing /). Run it on a file of an asset whose location is a folder.")
-
-
-def single_file_asset_object(resolved):
-    """Whether the run's input is the object of a single-file asset: the manifest's asset root for the
-    input (``assetRootS3Key``) has no trailing ``/`` and names the input key itself. Such an asset holds
-    the object and its companion folder ``{key}/``, while the ModelOps state block addresses an input by
-    the folder that holds it, which for that object is not a folder of the asset."""
-    input_files = (resolved or {}).get("inputFiles") or []
-    first = (input_files[0] or {}) if input_files else {}
-    root = (first.get("assetRootS3Key") or "").lstrip("/")
-    return bool(root) and not root.endswith("/") and root == (first.get("key") or "").lstrip("/")
 
 
 def lambda_handler(event, context):
@@ -151,15 +143,19 @@ def lambda_handler(event, context):
         resolved = manifestHelper.resolve_pipeline_inputs(data, s3_client)
         # Single input file per execution today (SFN/manifest layer is multi-file-ready).
         manifestHelper.enforce_single_input_file(resolved)
-        if single_file_asset_object(resolved):
-            raise Exception(SINGLE_FILE_ASSET_OBJECT_MESSAGE)
+        # This pipeline hands s3:// locations to a third-party container image whose SDK reads and
+        # writes Amazon S3 in the deployment Region only; a bucket in another Region is rejected
+        # before submission.
+        manifestHelper.enforce_same_region_io(resolved)
         logger.info(f"Resolved pipeline inputs (manifestUsed={resolved['manifestUsed']}): {resolved}")
 
         # Starts excution of pipeline
         execute_pipeline(resolved['inputS3AssetFilePath'], resolved['outputS3AssetFilesPath'], resolved['outputS3AssetPreviewPath']
                                             , resolved['outputS3AssetMetadataPath'], resolved['inputOutputS3AssetAuxiliaryFilesPath']
                                             , resolved['inputMetadataS3Location'], resolved['inputConfigurationS3Location'], external_task_token, executing_userName,
-                                            executing_requestContext, resolved['orchestrationEventPrefix'], resolved['assetId'])
+                                            executing_requestContext, resolved['orchestrationEventPrefix'], resolved['assetId'],
+                                            input_version_id=resolved['inputVersionId'],
+                                            input_asset=(resolved['inputFiles'] or [None])[0])
 
         return {
             'statusCode': 200,

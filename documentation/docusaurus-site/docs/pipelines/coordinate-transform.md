@@ -94,24 +94,27 @@ The pipeline accepts transform parameters that control the coordinate reprojecti
 
 ### Parameter Reference
 
-| Parameter              | Type    | Required | Default | Description                                                         |
-| :--------------------- | :------ | :------- | :------ | :------------------------------------------------------------------ |
-| `sourceCrs`            | string  | Yes      | --      | Source coordinate reference system (EPSG code, WKT, or PROJ string) |
-| `targetCrs`            | string  | Yes      | --      | Target coordinate reference system (EPSG code, WKT, or PROJ string) |
-| `outputFormats`        | array   | No       | `[laz]` | Output format(s): `laz`, `las`, `e57`, `ply`                        |
-| `sourceScaleFactor`    | number  | No       | `1.0`   | Scale factor for source grid                                        |
-| `targetScaleFactor`    | number  | No       | `1.0`   | Scale factor for target grid                                        |
-| `applyScaleCorrection` | boolean | No       | `true`  | Whether to apply scale factor correction during transformation      |
-| `combinedScaleFactor`  | number  | No       | --      | Override: apply a single combined scale factor directly             |
-| `chunkSize`            | number  | No       | 1000000 | Points transformed and written at a time -- see the note on memory  |
-| `enforceSourceCrs`     | boolean | No       | `true`  | Fail validation when the file records no CRS of its own             |
-| `onMismatch`           | string  | No       | `warn`  | Action on a failed CRS validation: `error`, `warn`, or `skip`       |
-| `compressLaz`          | boolean | No       | `true`  | Whether LAZ output is compressed; must agree with `outputFormats`   |
+| Parameter              | Type    | Required | Default | Description                                                                                    |
+| :--------------------- | :------ | :------- | :------ | :--------------------------------------------------------------------------------------------- |
+| `sourceCrs`            | string  | Yes      | --      | Source coordinate reference system (EPSG code, WKT, or PROJ string)                            |
+| `targetCrs`            | string  | Yes      | --      | Target coordinate reference system (EPSG code, WKT, or PROJ string)                            |
+| `outputFormats`        | array   | No       | `[laz]` | Output format(s): `laz`, `las`, `e57`, `ply`                                                   |
+| `sourceScaleFactor`    | number  | No       | `1.0`   | Scale factor for source grid                                                                   |
+| `targetScaleFactor`    | number  | No       | `1.0`   | Scale factor for target grid                                                                   |
+| `applyScaleCorrection` | boolean | No       | `true`  | Whether to apply scale factor correction during transformation                                 |
+| `combinedScaleFactor`  | number  | No       | --      | Override: apply a single combined scale factor directly                                        |
+| `chunkSize`            | number  | No       | 1000000 | Points transformed and written at a time -- see the note on memory                             |
+| `enforceSourceCrs`     | boolean | No       | `true`  | Fail validation when the file records no CRS of its own                                        |
+| `onMismatch`           | string  | No       | `warn`  | Action on a failed CRS validation: `error`, `warn`, or `skip`                                  |
+| `compressLaz`          | boolean | No       | `true`  | Whether LAZ output is compressed; must agree with `outputFormats`                              |
+| `colorDepth`           | string  | No       | `auto`  | Bit depth of a LAS or LAZ file's colour values: `auto`, `8`, or `16` -- see the note on colour |
 
 :::note[What `chunkSize` bounds, and what it does not]
 Transformed points are written to a spill file on the task's ephemeral volume as they are produced, and the LAS/LAZ output is appended from that file one chunk at a time. For a LAS or LAZ **input**, `chunkSize` therefore bounds the transform's peak memory: raising it trades memory for fewer, larger writes, and lowering it does the reverse. The point count of the file does not enter into it.
 
 For an E57 or PLY **input** the bound is a whole scan, not a chunk, whatever `chunkSize` is set to: `pye57` and `open3d` both read a scan (or a whole cloud) in one call and expose no chunked read. The same applies to E57 and PLY **output** — both libraries take complete arrays — so one full copy is assembled from the spill before the file is written. LAS and LAZ are the formats that stream in both directions.
+
+A LAS or LAZ input's colour is read as 16-bit values, or as 8-bit values (0 to 255) kept as they are, which is how OpenDroneMap and several other tools write it. The `colorDepth` setting chooses: `auto` (the default) reads the whole file and treats the colour as 8-bit when no colour channel of any point is above 255; `8` always treats the values as 8-bit; `16` never does. The output holds the colour as 16-bit values (an 8-bit value times 256). An explicit `8` or `16` skips the extra pass over the file that `auto` makes (a file with a 16-bit value stops that pass at its first chunk). Set `colorDepth` to `16` for a very dark 16-bit scan whose values are all 255 or below: `auto` reads such a file as 8-bit and writes it much brighter than the input. Other input formats ignore `colorDepth`; a value other than `auto`, `8` or `16` refuses the run before any container starts.
 
 The spill is a full uncompressed copy of the point payload, so the task's ephemeral volume has to hold the downloaded input, the spill, and every requested output format at once. A run whose estimated need exceeds the free space is refused before the reprojection is paid for, with a message naming the figures.
 :::
@@ -241,6 +244,7 @@ The following metadata key names are recognized (case-insensitive):
 | `enforceSourceCrs`     | `enforceSourceCrs`     | `true` or `false`                                       |
 | `onMismatch`           | `onMismatch`           | `error`, `warn`, or `skip`                              |
 | `compressLaz`          | `compressLaz`          | `true` or `false`; must agree with `outputFormats`      |
+| `colorDepth`           | `colorDepth`           | `auto`, `8`, or `16`                                    |
 
 :::tip[Per-Asset CRS Configuration]
 Set `sourceCrs` and `targetCrs` as metadata on each asset to define the correct coordinate systems for that specific scan. This is particularly useful when a database contains point clouds from multiple survey sites with different native coordinate systems.
@@ -268,30 +272,68 @@ When `useCodeBuild` is enabled, the CodeBuild project runs **outside the VPC** t
 
 The following AWS resources are created when this pipeline is enabled:
 
-| Resource                     | Service            | Purpose                                                                           |
-| :--------------------------- | :----------------- | :-------------------------------------------------------------------------------- |
-| Fargate Compute Environment  | AWS Batch          | Serverless container execution                                                    |
-| Job Queue                    | AWS Batch          | Job scheduling and prioritization                                                 |
-| Job Definition               | AWS Batch          | Container configuration (120 GiB ephemeral storage, for the transform spill)      |
-| Container Repository         | Amazon ECR         | Stores the coordinate transform container image                                   |
-| CodeBuild Project            | AWS CodeBuild      | Builds and pushes the container image to Amazon ECR                               |
-| Step Functions State Machine | AWS Step Functions | Workflow orchestration with 4-hour timeout                                        |
-| Lambda Functions (4)         | AWS Lambda         | Pipeline coordination (vamsExecute, openPipeline, constructPipeline, pipelineEnd) |
+| Resource                     | Service            | Purpose                                                                                                                                                                                                                                                                          |
+| :--------------------------- | :----------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fargate Compute Environment  | AWS Batch          | Serverless container execution                                                                                                                                                                                                                                                   |
+| Job Queue                    | AWS Batch          | Job scheduling and prioritization                                                                                                                                                                                                                                                |
+| Job Definition               | AWS Batch          | Container configuration (120 GiB ephemeral storage, for the transform spill)                                                                                                                                                                                                     |
+| Container Repository         | Amazon ECR         | Stores the coordinate transform container image                                                                                                                                                                                                                                  |
+| CodeBuild Project            | AWS CodeBuild      | Builds and pushes the container image to Amazon ECR                                                                                                                                                                                                                              |
+| Step Functions State Machine | AWS Step Functions | Workflow orchestration with a 3 hour 45 minute timeout; the transform job is bounded at 3 hours 30 minutes, including time waiting in the job queue. A job still waiting or running at the bound is ended, so a job that waited past it never runs; run the pipeline again later |
+| Lambda Functions (4)         | AWS Lambda         | Pipeline coordination (vamsExecute, openPipeline, constructPipeline, pipelineEnd)                                                                                                                                                                                                |
 
 ## Troubleshooting
 
 ### Container Fails to Start
 
-If the AWS Batch job fails immediately, check that the CodeBuild project completed successfully:
+If the AWS Batch job fails immediately, check that the CodeBuild project's newest build succeeded. The project name is the `CodeBuildProject` output of the pipeline's nested stack (its name contains `CoordinateTransformBuilderNestedStack`). This command prints the build's status, `IN_PROGRESS` while it runs; run the pipeline once it prints `SUCCEEDED`:
 
 ```bash
-aws codebuild list-builds-for-project \
-    --project-name <CodeBuild-project-name> \
-    --sort-order DESCENDING \
-    --region <region>
+aws codebuild batch-get-builds \
+    --ids "$(aws codebuild list-builds-for-project --project-name <CodeBuild-project-name> \
+        --no-paginate --query 'ids[0]' --output text --region <region>)" \
+    --query 'builds[0].buildStatus' --output text --region <region>
 ```
 
-Verify the build status is `SUCCEEDED` and the Amazon ECR repository contains the `latest` tag.
+The image tag is derived from the container source, so the job definition names a specific tag rather than `latest`. To confirm that tag was pushed, read the image the job definition references and look it up in the repository:
+
+```bash
+aws batch describe-job-definitions --job-definition-name <job-definition-name> --status ACTIVE \
+    --query 'jobDefinitions[0].containerProperties.image' --output text --region <region>
+
+aws ecr describe-images --repository-name <repository-name> \
+    --image-ids imageTag=<tag-from-the-image-above> --region <region>
+```
+
+### Build Trigger Fails During Deployment
+
+When the deployment cannot start the CodeBuild build, for example because access is denied or the project's concurrent build quota stays reached, the build trigger fails the stack update with a reason that names the CodeBuild project, and AWS CloudFormation rolls the update back. The rollback sends the trigger its previous properties, so the trigger starts a build again. If that build cannot start either, the core stack stops in `UPDATE_ROLLBACK_FAILED` and accepts no deployment until its rollback completes.
+
+Fix the cause and continue the rollback on the root core stack (for example, `vams-core-prod-us-east-1`). If the cause cannot be fixed, skip the trigger when you continue the rollback. A resource in a nested stack is skipped as `<nested-stack-name>.<logical-id>`, where `<nested-stack-name>` is the name of the nested stack that holds the trigger (the stack name in its ARN), not the logical ID of that stack in its parent. To find both values:
+
+1. List the stacks whose rollback failed. The coordinate transform pipeline's nested stack is the one whose name contains `CoordinateTransformBuilder`:
+
+    ```bash
+    aws cloudformation list-stacks --stack-status-filter UPDATE_ROLLBACK_FAILED \
+        --query 'StackSummaries[].StackName' --output text --region <region>
+    ```
+
+2. List the resources of that nested stack that failed to roll back. The build trigger is the `AWS::CloudFormation::CustomResource` whose logical ID contains `BuildTriggerCR`:
+
+    ```bash
+    aws cloudformation describe-stack-resources --stack-name <nested-stack-name> \
+        --query "StackResources[?ResourceStatus=='UPDATE_FAILED'].[LogicalResourceId,ResourceType,ResourceStatusReason]" \
+        --output text --region <region>
+    ```
+
+3. Continue the rollback on the root core stack, not on the nested stack, and skip the trigger:
+
+    ```bash
+    aws cloudformation continue-update-rollback --stack-name <core-stack-name> \
+        --resources-to-skip <nested-stack-name>.<trigger-logical-id> --region <region>
+    ```
+
+The skipped trigger starts no build. Fix the cause before you deploy again; the next deployment of a changed container source updates the trigger, and the trigger starts the build.
 
 ### Missing sourceCrs or targetCrs
 

@@ -8,6 +8,8 @@ import * as THREE from "three";
 
 // Import loaders
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+// Decodes KHR_draco_mesh_compression glTF meshes. Its decoder is served beside this bundle (install.js).
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
@@ -15,6 +17,13 @@ import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { ColladaLoader } from "three/examples/jsm/loaders/ColladaLoader.js";
 import { TDSLoader } from "three/examples/jsm/loaders/TDSLoader.js";
 import { ThreeMFLoader } from "three/examples/jsm/loaders/3MFLoader.js";
+import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
+import { USDLoader } from "three/examples/jsm/loaders/USDLoader.js";
+// The USDC parser reads binary layers so the viewer can find the files they reference.
+import { USDCParser } from "three/examples/jsm/loaders/usd/USDCParser.js";
+// Already bundled through FBXLoader, 3MFLoader and USDLoader; exported for USDZ size checks and
+// for packaging a multi-file USD scene in memory.
+import { unzipSync, zipSync } from "three/examples/jsm/libs/fflate.module.js";
 
 // Import controls
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -33,6 +42,7 @@ try {
 export default {
     THREE,
     GLTFLoader,
+    DRACOLoader,
     OBJLoader,
     FBXLoader,
     STLLoader,
@@ -40,6 +50,10 @@ export default {
     ColladaLoader,
     TDSLoader,
     ThreeMFLoader,
+    MTLLoader,
+    USDLoader,
+    USDCParser,
+    fflate: { unzipSync, zipSync },
     OrbitControls,
     TransformControls,
     occtimportjs, // Will be undefined if not installed

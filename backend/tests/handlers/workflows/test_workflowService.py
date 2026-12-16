@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from backend.backend.handlers.workflows.workflowService import lambda_handler
+from backend.tests.pagingTokenAssertions import cursor_of, token_for
 
 MOD = "backend.backend.handlers.workflows.workflowService"
 
@@ -42,8 +43,8 @@ def _real_to_update_expr(record, op="SET"):
     `tests/handlers/roles/test_createRole_partial_update.py`.
     """
     keys = record.keys()
-    keys_attr_names = ["#f{n}".format(n=x) for x in range(len(keys))]
-    values_attr_names = [":v{n}".format(n=x) for x in range(len(keys))]
+    keys_attr_names = ["#u{n}".format(n=x) for x in range(len(keys))]
+    values_attr_names = [":u{n}".format(n=x) for x in range(len(keys))]
     keys_map = {k: key for k, key in zip(keys_attr_names, keys)}
     values_map = {v1: record[v] for v, v1 in zip(keys, values_attr_names)}
     expr = "{op} ".format(op=op) + ", ".join(
@@ -56,6 +57,16 @@ def _real_to_update_expr(record, op="SET"):
 def bind_real_to_update_expr():
     with patch(f"{MOD}.to_update_expr", _real_to_update_expr):
         yield
+
+
+@pytest.fixture(autouse=True)
+def stub_triggers_table():
+    """The archive route deletes the workflow's trigger rows after its own write; these tests are about
+    the workflow row, so the triggers table answers an empty partition."""
+    table = MagicMock()
+    table.query.return_value = {"Items": []}
+    with patch(f"{MOD}._triggers_table", return_value=table):
+        yield table
 
 
 def _written(table):
@@ -146,7 +157,7 @@ class TestWorkflowServiceV2:
         mock_enforcer.return_value = _enforcer()
         mock_get_pipe.return_value = PIPELINE_REC
         mock_asl.ASL_SCHEMA_VERSION = 1
-        mock_asl.deploy_state_machine.return_value = ("", [])
+        mock_asl.deploy_state_machine.return_value = ("", [], "")
         table = MagicMock()
         table.get_item.return_value = {}  # no existing workflow
         mock_table.return_value = table
@@ -226,7 +237,7 @@ class TestWorkflowServiceV2:
         # resolution, so a workflow-denied caller cannot use either as an existence oracle.
         mock_claims.return_value = {"tokens": ["user1"]}
         mock_enforcer.return_value = _enforcer(api=True, obj=False)  # workflow POST denied
-        mock_asl.deploy_state_machine.return_value = ("", [])
+        mock_asl.deploy_state_machine.return_value = ("", [], "")
         table = MagicMock()
         mock_table.return_value = table
         body = {"databaseId": "db1", "workflowId": "wflow1", "workflowName": "W",
@@ -445,8 +456,10 @@ class TestExecutionCountEnrichment:
                                      "startingToken": None})
         assert cfg["MaxItems"] == ws.MAX_LIST_PAGE_ITEMS
         assert cfg["PageSize"] == ws.MAX_LIST_PAGE_ITEMS
-        # A request under the ceiling is passed through untouched.
-        cfg = ws._pagination_config({"maxItems": "25", "pageSize": "10", "startingToken": "tok"})
+        # A request under the ceiling is passed through untouched; the paginator gets the cursor
+        # inside the caller's opaque token.
+        cfg = ws._pagination_config({"maxItems": "25", "pageSize": "10",
+                                     "startingToken": token_for("tok")})
         assert cfg == {"MaxItems": 25, "PageSize": 10, "StartingToken": "tok"}
 
     def test_execution_count_returns_none_on_error(self):
@@ -520,9 +533,9 @@ class TestListPageByteBudget:
         one_item = self._page_bytes(self._run(items[:1], max_bytes=10 * 1024 * 1024))
         result = self._run(items, max_bytes=one_item * 3, on_by_date_gsi=True)
         assert result.NextToken
-        # The token is the paginator's own encoding, so the caller passes it straight back, and it
+        # The token carries the paginator's own encoding, so the paginator takes it back, and it
         # names the LAST ROW KEPT (a GSI continuation carries the index keys plus the table keys).
-        decoded = TokenDecoder().decode(result.NextToken)["ExclusiveStartKey"]
+        decoded = TokenDecoder().decode(cursor_of(result.NextToken))["ExclusiveStartKey"]
         last_kept = result.Items[-1]
         assert decoded["workflowId"] == last_kept.workflowId
         assert decoded["databaseId"] == last_kept.databaseId
@@ -533,7 +546,7 @@ class TestListPageByteBudget:
         items = [self._fat_item(f"wf-{n}") for n in range(8)]
         one_item = self._page_bytes(self._run(items[:1], max_bytes=10 * 1024 * 1024))
         result = self._run(items, max_bytes=one_item * 3)
-        decoded = TokenDecoder().decode(result.NextToken)["ExclusiveStartKey"]
+        decoded = TokenDecoder().decode(cursor_of(result.NextToken))["ExclusiveStartKey"]
         assert set(decoded) == {"databaseId", "workflowId"}
 
     def test_an_untrimmed_page_keeps_the_paginators_own_token(self):
@@ -546,7 +559,9 @@ class TestListPageByteBudget:
              patch.object(ws, "_batch_pipeline_system_configs", return_value={}):
             result = ws._filtered_page(page, include_archived=False,
                                        claims_and_roles={"tokens": ["u"]})
-        assert result.NextToken == "paginator-token"
+        # The paginator's cursor reaches the caller inside an opaque token.
+        assert result.NextToken != "paginator-token"
+        assert cursor_of(result.NextToken) == "paginator-token"
         assert len(result.Items) == 1
 
     def test_one_oversized_row_is_still_returned(self):

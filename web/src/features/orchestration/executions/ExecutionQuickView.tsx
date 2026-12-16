@@ -9,12 +9,17 @@ import QuickView from "../components/QuickView";
 import StatusBadge from "../components/StatusBadge";
 import InfoTooltip from "../components/InfoTooltip";
 import { OUTPUTS_SCOPE_HELP } from "./outputsHelp";
+import OutputIngestionProgress, { IngestedBadge } from "./OutputIngestionProgress";
+import { InputFilePath } from "./InputFilePath";
 import { useExecutionDetails } from "../api/queries";
+import type { ReturnFocusTo } from "../components/useReturnFocus";
 
 interface ExecutionQuickViewProps {
     open: boolean;
     onClose: () => void;
     executionId: string;
+    /** Where focus returns when the opener cannot take it back (a row menu's item). */
+    returnFocusTo?: ReturnFocusTo;
 }
 
 /** Bordered group used throughout the quick-view panel so data reads as cards, not a text block. */
@@ -34,19 +39,6 @@ const Section: React.FC<{
 );
 
 /** Label/value row. */
-/**
- * An input file's path WITHIN its asset. The stored `inputAssetFileKey` is asset-root-relative and
- * begins with the assetId segment ("/{assetId}/folder/file.ext"), so it is stripped here — the panel
- * already identifies the execution, and repeating the id on every row (once from the key, once from a
- * prepended prefix) just crowded the path out of view.
- */
-const inputPath = (f: any): string => {
-    const key: string = f?.inputAssetFileKey || f?.relativeFilePath || "";
-    if (!key) return "—";
-    const prefix = `/${f?.assetId}`;
-    return f?.assetId && key.startsWith(prefix) ? key.slice(prefix.length) || "/" : key;
-};
-
 const Row: React.FC<{ label: string; value: React.ReactNode }> = ({ label, value }) => (
     <div className="flex justify-between gap-3 py-0.5">
         <span className="text-text-secondary">{label}</span>
@@ -60,7 +52,12 @@ const MoreNote: React.FC<{ count?: number }> = ({ count }) => (
     </div>
 );
 
-const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({ open, onClose, executionId }) => {
+const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({
+    open,
+    onClose,
+    executionId,
+    returnFocusTo,
+}) => {
     const { data: details, isLoading, error } = useExecutionDetails(executionId);
     const navigate = useNavigate();
 
@@ -103,7 +100,12 @@ const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({ open, onClose, 
     const outputTotal = outputFiles.length + outputMetadata.length + outputResults.length;
 
     return (
-        <QuickView open={open} onClose={onClose} title="Execution Details">
+        <QuickView
+            open={open}
+            onClose={onClose}
+            title="Execution Details"
+            returnFocusTo={returnFocusTo}
+        >
             {isLoading && <div className="text-text-secondary">Loading...</div>}
             {error && <div className="text-vams-error">Failed to load execution details</div>}
             {details && (
@@ -113,6 +115,11 @@ const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({ open, onClose, 
                         <div className="flex items-center gap-2 mb-2">
                             <StatusBadge status={details.executionStatus} />
                         </div>
+                        <OutputIngestionProgress
+                            executionPhase={details.executionPhase}
+                            outputIngestion={details.outputIngestion}
+                            compact
+                        />
                         {/* The panel is also opened from a file's provenance link, where nothing
                             else on screen names the run. */}
                         <Row
@@ -176,8 +183,22 @@ const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({ open, onClose, 
                                         <li
                                             key={idx}
                                             className="font-mono text-sm break-all text-text-primary"
+                                            title={
+                                                f?.versionId
+                                                    ? `S3 version ${f.versionId}`
+                                                    : undefined
+                                            }
                                         >
-                                            {inputPath(f)}
+                                            {/* The path in the asset, read against its stored
+                                                location (#2139). */}
+                                            <InputFilePath file={f} />
+                                            {/* A run can read one file at two versions; the short
+                                                version id keeps the two rows distinguishable. */}
+                                            {f?.versionId && (
+                                                <span className="text-text-secondary">
+                                                    {` · ${String(f.versionId).slice(0, 8)}`}
+                                                </span>
+                                            )}
                                         </li>
                                     ))}
                             </ul>
@@ -238,6 +259,7 @@ const ExecutionQuickView: React.FC<ExecutionQuickViewProps> = ({ open, onClose, 
                                             {f.assetFileVersionId
                                                 ? ` (v ${f.assetFileVersionId})`
                                                 : ""}
+                                            <IngestedBadge ingestionStatus={f.ingestionStatus} />
                                         </li>
                                     ))}
                                 {outputMetadata

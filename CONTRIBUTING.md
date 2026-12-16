@@ -73,6 +73,14 @@ To send us a pull request, please:
    below) and linking the issue it resolves.
 8. Pay attention to any automated CI failures reported in the pull request, and stay involved in the conversation.
 
+### Core or add-on
+
+A change that integrates VAMS with an external solution, depends on an AWS service outside the set VAMS core is built
+on, or implements a use-case lens for one industry is built as an **add-on** with its own on/off setting, not in core.
+Viewers and processing pipelines keep their own plugin and pipeline mechanisms. The
+[Add-ons Overview](documentation/docusaurus-site/docs/developer/addons-overview.md#when-functionality-is-an-add-on)
+lists the core AWS services and the exceptions; if you are unsure which applies, ask on the issue before you start.
+
 ### Structuring your pull request
 
 The repository's pull request template asks for four things; please fill each one in:
@@ -92,7 +100,8 @@ terms of the Apache-2.0 license, as the template states.
 
 Every pull request runs the repository's automated checks, and they must pass before a change is merged: linting and
 formatting, the backend and CLI test suites, and CDK synthesis. Running the equivalent checks locally before you push
-(the `/deploy-check` helper documented under `.claude/commands/` runs them in one pass) avoids a round trip through CI.
+(the `/deploy-check` helper documented under `.claude/commands/` runs them in one pass) avoids a round trip through CI. From the repository root, after `npm ci`, `npm run lint` checks web and infra with the flat
+config in `eslint.config.mjs`, and `npm run lint-fix` applies the automatic fixes.
 
 ### Changelog and revision history
 

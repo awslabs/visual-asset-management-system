@@ -225,7 +225,14 @@ class TestExistingRulesStillFire:
     def test_download_key_array_traversal_still_fires(self):
         valid, message = validate_download_key_array("keys", ["/dir/../other.txt"])
         assert valid is False
-        assert "'..' path segments" in message
+        assert message == "keys is invalid. Cannot contain '..'."
+
+    def test_download_key_array_refuses_two_dots_that_are_no_path_segment(self):
+        # The rule refuses any '..', and the message says so rather than naming a path segment
+        valid, message = validate_download_key_array("keys", ["a..b/model.glb"])
+        assert valid is False
+        assert message == "keys is invalid. Cannot contain '..'."
+        assert "segment" not in message
 
     def test_download_key_array_empty_entry_still_fires(self):
         valid, message = validate_download_key_array("keys", ["   "])

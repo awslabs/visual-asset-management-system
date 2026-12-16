@@ -4,7 +4,8 @@
  */
 
 import { apiClient } from "../../../services/apiClient";
-import { toTuple, toTupleWithWarnings, pageAll, unwrapMessage } from "./client";
+import { toTuple, toTupleWithWarnings, toWriteTuple, pageAll, unwrapMessage } from "./client";
+import { writeFailureMessage } from "../../../services/networkFailure";
 import type { ResultWithWarnings } from "./client";
 import type { Pipeline, PipelineCreateRequest, Template, TagSchemaField } from "../types";
 
@@ -27,7 +28,7 @@ async function savePipeline(
         return [true, { pipeline: unwrapMessage(resp), warnings }];
     } catch (e: any) {
         console.log(e);
-        return [false, e?.message || "Request failed"];
+        return [false, writeFailureMessage(e, "Request failed")];
     }
 }
 
@@ -96,7 +97,7 @@ export async function archivePipeline(
     databaseId: string,
     pipelineId: string
 ): Promise<[boolean, any]> {
-    return toTuple(() => apiClient.del(`database/${databaseId}/pipelines/${pipelineId}`, {}));
+    return toWriteTuple(() => apiClient.del(`database/${databaseId}/pipelines/${pipelineId}`, {}));
 }
 
 export async function listTemplates(
@@ -127,7 +128,7 @@ export async function createTemplate(
     pipelineId: string,
     body: Template
 ): Promise<[boolean, any]> {
-    return toTuple(() =>
+    return toWriteTuple(() =>
         apiClient.post(`database/${databaseId}/pipelines/${pipelineId}/templates`, { body })
     );
 }
@@ -138,7 +139,7 @@ export async function updateTemplate(
     templateId: string,
     body: Partial<Template>
 ): Promise<[boolean, any]> {
-    return toTuple(() =>
+    return toWriteTuple(() =>
         apiClient.put(`database/${databaseId}/pipelines/${pipelineId}/templates/${templateId}`, {
             body,
         })
@@ -162,8 +163,14 @@ export async function deleteTemplate(
     pipelineId: string,
     templateId: string
 ): Promise<[boolean, ResultWithWarnings | string]> {
-    return toTupleWithWarnings(() =>
-        apiClient.del(`database/${databaseId}/pipelines/${pipelineId}/templates/${templateId}`, {})
+    return toTupleWithWarnings(
+        () =>
+            apiClient.del(
+                `database/${databaseId}/pipelines/${pipelineId}/templates/${templateId}`,
+                {}
+            ),
+        [],
+        true
     );
 }
 
@@ -189,7 +196,7 @@ export async function setTagSchema(
     fields: TagSchemaField[]
 ): Promise<[boolean, any]> {
     // The set handler parses SetTagSchemaRequestModel, which expects a `{ fields: [...] }` object.
-    return toTuple(() =>
+    return toWriteTuple(() =>
         apiClient.put(
             `database/${databaseId}/pipelines/${pipelineId}/templates/${templateId}/tagSchema`,
             { body: { fields } }

@@ -19,7 +19,7 @@ This integration is in **experimental** status and may still have issues. Verify
 
 -   **Esri ArcGIS Pro 3.5+**
 -   **.NET 8.0** targeting Windows
--   **VAMS CLI** installed and configured
+-   **VAMS CLI 2.6.7 or later**, installed and configured. The connector reads `vamscli --version` before its first sign-in or listing and shows a message that names the installed and the needed version when the CLI is older (a version it cannot read, or a `--version` call that fails, does not block)
 
 ### VAMS CLI setup
 
@@ -61,7 +61,8 @@ For VAMS deployments using AWS Cognito as the identity provider. Enter your VAMS
 CLI equivalent:
 
 ```bash
-vamscli auth login -u user@example.com -p yourpassword
+vamscli auth login -u user@example.com            # prompts for the password
+printf '%s\n' "$VAMS_PASSWORD" | vamscli auth login -u user@example.com --password-stdin   # in a script
 ```
 
 ### Token override authentication
@@ -74,8 +75,9 @@ For VAMS deployments using an external identity provider, or when authenticating
 CLI equivalent:
 
 ```bash
-vamscli auth login --user-id user@example.com --token-override "vams_your-api-key"
-vamscli auth login --user-id user@example.com --token-override "eyJhbGciOiJSUzI1NiIs..."
+# The key or token is read from stdin, so it never appears in the process's arguments
+echo "$VAMS_API_KEY" | vamscli auth login --user-id user@example.com --token-override-stdin
+echo "$IDP_JWT" | vamscli auth login --user-id user@example.com --token-override-stdin
 ```
 
 ## Usage

@@ -114,7 +114,13 @@ def _stage_run(monkeypatch, tmp_path, asset_file_config=None, lambda_config=None
         "databaseId": "dbM",
         "gr00tConfig": json.dumps(lambda_config or {}),
         "mode": mode,
+        # The step's manifest lists no asset stored inside this one.
+        "inputManifestS3Location": "s3://abkt/pipelines/E1/manifest.json",
+        "inputAssetRootBucket": "abkt",
+        "inputAssetRootS3Key": "xidM/",
     })
+    monkeypatch.setattr(container.manifest_io, "_get_json", lambda location: {
+        "assetNestedLocations": [{"bucket": "abkt", "assetRootS3Key": "xidM/", "locations": []}]})
     monkeypatch.setattr(container, "ensure_models_cached", lambda **kwargs: None)
     monkeypatch.setattr(container, "download_asset_from_s3", lambda *args, **kwargs: None)
     monkeypatch.setattr(container, "backup_cache_to_s3", lambda **kwargs: None)
@@ -283,10 +289,22 @@ class TestDatasetPathContainment:
         (tmp_path / "shared-efs" / "hf_cache").mkdir(parents=True)
         calls = _stage_run(monkeypatch, tmp_path,
                            asset_file_config={"datasetPath": "../shared-efs/hf_cache"})
-        with pytest.raises(ValueError, match="outside the asset directory"):
+        with pytest.raises(ValueError, match="resolves outside the asset") as exc:
             container.main()
+        assert str(tmp_path) not in str(exc.value)
         assert calls["training"] == []
         assert calls["uploads"] == []
+
+    def test_a_missing_dataset_folder_is_named_by_its_asset_path_not_the_container_path(
+            self, monkeypatch, tmp_path):
+        """The message reaches the user: it names the folder as the asset has it (finding 8, the #1779
+        rule), never the scratch directory the asset was downloaded to."""
+        calls = _stage_run(monkeypatch, tmp_path,
+                           asset_file_config={"datasetPath": "no-such-folder"})
+        with pytest.raises(ValueError, match="'no-such-folder' was not found in the asset") as exc:
+            container.main()
+        assert str(tmp_path) not in str(exc.value) and "/tmp/input" not in str(exc.value)
+        assert calls["training"] == []
 
     def test_an_absolute_path_is_refused_before_containment_is_consulted(self, monkeypatch, tmp_path):
         """The other refusal route. An absolute value is rejected on shape alone, with its own message,
@@ -401,8 +419,9 @@ class TestIncrementalOutputUpload:
         calls = _stage_run(monkeypatch, tmp_path)
         monkeypatch.setattr(container, "run_training",
                             lambda **kwargs: calls["training"].append(kwargs))
-        with pytest.raises(RuntimeError, match="no files"):
+        with pytest.raises(RuntimeError, match="no output files") as exc:
             container.main()
+        assert str(tmp_path) not in str(exc.value) and "/tmp/output" not in str(exc.value)
         assert calls["uploads"] == []
 
     def test_an_ordinary_run_still_uploads_once(self, monkeypatch, tmp_path):

@@ -12,6 +12,7 @@ import {
 import { useParams } from "react-router";
 import { Alert } from "@cloudscape-design/components";
 import { AssetDetailContext, AssetDetailContextType } from "../../context/AssetDetailContext";
+import { useAssetArchived } from "../../context/ArchivedAssetContext";
 import { fetchAssetS3FilesStreaming } from "../../services/APIService";
 import { fetchFileInfo } from "../../services/APIService";
 import AssetPreviewModal from "./modals/AssetPreviewModal";
@@ -50,6 +51,9 @@ export function EnhancedFileManager({
 }: EnhancedFileManagerProps) {
     const { databaseId, assetId } = useParams();
     const { state: assetDetailState } = useContext(AssetDetailContext) as AssetDetailContextType;
+    // An archived asset is listed with showArchived, shows its (all archived) files, and is
+    // read-only like a version view.
+    const assetArchived = useAssetArchived();
 
     const initialTree = {
         name: assetName || "Loading...",
@@ -80,13 +84,13 @@ export function EnhancedFileManager({
         searchResults: [],
         isSearching: false,
         refreshTrigger: 0,
-        showArchived: false,
+        showArchived: assetArchived,
         showNonIncluded: false,
         flattenedItems: [],
         totalAssetSize: 0,
         paginationTokens: { basic: null, detailed: null },
         expandedFolders: new Set<string>(),
-        readOnly: !!assetVersionId,
+        readOnly: !!assetVersionId || assetArchived,
         assetVersionId: assetVersionId,
     };
 
@@ -267,7 +271,7 @@ export function EnhancedFileManager({
         // Update readOnly state and assetVersionId based on version selection
         dispatch({
             type: "SET_READ_ONLY",
-            payload: { readOnly: !!assetVersionId, assetVersionId },
+            payload: { readOnly: !!assetVersionId || assetArchived, assetVersionId },
         });
 
         if (prevVersionIdRef.current !== assetVersionId && hasInitializedRef.current) {
@@ -289,10 +293,20 @@ export function EnhancedFileManager({
         }
     }, [assetVersionId]);
 
+    // Set while the file manager is unmounted (the asset page navigated away, for example after a
+    // permanent delete): a running load then requests no further page and starts no later phase
+    const unmountedRef = useRef(false);
+    useEffect(() => {
+        unmountedRef.current = false;
+        return () => {
+            unmountedRef.current = true;
+        };
+    }, []);
+
     // Function to load files with streaming pagination
     const loadFilesStreaming = useCallback(
         async (basic: boolean, showArchived: boolean) => {
-            if (!databaseId || !assetId) return;
+            if (!databaseId || !assetId || unmountedRef.current) return;
 
             const phase = basic ? "basic-loading" : "detailed-loading";
 
@@ -303,9 +317,13 @@ export function EnhancedFileManager({
                     includeArchived: showArchived,
                     basic,
                     assetVersionId,
+                    showArchived: assetArchived,
                 });
 
                 for await (const page of stream) {
+                    if (unmountedRef.current) {
+                        break;
+                    }
                     if (!page.success) {
                         // Console logging only: a % specifier in the interpolated value can at most
                         // garble this one log line; nothing is executed, stored or returned from
@@ -351,6 +369,9 @@ export function EnhancedFileManager({
                     },
                 });
             } catch (error) {
+                if (unmountedRef.current) {
+                    return;
+                }
                 // Console logging only: a % specifier in the interpolated value can at most garble
                 // this one log line; nothing is executed, stored or returned from it.
                 // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
@@ -367,7 +388,7 @@ export function EnhancedFileManager({
                 }
             }
         },
-        [databaseId, assetId, assetVersionId]
+        [databaseId, assetId, assetVersionId, assetArchived]
     );
 
     // Initial load of files with streaming
@@ -463,6 +484,10 @@ export function EnhancedFileManager({
 
             // Phase 1: Load basic data
             await loadFilesStreaming(true, state.showArchived);
+            if (unmountedRef.current) {
+                loadingRef.current = false;
+                return;
+            }
 
             // Phase 2: Load detailed data
             await loadFilesStreaming(false, state.showArchived);

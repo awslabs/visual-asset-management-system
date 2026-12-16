@@ -20,8 +20,12 @@ HANDLER_PATH = os.path.join(
     os.path.dirname(os.path.abspath(_seed.__file__)), "subscriptionService.py")
 
 
-def _digest(asset_id: str) -> str:
-    return hashlib.sha256(asset_id.encode('utf-8')).hexdigest()[:16]
+MARKER = "/vams-core-us-east-1/resourceNames"
+
+
+def _digest(database_id: str, asset_id: str) -> str:
+    material = "|".join(f"{len(p.encode('utf-8'))}:{p}" for p in (MARKER, database_id, asset_id))
+    return hashlib.sha256(material.encode('utf-8')).hexdigest()[:20]
 
 
 def _load_subscription_service():
@@ -43,6 +47,7 @@ def _load_subscription_service():
         "ASSET_STORAGE_TABLE_NAME": "test-asset-table",
         "USER_STORAGE_TABLE_NAME": "test-user-table",
         "AWS_REGION": "us-east-1",
+        "VAMS_RESOURCE_PARAM_PREFIX": MARKER,
     }
 
     try:
@@ -71,26 +76,36 @@ class TestSubscriptionCreateSnsTopicUsesSharedHelper:
         m.sns_client = client
         asset_id = "x-r.1"
 
-        arn = m.create_sns_topic(asset_id, "testdb1")
+        with patch.dict(os.environ, {"VAMS_RESOURCE_PARAM_PREFIX": MARKER}):
+            arn = m.create_sns_topic(asset_id, "testdb1")
 
         assert arn == "arn:sns:t"
         client.create_topic.assert_called_once_with(
-            Name=f"AssetTopictestdb1-x-r-1-{_digest(asset_id)}")
+            Name=f"AssetTopictestdb1-x-r-1-{_digest('testdb1', asset_id)}")
 
-    def test_matches_create_asset_helper_for_colliding_ids(self):
+    def test_colliding_ids_get_distinct_names(self):
         m = _load_subscription_service()
         client = MagicMock()
         client.create_topic.return_value = {"TopicArn": "arn:sns:t"}
         m.sns_client = client
 
-        for asset_id in ("a.b", "a-b", "a b"):
-            m.create_sns_topic(asset_id, "testdb1")
+        with patch.dict(os.environ, {"VAMS_RESOURCE_PARAM_PREFIX": MARKER}):
+            for asset_id in ("a.b", "a-b", "a b"):
+                m.create_sns_topic(asset_id, "testdb1")
 
         names = [call.kwargs["Name"] for call in client.create_topic.call_args_list]
-        expected = [
-            "AssetTopictestdb1-a-b-2e7336dc8eba87ef",
-            "AssetTopictestdb1-a-b-d44362d67d921091",
-            "AssetTopictestdb1-a-b-c8687a08aa5d6ed2",
-        ]
-        assert names == expected
+        assert names == [f"AssetTopictestdb1-a-b-{_digest('testdb1', a)}" for a in ("a.b", "a-b", "a b")]
         assert len(set(names)) == 3
+
+    def test_same_asset_id_in_two_databases_gets_distinct_names(self):
+        m = _load_subscription_service()
+        client = MagicMock()
+        client.create_topic.return_value = {"TopicArn": "arn:sns:t"}
+        m.sns_client = client
+
+        with patch.dict(os.environ, {"VAMS_RESOURCE_PARAM_PREFIX": MARKER}):
+            m.create_sns_topic("d-x", "abc")
+            m.create_sns_topic("x", "abc-d")
+
+        names = [call.kwargs["Name"] for call in client.create_topic.call_args_list]
+        assert len(set(names)) == 2

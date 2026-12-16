@@ -20,7 +20,7 @@ _PATCHED_ATTRS = (
     "get_bucket_id", "extract_asset_id_from_key", "validate_asset_id",
     "lookup_asset", "lookup_archived_asset", "restore_archived_asset",
     "get_or_create_database_for_bucket", "create_new_asset",
-    "object_still_exists", "update_s3_metadata", "update_asset_type",
+    "object_still_exists", "tag_version", "update_asset_type",
     "dynamodb", "update_asset_count", "asset_cache",
     "write_file_version_history", "write_asset_history_record",
 )
@@ -45,7 +45,9 @@ def _archived_asset():
         "archivedAt": "2026-07-01T00:00:00",
         "archivedBy": "someone",
         "archivedReason": "old",
-        "assetLocation": {"Key": "x-asset-1/"},
+        # The folder createAsset stores for the registration prefix `db/`: an archived asset is restored only
+        # for a key its stored location holds (#1207 D12).
+        "assetLocation": {"Key": "db/x-asset-1/"},
     }
 
 
@@ -64,7 +66,7 @@ def _wire(m):
     m.lookup_asset = MagicMock(return_value=None)  # no live record
     m.lookup_archived_asset = MagicMock(return_value=_archived_asset())
     m.object_still_exists = MagicMock(return_value=True)
-    m.update_s3_metadata = MagicMock(return_value=True)
+    m.tag_version = MagicMock(return_value=None)
     m.update_asset_type = MagicMock(return_value=True)
     m.create_new_asset = MagicMock()
     m.get_or_create_database_for_bucket = MagicMock()
@@ -82,13 +84,13 @@ class TestProcessRecordRestoresArchivedAsset:
 
         assert success is True and should_index is True
         m.restore_archived_asset.assert_called_once_with(
-            "bucket-1", "x-asset-1", _archived_asset())
+            "bucket-1", "x-asset-1", _archived_asset(), bucket_name="asset-bucket")
         # Restore path must not run the fresh-create flow
         m.create_new_asset.assert_not_called()
         m.get_or_create_database_for_bucket.assert_not_called()
         # Downstream processing continued with the live database id
-        m.update_s3_metadata.assert_called_once()
-        assert m.update_s3_metadata.call_args.args[2] == "db1"
+        m.tag_version.assert_called_once()
+        assert m.tag_version.call_args.args[4] == "db1"
 
     def test_stale_event_does_not_restore(self):
         m = _load()
@@ -124,7 +126,9 @@ class TestProcessRecordRestoresArchivedAsset:
         table.delete_item.assert_not_called()
         m.write_asset_history_record.assert_not_called()
         assert m.create_new_asset.call_args.args == ("bucket-1", "bucket-db", "x-asset-1")
-        assert m.update_s3_metadata.call_args.args[2] == "bucket-db"
+        # The new asset's version is tagged with the bucket's database (bucket sync no longer copies it).
+        m.tag_version.assert_called_once()
+        assert m.tag_version.call_args.args[4:] == ("bucket-db", "x-asset-1")
 
     def test_restore_failure_reports_error_but_forwards(self):
         m = _load()
@@ -175,9 +179,9 @@ class TestRestoreArchivedAsset:
 
     def test_restore_copies_the_archived_row_as_stored_not_the_callers_image(self):
         # The caller's image comes from an eventually consistent index read and a container cache.
-        # An attribute written to the row after that image is kept.
+        # Attributes written to the row after that image (the location index attributes) are kept.
         m = _load()
-        stored = {**_archived_asset(), "description": "written after the lookup"}
+        stored = {**_archived_asset(), "locationBucket": "bucket-name", "locationKey": "x-asset-1/"}
         mock_table = self._routed_table(stored)
         m.dynamodb = MagicMock()
         m.dynamodb.Table.return_value = mock_table
@@ -191,7 +195,8 @@ class TestRestoreArchivedAsset:
         assert len(archived_reads) == 1
         assert archived_reads[0].kwargs.get("ConsistentRead") is True
         put_item = mock_table.put_item.call_args.kwargs["Item"]
-        assert put_item["description"] == "written after the lookup"
+        assert put_item["locationBucket"] == "bucket-name"
+        assert put_item["locationKey"] == "x-asset-1/"
         assert put_item["databaseId"] == "db1"
 
     def test_a_permanently_deleted_asset_is_not_restored_from_the_callers_image(self):

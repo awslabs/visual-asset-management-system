@@ -29,7 +29,7 @@ from typing import Any, Dict, Optional, Tuple
 from customLogging.logger import safeLogger
 from models.metadata import MAX_GEOJSON_NESTING_DEPTH, _validate_geometry
 
-logger = safeLogger(service_name="GeoLocation")
+logger = safeLogger()
 
 GEO_LOCATION_FIELD = "geo_MD_location"
 
@@ -37,6 +37,9 @@ _VALID_GEOJSON_TYPES = {
     "Point", "MultiPoint", "LineString", "MultiLineString",
     "Polygon", "MultiPolygon", "GeometryCollection",
 }
+
+# Depth limit for unwrapping Feature / FeatureCollection levels
+MAX_GEOJSON_WRAPPER_DEPTH = 8
 
 _LAT_KEYS = ("latitude", "lat")
 _LON_KEYS = ("longitude", "lon", "lng", "long")
@@ -198,24 +201,30 @@ def _normalize_geojson_geometry(value: Any) -> Optional[Dict[str, Any]]:
             # RecursionError rather than as a decode error.
             return None
 
-    if not isinstance(value, dict):
-        return None
-
-    geo_type = value.get("type")
-    if not isinstance(geo_type, str):
-        return None
-
-    if geo_type == "Feature":
-        return _normalize_geojson_geometry(value.get("geometry"))
-
-    if geo_type == "FeatureCollection":
-        features = value.get("features") or []
-        if not features:
+    # Unwrap Feature / FeatureCollection levels one at a time, up to a bound
+    for _ in range(MAX_GEOJSON_WRAPPER_DEPTH + 1):
+        if not isinstance(value, dict):
             return None
-        return _normalize_geojson_geometry(features[0])
 
-    if geo_type in _VALID_GEOJSON_TYPES and _is_indexable_geometry(value):
-        return _strip_geometry(value)
+        geo_type = value.get("type")
+        if not isinstance(geo_type, str):
+            return None
+
+        if geo_type == "Feature":
+            value = value.get("geometry")
+            continue
+
+        if geo_type == "FeatureCollection":
+            features = value.get("features") or []
+            if not isinstance(features, list) or not features:
+                return None
+            value = features[0]
+            continue
+
+        if geo_type in _VALID_GEOJSON_TYPES and _is_indexable_geometry(value):
+            return _strip_geometry(value)
+
+        return None
 
     return None
 
@@ -292,7 +301,7 @@ def _point_from_location_string(value: str) -> Optional[Dict[str, Any]]:
     return {"type": "Point", "coordinates": coordinates}
 
 
-def build_geo_location(metadata: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _build_geo_location(metadata: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """
     Derive a GeoJSON shape for the geo_MD_location field from a flat metadata dict.
 
@@ -334,3 +343,34 @@ def build_geo_location(metadata: Optional[Dict[str, Any]]) -> Optional[Dict[str,
 
     # Secondary path: individual latitude / longitude / altitude fields.
     return _point_from_lla(metadata)
+
+
+def _describe_location(metadata: Any) -> str:
+    """A bounded description of the top-level shape of the location value, for the warning log."""
+    try:
+        if not isinstance(metadata, dict):
+            return f"metadata={type(metadata).__name__}"
+        value = _ci_lookup(metadata, _LOCATION_KEYS)
+        if isinstance(value, dict):
+            return f"location=dict(type={str(value.get('type'))[:32]!r}, keys={len(value)})"
+        if isinstance(value, str):
+            return f"location=str(len={len(value)}, head={value[:40]!r})"
+        return f"location={type(value).__name__}"
+    except Exception:  # describing must never raise
+        return "location=unavailable"
+
+
+def build_geo_location(metadata: Optional[Dict[str, Any]],
+                       document_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Derive the geo_MD_location shape (see ``_build_geo_location``). A location value that cannot be read
+    yields None, so that document is indexed without a location. The warning names the exception type, the
+    shape of the value and ``document_id`` (when given) and carries the traceback."""
+    try:
+        return _build_geo_location(metadata)
+    except (RecursionError, ValueError, TypeError, KeyError, AttributeError) as e:
+        logger.warning(
+            "geo_MD_location: skipping document %s — location value could not be read (%s; %s)",
+            document_id or "(unknown)", type(e).__name__, _describe_location(metadata),
+            exc_info=not isinstance(e, RecursionError),
+        )
+        return None

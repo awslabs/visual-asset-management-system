@@ -53,8 +53,13 @@ const albHybrid = (c: any) => {
     c.app.useAlb.usePublicSubnet = false;
     c.app.useAlb.addAlbS3SpecialVpcEndpoint = true;
     c.app.useAlb.domainHost = "vams-t1-alb.example.com";
-    c.app.useAlb.certificateArn =
-        "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+    c.app.useAlb.certificateArn = `arn:${
+        c.env.region.startsWith("us-gov")
+            ? "aws-us-gov"
+            : c.env.region.startsWith("eusc")
+            ? "aws-eusc"
+            : "aws"
+    }:acm:${c.env.region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
     c.app.useAlb.optionalHostedZoneId = "";
     c.app.useGlobalVpc.enabled = true;
 };
@@ -278,7 +283,7 @@ describe("the web bundle uploader gets more /tmp than the Lambda default", () =>
         // chosen against today's footprint, rather than letting the next viewer plugin fail a deployment.
         const distMiB = webDistBytes() / MIB;
         const tmpMiB = tmpBudget(webDeployment(S.cloudFront()));
-        // eslint-disable-next-line no-console
+
         console.log(
             `[T1 web deploy] web/dist ${distMiB.toFixed(0)} MiB, uploader /tmp ${tmpMiB} MiB`
         );

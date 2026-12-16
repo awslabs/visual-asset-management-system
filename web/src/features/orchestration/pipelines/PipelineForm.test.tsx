@@ -7,6 +7,7 @@ import React from "react";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import PipelineForm from "./PipelineForm";
 
 jest.mock("../api/queries", () => ({
@@ -468,6 +469,53 @@ describe("PipelineForm", () => {
         expect(call.body.pipelineName).toBe("Beta");
         expect(call.body.category).toBe("catB");
         expect(call.body.systemConfig.inputFileFilters.allow).toEqual([".b"]);
+    });
+
+    it("starts on the first step when the page moves from editing a pipeline to creating one", async () => {
+        const user = userEvent.setup();
+        const pipeline = {
+            pipelineId: "aaa",
+            pipelineName: "Alpha",
+            databaseId: "db1",
+            executionConfig: {
+                executionType: "Lambda" as const,
+                waitForCallback: "Disabled" as const,
+            },
+        };
+        const Wrapper = createWrapper();
+        const { rerender } = render(
+            <Wrapper>
+                <MemoryRouter>
+                    <PipelineForm
+                        mode="edit"
+                        variant="page"
+                        databaseId="db1"
+                        initial={pipeline}
+                        onDone={jest.fn()}
+                    />
+                </MemoryRouter>
+            </Wrapper>
+        );
+        // Move to the last step (its Save button is shown only there).
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        await user.click(screen.getByRole("button", { name: "Next" }));
+        expect(screen.queryByLabelText(/Pipeline Name/)).not.toBeInTheDocument();
+
+        rerender(
+            <Wrapper>
+                <MemoryRouter>
+                    <PipelineForm
+                        mode="create"
+                        variant="page"
+                        databaseId="db1"
+                        onDone={jest.fn()}
+                    />
+                </MemoryRouter>
+            </Wrapper>
+        );
+
+        await waitFor(() => expect(screen.getByLabelText(/Pipeline Name/)).toBeInTheDocument());
+        expect(screen.getByLabelText(/Pipeline Name/)).toHaveValue("");
     });
 
     it("closes immediately (no warning banner) when a save returns no warnings", async () => {

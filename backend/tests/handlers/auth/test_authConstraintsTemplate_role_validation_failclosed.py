@@ -3,11 +3,10 @@
 
 """Role validation on the permission-template import path must not report "cannot check" as "exists".
 
-A template import names one role and every constraint it writes is bound to it. The role check is
-deliberately advisory here -- the import proceeds either way -- so its whole value is the operator
-warning that the constraints will not be effective. A check that answers True when the roles lookup
-is throttled, denied, or unavailable suppresses exactly that warning, and the operator is left
-believing a role-bound (possibly DENY) constraint took effect.
+A template import names one role and every constraint it writes is bound to it. Since #432 the
+import is refused with 400 when that role is absent, and fails with 500 when the lookup cannot be
+completed. A check that answers True when the roles lookup is throttled, denied, or unavailable
+would write role-bound (possibly DENY) constraints for a role nobody confirmed.
 
 Two ways the answer could be manufactured rather than looked up: the lookup raising, and the roles
 table not being resolvable at all. The second is unreachable in production because module load now
@@ -79,75 +78,136 @@ def _load_module_with(get_table_name):
 
 
 @pytest.mark.unit
-class TestRoleValidationFailsClosed:
+class TestRoleLookupIsThreeState:
+    """The lookup answers present, absent, or raises. "Cannot check" is never "exists" or "absent"."""
+
     def test_an_existing_role_is_reported_present(self, monkeypatch):
-        """POSITIVE CONTROL: the class below is satisfied by a check that always answers False."""
+        """POSITIVE CONTROL: the tests below are satisfied by a lookup that never answers True."""
         monkeypatch.setattr(svc, 'roles_table', _roles_table_returning({'roleName': 'r1'}))
 
-        assert svc.validate_constraint_role_exists('r1') is True
+        assert svc.lookup_role_exists('r1') is True
 
     def test_an_absent_role_is_reported_missing(self, monkeypatch):
         monkeypatch.setattr(svc, 'roles_table', _roles_table_returning(None))
 
-        assert svc.validate_constraint_role_exists('ghost-role') is False
+        assert svc.lookup_role_exists('ghost-role') is False
 
-    def test_a_failed_lookup_is_not_reported_as_present(self, monkeypatch):
+    def test_a_failed_lookup_raises(self, monkeypatch):
         table = _exploding_roles_table()
         monkeypatch.setattr(svc, 'roles_table', table)
 
-        assert svc.validate_constraint_role_exists('r1') is False
-        # The KEY is the claim, not the call count: a retry or a safety re-read is a safe change.
-        assert table.get_item.called, "the roles table was never read"
+        with pytest.raises(svc.RoleLookupError):
+            svc.lookup_role_exists('r1')
         table.get_item.assert_any_call(Key={'roleName': 'r1'})
 
-    def test_an_unresolvable_roles_table_is_not_reported_as_present(self, monkeypatch):
+    def test_an_unresolvable_roles_table_raises(self, monkeypatch):
         monkeypatch.setattr(svc, 'roles_table', None)
 
-        assert svc.validate_constraint_role_exists('r1') is False
+        with pytest.raises(svc.RoleLookupError):
+            svc.lookup_role_exists('r1')
+
+
+def _template(role='ghost-role', n=2):
+    return {'variableValues': {'ROLE_NAME': role},
+            'constraints': [{'name': f'c{i}', 'description': 'd', 'objectType': 'asset',
+                             'criteriaAnd': [{'field': 'databaseId', 'operator': 'equals', 'value': 'db1'}],
+                             'criteriaOr': [],
+                             'groupPermissions': [{'action': 'GET', 'type': 'allow'}]}
+                            for i in range(n)],
+            'template': {'name': 'probe'}}
 
 
 @pytest.mark.unit
-class TestTheImporterWarnsWhenTheRoleCannotBeConfirmed:
-    """The advisory warning is the only operator-facing signal, so it must survive a bad lookup."""
-
-    # The advisory the operator needs. Matched on its own wording rather than on the role name,
-    # because the fail-open logged the role name too -- in a line that said the opposite.
-    _ADVISORY = 'may not be effective'
+class TestTheImporterRefusesAMissingRole:
+    """Issue #432: a template naming a role that does not exist is refused before any write."""
 
     @staticmethod
-    def _import_with(roles_table, monkeypatch):
+    def _wire(roles_table, monkeypatch):
         monkeypatch.setattr(svc, 'roles_table', roles_table)
-        monkeypatch.setattr(svc, 'constraints_table', MagicMock())
-        recorder = MagicMock()
-        monkeypatch.setattr(svc, 'logger', recorder)
-        response = svc.import_template_constraints(
-            {'variableValues': {'ROLE_NAME': 'ghost-role'}, 'constraints': [],
-             'template': {'name': 'probe'}},
-            {"tokens": ["u1"]})
-        warnings = " ".join(str(call) for call in recorder.warning.call_args_list)
-        return response, warnings
+        constraints = MagicMock()
+        monkeypatch.setattr(svc, 'constraints_table', constraints)
+        return constraints
 
-    def test_a_failed_lookup_still_warns(self, monkeypatch):
-        response, warnings = self._import_with(_exploding_roles_table(), monkeypatch)
+    def test_a_missing_role_is_refused_and_nothing_is_written(self, monkeypatch):
+        constraints = self._wire(_roles_table_returning(None), monkeypatch)
+
+        with pytest.raises(svc.TemplateRoleNotFound) as exc:
+            svc.import_template_constraints(_template(), {"tokens": ["u1"]})
+
+        assert 'ghost-role' in str(exc.value)
+        constraints.batch_writer.assert_not_called()
+        constraints.put_item.assert_not_called()
+
+    def test_the_refusal_names_no_other_role(self, monkeypatch):
+        table = _roles_table_returning(None)
+        self._wire(table, monkeypatch)
+
+        with pytest.raises(svc.TemplateRoleNotFound):
+            svc.import_template_constraints(_template(), {"tokens": ["u1"]})
+
+        # a single keyed read: no scan or listing that could surface other roles
+        table.scan.assert_not_called()
+        table.query.assert_not_called()
+
+    def test_a_failed_lookup_is_not_a_success_and_writes_nothing(self, monkeypatch):
+        constraints = self._wire(_exploding_roles_table(), monkeypatch)
+
+        with pytest.raises(svc.RoleLookupError):
+            svc.import_template_constraints(_template(), {"tokens": ["u1"]})
+
+        constraints.batch_writer.assert_not_called()
+
+    def test_an_existing_role_imports_every_constraint(self, monkeypatch):
+        """POSITIVE CONTROL: the refusal is conditional on the role, not unconditional."""
+        constraints = self._wire(_roles_table_returning({'roleName': 'real'}), monkeypatch)
+
+        response = svc.import_template_constraints(_template('real', n=2), {"tokens": ["u1"]})
 
         assert response.success is True
-        assert self._ADVISORY in warnings, warnings
-        assert 'ghost-role' in warnings, warnings
+        assert response.constraintsCreated == 2
+        assert constraints.batch_writer.call_count == 2
 
-    def test_an_absent_role_still_warns(self, monkeypatch):
-        response, warnings = self._import_with(_roles_table_returning(None), monkeypatch)
 
-        assert response.success is True
-        assert self._ADVISORY in warnings, warnings
-        assert 'ghost-role' in warnings, warnings
+@pytest.mark.unit
+class TestTheHandlerMapsTheRefusal:
+    """Through lambda_handler: 400 for an absent role, 500 for an unknown one, no write either way."""
 
-    def test_a_confirmed_role_does_not_warn_about_the_role(self, monkeypatch):
-        """POSITIVE CONTROL: the advisory is conditional, not emitted unconditionally."""
-        response, warnings = self._import_with(
-            _roles_table_returning({'roleName': 'ghost-role'}), monkeypatch)
+    @staticmethod
+    def _event(role):
+        import json as _json
+        return {'requestContext': {'http': {'path': '/auth/constraintsTemplate/import', 'method': 'POST'},
+                                   'requestId': 'r', 'authorizer': {}},
+                'body': _json.dumps(_template(role)), 'headers': {}}
 
-        assert response.success is True
-        assert self._ADVISORY not in warnings, warnings
+    def _call(self, roles_table, monkeypatch):
+        constraints = MagicMock()
+        monkeypatch.setattr(svc, 'roles_table', roles_table)
+        monkeypatch.setattr(svc, 'constraints_table', constraints)
+        monkeypatch.setattr(svc, 'request_to_claims', lambda e: {"tokens": ["u1"]})
+        enforcer = MagicMock()
+        enforcer.return_value.enforceAPI.return_value = True
+        monkeypatch.setattr(svc, 'CasbinEnforcer', enforcer)
+        return svc.lambda_handler(self._event('ghost-role'), MagicMock()), constraints
+
+    def test_missing_role_is_400_with_the_role_in_the_message(self, monkeypatch):
+        resp, constraints = self._call(_roles_table_returning(None), monkeypatch)
+
+        assert resp['statusCode'] == 400
+        assert 'ghost-role' in resp['body']
+        constraints.batch_writer.assert_not_called()
+
+    def test_failed_lookup_is_500(self, monkeypatch):
+        resp, constraints = self._call(_exploding_roles_table(), monkeypatch)
+
+        assert resp['statusCode'] == 500
+        assert 'ProvisionedThroughput' not in resp['body']
+        constraints.batch_writer.assert_not_called()
+
+    def test_existing_role_is_200(self, monkeypatch):
+        resp, constraints = self._call(_roles_table_returning({'roleName': 'ghost-role'}), monkeypatch)
+
+        assert resp['statusCode'] == 200
+        assert constraints.batch_writer.call_count == 2
 
 
 @pytest.mark.unit
