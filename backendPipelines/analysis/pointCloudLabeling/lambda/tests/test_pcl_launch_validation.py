@@ -128,7 +128,7 @@ class TestWeightsAndLimits:
         assert "fcaf3d_scannet" in cause
 
     def test_an_entry_with_an_empty_key_and_hash_counts_as_none(self):
-        empty = json.dumps({"bucket": "b", "models": {"fcaf3d_scannet": {"key": "", "sha256": "", "versionId": ""}}})
+        empty = json.dumps({"fcaf3d_scannet": {"bucket": "b", "key": "", "sha256": "", "versionId": ""}})
         resp, invoke, _, _ = _run(dict(RENDERED), env={"PCL_WEIGHTS_JSON": empty})
         assert resp["statusCode"] == 500
         invoke.assert_not_called()
@@ -146,14 +146,14 @@ class TestWeightsAndLimits:
         invoke.assert_not_called()
 
     @pytest.mark.parametrize("weights", [
-        "not json", "[]", json.dumps({"models": {"fcaf3d_scannet": "x"}}),
-        json.dumps({"bucket": "b", "models": {"fcaf3d_scannet": {"key": "k", "sha256": "short"}}}),
-        json.dumps({"bucket": "b", "models": {"fcaf3d_scannet": {"key": "k", "sha256": "A" * 64}}}),
-        json.dumps({"bucket": "b", "models": {"fcaf3d_scannet": {"key": "/k", "sha256": "a" * 64}}}),
-        json.dumps({"bucket": "b", "models": {"fcaf3d_scannet": {"key": "a/../k", "sha256": "a" * 64}}}),
-        json.dumps({"bucket": "b", "models": {"fcaf3d_scannet": {"key": "s3://x/k", "sha256": "a" * 64}}}),
-        json.dumps({"bucket": "b", "models": {"fcaf3d_scannet": {"key": "k", "sha256": ""}}}),
-        json.dumps({"models": {"fcaf3d_scannet": {"key": "k", "sha256": "a" * 64}}}),
+        "not json", "[]", json.dumps({"fcaf3d_scannet": "x"}),
+        json.dumps({"fcaf3d_scannet": {"bucket": "b", "key": "k", "sha256": "short"}}),
+        json.dumps({"fcaf3d_scannet": {"bucket": "b", "key": "k", "sha256": "A" * 64}}),
+        json.dumps({"fcaf3d_scannet": {"bucket": "b", "key": "/k", "sha256": "a" * 64}}),
+        json.dumps({"fcaf3d_scannet": {"bucket": "b", "key": "a/../k", "sha256": "a" * 64}}),
+        json.dumps({"fcaf3d_scannet": {"bucket": "b", "key": "s3://x/k", "sha256": "a" * 64}}),
+        json.dumps({"fcaf3d_scannet": {"bucket": "b", "key": "k", "sha256": ""}}),
+        json.dumps({"fcaf3d_scannet": {"key": "k", "sha256": "a" * 64}}),
     ])
     def test_a_malformed_weights_setting_is_refused_before_compute(self, weights):
         resp, invoke, send_failure, _ = _run(dict(RENDERED), env={"PCL_WEIGHTS_JSON": weights})

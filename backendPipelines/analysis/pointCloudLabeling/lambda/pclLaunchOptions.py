@@ -178,9 +178,9 @@ def resolve_weights(architecture, environ):
     """The deployer's weights entry for ``architecture`` from ``PCL_WEIGHTS_JSON``, or ``None`` when none
     is configured.
 
-    The variable holds ``{"bucket": "<weights bucket>", "models": {"<architecture>": {"key", "sha256",
-    "versionId"}}}``; an entry may carry its own ``bucket``. An entry with an empty key and an empty
-    SHA-256 means none is configured. An entry that is set but malformed raises, because the run would
+    The variable holds a JSON object keyed by architecture, ``{"<architecture>": {"bucket", "key",
+    "sha256", "versionId"}}``, and ``{}`` when no model is configured. An entry with an empty key and an
+    empty SHA-256 means none is configured. An entry that is set but malformed raises, because the run would
     otherwise start and fail after its GPU is provisioned. The result is
     ``{"bucket", "key", "sha256", "versionId"}``."""
     raw = str((environ or {}).get("PCL_WEIGHTS_JSON") or "").strip()
@@ -192,8 +192,7 @@ def resolve_weights(architecture, environ):
         raise LaunchOptionsError(_weights_misconfigured())
     if not isinstance(document, dict):
         raise LaunchOptionsError(_weights_misconfigured())
-    models = document.get("models")
-    entry = models.get(architecture) if isinstance(models, dict) else None
+    entry = document.get(architecture)
     if entry is None:
         return None
     if not isinstance(entry, dict):
@@ -201,7 +200,7 @@ def resolve_weights(architecture, environ):
     key, sha256 = entry.get("key") or "", entry.get("sha256") or ""
     if not key and not sha256:
         return None
-    bucket = entry.get("bucket") or document.get("bucket") or ""
+    bucket = entry.get("bucket") or ""
     version_id = entry.get("versionId") or ""
     if (not _valid_weights_key(key) or not isinstance(sha256, str) or not _SHA256.match(sha256)
             or not isinstance(bucket, str) or not bucket or not isinstance(version_id, str)):
