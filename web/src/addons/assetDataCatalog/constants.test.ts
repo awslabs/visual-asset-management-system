@@ -41,6 +41,8 @@ const EXPECTED_FAILURE_REASON_TEXT: Record<string, string> = {
         "Data Catalog cannot use this account's AWS Glue Data Catalog. Ask an administrator to grant the access.",
     DataCatalogAssetLocationShared:
         "Another asset is stored at this asset's location, which Data Catalog does not support.",
+    DataCatalogRunFailed:
+        "The last catalog build stopped on an unexpected error and did not finish. Reprocess the asset. If it repeats, ask an administrator to check the catalog pipeline's logs.",
 };
 
 /** The codes the Python file declares and the keys the web holds, each side's extras. */
@@ -85,7 +87,7 @@ describe("constants", () => {
         expect(isAssetDataCatalogFeatureEnabled()).toBe(false);
     });
 
-    test("FAILURE_REASON_TEXT holds the thirteen codes and their texts", () => {
+    test("FAILURE_REASON_TEXT holds the fourteen codes and their texts", () => {
         expect(FAILURE_REASON_TEXT).toEqual(EXPECTED_FAILURE_REASON_TEXT);
     });
 
@@ -93,7 +95,7 @@ describe("constants", () => {
         const count = Array.from(
             PYTHON.matchAll(/^ERROR_[A-Z_]+\s*=\s*"([A-Z][A-Za-z]+)"/gm)
         ).length;
-        expect(count).toBe(13);
+        expect(count).toBe(14);
         expect(catalogCodeDiff(PYTHON, Object.keys(FAILURE_REASON_TEXT))).toEqual({
             onlyInPython: [],
             onlyInWeb: [],
