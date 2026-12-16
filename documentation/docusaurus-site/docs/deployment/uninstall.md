@@ -326,6 +326,10 @@ done
 Both hold only the built frontend files and its access logs, so removing them destroys no asset data; keep a copy of the access logs first if you still need them. A deployment that hits the collision fails with `AlreadyExists` on the bucket name and rolls the nested stack back — see [Switching between CloudFront and ALB](deploy-the-solution.md#switching-between-cloudfront-and-alb).
 :::
 
+:::note[Point Cloud Labeling weights bucket]
+When `app.pipelines.usePointCloudLabeling.enabled` was `true` and `weights.existingBucketName` was empty, the stack created a private weights bucket for the pipeline. It uses a `RETAIN` removal policy and an auto-named bucket, so it stays after teardown with the weights file you uploaded and does not block a redeploy. It holds your own weights and no asset data. Delete it with the other retained buckets once you no longer need the weights. A bucket named in `weights.existingBucketName` is yours, is never part of the stack and is not touched by the teardown.
+:::
+
 :::warning[Model cache buckets can hold hundreds of gigabytes]
 A model cache bucket holds the model weights the GPU pipelines download on first use — a single Cosmos 3 Super checkpoint is roughly 133 GB — so it is often the largest retained bucket in a deployment and the one whose ongoing Amazon S3 charges are most noticeable. The `aws s3 ls | grep <STACK_NAME>` listing above includes it; it is an expected bucket, not a stray. The Amazon EFS filesystem that the same pipelines use as their working model cache is deleted with the stack and needs no manual step.
 :::
@@ -516,14 +520,17 @@ VAMS log group names are deterministic (a hash of the stack name plus account ID
 
 ## Step 5: Delete orphaned Amazon ECR repositories
 
-A pipeline configured with `useCodeBuild: true` (for Zip Archive, `app.pipelines.useZipDownloads.useCodeBuild`) creates a private Amazon ECR repository for its container image. All of them use the `DESTROY` removal policy with `emptyOnDelete`, so a clean teardown removes both the repository and its images.
+A pipeline configured with `useCodeBuild: true` (for Zip Archive, `app.pipelines.useZipDownloads.useCodeBuild`) creates a private Amazon ECR repository for its container image. The Point Cloud Labeling repository (`app.pipelines.usePointCloudLabeling.useCodeBuild`) is one of them. All of them use the `DESTROY` removal policy with `emptyOnDelete`, so a clean teardown removes both the repository and its images.
 
-Most are auto-named by AWS CloudFormation and cannot collide on a redeploy. Four carry an explicit, lower-cased name — the Coordinate Transform repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-coordtransform`, the Video SOP/BOM Extraction repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-videosopbom`, the GenAI CAD STEP agent repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-cadstepagent`, and the Zip Archive repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-ziparchive`, each with `-kms` appended when `app.useKmsCmkEncryption.enabled` is `true`, where `<CONFIG_NAME>` and `<BASE_STACK_NAME>` are the `name` and `app.baseStackName` values of `config.json` and `<REGION>` is the VAMS Region — so if a teardown fails and leaves any of them behind, delete it before redeploying with the same configuration name and account. The commands below show the names without the key; add `-kms` to each name for a deployment with the CMK enabled. With the CMK enabled, the repositories are encrypted with the VAMS KMS key, and deleting one retires the grants Amazon ECR holds on the key, so the caller needs `kms:RetireGrant` on the key:
+Most are auto-named by AWS CloudFormation and cannot collide on a redeploy. Six carry an explicit, lower-cased name — the Coordinate Transform repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-coordtransform`, the COG Conversion repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-cogconvert`, the Point Cloud Labeling repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-pcl`, the Video SOP/BOM Extraction repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-videosopbom`, the GenAI CAD STEP agent repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-cadstepagent`, and the Zip Archive repository, `<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-ziparchive`, each with `-kms` appended when `app.useKmsCmkEncryption.enabled` is `true`, where `<CONFIG_NAME>` and `<BASE_STACK_NAME>` are the `name` and `app.baseStackName` values of `config.json` and `<REGION>` is the VAMS Region — so if a teardown fails and leaves any of them behind, delete it before redeploying with the same configuration name and account. The commands below show the names without the key; add `-kms` to each name for a deployment with the CMK enabled. With the CMK enabled, the repositories are encrypted with the VAMS KMS key, and deleting one retires the grants Amazon ECR holds on the key, so the caller needs `kms:RetireGrant` on the key:
 
 ```bash
 # Check for the explicitly named repositories, one name per call
 aws ecr describe-repositories \
     --repository-names "<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-coordtransform" \
+    --query 'repositories[].repositoryName' --output text 2>/dev/null
+aws ecr describe-repositories \
+    --repository-names "<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-cogconvert" \
     --query 'repositories[].repositoryName' --output text 2>/dev/null
 aws ecr describe-repositories \
     --repository-names "<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-videosopbom" \
@@ -533,6 +540,9 @@ aws ecr describe-repositories \
     --query 'repositories[].repositoryName' --output text 2>/dev/null
 aws ecr describe-repositories \
     --repository-names "<CONFIG_NAME>-<BASE_STACK_NAME>-<REGION>-ziparchive" \
+    --query 'repositories[].repositoryName' --output text 2>/dev/null
+aws ecr describe-repositories \
+    --repository-names "<CONFIG_NAME>-<BASE_STACK_NAME>-pcl" \
     --query 'repositories[].repositoryName' --output text 2>/dev/null
 
 # Delete each one that exists, including any images it still holds
@@ -895,21 +905,22 @@ All of the above commands should return empty results when the uninstall is comp
 
 The following table describes what stops incurring charges immediately after stack deletion versus resources that continue to incur charges until manually cleaned up.
 
-| Resource                               | Charges stop after `cdk destroy` |                                             Charges continue until manual cleanup                                             |
-| -------------------------------------- | :------------------------------: | :---------------------------------------------------------------------------------------------------------------------------: |
-| AWS Lambda functions                   |               Yes                |                                                              --                                                               |
-| Amazon API Gateway                     |               Yes                |                                                              --                                                               |
-| Amazon CloudFront distribution         |               Yes                |                                                              --                                                               |
-| Application Load Balancer              |               Yes                |                                                              --                                                               |
-| Amazon DynamoDB tables (data storage)  |                --                |                                                Yes, until tables are deleted.                                                 |
-| Amazon S3 buckets (data storage)       |                --                |                                          Yes, until buckets are emptied and deleted.                                          |
-| Amazon S3 GPU model cache buckets      |                --                | Yes, until emptied and deleted. Often the largest retained storage cost — a single cached model checkpoint can exceed 100 GB. |
-| Amazon CloudWatch log groups (storage) |                --                |                                              Yes, until log groups are deleted.                                               |
-| AWS KMS keys                           |                --                |                                   Yes, until keys are scheduled for and complete deletion.                                    |
-| Amazon OpenSearch Service              |                --                |                                        Yes, until collections or domains are deleted.                                         |
-| Amazon Cognito user pool               |                --                |                                              Minimal, but remains until deleted.                                              |
-| VPC endpoints                          |                --                |                                       Yes, hourly charges until endpoints are deleted.                                        |
-| Elastic IP addresses (if ALB)          |                --                |                                              Yes, if allocated and not released.                                              |
+| Resource                                        | Charges stop after `cdk destroy` |                                             Charges continue until manual cleanup                                             |
+| ----------------------------------------------- | :------------------------------: | :---------------------------------------------------------------------------------------------------------------------------: |
+| AWS Lambda functions                            |               Yes                |                                                              --                                                               |
+| Amazon API Gateway                              |               Yes                |                                                              --                                                               |
+| Amazon CloudFront distribution                  |               Yes                |                                                              --                                                               |
+| Application Load Balancer                       |               Yes                |                                                              --                                                               |
+| Amazon DynamoDB tables (data storage)           |                --                |                                                Yes, until tables are deleted.                                                 |
+| Amazon S3 buckets (data storage)                |                --                |                                          Yes, until buckets are emptied and deleted.                                          |
+| Amazon S3 GPU model cache buckets               |                --                | Yes, until emptied and deleted. Often the largest retained storage cost — a single cached model checkpoint can exceed 100 GB. |
+| Amazon S3 weights bucket (Point Cloud Labeling) |                --                |                        Yes, until emptied and deleted. Holds only your weights file and its versions.                         |
+| Amazon CloudWatch log groups (storage)          |                --                |                                              Yes, until log groups are deleted.                                               |
+| AWS KMS keys                                    |                --                |                                   Yes, until keys are scheduled for and complete deletion.                                    |
+| Amazon OpenSearch Service                       |                --                |                                        Yes, until collections or domains are deleted.                                         |
+| Amazon Cognito user pool                        |                --                |                                              Minimal, but remains until deleted.                                              |
+| VPC endpoints                                   |                --                |                                       Yes, hourly charges until endpoints are deleted.                                        |
+| Elastic IP addresses (if ALB)                   |                --                |                                              Yes, if allocated and not released.                                              |
 
 :::tip[Cost verification]
 After completing the uninstall, monitor your AWS billing dashboard for 24-48 hours to confirm that charges from VAMS resources have stopped. Use AWS Cost Explorer to filter costs by the VAMS CloudFormation stack tag if tags were applied during deployment.

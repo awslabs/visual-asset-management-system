@@ -496,6 +496,17 @@ File text, user-entered metadata, and asset descriptions are untrusted prompt co
 
 The guardrail is encrypted with the deployment's KMS key when `app.useKmsCmkEncryption.enabled` is `true` (the AWS-managed Amazon Bedrock key otherwise). Amazon Bedrock authorizes that key through the principals that create and use the guardrail rather than through a service principal: the role that deploys the stack needs `kms:Decrypt`, `kms:GenerateDataKey`, `kms:DescribeKey`, and `kms:CreateGrant` on the key — the key policy delegates to the account, and the default AWS CDK bootstrap role carries them — and the analysis functions hold `kms:Decrypt` through the standard VAMS key grant. No Amazon Bedrock service principal is added to the key policy. The commercial and AWS GovCloud (US) templates ship with `create.enabled` `true`. The AWS European Sovereign Cloud template ships it `false`, with the pipeline off and set to the attributes-only layer, which calls no Amazon Bedrock model; turning on the GenAI analysis there requires a guardrail. An operator-owned guardrail can replace the created one through `guardrailIdentifier` and `guardrailVersion`; see the [pipeline page](../pipelines/system-genai-metadata.md#amazon-bedrock-guardrail).
 
+### Operator-Supplied Model Weights
+
+The Point Cloud Labeling pipeline loads a weights file that the deployer supplies, and a model file is a code-execution risk when it is unpickled. The pipeline treats the file as untrusted data:
+
+-   Only the deployer writes to the weights bucket, with their own credentials. No VAMS role has a write or delete permission on it, and the job role reads only the configured keys.
+-   The deployer configures the file's SHA-256, and the container verifies it before it loads the file.
+-   The container forces PyTorch's weights-only loading, checks the file for anything beyond tensors and plain containers before it loads it, and refuses a file that fails either check. It passes the loader a local path, never a URL, and no run option can name a weights path, bucket or key.
+-   Non-commercial pretrained checkpoints are fetched only with an explicit opt-in that also records the deployer's acceptance of their terms.
+
+See [Point Cloud Labeling](../pipelines/point-cloud-labeling.md#supplying-weights).
+
 ## Content Security Policy (CSP)
 
 VAMS generates a dynamic Content Security Policy for the web application based on the deployment configuration. The CSP is constructed at AWS CDK synthesis time and applied to the web distribution.
