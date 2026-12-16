@@ -21,6 +21,7 @@ from botocore.exceptions import ClientError
 
 import catalogState
 from catalogWrites import WriteRecord, copy_stamped_object, delete_version
+from s3MetadataEncoding import decode_metadata
 
 REBUILD = "rebuild"
 APPEND = "append"
@@ -79,7 +80,7 @@ def _head(s3: Any, bucket: str, key: str) -> Optional[Dict[str, Any]]:
 
 
 def _own(head: Dict[str, Any], execution_id: str) -> bool:
-    metadata = {str(k).lower(): v for k, v in (head.get("Metadata") or {}).items()}
+    metadata = decode_metadata({str(k).lower(): v for k, v in (head.get("Metadata") or {}).items()})
     return metadata.get(EXECUTION_STAMP_KEY) == execution_id
 
 
