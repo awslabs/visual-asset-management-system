@@ -16,7 +16,8 @@ Understanding the branch model before you start saves a round of review comments
 -   **`main`** holds the released, tagged versions. It is protected. **Nothing targets `main` directly** — not a feature,
     not a fix, not documentation.
 -   **`support/X.Y`** branches carry fixes for an older release line that is still supported (see the
-    [Support Policy](documentation/docusaurus-site/docs/additional/support-policy.md)). Maintainers create them from the
+    [Support Policy](documentation/docusaurus-site/docs/additional/support-policy.md) and
+    [Release and Support Process](documentation/docusaurus-site/docs/developer/release-and-support-process.md)). Maintainers create them from the
     last release of that line and port fixes to them from `development`. You do not open a pull request against a
     `support/*` branch; open it against `development` and name the older line on the issue.
 -   **`release/X.Y.Z`** branches are release staging branches. They are created by the maintainers for major, minor, and
