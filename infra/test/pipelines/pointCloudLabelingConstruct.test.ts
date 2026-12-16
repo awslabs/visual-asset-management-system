@@ -362,13 +362,14 @@ describe("Point Cloud Labeling construct", () => {
             expect(JSON.stringify(env.PCL_WEIGHTS_JSON)).toContain(WEIGHTS_KEY);
         });
 
-        test("the construct function receives the weights and the opt-in, not the size ceiling", () => {
+        test("the construct function receives the weights, the opt-in and the size ceiling", () => {
             const env = envOf(template, "constructPipeline.lambda_handler");
             expect(
                 Object.keys(env)
                     .filter((k) => k.startsWith("PCL_"))
                     .sort()
-            ).toEqual(["PCL_ALLOW_NONCOMMERCIAL", "PCL_WEIGHTS_JSON"]);
+            ).toEqual(["PCL_ALLOW_NONCOMMERCIAL", "PCL_MAX_INPUT_BYTES", "PCL_WEIGHTS_JSON"]);
+            expect(env.PCL_MAX_INPUT_BYTES).toBe("17179869184");
         });
 
         test("the opt-in reaches the environment only when both keys are set", () => {

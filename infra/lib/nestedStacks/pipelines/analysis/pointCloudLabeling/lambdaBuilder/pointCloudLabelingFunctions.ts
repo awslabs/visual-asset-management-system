@@ -204,6 +204,8 @@ export function buildConstructPipelineFunction(
         environment: {
             PCL_WEIGHTS_JSON: deployer.weightsJson,
             PCL_ALLOW_NONCOMMERCIAL: deployer.allowNonCommercial,
+            // Written into the container definition, so the container can refuse an oversized input.
+            PCL_MAX_INPUT_BYTES: deployer.maxInputBytes,
         },
     });
 

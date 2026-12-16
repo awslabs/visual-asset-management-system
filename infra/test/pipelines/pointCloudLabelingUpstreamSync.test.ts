@@ -92,6 +92,9 @@ describe("upstream source sync", () => {
         }
         expect(fs.existsSync(path.join(target, "src/pointcloud_detect/sub/module.py"))).toBe(true);
         expect(fs.readFileSync(path.join(target, SYNCED_COMMIT_FILE), "utf8")).toBe(`${commit}\n`);
+        expect(fs.readFileSync(path.join(target, "src", SYNCED_COMMIT_FILE), "utf8")).toBe(
+            `${commit}\n`
+        );
     });
 
     test("copies nothing outside the allow-list", () => {
