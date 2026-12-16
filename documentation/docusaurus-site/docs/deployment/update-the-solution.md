@@ -1505,6 +1505,19 @@ The notes in this section apply only to a stack deployed from a `development` bu
 -   **The execution list can answer `500` for a few seconds.** A stack whose execution service already had the managed table-read policy may see the execution list answer `500` for several seconds while the update replaces that policy.
 -   **Configuration keys of earlier builds.** An `app.largeFileIngestion` block and an `app.pipelines.useZipDownloads.retentionDays` key deploy unchanged and are ignored; remove them. A block under `app.zipDownloads` is refused at deploy with a message naming `app.pipelines.useZipDownloads`: move it, with the same keys, under `app.pipelines`. `app.pipelines.usePreview3dThumbnail.mediaPreviews` is refused with a message naming `app.pipelines.useMediaPreviews`: move it there.
 
+### v2.7 to v2.8
+
+:::info[What this release changes for an existing deployment]
+v2.8 adds the optional [Point Cloud Labeling pipeline](../pipelines/point-cloud-labeling.md). A `config.json` without an `app.pipelines.usePointCloudLabeling` block deploys with the pipeline off, and the update changes no existing resource.
+:::
+
+To enable the pipeline after the update:
+
+1. Set `app.useGlobalVpc.enabled` to `true`. The pipeline's GPU compute runs in the private subnets with a NAT gateway, so a deployment that had no private and public subnets gains them. Check the [CIDR and IP address planning](../architecture/networking.md#cidr-and-ip-address-planning) of the VPC first, and for an imported VPC supply the private subnet ids.
+2. Check the Amazon EC2 on-demand quota for G and VT instance vCPUs in the deployment Region against the `instanceTypes` you keep.
+3. Upload your weights file to Amazon S3 and add its key and SHA-256 under `weights.models.fcaf3d_scannet`. See [Supplying Weights](../pipelines/point-cloud-labeling.md#supplying-weights).
+4. Set `enabled` to `true` and deploy. With `useCodeBuild: true`, AWS CodeBuild builds the container image after the stack deploys, so the image is not ready the moment the deployment succeeds.
+
 ## Breaking changes checklist
 
 Use this checklist to determine if additional actions are needed after updating.
