@@ -122,6 +122,34 @@ class GuessingRuleTests(TempDirCase):
         self.assertIn("sns-asset-topic", [f["kind"] for f in plan["roles"][0]["findings"]])
         self.assertEqual(plan["roles"][0]["statements"][0]["Resource"], "arn:aws:sns:us-east-1:111111111111:AssetTopic*")
 
+    def test_a_rule_that_reads_the_actions_applies_only_to_an_action_statement(self):
+        """The DynamoDB index, SNS topic and Step Functions execution rules tell what a token is from the actions; a
+        `NotAction` list names what the statement does not allow, so the same statement with `NotAction` is refused."""
+        table = f"{STACK}/S/Table"
+        machine = f"{STACK}/S/Machine"
+        start = {"Effect": "Allow", "Action": "states:StartExecution", "Resource": f"({machine}.Ref)"}
+        cases = {
+            "dynamodb index": (
+                {"Effect": "Allow", "Action": "dynamodb:Query", "Resource": [f"({table}/Resource.Arn)", "${Token[TOKEN.5]}"]},
+                {f"{table}/Resource": {"Type": "AWS::DynamoDB::Table", "Properties": {"GlobalSecondaryIndexes": [{"IndexName": "i"}]}}},
+                [],
+            ),
+            "sns topic": ({"Effect": "Allow", "Action": "sns:Publish", "Resource": "${Token[TOKEN.3]}"}, {}, []),
+            "states execution": (
+                {"Effect": "Allow", "Action": "states:DescribeExecution", "Resource": "arn:aws:states:us-east-1:111111111111:execution:${Token[TOKEN.7]}*"},
+                {f"{machine}/Resource": {"Type": "AWS::StepFunctions::StateMachine", "Properties": {"StateMachineName": "vams-child"}}},
+                [start],
+            ),
+        }
+        for label, (statement, resources, siblings) in cases.items():
+            with self.subTest(case=label):
+                code, err, _plan = self.plan([statement, *siblings], resources)
+                self.assertEqual(code, 0, f"{label}: the Action form resolves ({err})")
+                not_action = {k: v for k, v in statement.items() if k != "Action"} | {"NotAction": statement["Action"]}
+                code, err, _plan = self.plan([not_action, *siblings], resources)
+                self.assertEqual(code, 3, label)
+                self.assertIn("unresolved CDK token in a resource of", err)
+
     def test_a_batch_job_definition_named_in_the_template_keeps_its_name(self):
         resources = {
             f"{STACK}/PipelineBuilder/CogPipeline/BatchPipeline/PipelineBatchJobDefinition": {"Type": "AWS::Batch::JobDefinition", "Properties": {"JobDefinitionName": "CogJob_example"}},
