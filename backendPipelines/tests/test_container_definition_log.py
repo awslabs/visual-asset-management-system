@@ -82,6 +82,15 @@ CONTAINERS = (
         "pipelines.core",
         (),
     ),
+    # The Batch GPU container: the VAMS package under container/src holds `run()` and the
+    # `PipelineDefinition` dataclass in its entry module. The GPU libraries load lazily in the image
+    # and are stubbed here.
+    (
+        "pointCloudLabeling",
+        "analysis/pointCloudLabeling/container/src",
+        "vams_pointcloud_labeling.__main__",
+        ("torch", "mmdet3d", "pointcloud_detect"),
+    ),
 )
 
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")

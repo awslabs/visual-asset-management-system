@@ -37,6 +37,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 
 MANIFEST_HELPER_COPIES = (
     "backendPipelines/3dRecon/splatToolbox/lambda/manifestHelper.py",
+    "backendPipelines/analysis/pointCloudLabeling/lambda/manifestHelper.py",
     "backendPipelines/conversion/3dBasic/lambda/manifestHelper.py",
     "backendPipelines/conversion/cogConvert/lambda/manifestHelper.py",
     "backendPipelines/conversion/coordinateTransform/lambda/manifestHelper.py",
@@ -74,6 +75,7 @@ ISOLATED_SUBNET_VAMS_EXECUTE = (
 # handler forwards both manifest Regions to openPipeline, and the chain carries them to the container.
 REGION_CONSUMING_VAMS_EXECUTE = (
     "backendPipelines/3dRecon/splatToolbox/lambda/vamsExecuteSplatToolboxPipeline.py",
+    "backendPipelines/analysis/pointCloudLabeling/lambda/vamsExecutePointCloudLabelingPipeline.py",
     # The CAD STEP agent's container runs on AgentCore (outside the VPC) or on AWS Batch in private subnets.
     "backendPipelines/genAi/cadStepAgent/lambda/vamsExecuteCadStepAgentPipeline.py",
     "backendPipelines/genAi/imageTo3d/lambda/vamsExecuteImageTo3dPipeline.py",
