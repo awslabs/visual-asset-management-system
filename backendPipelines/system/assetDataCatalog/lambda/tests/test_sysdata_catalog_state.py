@@ -202,6 +202,18 @@ def test_set_failure_reason(state):
     assert module.get_asset_record(table, "db1", "a1")["failureReason"] == "DataCatalogFolderConflict"
 
 
+def test_set_failure_reason_can_keep_the_code_a_step_recorded(state):
+    module, table = state
+    put_asset(table)
+    assert module.set_failure_reason(table, "db1", "a1", "DataCatalogRunFailed", keep_existing=True) is True
+    assert module.get_asset_record(table, "db1", "a1")["failureReason"] == "DataCatalogRunFailed"
+    assert module.set_failure_reason(table, "db1", "a1", "DataCatalogCommitFailed") is True
+    assert module.set_failure_reason(table, "db1", "a1", "DataCatalogRunFailed", keep_existing=True) is False
+    assert module.get_asset_record(table, "db1", "a1")["failureReason"] == "DataCatalogCommitFailed"
+    assert module.set_failure_reason(table, "db1", "none", "DataCatalogRunFailed", keep_existing=True) is False
+    assert module.get_asset_record(table, "db1", "none") is None
+
+
 def test_state_constants_match_the_backend_module():
     constants = load_local("catalogConstants")
     path = os.path.join(REPO_ROOT, "backend", "backend", "handlers", "addon", "assetDataCatalog",
