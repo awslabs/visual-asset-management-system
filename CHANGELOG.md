@@ -89,6 +89,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Security** Dependency update: `dompurify` 3.5.1 (`web/`, the Cesium 3D Tileset viewer install in `web/customInstalls/cesium`, and the documentation site) and `ws` 8.23.1 (`web/` test tooling and the documentation site's dev server). Lockfiles only.
 -   **Security** Dependency update to resolve a security advisory: `semver` 7.8.6, 6.3.2 and 5.7.3 (`web/`, the documentation site, the root package, and the Veerum and VNTANA viewer installs in `web/customInstalls`). Lockfiles only. ([#2801](https://github.com/awslabs/visual-asset-management-system/issues/2801))
 -   **CLI** The install-source test (`tools/VamsCLI/tests/test_install_sources.py`) also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks; each form is a planted test case. ([#2566](https://github.com/awslabs/visual-asset-management-system/issues/2566))
+-   **CI** The CI workflow runs on pushes and pull requests for `support/**` branches, the branches that carry fixes for an older supported release line (#2808)
 
 ### Known Outstanding Issues
 
