@@ -10,7 +10,7 @@ VAMS is an AWS-native Visual Asset Management System for managing, visualizing, 
 -   **Python Lambda backend** (`backend/`) — Casbin ABAC/RBAC auth, DynamoDB, S3
 -   **CDK TypeScript infrastructure** (`infra/`) — the core nested stacks listed in `infra/lib/core-stack.ts` plus one per enabled pipeline and add-on, multi-partition support
 -   **Python CLI tool** (`tools/VamsCLI/`) — Click framework, profile-based config
--   **Processing pipelines** (`backendPipelines/`) — 3D conversion, coordinate transform, TIF to Cloud Optimized GeoTIFF (COG) conversion, SYSTEM GenAI metadata generation (Amazon Bedrock analysis, attributes, and vector-search embeddings for every uploaded file: dedicated extraction for the types it recognizes, a generic probe for the rest) and its asset summary (one description of a whole asset or folder from its files' descriptions), video SOP/BOM extraction, GenAI CAD STEP agent (Strands), Gaussian splatting, point cloud, SYSTEM 3D preview thumbnails, media previews (images, TGA/TIFF, video; `useMediaPreviews`), NVIDIA Cosmos Predict, NVIDIA Cosmos Reason, NVIDIA Cosmos Transfer, NVIDIA Cosmos 3 (omni), NVIDIA GR00T fine-tuning, NVIDIA Isaac Lab training, image to 3D, the zipArchive system pipeline (Download as Zip), and more
+-   **Processing pipelines** (`backendPipelines/`) — 3D conversion, coordinate transform, TIF to Cloud Optimized GeoTIFF (COG) conversion, SYSTEM GenAI metadata generation (Amazon Bedrock analysis, attributes, and vector-search embeddings for every uploaded file: dedicated extraction for the types it recognizes, a generic probe for the rest) and its asset summary (one description of a whole asset or folder from its files' descriptions), video SOP/BOM extraction, GenAI CAD STEP agent (Strands), Gaussian splatting, point cloud, point cloud object labeling (3D detection on `.e57`, `.las`, `.laz` and `.ply` files with operator-supplied weights; writes a detections sidecar and attributes; `usePointCloudLabeling`), SYSTEM 3D preview thumbnails, media previews (images, TGA/TIFF, video; `useMediaPreviews`), NVIDIA Cosmos Predict, NVIDIA Cosmos Reason, NVIDIA Cosmos Transfer, NVIDIA Cosmos 3 (omni), NVIDIA GR00T fine-tuning, NVIDIA Isaac Lab training, image to 3D, the zipArchive system pipeline (Download as Zip), and more
 -   **Add-ons** (`infra/lib/nestedStacks/addon/`, `backend/backend/handlers/addon/`) — optional, feature-gated integrations deployed from their own nested stacks: Garnet Framework, Physna Sync, EDH Workstations, Miris Spatial Streaming (see `documentation/docusaurus-site/docs/developer/addons-overview.md`)
 
 ### **Version Info**
@@ -61,6 +61,8 @@ root/
 │   ├── CLAUDE.md              # Pipeline development guide (S3 output paths, assetId threading, new-pipeline checklist)
 │   ├── ci/                    # CI runner for the pipeline suites (one pytest process per tests directory)
 │   ├── common/                # Canonical shared helpers a pipeline vendors into its own lambda/ or container/ (compliance_output.py)
+│   ├── analysis/
+│   │   └── pointCloudLabeling/ # Point cloud labeling (3D object detection; lambda/, container/ = aws-samples/sample-point-cloud-object-detection-on-aws synced at synth plus src/vams_pointcloud_labeling/, vamsSchema/)
 │   ├── genAi/
 │   │   ├── nvidia/
 │   │   │   ├── cosmos/
