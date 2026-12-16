@@ -103,6 +103,7 @@ def test_h1_the_asset_scan_resumes_from_its_last_page_too(sweep_env, monkeypatch
 def test_h1_scans_ask_for_full_pages_unless_the_operator_gives_a_limit(sweep_env, mocker):
     scan = mocker.spy(sweep_env.asset_table, "scan")
     invoke({"operation": "enqueue"})
+    assert scan.call_args_list
     assert all("Limit" not in c.kwargs for c in scan.call_args_list)
     scan.reset_mock()
     invoke({"operation": "enqueue", "limit": 7})
