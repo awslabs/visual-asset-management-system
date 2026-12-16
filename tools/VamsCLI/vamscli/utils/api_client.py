@@ -6138,7 +6138,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         Args:
             database_id: Optional database the listing is decided for: each route with a
-                {databaseId} segment is then evaluated for this database.
+                {databaseId} segment, and POST /assets, is then evaluated for this database.
             asset_id: Optional asset in that database (requires database_id): {assetId}
                 segments are then evaluated for this asset.
 
