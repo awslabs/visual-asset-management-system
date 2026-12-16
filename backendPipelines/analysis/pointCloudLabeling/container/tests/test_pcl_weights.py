@@ -196,3 +196,22 @@ def test_the_opt_in_uses_the_parent_loader_and_the_builtin_classes(job, up):
     assert sidecar["model"]["classListSource"] == "builtin:scannet18"
     assert up.calls and not [c for c in up.calls if c[0] == "init_model"]
     assert not [e for e in job.s3_log if e[0] == "get" and e[2]["Key"] == "models/model.pth"]
+
+
+def test_detect_moves_the_box_centre_from_the_bottom_to_the_middle(up, monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy
+
+    from vams_pointcloud_labeling import backend as vams_backend
+
+    def bottom_centre_boxes(self, tile):
+        return [SimpleNamespace(center=numpy.array([1.0, 2.0, 0.0]), size=numpy.array([1.0, 0.1, 2.1]), heading=0.0)]
+
+    monkeypatch.setattr(vams_backend.MMDet3DDetectionBackend, "detect", bottom_centre_boxes)
+    detector = vams_backend.VamsDetectionBackend(device="cpu")
+    detector._model_key = "fcaf3d_scannet"
+    assert [list(d.center) for d in detector.detect(None)] == [[1.0, 2.0, 1.05]]
+
+    detector._model_key = "another_model"
+    assert [list(d.center) for d in detector.detect(None)] == [[1.0, 2.0, 0.0]]
