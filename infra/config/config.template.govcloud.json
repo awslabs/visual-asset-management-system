@@ -238,6 +238,37 @@
                 "useCodeBuild": false,
                 "autoRegisterWithVAMS": true
             },
+            "usePointCloudLabeling": {
+                "enabled": false,
+                "useCodeBuild": true,
+                "autoRegisterWithVAMS": true,
+                "autoRegisterAutoTriggerOnFileUpload": false,
+                "instanceTypes": [
+                    "g6e.xlarge",
+                    "g6e.2xlarge",
+                    "g6e.4xlarge",
+                    "g5.2xlarge",
+                    "g5.4xlarge",
+                    "g6.2xlarge",
+                    "g6.4xlarge"
+                ],
+                "maxVCpus": 192,
+                "maxInputFileBytes": 17179869184,
+                "weights": {
+                    "existingBucketName": "",
+                    "models": {
+                        "fcaf3d_scannet": {
+                            "key": "",
+                            "sha256": "",
+                            "versionId": ""
+                        }
+                    }
+                },
+                "pretrainedCheckpoints": {
+                    "allowNonCommercial": false,
+                    "acceptNonCommercialLicenseTerms": false
+                }
+            },
             "useRapidPipeline": {
                 "useEcs": {
                     "enabled": false,
