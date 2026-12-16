@@ -471,8 +471,7 @@ def test_a_slow_record_does_not_time_out_the_rest_of_the_batch(asset_sync):
     response = world.module.lambda_handler(event, context)
     assert failed_ids(response) == ["m2", "m3"]
     assert world.record()["state"] == "deregistered"  # the first record ran
-    assert not world.lambda_client.invoke.call_args_list or all(
-        "pathParameters" in json.loads(c.kwargs["Payload"]) for c in world.lambda_client.invoke.call_args_list)
+    assert world.lambda_client.invoke.call_count == 0  # a record that is not a toggle-off aborts nothing
 
 
 MALFORMED = [
@@ -568,6 +567,7 @@ def test_logs_carry_ids_and_counts_only(asset_sync):
     assert failed_ids(response) == ["m1"]
     logged = [str(arg) for method in ("info", "warning", "error", "debug") for call in getattr(logger, method).call_args_list
               for arg in call.args]
+    assert logged
     assert not any("SECRET" in text for text in logged)
     assert logger.info.call_args_list[0].args == (event_log_summary(event),)
     assert logger.warning.call_args.args == (failed_records_log_line([{"itemIdentifier": "m1"}]),)

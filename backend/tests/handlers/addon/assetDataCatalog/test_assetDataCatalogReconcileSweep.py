@@ -319,6 +319,7 @@ def test_custom_root_gets_the_diff_on_every_pass_only_until_the_location_index_c
     set_index_ready(False)
     out = invoke({"operation": "enqueue"})
     invoke({"operation": "enqueue"})
+    assert run_coverage_diff.call_args_list
     assert [c.args[1:] for c in run_coverage_diff.call_args_list] == [("db1", "a1", "data/a1/")] * 2
     assert [a["cause"] for a in out["actions"] if a["action"] == "coverageDiff"] == ["nestedRoot"]
     for arrange in (lambda: set_index_ready(True),
