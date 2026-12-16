@@ -48,7 +48,22 @@ export interface BatchGpuPipelineConstructProps extends cdk.StackProps {
     retryAttempts?: number;
     timeoutSeconds?: number;
     additionalEnvironmentVariables?: { name: string; value: string }[];
+    /** GPU instance types the compute environment may launch. Defaults to {@link DEFAULT_GPU_INSTANCE_TYPES}. */
+    instanceTypes?: string[];
+    /** Upper bound on the compute environment's vCPUs. Defaults to {@link DEFAULT_GPU_MAX_VCPUS}. */
+    maxVCpus?: number;
 }
+
+/** Instance types a GPU compute environment launches when the pipeline names none. */
+export const DEFAULT_GPU_INSTANCE_TYPES: readonly string[] = [
+    "g5.4xlarge",
+    "g5.8xlarge",
+    "g6.4xlarge",
+    "g6.8xlarge",
+];
+
+/** The compute environment's vCPU ceiling when the pipeline names none. */
+export const DEFAULT_GPU_MAX_VCPUS = 64;
 
 const defaultProps: Partial<BatchGpuPipelineConstructProps> = {
     enableGpuDeviceMappings: false,
@@ -167,9 +182,9 @@ export class BatchGpuPipelineConstruct extends Construct {
                     // replaceComputeEnvironment.
                     updateToLatestImageVersion: true,
                     minvCpus: 0,
-                    maxvCpus: 64,
+                    maxvCpus: props.maxVCpus ?? DEFAULT_GPU_MAX_VCPUS,
                     desiredvCpus: 0,
-                    instanceTypes: ["g5.4xlarge", "g5.8xlarge", "g6.4xlarge", "g6.8xlarge"],
+                    instanceTypes: [...(props.instanceTypes ?? DEFAULT_GPU_INSTANCE_TYPES)],
                     ec2Configuration: [
                         {
                             // NVIDIA-accelerated AMI for the GPU instance families above
