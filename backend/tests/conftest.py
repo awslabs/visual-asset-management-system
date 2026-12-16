@@ -194,6 +194,17 @@ _abc_module = _s3mk_importlib_util.module_from_spec(_abc_spec)
 _abc_spec.loader.exec_module(_abc_module)
 sys.modules['common.auxBaseCollisions'] = _abc_module
 sys.modules['common'].auxBaseCollisions = _abc_module
+# storageAccessDenied is the one answer for a bucket or AWS KMS key grant S3 refuses; it builds no client and
+# imports only bucketOwnerMismatch (also pure) and models.common, so load both REAL modules by path.
+for _name in ('bucketOwnerMismatch', 'storageAccessDenied'):
+    _sad_spec = _s3mk_importlib_util.spec_from_file_location(
+        'common.' + _name,
+        os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', _name + '.py')
+    )
+    _sad_module = _s3mk_importlib_util.module_from_spec(_sad_spec)
+    sys.modules['common.' + _name] = _sad_module
+    _sad_spec.loader.exec_module(_sad_module)
+    setattr(sys.modules['common'], _name, _sad_module)
 # assetLocationConversion reads a v2.6 to v2.7 move's record from the asset row and deletes the old versions
 # it left through the S3 client its caller passes; it builds no client, so load the REAL module by path,
 # after assetLocations and s3MetadataKeys, which it imports.

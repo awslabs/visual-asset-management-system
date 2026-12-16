@@ -13,8 +13,9 @@ guardrail's content filter blocks, and a window without a readable frame, are sk
 carries status SKIPPED, no execution.status.json is written, and the execution is not failed.
 
 When a Bedrock guardrail is configured (``BEDROCK_GUARDRAIL_IDENTIFIER`` and ``BEDROCK_GUARDRAIL_VERSION``, both
-or neither), every Converse call carries it and the parts of the prompt that come from the file and its metadata
-travel in a ``guardContent`` block so the guardrail's input filters evaluate them. A filter that blocks is the
+or neither), every Converse call carries it and the text parts of the prompt that come from the file and its
+metadata travel in a ``guardContent`` block so the guardrail's input filters evaluate them; the frames travel as
+plain ``image`` blocks, which those filters do not evaluate. A filter that blocks is the
 intervention above; a reply the sensitive-information filter only masked is a success whose description carries
 the filter's type tokens, and the window's record notes ``guardrailMasked`` with the masked entity types. The
 window's composed text is then screened with ``ApplyGuardrail`` before the embeddings model receives it — the
@@ -469,8 +470,9 @@ def parse_segment_json(text: str) -> dict:
 def analyze_window(user_blocks: List[dict], image_blocks: List[dict]) -> Tuple[dict, dict, List[str]]:
     """``(result, usage, masked_types)`` after at most MAX_ATTEMPTS Converse calls: a throttle backs off and
     retries, an unparsable reply is re-asked; every other Bedrock error, a guardrail intervention and an exhausted
-    attempt budget raise SegmentAnalysisFailure. With a guardrail configured the frames travel in ``guardContent``
-    blocks, like the file-derived text. ``masked_types`` names the entity types the guardrail anonymized in the
+    attempt budget raise SegmentAnalysisFailure. With a guardrail configured the file-derived text travels in
+    ``guardContent`` blocks and the frames as plain ``image`` blocks, which the input filters do not evaluate
+    (``bedrockGuardrail.user_image_blocks``). ``masked_types`` names the entity types the guardrail anonymized in the
     prompt or the reply (empty when none): a masked reply is a complete answer and is parsed like any other."""
     content = list(user_blocks) + bedrockGuardrail.user_image_blocks(image_blocks, GUARDRAIL_CONFIG)
     request = {
