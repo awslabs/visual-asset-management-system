@@ -47,6 +47,7 @@ export interface PointCloudLabelingDeployerEnvironment {
 }
 
 interface CommonFunctionProps {
+    handler: string;
     scope: Construct;
     name: string;
     lambdaCommonBaseLayer: LayerVersion;
@@ -62,7 +63,7 @@ function newPipelineFunction(props: CommonFunctionProps): lambda.Function {
         props.config.app.useGlobalVpc.enabled && props.config.app.useGlobalVpc.useForAllLambdas;
     return new lambda.Function(props.scope, props.name, {
         code: lambda.Code.fromAsset(LAMBDA_SOURCE_DIR),
-        handler: `${props.name}.lambda_handler`,
+        handler: props.handler,
         runtime: Config.LAMBDA_PYTHON_RUNTIME,
         layers: [props.lambdaCommonBaseLayer],
         timeout: Duration.minutes(5),
@@ -72,21 +73,6 @@ function newPipelineFunction(props: CommonFunctionProps): lambda.Function {
         securityGroups: inVpc ? props.pipelineSecurityGroups : undefined,
         environment: props.environment,
     });
-}
-
-/** Lets a function that reports on the workflow's callback do so. */
-function grantCallbackReport(fun: lambda.Function, config: Config.Config): void {
-    // Callback handles are not resource-scoped, so the statement names this account and Region only.
-    fun.addToRolePolicy(
-        new iam.PolicyStatement({
-            actions: ["states:SendTaskSuccess", "states:SendTaskFailure"],
-            resources: [
-                `arn:${ServiceHelper.Partition()}:states:${config.env.region}:${
-                    config.env.account
-                }:*`,
-            ],
-        })
-    );
 }
 
 export function buildVamsExecutePointCloudLabelingPipelineFunction(
@@ -100,9 +86,11 @@ export function buildVamsExecutePointCloudLabelingPipelineFunction(
     deployer: PointCloudLabelingDeployerEnvironment,
     kmsKey?: kms.IKey
 ): lambda.Function {
+    const name = "vamsExecutePointCloudLabelingPipeline";
     const fun = newPipelineFunction({
         scope,
-        name: "vamsExecutePointCloudLabelingPipeline",
+        name,
+        handler: `${name}.lambda_handler`,
         lambdaCommonBaseLayer,
         config,
         vpc,
@@ -125,7 +113,17 @@ export function buildVamsExecutePointCloudLabelingPipelineFunction(
 
     // The workflow task waits on a callback, so a failure here must be reported back to
     // Step Functions instead of leaving the task pending until its timeout.
-    grantCallbackReport(fun, config);
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["states:SendTaskSuccess", "states:SendTaskFailure"],
+            // Callback handles are not resource-scoped, so the statement names this account and Region only.
+            resources: [
+                `arn:${ServiceHelper.Partition()}:states:${config.env.region}:${
+                    config.env.account
+                }:*`,
+            ],
+        })
+    );
 
     suppressCdkNagLambda(fun);
     return fun;
@@ -150,9 +148,11 @@ export function buildOpenPipelineFunction(
     batchLogs: OpenPipelineBatchLogProps,
     kmsKey?: kms.IKey
 ): lambda.Function {
+    const name = "openPipeline";
     const fun = newPipelineFunction({
         scope,
-        name: "openPipeline",
+        name,
+        handler: `${name}.lambda_handler`,
         lambdaCommonBaseLayer,
         config,
         vpc,
@@ -177,7 +177,17 @@ export function buildOpenPipelineFunction(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagErrorsByGrantReadWrite(scope);
-    grantCallbackReport(fun, config);
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["states:SendTaskSuccess", "states:SendTaskFailure"],
+            // Callback handles are not resource-scoped, so the statement names this account and Region only.
+            resources: [
+                `arn:${ServiceHelper.Partition()}:states:${config.env.region}:${
+                    config.env.account
+                }:*`,
+            ],
+        })
+    );
 
     suppressCdkNagLambda(fun);
     return fun;
@@ -193,9 +203,11 @@ export function buildConstructPipelineFunction(
     deployer: PointCloudLabelingDeployerEnvironment,
     kmsKey?: kms.IKey
 ): lambda.Function {
+    const name = "constructPipeline";
     const fun = newPipelineFunction({
         scope,
-        name: "constructPipeline",
+        name,
+        handler: `${name}.lambda_handler`,
         lambdaCommonBaseLayer,
         config,
         vpc,
@@ -209,8 +221,19 @@ export function buildConstructPipelineFunction(
         },
     });
 
-    // No bucket access and no callback report: it only turns the event into a container
-    // definition. A failure here reaches the callback through the state machine's catch.
+    // No bucket access: it only turns the event into a container definition. A failure it catches is
+    // reported on the workflow's callback.
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["states:SendTaskSuccess", "states:SendTaskFailure"],
+            // Callback handles are not resource-scoped, so the statement names this account and Region only.
+            resources: [
+                `arn:${ServiceHelper.Partition()}:states:${config.env.region}:${
+                    config.env.account
+                }:*`,
+            ],
+        })
+    );
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
 
@@ -229,9 +252,11 @@ export function buildPipelineEndFunction(
     jobQueueArns: string[],
     kmsKey?: kms.IKey
 ): lambda.Function {
+    const name = "pipelineEnd";
     const fun = newPipelineFunction({
         scope,
-        name: "pipelineEnd",
+        name,
+        handler: `${name}.lambda_handler`,
         lambdaCommonBaseLayer,
         config,
         vpc,
@@ -245,7 +270,17 @@ export function buildPipelineEndFunction(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagErrorsByGrantReadWrite(scope);
-    grantCallbackReport(fun, config);
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["states:SendTaskSuccess", "states:SendTaskFailure"],
+            // Callback handles are not resource-scoped, so the statement names this account and Region only.
+            resources: [
+                `arn:${ServiceHelper.Partition()}:states:${config.env.region}:${
+                    config.env.account
+                }:*`,
+            ],
+        })
+    );
     // After the Batch state's own bound fires, pipelineEnd ends the run's job on the queue.
     grantBatchStateTimeoutCleanup(fun, jobQueueArns);
 
