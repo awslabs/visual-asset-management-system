@@ -126,6 +126,9 @@ ENABLE_RESULTS = (RESULT_REREGISTERED, RESULT_ENABLED_EMPTY, RESULT_LAUNCHED, RE
 OPERATION_ENABLE = "enable"
 FAILURE_FOLDER_CONFLICT = "DataCatalogFolderConflict"
 FAILURE_LOCATION_NOT_SUPPORTED = "DataCatalogAssetLocationNotSupported"
+# The generic code the pipeline's end step records when a run ends on an error no step recorded (the pipeline's
+# ``catalogConstants.ERROR_CATALOG_RUN_FAILED``; a test compares the two).
+FAILURE_RUN_FAILED = "DataCatalogRunFailed"
 
 SECOND_PASS_DELAY_SECONDS = 60
 # An enable that finds the commit lease held is sent again after this delay instead of being reported: the queue
@@ -634,6 +637,12 @@ def _enable_asset(clients: AssetSyncClients, database_id: str, asset_id: str, re
         # ``enabling`` reaches this function, and none of them has anything to add, except that a launch message
         # lost after the marker was recorded is sent again once the marker is old (it is the only thing that would).
         _resend_pending(clients, database_id, asset_id)
+        return RESULT_ABSORBED
+    if (state == dataCatalogState.STATE_ENABLING and record.get("catalogInstanceId") == instance_id
+            and record.get("failureReason") == FAILURE_RUN_FAILED and record.get("pendingWholeAssetRunId")):
+        # The generic code of a failed run whose pending marker is still on the record: no new run could start (the
+        # marker would absorb it), so the code stays instead of being cleared with nothing started (D22). The marker
+        # goes with the next commit, or the reconcile sweep removes it; a write after that starts a run.
         return RESULT_ABSORBED
     if state != dataCatalogState.STATE_ENABLING or record.get("catalogInstanceId") != instance_id:
         record = _write_enabling(clients, database_id, asset_id, record, instance_id)
