@@ -199,6 +199,31 @@ export const DEFAULT_ISAAC_LAB_INSTANCE_TYPES: readonly string[] = [
     "g5.16xlarge",
 ];
 
+// What one point cloud labeling Batch job reserves, and so what every instance type in its compute
+// environment must offer. The pointCloudLabeling construct passes these to the job definition, and
+// the instance-type check in getConfig() holds each configured type to them. The memory request sits
+// below 32,768 MiB because a 32 GiB instance registers less than that with AWS Batch.
+export const PCL_ARCHITECTURES = ["fcaf3d_scannet"] as const;
+export const PCL_JOB_VCPUS = 4;
+export const PCL_JOB_MEMORY_MIB = 28000;
+export const PCL_JOB_GPUS = 1;
+export const PCL_MAX_POINTS_CEILING = 50_000_000;
+
+// The instance types the point cloud labeling compute environment uses when
+// app.pipelines.usePointCloudLabeling names none. Each carries one NVIDIA GPU (L4, A10G or L40S)
+// with 24 GB of video memory or more and more registered memory than PCL_JOB_MEMORY_MIB.
+export const DEFAULT_PCL_INSTANCE_TYPES: readonly string[] = [
+    "g6e.xlarge",
+    "g6e.2xlarge",
+    "g6e.4xlarge",
+    "g5.2xlarge",
+    "g5.4xlarge",
+    "g6.2xlarge",
+    "g6.4xlarge",
+];
+export const DEFAULT_PCL_MAX_VCPUS = 192;
+export const DEFAULT_PCL_MAX_INPUT_FILE_BYTES = 17179869184;
+
 // Amazon Bedrock embedding model the vector index is built from when config.json names none, and the
 // vector width that model emits by default. Both reach infrastructure: the model id is handed to the
 // embedding Lambdas, and the width is an immutable property of the DynamoDB vector index.
@@ -7291,6 +7316,25 @@ export interface ConfigPublic {
                 enabled: boolean;
                 useCodeBuild: boolean;
                 autoRegisterWithVAMS: boolean;
+            };
+            usePointCloudLabeling: {
+                enabled: boolean;
+                useCodeBuild: boolean;
+                autoRegisterWithVAMS: boolean;
+                autoRegisterAutoTriggerOnFileUpload: boolean;
+                instanceTypes: string[];
+                maxVCpus: number;
+                maxInputFileBytes: number;
+                weights: {
+                    existingBucketName: string;
+                    models: {
+                        fcaf3d_scannet: { key: string; sha256: string; versionId: string };
+                    };
+                };
+                pretrainedCheckpoints: {
+                    allowNonCommercial: boolean;
+                    acceptNonCommercialLicenseTerms: boolean;
+                };
             };
             useGenAiVideoSopBom: {
                 enabled: boolean;
