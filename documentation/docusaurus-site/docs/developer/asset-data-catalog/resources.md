@@ -4,12 +4,6 @@ sidebar_label: Resources
 
 # Asset Data Catalog Add-on Resources
 
-:::note In development
-
-This page is a stub for the Asset Data Catalog add-on, which is in development and ships with that add-on. Nothing it names (configuration keys, routes, commands, tools) is available in this release.
-
-:::
-
 This page lists what the add-on deploys when `app.addons.useAssetDataCatalog.enabled` is `true`, the default in the commercial templates. The add-on stack adds a Glue database, an Athena workgroup, a query results bucket, seven Lambda functions, three queues with their dead-letter queues, two schedules, nine API routes, five alarms, and the catalog pipeline (a Step Functions state machine, ten Lambda functions and its VAMS registration; with `catalog.useFargateExtractor`, an AWS Batch compute environment, job queue and job definition). The two subscriber mappings are enabled, so the file and asset queues are read as events arrive and an asset given the capability is cataloged. The asset sync mapping carries a concurrency cap of 5, except where `govCloud.enabled` is true.
 
 ## Resources the add-on deploys
@@ -54,7 +48,7 @@ Each of the five functions has its own role, with the actions the design assigns
 -   The query function reads the Glue catalog, database and tables of this deployment, runs Athena queries on the add-on's own workgroup (start, read, stop, and read the runtime statistics of a query), reads and writes the results bucket, reads the current objects of the same-Region asset buckets, reads, writes and deletes single items of the query table and gets several by key (no query, no scan, no batch write, no index), reads the catalog-state and asset tables, queries the S3 asset buckets table and gets one item of the database table (those two on the table, not its indexes). While `app.compliance.quarantineBlocksDownload` is on it also reads the compliance asset-state table with `dynamodb:BatchGetItem`.
 -   The service function reads one table in Glue, reads the catalog-state and asset tables and updates one catalog-state field (the reprocess marker).
 -   The file and asset subscribers and the reconcile sweep read the asset buckets, write the catalog-state table, and send to the launcher queue. Asset sync also registers and deregisters Glue tables and partitions, and may invoke the execution service to abort a run. The sweep may invoke the execution details function and itself.
--   No function writes the asset, bucket or workflow input tables, and none writes to an asset bucket (the catalog pipeline of a later release does that, inside each asset's `catalog/` folder).
+-   No function writes the asset, bucket or workflow input tables, and none writes to an asset bucket (the catalog pipeline does that, inside each asset's `catalog/` folder).
 
 Glue grants name the catalog, the add-on's own database and `table/<database>/*`; the table names are created at runtime. With the shared encryption key on, each add-on role (the eleven pipeline roles, the five backend functions and the launcher) gets `kms:Decrypt`, `kms:GenerateDataKey*` and `kms:DescribeKey` on that key only through the services it uses (`kms:ViaService`: Amazon S3, Amazon SQS, Amazon EventBridge, Amazon Athena or Amazon DynamoDB). `kms:Encrypt` and `kms:ReEncrypt*` are granted only through DynamoDB, and `kms:CreateGrant` only for an AWS resource through DynamoDB. No add-on role holds a statement on the key without the `kms:ViaService` condition, so no role can call the key directly, and none holds `kms:ListKeys` or `kms:ListAliases`. The backend functions and the launcher get their table and queue permissions as explicit statements on the table, index and queue ARNs, so the CDK table and queue grants add no key statement of their own. The one statement on the key without the condition in the add-on stack belongs to the deploy-time role of the core schema registration construct (the CDK bucket deployment that copies the schema bundle), which is shared with the other system pipelines. Keys of external asset buckets are granted separately, to the roles that read those buckets.
 
@@ -132,7 +126,7 @@ A write that was not applied (an ignored event, a duplicate or an absorbed launc
 
 ### API routes
 
-The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). In this release the asset status, asset schema, asset reprocess and database schema routes, the two query-start routes and the query status and cancel route answer; the query results and resolve routes answer 404 to a caller who holds the route (and 403 to one who does not) until their handlers ship. The permission templates for the routes are described in the [user guide](user-guide.md).
+The add-on registers nine routes under `/addon/data-catalog/` (ten route and method pairs). The asset status, asset schema, asset reprocess and database schema routes, the two query-start routes, the query status and cancel route, and the query results and resolve routes all answer; a caller who lacks the route gets 403. The permission templates for the routes are described in the [user guide](user-guide.md).
 
 ### Objects in the asset buckets
 

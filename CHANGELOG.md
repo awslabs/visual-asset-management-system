@@ -4,9 +4,19 @@ All notable changes to this project will be documented in this file. See [standa
 
 ## [2.8.0] (2027-02-26)
 
+### Major Change Summary:
+
+-   Asset Data Catalog add-on - Query the tabular and robotics files of an asset (Parquet, CSV, JSON Lines, MCAP and ROS 1 bags) with Amazon Athena from the web app, the CLI and MCP. On by default in the commercial templates and off in the GovCloud and EU Sovereign templates (`app.addons.useAssetDataCatalog`). ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+
 ### ⚠ BREAKING CHANGES
 
 -   **Pipelines** `execution.outputs.json` is a reserved results file name: the process-output step reads it as the run's list of files the pipeline wrote into the output asset itself, and a file of that name that is not a valid list fails the execution. Custom pipelines using that name must rename the file. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Pipelines** The SYSTEM GenAI metadata pipeline, its asset summary, their workflows and the upload trigger skip `/catalog/schema.json` and `/catalog/tables/*` at the asset root, in any letter case, for every asset whether or not the add-on is on. A file of your own at those paths no longer gets a GenAI run. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Pipelines** The SYSTEM GenAI metadata pipeline no longer analyzes `.parquet` files, which have no extractor. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **CDK** Two DynamoDB tables (dataset catalog state and dataset query records) are created in the storage stack on every deployment, with `RETAIN`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+    -   Note: they are created empty and need no migration; delete them by hand after an uninstall.
+
+**Recommended Upgrade Path:** deploy with Docker running; no migration step is needed. The Asset Data Catalog add-on is on by default in the commercial templates, so set its `enabled` setting to `false` first to keep today's footprint, and check the IAM role quota (21 more roles). See the [v2.7 to v2.8 upgrade notes](https://awslabs.github.io/visual-asset-management-system/deployment/update-the-solution#v27-to-v28).
 
 ### Features
 
@@ -31,16 +41,36 @@ All notable changes to this project will be documented in this file. See [standa
     -   Note: a query start that fails after its request reached Athena keeps its slots until `query.maxQueryRuntimeSeconds` plus one minute, so while Athena is degraded new starts can answer `429` `DATA_CATALOG_CONCURRENCY_LIMIT` until those slots free. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Asset Data Catalog** Two more routes answer: `GET /addon/data-catalog/queries/{queryId}/results` returns a finished query's rows page by page, and `POST /addon/data-catalog/queries/{queryId}/resolve` turns a files query into file identities (`databaseId`, `assetId`, `relativeFileKey`, `versionId`) for the download route. Both belong to the user who started the query and check that user's access again on every page, so a database query leaves out the rows of assets the user can no longer read, and a table that reads a folder in place is not queried while another asset lies inside that folder. Integers above 2^53 arrive as strings. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Asset Data Catalog** The add-on registers the Data Catalog asset capability (`dataCatalogued`). It is offered while the add-on is on and a new database allows it. An asset turns it on, by choice or through its database's default list (which also applies to an asset that bucket sync creates), when its database allows it, its bucket is in the deployment's Region with S3 versioning enabled, and its location is a folder that no other asset uses, that is not being moved and that has no folder name starting with `_` or `.` (a base prefix of the bucket included). ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+    -   Note: existing databases allow the capability only after an administrator adds it.
 -   **Asset Data Catalog** The add-on's nested stack builds the catalog pipeline: an AWS Step Functions state machine with ten Lambda functions (four from one container image), registered in VAMS as the system pipeline and workflow `system-asset-data-catalog` (`SYSTEM - Asset Data Catalog Catalog`) with its default template. With `catalog.useFargateExtractor` it also creates an AWS Batch on Fargate extractor for files above the Lambda size limit. A KMS-encrypted asset bucket is catalogued only when its bucket registration carries the key. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
     -   Note: a catalog run registers the asset's tables in AWS Glue, writes a run report (`data-catalog-catalog-report.json`) and an outputs manifest (`execution.outputs.json`) to the run's results, and records each catalog write as a "Workflow Execution" file of the run. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Asset Data Catalog** `app.addons.useAssetDataCatalog.catalog.useCodeBuild` (default `false`) builds the catalog pipeline's container image in AWS CodeBuild instead of with local Docker. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
-    -   Note: turning the capability on starts no catalog run and builds no catalog in this release, and existing databases allow it only after an administrator adds it.
 -   **Pipelines** The SYSTEM GenAI metadata pipeline and its asset summary no longer take `/catalog/schema.json` and `/catalog/tables/*` at the asset root, in any letter case, as input (a dataset catalog's own files; the exclude does not check that the asset is catalogued, so a user's own files at those paths lose their GenAI runs too), and a workflow run that expands a whole asset or a folder into per-file records (`assetFileMetadata`) leaves out the files the workflow's `inputFileFilters.exclude` names, so a custom workflow with an exclude list gets fewer expanded records. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **MCP** Asset Data Catalog tools in the new `data-catalog` tool set: `get_asset_data_catalog_status`, `get_asset_data_catalog_schema`, `get_database_data_catalog_schema`, `query_asset_data_catalog`, `query_database_data_catalog`, `get_data_catalog_query`, `get_data_catalog_query_results`, `resolve_data_catalog_query_files`, `reprocess_asset_data_catalog` and `cancel_data_catalog_query`. They are registered only when the deployment enables the add-on, and the two query tools, which are billed for the data they scan, stay off `autoApprove`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Web** The asset page gains a Data tab for a catalogued asset with its status, tables and columns, a query builder with a preview of the compiled query, and results with CSV download. The database page runs one query over the readable catalogued assets of a database. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Web** The Parquet Table, Time-Series Chart and Image Set viewers, and a dataset mode that opens up to 100 files of one type as one dataset in the Video and Robotics Data viewers. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+    -   Note: the three new viewers are available while the add-on is on.
+-   **Backend** The add-on's file and asset subscribers keep the catalog current from the indexer topics, and they are on whenever the add-on is on. A reconcile sweep and a coverage diff repair what a missed event leaves, and a prune removes the catalog parts of files that left the asset. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Backend** A catalog query is checked against a per-query scan cutoff, a per-user hourly scan budget and a concurrency limit; a refused query answers `429` with `DATA_CATALOG_CONCURRENCY_LIMIT` or `DATA_CATALOG_BYTES_BUDGET_EXCEEDED` and `retryAfterSeconds`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Backend** The permission templates `asset-data-catalog-readonly.json` and `asset-data-catalog-user.json` hold the add-on's routes. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Pipelines** The SYSTEM Asset Data Catalog pipeline (`system-asset-data-catalog`) reads Parquet, CSV, JSON Lines, MCAP and ROS 1 bag files into per-asset tables, in place where it can, with a guarded commit and a run report. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **CLI** `vamscli data-catalog` commands: `status`, `schema`, `reprocess`, `query start` (with `--wait`), `query status`, `query cancel`, `query results` and `query resolve`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 
 ### Bug Fixes
 
 -   **Configuration** An `externalAssetBuckets` entry whose `baseAssetsPrefix` contains `*`, `?`, `${` (an IAM policy variable) or a control character is now rejected during configuration validation, naming `baseAssetsPrefix`. The prefix is used in IAM resource ARNs; a wildcard failed later at synth, and a policy variable reached the grants. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **Backend** Reverting an asset to an earlier version records each restored file as a file revert in its change source, so a file subscriber sees it as a change. ([#2006](https://github.com/awslabs/visual-asset-management-system/issues/2006))
+
+### Chores
+
+-   **Docs** Asset Data Catalog documentation, steering and Kiro mirrors, the viewer, permission, configuration and API pages, the agent scenarios and the v2.7 to v2.8 upgrade notes. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+
+### Known Outstanding Issues
+
+-   Prices for the Asset Data Catalog add-on in AWS GovCloud (US) and the AWS European Sovereign Cloud are unverified. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   Amazon S3 conditional copies (`If-None-Match: *`) are unverified in AWS GovCloud (US) and the AWS European Sovereign Cloud; without them a commit rebuilds every table it touches. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   Files of rosbag2 SQLite (`.db3`) bags are listed in the file index but not extracted. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   After a re-minted link, the Robotics Data viewer starts from the beginning instead of the current playback time. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 
 ## [2.7.0] (2026-12-18)
 

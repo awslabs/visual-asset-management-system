@@ -4,23 +4,11 @@ sidebar_label: User Guide
 
 # Asset Data Catalog User Guide
 
-:::note In development
-
-This page is a stub for the Asset Data Catalog add-on, which is in development and ships with that add-on. Nothing it names (configuration keys, routes, commands, tools) is available in this release.
-
-:::
-
 This page documents the Data tab, the database data catalog page and querying.
 
 ## The Data Catalog capability
 
 An asset opts in to the catalog with the **Data Catalog** capability (`dataCatalogued`). It appears in the asset capability controls of the web app, the CLI and the MCP server while the add-on is on, with the helper text the registry carries: what it builds, which files it considers, what it produces and what removing it does.
-
-:::note In development
-
-Turning the capability on is accepted and stored, and the asset carries it. In this release nothing acts on it: no catalog run starts, no catalog is built and no table is registered, and the `/addon/data-catalog/` routes still answer 404 to a caller who holds the route. The pipeline that acts on the capability ships with a later part of the add-on.
-
-:::
 
 With the add-on off, the capability is still listed by `/secure-config` with `available` false, so the web app can label a capability an asset already carries as not available in this deployment; nothing offers it for turning on.
 
