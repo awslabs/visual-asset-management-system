@@ -3,10 +3,11 @@
 
 """The VAMS detection backend, its factory and the backend registry.
 
-``VamsDetectionBackend`` extends the upstream MMDetection3D backend and replaces ``load_model`` only. For
-operator weights it builds the model with the class count read from the weights file, then compares every
-key and shape of the model with the file before loading it. The factory built here replaces the upstream
-factory for the run and never returns a placeholder backend.
+``VamsDetectionBackend`` extends the upstream MMDetection3D backend. It replaces ``load_model`` and moves
+each box centre ``detect`` returns from the bottom of the box to its middle. For operator weights it builds
+the model with the class count read from the weights file, then compares every key and shape of the model
+with the file before loading it. The factory built here replaces the upstream factory for the run and never
+returns a placeholder backend.
 """
 
 import logging
@@ -23,6 +24,21 @@ from .weights import ORIGIN_OPTIN, WeightsInfo, has_url_scheme
 logger = logging.getLogger("vams_pointcloud_labeling")
 
 MAX_REPORTED_KEYS = 5
+
+# Where the box centre sits in the tensor the upstream backend reads, per detection config. MMDetection3D
+# stores a depth-frame box as (x, y, bottom z, dx, dy, dz, yaw), and the upstream code that follows
+# ``detect`` (the axis-aligned box and the overlap removal) treats the centre as the middle of the box.
+BOX_CENTER_BOTTOM = "bottom"
+BOX_CENTER_GRAVITY = "gravity"
+TENSOR_BOX_CENTER = {"fcaf3d_scannet": BOX_CENTER_BOTTOM}
+
+
+def to_gravity_center(detection):
+    """Move a bottom-centre box centre to the middle of the box: z plus half the height. Returns it."""
+    center = detection.center.copy()
+    center[2] = float(center[2]) + float(detection.size[2]) / 2.0
+    detection.center = center
+    return detection
 
 
 def compare_state_dicts(model_state, file_state):
@@ -57,6 +73,7 @@ class VamsDetectionBackend(MMDet3DDetectionBackend):
     def __init__(self, device="auto", weights=None):
         super().__init__(device=device)
         self._weights = weights
+        self._model_key = None
 
     @property
     def class_names(self):
@@ -66,11 +83,19 @@ class VamsDetectionBackend(MMDet3DDetectionBackend):
         weights = self._weights
         if weights is None:
             raise ClassMetaError("No weights were supplied to the detection backend.")
+        self._model_key = config.detection.config
         if weights.origin == ORIGIN_OPTIN:
             # Upstream's own loader fetches the pinned checkpoint and uses the stock class list.
             super().load_model(config)
             return
         self._load_operator_model(config, weights)
+
+    def detect(self, tile):
+        """The upstream detections, each with its centre at the middle of the box."""
+        detections = super().detect(tile)
+        if TENSOR_BOX_CENTER.get(self._model_key) == BOX_CENTER_BOTTOM:
+            detections = [to_gravity_center(detection) for detection in detections]
+        return detections
 
     def _load_operator_model(self, config, weights):
         from mmdet3d.apis import init_model  # pyright: ignore[reportMissingImports]

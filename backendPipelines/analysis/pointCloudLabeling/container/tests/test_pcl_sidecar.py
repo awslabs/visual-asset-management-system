@@ -27,7 +27,9 @@ def test_sidecar_schema(job):
     assert doc["source"]["path"] == "/survey/north/scan.laz"
     assert doc["source"]["format"] == "laz" and doc["source"]["size"] == 2004
     assert len(doc["source"]["sha256"]) == 64 and doc["source"]["pointCount"] == 1000
-    assert doc["model"]["boxConvention"]["verified"] is False
+    convention = doc["model"]["boxConvention"]
+    assert convention["centerOrigin"] == "gravity" and convention["sizeOrder"] == ["dx", "dy", "dz"]
+    assert convention["verified"] is False and convention["verifiedFields"] == ["centerOrigin", "sizeOrder"]
     assert doc["frame"]["matrix3x3"] == [[1, 0, 0], [0, 1, 0], [0, 0, 1]] and doc["frame"]["determinant"] == 1
     assert doc["frame"]["applied"] == "none" and doc["frame"]["translation"] == [0, 0, 0]
     assert doc["sampling"]["detectionsRefer"] == "metric-coordinates" and doc["sampling"]["indexSpace"] == "none"

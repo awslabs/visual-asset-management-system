@@ -200,7 +200,7 @@ A detection looks like this:
 ```
 
 -   `bbox_obb` is the oriented box: the centre, the size along the box axes and the heading in radians about the Z axis. `bbox_aabb` is the axis-aligned box as a minimum and a maximum, not a centre and a size.
--   The sidecar records the box convention under `model.boxConvention` together with whether it has been verified for the architecture. Treat the box orientation as unverified until the field says otherwise.
+-   `bbox_obb.center` is the middle of the box on all three axes. The sidecar records the box convention under `model.boxConvention`: `centerOrigin` is `gravity`, `sizeOrder` gives the size along x, y and z, and `verifiedFields` lists the fields checked against the model on a GPU. The `fcaf3d_scannet` model predicts boxes with no rotation, so `heading` is `0` and its direction is not in `verifiedFields`; `verified` stays `false` until every field is.
 -   `source.path` is the asset-relative path. A container-local path is never written to the sidecar.
 -   Labels pass a pattern that bounds what the pipeline writes: letters, digits, spaces, `_`, `.` and `-`, up to 64 characters. A class name outside the pattern is written as `class_<index>`, and the original appears in `labelRaw`.
 -   `pointsBefore` and `pointsAfter` under `sampling` are filled when the pipeline can obtain them and are `null` otherwise. The tiled route reports the tile count only.

@@ -8,13 +8,23 @@ import re
 from datetime import datetime, timezone
 
 from . import PRODUCER_NAME, PRODUCER_VERSION, UPSTREAM_COMMIT, UPSTREAM_REPO
-from .backend import label_index
+from .backend import BOX_CENTER_GRAVITY, TENSOR_BOX_CENTER, label_index
 from .errors import OutputPathError
 
 SCHEMA_VERSION = "1.0"
 KIND = "pointcloud-detections"
 SIDECAR_SUFFIX = ".detections.json"
 ATTRIBUTE_SUFFIX = ".attribute.json"
+
+# The box fields checked against the model on a GPU, per architecture. The heading of ``fcaf3d_scannet``
+# is not listed: that model predicts boxes with no rotation, so its sign cannot be observed.
+VERIFIED_BOX_FIELDS = {"fcaf3d_scannet": ("centerOrigin", "sizeOrder")}
+
+
+def box_center_origin(architecture):
+    """Where ``bbox_obb.center`` sits: ``gravity`` for an architecture whose centre the backend converts."""
+    return BOX_CENTER_GRAVITY if architecture in TENSOR_BOX_CENTER else "unverified"
+
 
 LABEL_PATTERN = re.compile(r"[A-Za-z0-9 _.\-]{1,64}")
 
@@ -161,11 +171,12 @@ def build_sidecar(run):
             },
             "classListSource": weights.class_source,
             "boxConvention": {
-                "centerOrigin": "unverified",
+                "centerOrigin": box_center_origin(run["architecture"]),
                 "sizeOrder": ["dx", "dy", "dz"],
                 "headingUnit": "rad",
                 "headingAxis": "z",
                 "verified": False,
+                "verifiedFields": list(VERIFIED_BOX_FIELDS.get(run["architecture"], [])),
             },
         },
         "options": {
