@@ -27,11 +27,7 @@ export interface PointCloudLabelingBuilderNestedStackProps extends cdk.StackProp
 export class PointCloudLabelingBuilderNestedStack extends NestedStack {
     public pipelineVamsLambdaFunctionName: string;
 
-    constructor(
-        parent: Construct,
-        name: string,
-        props: PointCloudLabelingBuilderNestedStackProps
-    ) {
+    constructor(parent: Construct, name: string, props: PointCloudLabelingBuilderNestedStackProps) {
         super(parent, name);
 
         // The pinned upstream sources are synced into the container directory before any

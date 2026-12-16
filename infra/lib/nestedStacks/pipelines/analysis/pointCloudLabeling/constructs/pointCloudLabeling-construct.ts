@@ -437,9 +437,7 @@ export class PointCloudLabelingConstruct extends Construct {
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,
                 actions: ["batch:TerminateJob"],
-                resources: [
-                    `arn:${ServiceHelper.Partition()}:batch:${region}:${account}:job/*`,
-                ],
+                resources: [`arn:${ServiceHelper.Partition()}:batch:${region}:${account}:job/*`],
             })
         );
 
@@ -506,7 +504,8 @@ export class PointCloudLabelingConstruct extends Construct {
         // export would block a later change to the function.
         new cdk.CfnOutput(this, "PointCloudLabelingLambdaExecutionFunctionName", {
             value: vamsExecuteFunction.functionName,
-            description: "The Point Cloud Labeling pipeline Lambda function name to use in a VAMS pipeline",
+            description:
+                "The Point Cloud Labeling pipeline Lambda function name to use in a VAMS pipeline",
         });
         this.pipelineVamsLambdaFunctionName = vamsExecuteFunction.functionName;
 

@@ -56,11 +56,7 @@ export interface PointCloudLabelingEcrRepo {
 export class PointCloudLabelingCodeBuildConstruct extends Construct {
     public pointCloudLabelingRepo: PointCloudLabelingEcrRepo;
 
-    constructor(
-        parent: Construct,
-        name: string,
-        props: PointCloudLabelingCodeBuildConstructProps
-    ) {
+    constructor(parent: Construct, name: string, props: PointCloudLabelingCodeBuildConstructProps) {
         super(parent, name);
 
         const region = Stack.of(this).region;
@@ -139,11 +135,21 @@ export class PointCloudLabelingCodeBuildConstruct extends Construct {
                 computeType: codebuild.ComputeType.X_LARGE,
                 privileged: true,
                 environmentVariables: {
-                    ECR_REPO_URI: { value: repository.repositoryUri },
-                    IMAGE_TAG: { value: imageTag },
-                    AWS_ACCOUNT_ID: { value: account },
-                    AWS_DEFAULT_REGION: { value: region },
-                    MAX_JOBS: { value: POINT_CLOUD_LABELING_BUILD_MAX_JOBS },
+                    ECR_REPO_URI: {
+                        value: repository.repositoryUri,
+                    },
+                    IMAGE_TAG: {
+                        value: imageTag,
+                    },
+                    AWS_ACCOUNT_ID: {
+                        value: account,
+                    },
+                    AWS_DEFAULT_REGION: {
+                        value: region,
+                    },
+                    MAX_JOBS: {
+                        value: POINT_CLOUD_LABELING_BUILD_MAX_JOBS,
+                    },
                 },
             },
             vpc: props.vpc,

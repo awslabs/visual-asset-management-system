@@ -45,13 +45,17 @@ const buildStack = (id: string, withNag: boolean) => {
     const h = makePipelineHarness(id, (c) => {
         (c.app.pipelines as any).usePointCloudLabeling = block;
     });
-    const codeBuild = new PointCloudLabelingCodeBuildConstruct(h.stack, "PointCloudLabelingCodeBuild", {
-        config: h.config,
-        vpc: h.vpc,
-        pipelineSubnets: h.subnets,
-        pipelineSecurityGroups: h.securityGroups,
-        kmsKey: h.kmsKey,
-    });
+    const codeBuild = new PointCloudLabelingCodeBuildConstruct(
+        h.stack,
+        "PointCloudLabelingCodeBuild",
+        {
+            config: h.config,
+            vpc: h.vpc,
+            pipelineSubnets: h.subnets,
+            pipelineSecurityGroups: h.securityGroups,
+            kmsKey: h.kmsKey,
+        }
+    );
     new PointCloudLabelingConstruct(h.stack, "PointCloudLabelingPipeline", {
         config: h.config,
         storageResources: h.storage,
@@ -127,11 +131,15 @@ describe("Point Cloud Labeling CodeBuild", () => {
             .filter((p) => JSON.stringify(p.Properties.Roles).includes("CodeBuild"))
             .flatMap((p) => p.Properties.PolicyDocument.Statement as any[]);
         const ecr = statements.filter((s) =>
-            (Array.isArray(s.Action) ? s.Action : [s.Action]).some((a: string) => a.startsWith("ecr:"))
+            (Array.isArray(s.Action) ? s.Action : [s.Action]).some((a: string) =>
+                a.startsWith("ecr:")
+            )
         );
         expect(ecr.length).toBeGreaterThan(0);
         for (const statement of ecr) {
-            const actions: string[] = Array.isArray(statement.Action) ? statement.Action : [statement.Action];
+            const actions: string[] = Array.isArray(statement.Action)
+                ? statement.Action
+                : [statement.Action];
             if (statement.Resource === "*") {
                 expect(actions).toEqual(["ecr:GetAuthorizationToken"]);
             }
@@ -139,9 +147,9 @@ describe("Point Cloud Labeling CodeBuild", () => {
     });
 
     test("the build is started by the shared trigger handler", () => {
-        const triggers = (Object.values(template.findResources("AWS::Lambda::Function")) as any[]).filter(
-            (f) => f.Properties.Handler === "index.handler" && f.Properties.Code.ZipFile
-        );
+        const triggers = (
+            Object.values(template.findResources("AWS::Lambda::Function")) as any[]
+        ).filter((f) => f.Properties.Handler === "index.handler" && f.Properties.Code.ZipFile);
         expect(triggers.length).toBeGreaterThan(0);
         expect(triggers[0].Properties.Code.ZipFile).toContain("start_build");
     });
