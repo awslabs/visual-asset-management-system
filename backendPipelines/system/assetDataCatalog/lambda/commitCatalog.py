@@ -863,24 +863,39 @@ class _Commit:
                 updates["failureReason"] = reason
             elif "failureReason" in record:
                 remove.append("failureReason")
-        elif record.get("failureReason") == ERROR_CATALOG_RUN_FAILED:
-            # A run that raised an unhandled error recorded the generic code and committed nothing; a run that finds
-            # nothing to change is the success that returns the asset to ready (D21).
-            remove.append("failureReason")
             overflow = dict(plan.failed_overflow) if plan else {}
             if overflow:
                 updates["failedFilesUncounted"] = overflow
             elif "failedFilesUncounted" in record:
                 remove.append("failedFilesUncounted")
+        elif record.get("failureReason") == ERROR_CATALOG_RUN_FAILED:
+            # A run that raised an unhandled error recorded the generic code and committed nothing; a run that finds
+            # nothing to change is the success that returns the asset to ready (D21). Any other code stays.
+            remove.append("failureReason")
         if counts.get("skippedClaimed", 0) > 0 or counts.get("leftForLaterRun", 0) > 0:
             updates["coverageCheckDue"] = True
         if record.get("pendingWholeAssetRunId") == self.run_id:
             remove += ["pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt"]
             conditions["pendingWholeAssetRunId"] = self.run_id
+        elif self._pending_run_ended(record):
+            # A whole-asset run that ended without committing (an error exit, or one the sweep has not removed yet)
+            # left its marker; this commit has listed the asset itself, so the marker no longer stands for a run (D22).
+            pending = record["pendingWholeAssetRunId"]
+            remove += ["pendingWholeAssetRunId", "pendingWholeAssetReason", "pendingSince", "plannedAt"]
+            conditions["pendingWholeAssetRunId"] = pending
         if record.get("pendingReprocessRunId") == self.run_id:
             remove += ["pendingReprocessRunId", "pendingReprocessSince"]
             conditions["pendingReprocessRunId"] = self.run_id
         return updates, remove, conditions
+
+    @staticmethod
+    def _pending_run_ended(record: Dict[str, Any]) -> bool:
+        """The record's pending whole-asset run has an ``openRuns`` entry that carries ``endedAt``: it ended and did
+        not commit. A pending run with no entry yet (queued, not started) or a running one is never cleared."""
+        pending = record.get("pendingWholeAssetRunId")
+        return bool(pending) and any(isinstance(entry, dict) and entry.get("runId") == pending
+                                     and entry.get("endedAt") is not None
+                                     for entry in record.get("openRuns") or [])
 
     # -- after the guard -----------------------------------------------------------------------------------
     def _replay(self, record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
