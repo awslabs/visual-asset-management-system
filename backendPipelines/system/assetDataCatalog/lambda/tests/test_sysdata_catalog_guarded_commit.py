@@ -490,6 +490,34 @@ def test_no_change_keeps_the_generation(make):
     assert [r["executionId"] for r in world.record()["openRuns"]] == ["exec-1"]
 
 
+def test_a_no_change_commit_clears_the_generic_run_failure_code(make):
+    # D21: a run that raised an unhandled error records DataCatalogRunFailed and commits nothing; the next run that
+    # finds nothing to change is a success and returns the asset to ready. Any other code stays.
+    world = make()
+    world.committed_table("imu", keys=("/o1.csv",))
+    world.committed_file_index()
+    world.asset_record(schemaHash=SH, schemaVersionId="sv1", failureReason="DataCatalogRunFailed")
+    assert world.commit()["commit"]["outcome"] == "noChange"
+    assert "failureReason" not in world.record()
+
+
+def test_a_no_change_commit_keeps_any_other_failure_code(make):
+    world = make()
+    world.committed_table("imu", keys=("/o1.csv",))
+    world.committed_file_index()
+    world.asset_record(schemaHash=SH, schemaVersionId="sv1", failureReason="DataCatalogTableRegistrationFailed")
+    assert world.commit()["commit"]["outcome"] == "noChange"
+    assert world.record()["failureReason"] == "DataCatalogTableRegistrationFailed"
+
+
+def test_a_committing_run_clears_the_generic_run_failure_code(make):
+    world = make()
+    world.item("/imu/a.csv")
+    world.asset_record(failureReason="DataCatalogRunFailed")
+    assert world.commit()["commit"]["outcome"] == "committed"
+    assert "failureReason" not in world.record()
+
+
 def test_superseded_items_write_no_row(make):
     world = make()
     first = world.item("/imu/a.csv")

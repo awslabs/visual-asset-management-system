@@ -68,6 +68,7 @@ from catalogWrites import WriteRecord, put_stamped_object
 from catalogWrites import ObjectExists
 from dataCatalogGlueTypes import HiveType, parse_hive_type
 from dataCatalogKeys import display_content_identity
+from s3MetadataEncoding import decode_metadata
 
 # ---------------------------------------------------------------------------------------------------------------
 # Bounds. Every one is a named constant with a boundary test.
@@ -1339,7 +1340,7 @@ def _stamp_execution(s3: Any, bucket: str, key: str) -> Optional[str]:
         if _code(error) in _MISSING:
             return None
         raise ExtractReadError("a part head failed") from error
-    metadata = {str(k).lower(): v for k, v in (head.get("Metadata") or {}).items()}
+    metadata = decode_metadata({str(k).lower(): v for k, v in (head.get("Metadata") or {}).items()})
     return metadata.get("vams-changeworkflowexecutionid")
 
 

@@ -25,7 +25,7 @@ already names the run folder would purge its carried-over parts).
 A failed guard re-reads and repeats, up to ``GUARD_ATTEMPTS`` times. A deregistered asset ends the run
 ``superseded`` after deleting what this run registered. Exhaustion, and an error after the run's first append or
 Location change, restore the Locations and rebuild appended tables without the run's parts (``guardedCommit``)
-before the run is recorded as failed. The step's own errors are recorded with one of the thirteen codes; the
+before the run is recorded as failed. The step's own errors are recorded with one of the fourteen codes; the
 causes name the failed step and echo no key, value or table name.
 """
 
@@ -58,7 +58,7 @@ import itemValidation
 import manifestHelper
 import mapResults
 from catalogConstants import (ERROR_CATALOG_COMMIT_CONFLICT, ERROR_CATALOG_COMMIT_FAILED,
-                              ERROR_GLUE_CATALOG_ACCESS_DENIED, ERROR_SCHEMA_INCOMPATIBLE, ITEM_STATUS_FAILED,
+                              ERROR_CATALOG_RUN_FAILED, ERROR_GLUE_CATALOG_ACCESS_DENIED, ERROR_SCHEMA_INCOMPATIBLE, ITEM_STATUS_FAILED,
                               ITEM_STATUS_OK, ITEM_STATUS_SKIPPED, REASON_FILE_TOO_LARGE_FOR_EXTRACTOR,
                               REASON_FILE_TOO_LARGE_FOR_LAMBDA, REASON_IN_PLACE_NOT_EXCLUSIVE,
                               REASON_SCHEMA_INCOMPATIBLE, REASON_SKIPPED_CLAIMED, STATE_DEREGISTERED,
@@ -863,6 +863,10 @@ class _Commit:
                 updates["failureReason"] = reason
             elif "failureReason" in record:
                 remove.append("failureReason")
+        elif record.get("failureReason") == ERROR_CATALOG_RUN_FAILED:
+            # A run that raised an unhandled error recorded the generic code and committed nothing; a run that finds
+            # nothing to change is the success that returns the asset to ready (D21).
+            remove.append("failureReason")
             overflow = dict(plan.failed_overflow) if plan else {}
             if overflow:
                 updates["failedFilesUncounted"] = overflow
