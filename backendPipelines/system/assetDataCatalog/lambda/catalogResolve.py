@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional
 from catalogInference import serialise_schema, validated_schema_bytes  # noqa: F401 - re-exported for Task 36/37
 from catalogSchema import MAX_SCHEMA_BYTES, CatalogSchemaInvalid, parse_catalog_schema
 from dataCatalogKeys import schema_hash
+from s3MetadataEncoding import decode_metadata
 
 SCHEMA_RELATIVE_KEY = "catalog/schema.json"
 CATALOG_WORKFLOW_ID = "system-asset-data-catalog"
@@ -76,7 +77,7 @@ def read_schema_file(s3, bucket: str, asset_root: str) -> Optional[SchemaFile]:
         raise
     body = response["Body"].read()
     return SchemaFile(raw=body, version_id=response.get("VersionId") or "",
-                      metadata={str(k).lower(): str(v) for k, v in (response.get("Metadata") or {}).items()},
+                      metadata=decode_metadata({str(k).lower(): str(v) for k, v in (response.get("Metadata") or {}).items()}),
                       etag=str(response.get("ETag") or ""))
 
 

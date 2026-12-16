@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional, TypedDict
 from botocore.exceptions import ClientError
 
 from catalogConstants import CATALOG_WORKFLOW_ID
+from s3MetadataEncoding import encode_metadata
 from workflowProvenance import build_workflow_provenance_metadata
 
 CATALOG_ACL = "bucket-owner-full-control"
@@ -74,7 +75,7 @@ def put_stamped_object(s3: Any, bucket: str, key: str, body: Any, stamp: Dict[st
         size = len(body)
     elif size is None:
         raise ValueError("a file body needs its size")
-    arguments: Dict[str, Any] = {"Bucket": bucket, "Key": key, "Body": body, "Metadata": dict(stamp),
+    arguments: Dict[str, Any] = {"Bucket": bucket, "Key": key, "Body": body, "Metadata": encode_metadata(stamp),
                                  "ACL": CATALOG_ACL}
     if if_none_match:
         arguments["IfNoneMatch"] = "*"
@@ -101,7 +102,7 @@ def copy_stamped_object(s3: Any, bucket: str, source_key: str, source_version_id
     # TaggingDirective REPLACE with no tags: bucket sync tags each version it attributes, and copying those tags
     # would need s3:GetObjectTagging and s3:PutObjectTagging; bucket sync tags the new version itself.
     arguments: Dict[str, Any] = {"Bucket": bucket, "Key": dest_key, "CopySource": copy_source,
-                                 "Metadata": dict(stamp), "MetadataDirective": "REPLACE",
+                                 "Metadata": encode_metadata(stamp), "MetadataDirective": "REPLACE",
                                  "TaggingDirective": "REPLACE", "ACL": CATALOG_ACL}
     if if_none_match:
         arguments["IfNoneMatch"] = "*"
