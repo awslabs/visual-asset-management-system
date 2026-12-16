@@ -173,7 +173,7 @@ packaging==26.0
 pandas==3.0.5
 parso==0.8.7
 pexpect==4.9.0
-pillow==12.3.0
+pillow==13.0.0
 pin==3.9.0
 pin-pink==3.3.0
 platformdirs==4.11.0
