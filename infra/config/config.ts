@@ -1309,6 +1309,8 @@ export function isValidPointCloudLabelingWeightsKey(key: string): boolean {
     if (key.startsWith("/")) return false;
     if (key.includes("://")) return false;
     if (/[\u0000-\u001f\u007f]/.test(key)) return false;
+    // The key is placed in an IAM resource ARN, where these characters are wildcards or variables.
+    if (/[*?$]/.test(key)) return false;
     return !key.split("/").includes("..");
 }
 
@@ -2360,8 +2362,8 @@ export function getConfig(app: cdk.App): Config {
             if (model.key !== "" && !isValidPointCloudLabelingWeightsKey(model.key)) {
                 throw new Error(
                     `Configuration Error: ${modelPath}.key must be a relative S3 object key of at most ` +
-                        "1024 characters: no leading '/', no '..' segment, no '://' and no control " +
-                        "character."
+                        "1024 characters: no leading '/', no '..' segment, no '://', no control " +
+                        "character and none of '*', '?' or '$'."
                 );
             }
         }
