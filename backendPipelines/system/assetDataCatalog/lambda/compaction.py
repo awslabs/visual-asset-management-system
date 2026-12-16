@@ -24,6 +24,7 @@ import catalogLayout
 from catalogExtract import PART_MAX_BYTES
 from catalogInference import PARQUET_THRIFT_CONTAINER_LIMIT, PARQUET_THRIFT_STRING_LIMIT
 from catalogWrites import WriteRecord, copy_stamped_object, delete_version, put_stamped_object
+from s3MetadataEncoding import decode_metadata
 
 COMPACT_BELOW_BYTES = 16777216
 COPY_CONCURRENCY = 32
@@ -108,7 +109,7 @@ def _own_version(s3: Any, bucket: str, key: str, version_id: str, execution_id: 
         if error.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NoSuchVersion", "NotFound"):
             return False
         raise
-    metadata = {str(k).lower(): v for k, v in (head.get("Metadata") or {}).items()}
+    metadata = decode_metadata({str(k).lower(): v for k, v in (head.get("Metadata") or {}).items()})
     return (metadata.get(EXECUTION_STAMP_KEY) == execution_id
             and metadata.get(WORKFLOW_STAMP_KEY) == "system-asset-data-catalog")
 

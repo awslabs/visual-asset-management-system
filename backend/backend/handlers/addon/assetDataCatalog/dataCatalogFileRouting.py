@@ -52,6 +52,7 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
     VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION,
     VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY,
+    decode_metadata,
 )
 from common.s3PathPatterns import PREVIEW_FILE_PATTERN, is_init_marker, key_has_reserved_segment
 from customLogging.logger import safeLogger
@@ -447,7 +448,8 @@ def route_s3(s3_record: dict, ctx: RouteContext) -> RouteDecision:
         pinned_head = _head_version(ctx.s3_client, bucket, key, pinned_version or "")
         if pinned_head is None:
             return _ignored("supersededEvent")
-    metadata = (pinned_head or {}).get("Metadata") or {}
+    # The stamp can hold a non-ASCII asset ID or user ID, which Amazon S3 stores and returns as an encoded word (#2578).
+    metadata = decode_metadata((pinned_head or {}).get("Metadata") or {})
     attribution: FileAttribution = attribute_object(
         bucket, key, asset_table=ctx.asset_table, buckets_table=ctx.bucket_table,
         binding=binding_of(s3_record), include_archived=truth.state != LIVE,
