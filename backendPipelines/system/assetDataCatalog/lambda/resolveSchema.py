@@ -40,6 +40,7 @@ from catalogConstants import (ERROR_CATALOG_FOLDER_CONFLICT, LISTING_SKIPS_MAX, 
 from catalogInference import infer_schema, match_table, validated_schema_bytes
 from catalogOutcome import recorded_failure
 from catalogSchema import CatalogSchemaInvalid, parse_catalog_schema
+from s3MetadataEncoding import decode_metadata
 from customLogging.logger import safeLogger
 
 logger = safeLogger(service="ResolveSchema")
@@ -176,7 +177,7 @@ class S3ReuseLookup:
 
     def source_stamp(self, relative_key: str, version_id: str) -> Optional[Dict[str, str]]:
         head = self._head(relative_key, version_id, False)
-        metadata = {str(k).lower(): str(v) for k, v in ((head or {}).get("Metadata") or {}).items()}
+        metadata = decode_metadata({str(k).lower(): str(v) for k, v in ((head or {}).get("Metadata") or {}).items()})
         values = [metadata.get(name) for name in (STAMP_DATABASE_KEY, STAMP_ASSET_KEY, STAMP_PATH_KEY,
                                                   STAMP_VERSION_KEY)]
         if not all(values):
