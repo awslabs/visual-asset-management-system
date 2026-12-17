@@ -7,6 +7,17 @@ found as attributes on the source file. The run is one AWS Batch GPU job per fil
 This folder holds the Lambda functions and the `vamsSchema` records. The container entry point lives in
 `container/`, and the CDK construct in `infra/lib/nestedStacks/pipelines/analysis/pointCloudLabeling/`.
 
+## Measured figures
+
+Measured on a test deployment in `us-east-1` with plumbing-test weights. They are not guarantees.
+
+-   Image build with AWS CodeBuild on `BUILD_GENERAL1_XLARGE`: 32.5 minutes. Compressed image in Amazon ECR: 5,352,128,479 bytes.
+-   First run on a cold GPU instance, 170,000-point PLY file: 7.5 minutes end to end. About 12 seconds of that is time in the container.
+-   GPU spike on an NVIDIA A10G: 0.35 seconds and 528 MiB of peak GPU memory for 1,000,000 synthetic points. This was a spike, not a pipeline run.
+-   Warm run time and the download and inference split inside a job are not measured.
+
+The [pipeline page](../../../documentation/docusaurus-site/docs/pipelines/point-cloud-labeling.md) lists the stack versions.
+
 ## Layout
 
 | Path                                              | Role                                                                                                                                                                                                                                                                          |
