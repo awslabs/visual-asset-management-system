@@ -102,12 +102,6 @@ OUTPUT_ROWS_TRUNCATED_NOTE = (
 # The run's list of direct writes (EXECUTION_OUTPUTS_RESULTS_FILENAME under the results prefix) is read
 # with one ranged GET of at most this many bytes plus one; a longer object fails the run.
 EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES = 8 * 1024 * 1024
-# Names the reserved file and the remedy: a pipeline that already wrote its own results file of this name (before
-# 2.8.0 reserved it) learns from the execution error what to rename.
-EXECUTION_OUTPUTS_MANIFEST_FAILURE = (
-    "execution.outputs.json under the results prefix is reserved for the list of files the pipeline wrote into "
-    "the output asset, and this one could not be read as that list (not valid JSON in its schema, or over 8 MiB). "
-    "If the pipeline writes its own results file of that name, rename it.")
 # Result-log note for manifest entries that are not recorded because they name no file of the output asset.
 DIRECT_WRITES_DROPPED_NOTE = (
     "{count} direct-write manifest entries were not recorded: their paths are not files of the output asset.")
@@ -1674,9 +1668,10 @@ def _parse_execution_outputs_manifest(body):
 
 def _read_execution_outputs_manifest(bucket, results_path_key, objects_found):
     """``(manifest, None)`` for the run's execution outputs manifest, ``(None, None)`` when the results
-    listing carries none, and ``(None, EXECUTION_OUTPUTS_MANIFEST_FAILURE)`` when it cannot be used: over
-    EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES, malformed, or not readable. One ranged GET; the content is never
-    logged."""
+    listing carries none. A file of that name that cannot be used as the list (over
+    EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES, not valid JSON in the v1 schema, or not readable) is an ordinary
+    results file, as before the name was reserved: ``(None, None)`` and one log line, never a failed run. One
+    ranged GET; the content is never logged."""
     if not results_path_key:
         return None, None
     key = results_path_key + EXECUTION_OUTPUTS_RESULTS_FILENAME
@@ -1689,10 +1684,12 @@ def _read_execution_outputs_manifest(bucket, results_path_key, objects_found):
             raise ValueError(f"the manifest is over {EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES} bytes")
         return _parse_execution_outputs_manifest(body), None
     except ValueError as e:
-        logger.error(f"The execution outputs manifest under the results prefix cannot be used: {e}")
+        logger.warning(f"The execution outputs file under the results prefix is not a manifest, so it is kept as "
+                       f"an ordinary results file: {e}")
     except Exception as e:
-        logger.error(f"The execution outputs manifest could not be read: {exception_log_summary(e)}")
-    return None, EXECUTION_OUTPUTS_MANIFEST_FAILURE
+        logger.warning(f"The execution outputs file under the results prefix could not be read as a manifest, "
+                       f"so it is kept as an ordinary results file: {exception_log_summary(e)}")
+    return None, None
 
 
 def _direct_write_drop_reason(raw_key, relative, location, key, bucket_names):
@@ -3406,10 +3403,8 @@ def lambda_handler(event, context):
                     if reported:
                         output_failures.insert(0, reported)
                     # The pipeline's list of the files it wrote into the asset itself.
-                    outputs_manifest, manifest_failure = _read_execution_outputs_manifest(
+                    outputs_manifest, _manifest_failure = _read_execution_outputs_manifest(
                         source_bucket, resultsPathKey, objectsFound)
-                    if manifest_failure:
-                        output_failures.append(manifest_failure)
 
 
             # The outputs earlier attempts of this run ingested are the run's outputs too, though this
