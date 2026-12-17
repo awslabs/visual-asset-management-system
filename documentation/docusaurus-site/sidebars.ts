@@ -149,6 +149,7 @@ const sidebars: SidebarsConfig = {
                                 "developer/addon/asset-data-catalog/enable",
                                 "developer/addon/asset-data-catalog/user-guide",
                                 "developer/addon/asset-data-catalog/resources",
+                                "developer/addon/asset-data-catalog/networking",
                                 "developer/addon/asset-data-catalog/uninstall",
                                 "developer/addon/asset-data-catalog/cli-commands",
                                 "developer/addon/asset-data-catalog/cli-troubleshooting",
