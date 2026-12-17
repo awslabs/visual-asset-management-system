@@ -29,6 +29,10 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
 import { searchLambdasInVpc } from "../helper/searchPlacement";
+import {
+    VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV,
+    availableAssetCapabilitiesEnvValue,
+} from "../helper/assetCapabilityAvailability";
 
 // The single orchestration-bus event sqsBucketSync publishes (publish_to_orchestration_bus in
 // backend/backend/handlers/indexing/sqsBucketSync.py): Source is the deployment's event-source prefix
@@ -77,6 +81,7 @@ export function buildSqsBucketSyncFunction(
             DEFAULT_DATABASE_ID: defaultDatabaseId,
             ORCHESTRATION_BUS_NAME: storageResources.eventBridge.orchestrationBus.eventBusName,
             ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
+            [VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV]: availableAssetCapabilitiesEnvValue(config),
         },
     });
 

@@ -43,6 +43,9 @@ import { useStatusMessage } from "../common/StatusMessage";
 import ErrorBoundary from "../common/ErrorBoundary";
 import Synonyms from "../../synonyms";
 import { readCachedTagTypes } from "../../common/utils/tagOptions";
+import { useRuntimeConfig } from "../../context/RuntimeConfigContext";
+import { readAssetCapabilities } from "../../common/assetCapabilities";
+import AssetCapabilitiesControl from "./AssetCapabilitiesControl";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
 import type { GridProps } from "@cloudscape-design/components/grid";
@@ -188,6 +191,9 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
         complianceBadge.assetId === assetId
             ? complianceBadge.state
             : null;
+
+    // The capability registry the API returned; stored ids render read-only from it.
+    const capabilityRegistry = readAssetCapabilities(useRuntimeConfig());
 
     // Asset preview thumbnail state
     const previewKey = asset?.previewLocation?.Key || asset?.previewLocation?.key || "";
@@ -640,6 +646,27 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                                   .join(", ")
                                             : "No tags assigned"}
                                     </div>
+                                    {Array.isArray(asset?.assetCapabilities) &&
+                                        asset.assetCapabilities.length > 0 && (
+                                            <>
+                                                <div
+                                                    style={{
+                                                        fontSize: "16px",
+                                                        fontWeight: "bold",
+                                                        marginBottom: "4px",
+                                                    }}
+                                                >
+                                                    Capabilities
+                                                </div>
+                                                <div style={{ marginBottom: "16px" }}>
+                                                    <AssetCapabilitiesControl
+                                                        registry={capabilityRegistry}
+                                                        selected={asset.assetCapabilities}
+                                                        mode="readOnly"
+                                                    />
+                                                </div>
+                                            </>
+                                        )}
                                 </div>
 
                                 {/* Row 1, Col 3: Latest Version + Version Selector */}

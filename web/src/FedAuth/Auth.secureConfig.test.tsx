@@ -202,6 +202,35 @@ describe("Auth secure-config fetch", () => {
         expect(appCache.getItem("config").locationServiceApiUrl).toBe("https://maps.test/style");
     });
 
+    it("applies the normalized asset capability registry and drops malformed entries", async () => {
+        const entry = {
+            id: "probeCap",
+            kind: "optIn",
+            label: "Probe",
+            description: "d",
+            filesConsidered: [],
+            produces: [],
+            removalEffect: "r",
+            available: true,
+        };
+        mockGetSecureConfig.mockResolvedValue({
+            ...SECURE_CONFIG,
+            assetCapabilities: [entry, { nonsense: true }],
+        });
+
+        renderAuth();
+
+        await waitFor(() => expect(appCache.getItem("config").assetCapabilities).toEqual([entry]));
+    });
+
+    it("applies an empty registry when secure-config carries none", async () => {
+        mockGetSecureConfig.mockResolvedValue(SECURE_CONFIG);
+
+        renderAuth();
+
+        await waitFor(() => expect(appCache.getItem("config").assetCapabilities).toEqual([]));
+    });
+
     it("retries after a transient failure and applies the feature switches", async () => {
         mockGetSecureConfig
             .mockRejectedValueOnce(new Error("503 Service Unavailable"))

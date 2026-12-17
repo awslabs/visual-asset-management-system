@@ -90,6 +90,8 @@ class Database(ToolResult):
     )
     complianceSchemaName: Optional[str] = Field(None, description="The bound compliance schema; absent without a binding.")
     complianceAutoEval: Optional[bool] = Field(None, description="Evaluates automatically; absent without a binding.")
+    allowedAssetCapabilities: Optional[Any] = None
+    defaultAssetCapabilities: Optional[Any] = None
 
 
 class AssetPage(Page):
@@ -107,6 +109,7 @@ class Asset(ToolResult):
     description: Optional[str] = None
     isDistributable: Optional[Any] = Field(None, description="False: the asset's files may not be downloaded.")
     tags: Optional[Any] = None
+    assetCapabilities: Optional[Any] = None
     assetType: Optional[Any] = None
     status: Optional[str] = Field(None, description="'active' or 'archived'.")
     bucketId: Optional[str] = None

@@ -23,6 +23,10 @@ import {
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
+import {
+    VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV,
+    availableAssetCapabilitiesEnvValue,
+} from "../helper/assetCapabilityAvailability";
 
 export function buildConfigService(
     scope: Construct,
@@ -61,6 +65,9 @@ export function buildConfigService(
         environment: {
             LOCATION_SERVICE_API_KEY_ARN_SSM_PARAM: config.locationServiceApiKeyArnSSMParam,
             LOCATION_SERVICE_URL_FORMAT: urlFormat,
+            // The asset capabilities available system-wide, resolved from configuration (see
+            // helper/assetCapabilityAvailability.ts); /secure-config reports them with `available`.
+            [VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV]: availableAssetCapabilitiesEnvValue(config),
             // Set only when a web distribution is deployed: the static web stack, built for CloudFront
             // or an ALB (core-stack.ts), is what publishes the web URL. Without one the handler finds
             // the variable unset and answers an empty web URL with no Parameter Store lookup.

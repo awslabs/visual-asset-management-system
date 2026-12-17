@@ -101,6 +101,9 @@ class AssetExportAssetModel(BaseModel, extra='ignore'):
     description: str
     isdistributable: bool
     tags: List[str]
+    # The ids stored on the asset, sorted; [] for an asset without any. Kept even when the registry no
+    # longer offers the id.
+    assetcapabilities: List[str] = []
     asset_version_id: str
     asset_version_createdate: str
     asset_version_comment: str

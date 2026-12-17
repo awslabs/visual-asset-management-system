@@ -6,6 +6,7 @@ from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
 from common.validators import validate, trim_name, id_pattern, object_name_pattern, uuid_pattern
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS
+from common.assetCapabilities import MAX_CAPABILITIES_PER_LIST, validate_capability_id_list
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -28,8 +29,15 @@ class CreateDatabaseRequestModel(BaseModel, extra='ignore'):
     defaultBucketId: str = Field(regex=uuid_pattern)
     restrictMetadataOutsideSchemas: Optional[bool] = False
     restrictFileUploadsToExtensions: Optional[str] = ""
+    # The capabilities the database's assets may carry, and the subset a new asset gets when its create
+    # request names none. Omitted allowed list: the capabilities that allow themselves on new databases
+    # (when the default bucket is eligible); omitted default list: none.
+    allowedAssetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
+    defaultAssetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
 
     _trim_ids = validator('databaseId', pre=True, allow_reuse=True)(trim_name)
+    _validate_capabilities = validator('allowedAssetCapabilities', 'defaultAssetCapabilities',
+                                       allow_reuse=True)(validate_capability_id_list)
 
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
@@ -102,6 +110,9 @@ class CreateDatabaseResponseModel(BaseModel, extra='ignore'):
     """Response model for creating a new database"""
     databaseId: str
     message: str
+    # The lists the new database stores (the request's, or the defaults applied when it named none).
+    allowedAssetCapabilities: List[str] = []
+    defaultAssetCapabilities: List[str] = []
 
 ######################## Database Service API Models ##########################
 class GetDatabaseResponseModel(BaseModel, extra='ignore'):
@@ -122,6 +133,10 @@ class GetDatabaseResponseModel(BaseModel, extra='ignore'):
     # are absent on a database with no binding.
     complianceSchemaName: Optional[str] = None
     complianceAutoEval: Optional[bool] = None
+    # The capabilities the database's assets may carry and the subset a new asset gets when its create
+    # request names none. A record written before the lists existed reads as two empty lists.
+    allowedAssetCapabilities: List[str] = []
+    defaultAssetCapabilities: List[str] = []
 
 class GetDatabasesRequestModel(BaseModel, extra='ignore'):
     """Request model for listing databases"""
@@ -141,9 +156,13 @@ class UpdateDatabaseRequestModel(BaseModel, extra='ignore'):
     defaultBucketId: Optional[str] = Field(None, regex=uuid_pattern)
     restrictMetadataOutsideSchemas: Optional[bool] = None
     restrictFileUploadsToExtensions: Optional[str] = None
+    allowedAssetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
+    defaultAssetCapabilities: Optional[List[str]] = Field(None, max_items=MAX_CAPABILITIES_PER_LIST)
 
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
+    _validate_capabilities = validator('allowedAssetCapabilities', 'defaultAssetCapabilities',
+                                       allow_reuse=True)(validate_capability_id_list)
 
     @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
@@ -151,7 +170,7 @@ class UpdateDatabaseRequestModel(BaseModel, extra='ignore'):
         logger.info("Validating update parameters")
         
         # Ensure at least one field is provided for update
-        if not any(values.get(field) is not None for field in ['description', 'defaultBucketId', 'restrictMetadataOutsideSchemas', 'restrictFileUploadsToExtensions']):
+        if not any(values.get(field) is not None for field in ['description', 'defaultBucketId', 'restrictMetadataOutsideSchemas', 'restrictFileUploadsToExtensions', 'allowedAssetCapabilities', 'defaultAssetCapabilities']):
             raise ValueError("At least one field must be provided for update")
         
         validation_dict = {}

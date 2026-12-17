@@ -5,6 +5,7 @@ import os
 import boto3
 import json
 import uuid
+from typing import Optional
 from common.timestamps import utc_now
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -35,10 +36,12 @@ from common.assetLocations import (
     layout_fields,
     find_conflicts,
     index_ready,
+    live_co_owners,
     location_attributes,
     locations_share_key,
     names_database,
     normalize_base_prefix,
+    normalize_location,
     ARCHIVED_DATABASE_SUFFIX,
 )
 from common.auxBaseCollisions import (
@@ -47,8 +50,16 @@ from common.auxBaseCollisions import (
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
-from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message, AssetLocationInUseError
+from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, VAMSAuthorizationDeniedResponse, validation_error_message, AssetLocationInUseError
 from models.assetsV3 import CreateAssetRequestModel, CreateAssetResponseModel, validate_ascii_asset_id
+from common.assetCapabilities import (
+    CapabilityNotAvailableError,
+    capability_error_body,
+    denied_governing_route,
+    has_location_check,
+    location_facts as build_location_facts,
+    resolve_create_capabilities,
+)
 from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients
@@ -153,6 +164,9 @@ def get_default_bucket_details(databaseId):
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            # Whether the bucket's S3 versioning is enabled; a row without the attribute reads as not
+            # versioned (fail closed), as bucket sync reads it. A capability may require it.
+            'isVersioningEnabled': bucket.get('isVersioningEnabled') is True,
             # The registration's bucket-sync created-events queue, written by the deploy (absent on
             # rows from earlier releases).
             'syncCreatedQueueUrl': bucket.get('syncCreatedQueueUrl'),
@@ -171,8 +185,9 @@ def get_default_bucket_details(databaseId):
 ASSET_ALREADY_EXISTS_ERROR = "VAMS General Error: Asset with specified ID already exists"
 
 
-def _new_asset_record(request_model, database_id, asset_id, initial_version_id, s3_bucket_id, s3_bucket, s3_key):
-    """The row of a newly created asset (no files yet)."""
+def _new_asset_record(request_model, database_id, asset_id, initial_version_id, s3_bucket_id, s3_bucket, s3_key,
+                      capabilities=None):
+    """The row of a newly created asset (no files yet). `assetCapabilities` is always present, `[]` for none."""
     return {
         'databaseId': database_id,
         'assetId': asset_id,
@@ -180,6 +195,7 @@ def _new_asset_record(request_model, database_id, asset_id, initial_version_id, 
         'description': request_model.description,
         'isDistributable': request_model.isDistributable,
         'tags': request_model.tags if request_model.tags else [],
+        'assetCapabilities': list(capabilities or []),
         'assetType': 'none',  # No files yet
         'currentVersionId': initial_version_id,
         'bucketId': s3_bucket_id,
@@ -895,8 +911,56 @@ def request_existing_files_import(bucket_details, bucket_name, location, databas
         return False
 
 
-def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3ExternalGenerated = False):
-    """Create a new asset (metadata only)"""
+def _validated_capabilities(request_model, database_item, bucket_details, database_id, asset_id):
+    """The sorted capability ids the new asset carries, after the checks of common.assetCapabilities.
+
+    Tri-state: an omitted or null list takes the database's `defaultAssetCapabilities` that are still
+    available, allowed and eligible for this asset (a default that fails a check is left off, never
+    rejected, and no governing route is probed for it); `[]` is none; a named list is validated as if every
+    id were added: each id must be available system-wide, allowed by the asset's database (`database_item`,
+    the record already read; a record without the attribute allows none) and eligible for this asset's
+    bucket and location. Raises CapabilityNotAvailableError; nothing has been written when it does."""
+    requested = request_model.assetCapabilities
+    if requested is not None and not requested:
+        return []
+    candidates = requested if requested is not None else (database_item or {}).get('defaultAssetCapabilities') or []
+    if not candidates:
+        return []
+    expected_root = derive_location(bucket_details, database_id, asset_id)
+    if request_model.bucketExistingKey:
+        prospective_key = normalize_location_key(
+            normalize_s3_path(normalize_base_prefix(bucket_details['baseAssetsPrefix']),
+                              request_model.bucketExistingKey))
+        if not prospective_key.endswith('/'):
+            prospective_key += '/'
+    else:
+        prospective_key = expected_root
+    # Both sides are folders in their stored form: no leading slash, one trailing slash.
+    asset_root_is_derived = normalize_location(prospective_key) == normalize_location(expected_root)
+    facts = None
+    if has_location_check(candidates):
+        index_is_ready = index_ready(asset_storage_table_name)
+        location = normalize_location(prospective_key)
+        co_owners = []
+        if index_is_ready and location:
+            co_owners = [entry.asset_id for entry in live_co_owners(
+                asset_table, bucket_details['bucketName'], location, (database_id, asset_id))]
+        facts = build_location_facts(
+            location=location, is_stored=True, is_derived=asset_root_is_derived,
+            index_ready=index_is_ready, co_owners=co_owners, has_location_attributes=True,
+            pending_move=False)
+    return resolve_create_capabilities(
+        requested, database_item, bucket_details, asset_root_is_derived,
+        expected_root=expected_root, location_facts=facts)
+
+
+def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3ExternalGenerated = False, *,
+                 asset_id: Optional[str] = None, authorize_capabilities=None):
+    """Create a new asset (metadata only). `asset_id` is the id the handler already chose for a request
+    that names no `assetId` (the governing-route probe and the create use the same id); it is used instead
+    of a generated id. `authorize_capabilities(ids)`, when given, runs once the capability list has been
+    validated and before anything is written to S3 or DynamoDB; the API handler uses it for the Tier 1
+    probe of each capability's governing route. Internal callers pass none."""
     # An asset id the caller chose is ASCII-only. An id derived from an existing
     # S3 prefix (s3ExternalGenerated) is whatever S3 already holds, so it keeps
     # the shared rule.
@@ -910,7 +974,7 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
         raise VAMSGeneralErrorResponse(RESERVED_ASSET_ID_MESSAGE)
 
     # Generate asset ID if not provided
-    assetId = request_model.assetId if request_model.assetId else f"x{str(uuid.uuid4())}"
+    assetId = request_model.assetId or asset_id or f"x{str(uuid.uuid4())}"
     databaseId = request_model.databaseId
     
     # Check if asset already exists (if assetId was provided). An archived asset of the same database
@@ -947,6 +1011,15 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
 
     #Get bucket and prefix details
     bucketDetails = get_default_bucket_details(databaseId)
+
+    # Capabilities are validated before anything is written to S3: the folder marker below and the version
+    # record are not undone by a refusal here, so a refused request leaves nothing behind.
+    capabilities = _validated_capabilities(request_model, db_response['Item'], bucketDetails, databaseId, assetId)
+    # The governing-route probe answers after the validation above, so a caller without the route gets the
+    # same 400 for an unknown, retired, unavailable, not-allowed or ineligible id and a 403 only for an id
+    # that would otherwise be accepted. Still before any write.
+    if authorize_capabilities is not None and capabilities:
+        authorize_capabilities(capabilities)
     
     # Determine S3 bucket and key
     s3_bucket_id = bucketDetails['bucketId']
@@ -1097,7 +1170,7 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
             username
         )
         asset = _new_asset_record(request_model, databaseId, assetId, initial_version_id, s3_bucket_id,
-                                  s3_bucket, s3_key)
+                                  s3_bucket, s3_key, capabilities)
         # Save asset to DynamoDB
         save_asset_details(asset)
     except Exception as create_error:
@@ -1129,7 +1202,8 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
     # Return response
     return CreateAssetResponseModel(
         assetId=assetId,
-        message="Asset created successfully"
+        message="Asset created successfully",
+        assetCapabilities=capabilities
     )
 
 #######################
@@ -1190,12 +1264,35 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         if not casbin_enforcer.enforce(asset, "PUT"):
             return authorization_error()
 
+        # Tier 1 probe of each named capability's governing route, so adding one needs the route it names as
+        # well as asset create. The asset id is fixed first so the probe and the create use the same one. An
+        # ingest forwards the end user's authorizer (no lambdaCrossCall), so the user's own roles are probed.
+        # The probe runs inside create_asset after the capability validation (400s first, then a 403 for an
+        # id that would otherwise be accepted) and before any write.
+        chosen_asset_id = None
+        authorize_capabilities = None
+        if request_model.assetCapabilities:
+            chosen_asset_id = request_model.assetId or f"x{str(uuid.uuid4())}"
+
+            def authorize_capabilities(capability_ids):
+                if denied_governing_route(casbin_enforcer, capability_ids, request_model.databaseId,
+                                          chosen_asset_id, event) is not None:
+                    raise VAMSAuthorizationDeniedResponse()
+
         # Process request
-        response = create_asset(request_model, claims_and_roles)
+        response = create_asset(request_model, claims_and_roles, asset_id=chosen_asset_id,
+                                authorize_capabilities=authorize_capabilities)
+        changes = request_model.dict(exclude_none=True)
+        changes['assetCapabilities'] = response.assetCapabilities
         log_action(event, "assetCreate", database_id=request_model.databaseId, asset_id=response.assetId,
-                   changes=request_model.dict(exclude_none=True))
+                   changes=changes)
         return success(body=response.dict())
             
+    except VAMSAuthorizationDeniedResponse:
+        return authorization_error()
+    except CapabilityNotAvailableError as e:
+        # Before the ValueError branch, which would drop the `code`. The message names a registry id at most.
+        return validation_error(body=capability_error_body(e), event=event)
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)

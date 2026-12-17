@@ -551,6 +551,27 @@ class CasbinEnforcer:
             #This is not a normal structered call so automatiacally fail
             return False
 
+    def enforceAPIPath(self, route_path, http_method, audit_event=None):
+        """Whether the enforcer's caller may call ``http_method`` on ``route_path`` (a Tier 1 probe of a
+        route other than the one being served). Unlike ``enforceAPI`` it never auto-approves: it ignores
+        ``lambdaCrossCall``, so a cross-call is judged on its user's roles. It refuses a caller whose
+        custom claims check failed, as ``enforceAPI`` does. The result is a decision input only; the
+        caller still answers its own request. When ``audit_event`` is given, the check is audited as an
+        API authorization, as ``enforceAPI`` audits one."""
+        request_object = {
+            "object__type": "api",
+            "route__path": route_path,
+        }
+        result = bool(self.service_object.enforce(request_object, http_method)
+                      and not self.claims_and_roles.get(CLAIMS_CHECK_FAILED))
+        if audit_event is not None:
+            try:
+                log_authorization_api(audit_event, result, {"action": http_method, "obj": request_object})
+            except Exception as audit_error:
+                logger.exception(f"Failed to log API authorization audit: {audit_error}")
+        return result
+
+
 class CasbinEnforcerService:
     def __init__(self, user_id, mfa_enabled, policy_text=None):
         # Handle user policy-specific caching and updates (globally). A caller that passes
