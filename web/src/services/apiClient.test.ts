@@ -263,6 +263,8 @@ describe("apiClient backstop", () => {
         const [url, init] = fetchMock.mock.calls[0];
         expect(String(url)).not.toContain("retryOnThrottle");
         expect(JSON.stringify(init)).not.toContain("retryOnThrottle");
+    });
+
     it("on 503 with retryUnavailable: asks again after Retry-After, a bounded number of times", async () => {
         const unavailable = () =>
             jsonResponse(503, { message: "Being prepared" }, { "Retry-After": "0" });
