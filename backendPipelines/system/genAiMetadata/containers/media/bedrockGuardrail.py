@@ -3,12 +3,12 @@
 
 """The Bedrock guardrail every model call of this pipeline applies: its configuration from the environment
 (``BEDROCK_GUARDRAIL_IDENTIFIER`` and ``BEDROCK_GUARDRAIL_VERSION``, both or neither), the ``guardContent``
-blocks that carry the untrusted parts of a Converse prompt (text and images) so the guardrail's input filters
-evaluate them, the verdict on a Converse response — blocked (an intervention the caught failure records) or
-masked (a success whose text carries the sensitive-information filter's mask tokens) — the account of an
-intervention, and the standalone ``ApplyGuardrail`` evaluation of the text an embeddings ``InvokeModel`` receives,
-which carries no guardrail of its own: the masked output is what is embedded and stored, and a blocked text is not
-embedded at all.
+blocks that carry the untrusted text of a Converse prompt so the guardrail's input filters evaluate it (images
+travel as plain ``image`` blocks, which the input filters do not evaluate), the verdict on a Converse response —
+blocked (an intervention the caught failure records) or masked (a success whose text carries the
+sensitive-information filter's mask tokens) — the account of an intervention, and the standalone ``ApplyGuardrail``
+evaluation of the text an embeddings ``InvokeModel`` receives, which carries no guardrail of its own: the masked
+output is what is embedded and stored, and a blocked text is not embedded at all.
 
 The media branch image carries a byte-identical copy of this module (a container build context cannot reach
 ``lambda/``), so it imports only the standard library.
@@ -88,14 +88,6 @@ def guard_content_block(text: str) -> dict:
     return {"guardContent": {"text": {"text": text, "qualifiers": list(GUARD_CONTENT_QUALIFIERS)}}}
 
 
-def guard_image_block(image: dict) -> dict:
-    """A ``guardContent`` image block from a Converse ``image`` block: a rendered view, page or frame of the
-    file, tagged so the guardrail's input filters evaluate it. Once any block of a message is tagged the
-    guardrail evaluates the tagged blocks only, so an untagged image would bypass the input assessment."""
-    body = image["image"]
-    return {"guardContent": {"image": {"format": body["format"], "source": dict(body["source"])}}}
-
-
 def user_content_blocks(plain: str, guarded: str, guardrail_config: Optional[dict]) -> List[dict]:
     """The user message's text blocks. Without a guardrail, one text block carrying both parts in order (the
     plain instruction first). With one, the plain block, then a ``guardContent`` block for the untrusted part;
@@ -110,11 +102,11 @@ def user_content_blocks(plain: str, guarded: str, guardrail_config: Optional[dic
 
 
 def user_image_blocks(images: List[dict], guardrail_config: Optional[dict]) -> List[dict]:
-    """The user message's image blocks: the Converse ``image`` blocks as given without a guardrail, each one
-    wrapped in a ``guardContent`` block with one."""
-    if not guardrail_config:
-        return list(images)
-    return [guard_image_block(image) for image in images]
+    """The user message's image blocks: the Converse ``image`` blocks as given, with or without a guardrail.
+    Amazon Bedrock refuses a ``guardContent`` image block in a Region whose guardrails do not evaluate images,
+    so images are never tagged. Once a text block of the message is tagged the guardrail evaluates the tagged
+    blocks only, so the images are not screened by the input filters in any Region."""
+    return list(images)
 
 
 def _filter_entries(response: dict) -> List[dict]:

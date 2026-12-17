@@ -67,25 +67,42 @@ export function isPreviewFile(fileName: string): boolean {
 }
 
 /**
- * Get the extension a preview file is validated against.
+ * The extensions a preview file is validated against.
  *
- * For a name containing .previewFile. the extension is everything AFTER the marker,
- * not the last dot: `model.gltf.previewFile.p.png` has the extension `.p.png`. This
- * mirrors validate_preview_file_extension in the backend, which is the check that
- * rejects the upload.
+ * For a name containing .previewFile. each extension is everything AFTER a marker up to the
+ * next one, not the last dot: `model.gltf.previewFile.p.png` has the extension `.p.png`, and
+ * `m.glb.previewFile.png.previewFile.webp` has `.png` and `.webp`. This mirrors
+ * preview_file_has_allowed_extension in the backend, which is the check that rejects the upload.
  */
-export function getPreviewFileExtension(fileName: string): string {
+function previewFileExtensions(fileName: string): string[] {
     if (fileName.includes(PREVIEW_FILE_PATTERN)) {
-        return "." + fileName.split(PREVIEW_FILE_PATTERN)[1].toLowerCase();
+        return fileName
+            .split(PREVIEW_FILE_PATTERN)
+            .slice(1)
+            .map((part) => "." + part.toLowerCase());
     }
-    return getFileExtension(fileName);
+    return [getFileExtension(fileName)];
 }
 
 /**
- * Check if a preview file carries one of the allowed image extensions
+ * Get the extension a preview file is refused for: the first that is not an allowed image
+ * extension, else the last one (the extension the file itself carries).
+ */
+export function getPreviewFileExtension(fileName: string): string {
+    const extensions = previewFileExtensions(fileName);
+    return (
+        extensions.find((extension) => !previewFileFormats.includes(extension)) ??
+        extensions[extensions.length - 1]
+    );
+}
+
+/**
+ * Check if a preview file carries one of the allowed image extensions after each marker
  */
 export function isPreviewExtensionAllowed(fileName: string): boolean {
-    return previewFileFormats.includes(getPreviewFileExtension(fileName));
+    return previewFileExtensions(fileName).every((extension) =>
+        previewFileFormats.includes(extension)
+    );
 }
 
 /**

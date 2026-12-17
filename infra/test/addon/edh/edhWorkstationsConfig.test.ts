@@ -309,7 +309,7 @@ describe("edhApiEndpoint", () => {
         ["https://[::1]"],
     ])("a loopback or link-local host is rejected: %s", (endpoint) => {
         expect(withEdh((edh) => (edh.edhApiEndpoint = endpoint))).toThrow(
-            /edhApiEndpoint resolves to a loopback or link-local address/
+            /edhApiEndpoint must name the EDH management load balancer\. Its host .* is a loopback, link-local or unspecified address/
         );
     });
 
@@ -731,7 +731,7 @@ describe("validateInternalHttpsEndpoint", () => {
         ).not.toThrow();
         expect(() =>
             EdhConfig.validateInternalHttpsEndpoint("https://169.254.169.254", "x.endpoint")
-        ).toThrow(/x.endpoint resolves to a loopback or link-local address \(169.254.169.254\)/);
+        ).toThrow(/x.endpoint must name the EDH .* \(169.254.169.254\) is a loopback, link-local/);
     });
 });
 

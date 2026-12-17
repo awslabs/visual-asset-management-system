@@ -66,7 +66,7 @@ export function placementFiles(): string[] {
 /** Every descriptor, loaded from its named exports. */
 export function loadPlacements(): AddonDocsPlacement[] {
     return placementFiles().map((rel) => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const m = require(path.join(REPO_ROOT, rel)) as Partial<AddonDocsPlacement>;
         if (
             typeof m.addon !== "string" ||

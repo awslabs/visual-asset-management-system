@@ -6,7 +6,7 @@
 /**
  * Unarchiving a version from the list tells the page, as the create, revert, edit and archive dialogs
  * do, so the asset header's version selector gets the version back without a page reload. A failed
- * unarchive tells nobody.
+ * unarchive tells the page nothing and shows its reason above the table instead.
  */
 
 import React from "react";
@@ -45,9 +45,9 @@ const archivedVersion = {
     fileCount: 1,
 };
 
-function renderList(context: Record<string, unknown>) {
+function baseContext(): any {
     const noop = () => undefined;
-    const value: any = {
+    return {
         loading: false,
         error: null,
         versions: [archivedVersion],
@@ -73,8 +73,12 @@ function renderList(context: Record<string, unknown>) {
         comparisonType: "two-versions",
         showArchivedVersions: true,
         setShowArchivedVersions: noop,
-        ...context,
     };
+}
+
+function renderList(context: Record<string, unknown>) {
+    const noop = () => undefined;
+    const value: any = { ...baseContext(), ...context };
     render(
         <MemoryRouter initialEntries={["/databases/db1/assets/a1"]}>
             <Routes>
@@ -130,6 +134,84 @@ describe("unarchiving a version from the list", () => {
         );
         expect(refreshVersions).not.toHaveBeenCalled();
         expect(onVersionsChanged).not.toHaveBeenCalled();
+    });
+
+    it("shows why a refused unarchive failed, until it is dismissed", async () => {
+        mockUnarchive.mockResolvedValue([false, "Not Authorized"]);
+        renderList({ refreshVersions: jest.fn() });
+
+        fireEvent.click(screen.getByRole("button", { name: "Unarchive version 2" }));
+
+        expect(
+            await screen.findByText("Version 2 was not unarchived: Not Authorized")
+        ).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole("button", { name: "Dismiss unarchive error" }));
+        await waitFor(() =>
+            expect(screen.queryByText("Version 2 was not unarchived: Not Authorized")).toBeNull()
+        );
+    });
+
+    it("shows a failure whose request threw, with a generic reason", async () => {
+        mockUnarchive.mockRejectedValue(new Error(""));
+        renderList({ refreshVersions: jest.fn() });
+
+        fireEvent.click(screen.getByRole("button", { name: "Unarchive version 2" }));
+
+        expect(
+            await screen.findByText("Version 2 was not unarchived: the request failed. Try again.")
+        ).toBeInTheDocument();
+    });
+
+    it("clears the failure once a later unarchive succeeds", async () => {
+        mockUnarchive.mockResolvedValueOnce([false, "Not Authorized"]);
+        mockUnarchive.mockResolvedValueOnce([true, {}]);
+        const refreshVersions = jest.fn();
+        renderList({ refreshVersions });
+
+        fireEvent.click(screen.getByRole("button", { name: "Unarchive version 2" }));
+        expect(
+            await screen.findByText("Version 2 was not unarchived: Not Authorized")
+        ).toBeInTheDocument();
+
+        await waitFor(() =>
+            expect(screen.getByRole("button", { name: "Unarchive version 2" })).toBeEnabled()
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Unarchive version 2" }));
+
+        await waitFor(() => expect(refreshVersions).toHaveBeenCalledTimes(1));
+        expect(screen.queryByText("Version 2 was not unarchived: Not Authorized")).toBeNull();
+    });
+
+    it("greys Unarchive with its reason and sends nothing when the role may not unarchive", async () => {
+        const reason = "Your role does not allow unarchiving versions of this asset.";
+        const value: any = { refreshVersions: jest.fn() };
+        render(
+            <MemoryRouter initialEntries={["/databases/db1/assets/a1"]}>
+                <Routes>
+                    <Route
+                        path="/databases/:databaseId/assets/:assetId"
+                        element={
+                            <AssetVersionContext.Provider value={{ ...baseContext(), ...value }}>
+                                <AssetVersionList
+                                    onRevertVersion={() => undefined}
+                                    onVersionSelect={() => undefined}
+                                    onEditVersion={() => undefined}
+                                    onArchiveVersion={() => undefined}
+                                    unarchiveDisabledReason={reason}
+                                />
+                            </AssetVersionContext.Provider>
+                        }
+                    />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        const button = screen.getByRole("button", { name: "Unarchive version 2" });
+        expect(button).toHaveAttribute("aria-disabled", "true");
+        expect(button).toHaveAccessibleDescription(reason);
+        fireEvent.click(button);
+        expect(mockUnarchive).not.toHaveBeenCalled();
     });
 
     it("works without a page callback", async () => {

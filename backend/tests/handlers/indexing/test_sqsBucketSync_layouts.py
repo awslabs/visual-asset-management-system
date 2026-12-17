@@ -188,6 +188,35 @@ class TestTheDatabaseRules:
         m.create_new_database.assert_called_once_with("bucket-1", generated)
         assert _requests(create_asset) == [(generated, "asset9", "teamNew/asset9/")]
 
+    @pytest.mark.parametrize("assigned", [["teamA", "teamB"], ["teamA", "teamB", "fallback"]],
+                             ids=["auto-generated-fallback", "configured-fallback"])
+    def test_a_create_event_for_a_deleted_object_creates_no_fallback_database(
+            self, assigned, monkeypatch, _restore_module_attrs):  # noqa: F811
+        # A late ObjectCreated event for an object deleted since (#2709): the existence check runs before the
+        # database is resolved, so neither the asset nor the registration's auto-generated database is created.
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _real_fallback(m, _restore_module_attrs, assigned=assigned)
+        m.get_or_create_fallback_database = MagicMock(wraps=m.get_or_create_fallback_database)
+        m.object_still_exists = MagicMock(return_value=False)
+        response = _handle(m, "teamNew/asset9/model.glb")
+        assert response["batchItemFailures"] == []
+        m.get_or_create_fallback_database.assert_not_called()
+        m.create_new_database.assert_not_called()
+        assert _requests(create_asset) == []
+
+    def test_a_create_event_for_a_deleted_object_creates_no_folder_database(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        # The same check covers a folder database the registration would create (autoCreateDatabases).
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs,
+                                  registration=dict(REGISTRATION, autoCreateDatabases=True))
+        m.object_still_exists = MagicMock(return_value=False)
+        response = _handle(m, "teamNew/asset9/model.glb")
+        assert response["batchItemFailures"] == []
+        m.create_new_database.assert_not_called()
+        assert _requests(create_asset) == []
+
     def test_the_fallback_is_cached_apart_from_the_asset_id_rule(
             self, monkeypatch, _restore_module_attrs):  # noqa: F811
         # A {assetId} lookup for the same registration (one database assigned) cached first does not answer it.
