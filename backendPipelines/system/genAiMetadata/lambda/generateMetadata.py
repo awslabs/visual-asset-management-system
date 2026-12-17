@@ -711,7 +711,8 @@ def analyze(user_blocks, image_blocks, model_id=None, tool=None, system_prompt=N
     """``(result, usage, masked_types, reply_format)`` after at most MAX_ATTEMPTS Converse calls. A throttle backs
     off and retries, an unparsable reply is re-asked; every other Bedrock error, a guardrail intervention and an
     exhausted attempt budget are a BedrockAnalysisFailure the caller records. With a guardrail configured the
-    images travel in ``guardContent`` blocks, like the file-derived text. ``masked_types`` names the entity
+    file-derived text travels in ``guardContent`` blocks and the images as plain ``image`` blocks, which the
+    input filters do not evaluate (``bedrockGuardrail.user_image_blocks``). ``masked_types`` names the entity
     types the guardrail anonymized in the prompt or the reply (empty when none): a masked reply is a complete
     answer and is parsed like any other. ``model_id`` defaults to ``request_model_id(image_blocks)``.
 

@@ -26,7 +26,6 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
 import * as njslambda from "aws-cdk-lib/aws-lambda-nodejs";
 
-/* eslint-disable @typescript-eslint/no-empty-interface */
 export interface OpensearchProvisionedConstructProps {
     storageResources: storageResources;
     config: Config.Config;
@@ -135,6 +134,10 @@ export class OpensearchProvisionedConstruct extends Construct {
                     effect: cdk.aws_iam.Effect.ALLOW,
                     actions: ["iam:CreateServiceLinkedRole"],
                     resources: ["*"],
+                    //Same partition-aware principal the createServiceLinkedRole call passes as AWSServiceName.
+                    conditions: {
+                        StringEquals: { "iam:AWSServiceName": openSearchServicePrincipal },
+                    },
                 }),
                 //Upgrade from a release before v2.7.0 only (#1287): those releases created an account-level
                 //CloudWatch Logs resource policy through the CDK Domain's `ESLogGroupPolicy` custom resource.
@@ -367,7 +370,7 @@ export class OpensearchProvisionedConstruct extends Construct {
             [
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "iam:CreateServiceLinkedRole requires a wildcard resource; it can only create the AWS-managed OpenSearch Service service-linked role and creates no other IAM resources. logs:DeleteResourcePolicy has no resource level scoping in IAM; it is granted only so an upgrade from a release before v2.7.0 can remove the legacy account-level CloudWatch Logs resource policy the CDK Domain created (#1287).",
+                    reason: "iam:CreateServiceLinkedRole requires a wildcard resource; it is limited by an iam:AWSServiceName condition to the partition's OpenSearch Service principal, so it can only create the AWS-managed OpenSearch Service service-linked role and creates no other IAM resources. logs:DeleteResourcePolicy has no resource level scoping in IAM; it is granted only so an upgrade from a release before v2.7.0 can remove the legacy account-level CloudWatch Logs resource policy the CDK Domain created (#1287).",
                 },
                 {
                     id: "AwsSolutions-IAM4",

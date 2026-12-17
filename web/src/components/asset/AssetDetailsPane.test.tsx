@@ -388,7 +388,7 @@ describe("AssetDetailsPane compliance badge follows the Compliance tab (D131)", 
     });
 
     it("shows the state the tab read after an action, without a reload", async () => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { announceComplianceState } = require("../../services/ComplianceService");
         mockFetchComplianceState.mockResolvedValue([true, stateRow("a1", "compliant")]);
         renderPane({ ...baseAsset, isDistributable: true });
@@ -403,7 +403,7 @@ describe("AssetDetailsPane compliance badge follows the Compliance tab (D131)", 
     });
 
     it("ignores a state shared for another asset", async () => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { announceComplianceState } = require("../../services/ComplianceService");
         mockFetchComplianceState.mockResolvedValue([true, stateRow("a1", "compliant")]);
         renderPane({ ...baseAsset, isDistributable: true });
@@ -416,7 +416,7 @@ describe("AssetDetailsPane compliance badge follows the Compliance tab (D131)", 
     });
 
     it("stops following once the pane is gone", async () => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const service = require("../../services/ComplianceService");
         mockFetchComplianceState.mockResolvedValue([true, stateRow("a1", "compliant")]);
         const { unmount } = renderPane({ ...baseAsset, isDistributable: true });

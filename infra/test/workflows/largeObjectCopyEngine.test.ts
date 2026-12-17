@@ -489,7 +489,7 @@ describe.each(CELLS)("large object copy engine ($name)", (cell) => {
         expect(docs.some(queriesBucketIndex)).toBe(true);
     });
 
-    // #1123 D5 (live recheck on demo21): an abort's immediate answer is not final. Each stopped or
+    // #1123 D5 (live recheck on a test deployment): an abort's immediate answer is not final. Each stopped or
     // failed job gets a delayed sweep, an execution of the copy state machine's own sweep branch.
     test("a sweep execution waits, sweeps, waits past the task timeout and sweeps again", () => {
         expect(definition.StartAt).toBe("LargeObjectCopyCopyOrSweep");

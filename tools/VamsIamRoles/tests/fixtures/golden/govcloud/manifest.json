@@ -1,0 +1,15 @@
+{
+  "artifacts": {
+    "vams-core-example-us-gov-west-1": {
+      "displayName": "vams-core-example-us-gov-west-1",
+      "environment": "aws://111111111111/us-gov-west-1",
+      "type": "aws:cloudformation:stack"
+    },
+    "vams-waf-example-us-gov-west-1": {
+      "displayName": "vams-waf-example-us-gov-west-1",
+      "environment": "aws://111111111111/us-gov-west-1",
+      "type": "aws:cloudformation:stack"
+    }
+  },
+  "version": "55.0.0"
+}

@@ -13,34 +13,22 @@ snapshot for tools that are feature-gated.
 
 from __future__ import annotations
 
-import sys
 import threading
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .vamscli_import import ensure_vamscli_importable
 
-def _ensure_vamscli_importable() -> None:
-    """Make `vamscli` importable even if it wasn't pip-installed.
-
-    Falls back to inserting the sibling ``tools/VamsCLI`` directory onto
-    sys.path so the server is self-contained within the repo checkout.
-    """
-    try:
-        import vamscli  # noqa: F401
-
-        return
-    except ImportError:
-        pass
-
-    # tools/VamsMCP/vams_mcp/client.py -> tools/VamsCLI
-    candidate = Path(__file__).resolve().parents[2] / "VamsCLI"
-    if (candidate / "vamscli").is_dir():
-        sys.path.insert(0, str(candidate))
-
-
-_ensure_vamscli_importable()
+ensure_vamscli_importable(
+    "vamscli.constants",
+    "vamscli.utils.api_client",
+    "vamscli.utils.request_paths",
+    "vamscli.utils.exceptions",
+    "vamscli.version",
+    "vamscli.utils.features",
+    "vamscli.utils.profile",
+)
 
 from vamscli.constants import (  # noqa: E402,F401
     API_ASSETS,

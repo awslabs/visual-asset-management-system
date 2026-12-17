@@ -197,7 +197,7 @@ gpl-repair = [
 ]
 # The tools every pip step runs with and the source builds need (they build with --no-build-isolation), installed
 # first from requirements-build.lock. pip, setuptools, wheel and packaging stay at the versions the conda environment
-# brings, which the image has always run with: lightning 2.3.3 imports pkg_resources, which setuptools 81 removed.
+# brings, which the image has always run with.
 # setuptools builds pytorch3d, gsplat, MoGe and utils3d; hatchling and
 # hatch-requirements-txt and editables (hatchling's editable builder) for SAM 3D's own editable install.
 build = [
@@ -236,9 +236,12 @@ environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 #   it, so it is left out; the build allows its one unmet line in pip check. It needs only numpy and torch, which stay.
 #   OpenEXR: upstream pins 3.3.3, which has High advisories fixed in 3.3.9 (#1909). No SAM 3D code at SAM3D_COMMIT
 #   imports it; 3.3.9 is the same 3.3 series with the same numpy-only requirement and the same wheel tags.
+#   lightning: upstream pins 2.3.3, which has advisories fixed in 2.6.6 (the pytorch-lightning version the set already
+#   holds).
 override-dependencies = [
     "xatlas==0.0.11",
     "openexr==3.3.9",
+    "lightning==2.6.6",
     "nvidia-pyindex ; sys_platform == 'never'",
     "smplx ; sys_platform == 'never'",
 ]
@@ -430,7 +433,7 @@ constraint-dependencies = [
     "lazy-loader==0.6",
     "libcst==1.9.0",
     "librosa==0.10.1",
-    "lightning==2.3.3",
+    "lightning==2.6.6",
     "lightning-utilities==0.15.3",
     "llvmlite==0.50.0",
     "loguru==0.7.2",

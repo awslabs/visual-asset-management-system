@@ -11,6 +11,7 @@ submitted. A run that leaves the setting out builds the job configuration it bui
 import ast
 import importlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -38,6 +39,11 @@ for k, v in {"AWS_DEFAULT_REGION": "us-east-1", "AWS_REGION": "us-east-1"}.items
 
 _BUCKET = "asset-bucket"
 _ROOT = "xid130a6/"
+_MANIFEST_URI = "s3://run-bucket/pipelines/workflowExecutionInputs/E1/pipeline1/manifest.json"
+# The step's manifest as VAMS writes it for this asset when no other asset is stored inside it.
+_MANIFEST = {"inputFiles": [{"bucket": _BUCKET, "key": _ROOT + "configs/train.txt", "assetRootBucket": _BUCKET,
+                             "assetRootS3Key": _ROOT}],
+             "assetNestedLocations": [], "customTemplateOverrideUsed": False}
 
 
 def _load():
@@ -50,9 +56,10 @@ class FakeBucket:
     """An S3 client over an in-memory key -> size map: prefix listings in key order, ``MaxKeys``,
     pages of ``page_size`` keys, and a count of the pages read so a test can see a listing stop."""
 
-    def __init__(self, objects, page_size=1000):
+    def __init__(self, objects, page_size=1000, manifest=None):
         self.objects = dict(objects)
         self.page_size = page_size
+        self.manifest = _MANIFEST if manifest is None else manifest
         self.pages_read = 0
         outer = self
 
@@ -78,6 +85,8 @@ class FakeBucket:
         return {"ContentLength": self.objects.get(Key, 0)}
 
     def get_object(self, Bucket, Key, **kwargs):
+        if f"s3://{Bucket}/{Key}" == _MANIFEST_URI:
+            return {"Body": io.BytesIO(json.dumps(self.manifest).encode("utf-8"))}
         raise AssertionError("no input file is read in these tests")
 
 
@@ -109,6 +118,7 @@ def _event(training_config=None, **overrides):
         "inputS3AssetFilePath": f"s3://{_BUCKET}/{_ROOT}configs/train.txt",
         "outputS3AssetFilesPath": f"s3://{_BUCKET}/pipelines/p1/JOB/output/E1/files/",
         "externalSfnTaskToken": "tok-123",
+        "inputManifestS3Location": _MANIFEST_URI,
         "trainingConfig": training_config or {},
     }
     event.update(overrides)
@@ -459,7 +469,7 @@ class TestTheContainerAppliesTheSameLimits:
     @pytest.mark.parametrize("name", ["MAX_STAGE_ASSET_PATHS", "MAX_STAGE_ASSET_PATH_LENGTH",
                                       "MAX_STAGE_ASSET_PATHS_TOTAL_LENGTH", "MAX_STAGED_ASSET_FILES",
                                       "MAX_STAGED_ASSET_BYTES", "MAX_STAGED_NAME_BYTES",
-                                      "PREVIEW_FILE_MARKER"])
+                                      "PREVIEW_FILE_PATTERN"])
     def test_the_two_copies_agree(self, name):
         container_values = _literal_assignments(_STAGING_MODULE, name)
         assert len(container_values) == 1, f"{name} is declared {len(container_values)} times in staging.py"
@@ -481,6 +491,12 @@ class TestTheContainerAppliesTheSameLimits:
         files = {_ROOT + r: 1 for r in relatives}
         lambda_side = _outcome(_load().require_stageable, files, _ROOT)
         assert _outcome(_container_staging().require_stageable, files, _ROOT) == lambda_side
+
+    @pytest.mark.parametrize("paths", [["/"], ["/", "Isaac/"], [" / "], ["Isaac/", "/Isaac/Robots/", "scene.usd"]])
+    def test_the_container_accepts_the_paths_as_the_lambda_sends_them(self, paths):
+        sent = _load().stage_asset_paths({"stageAssetPaths": paths})
+        parsed = _container_staging().parse_stage_config({"rootS3Uri": f"s3://{_BUCKET}/{_ROOT}", "paths": sent})
+        assert parsed[2] == sent
 
     def test_both_layers_bound_the_total_path_length_alike(self):
         mod, container = _load(), _container_staging()

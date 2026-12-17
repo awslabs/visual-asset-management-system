@@ -1872,7 +1872,8 @@ class TestRunJob:
             with open(os.path.join(repo, "infra", "config", f"config.template.{partition}.json")) as fh:
                 config = json.load(fh)
             defaults[partition] = config["app"]["pipelines"]["useGenAiCadStepAgent"]["bedrockModelId"]
-        assert defaults["commercial"] == "global.anthropic.claude-sonnet-5-5"
+        assert defaults["commercial"] == "global.anthropic.claude-opus-5-5"
+        assert defaults["govcloud"] == "us-gov.anthropic.claude-opus-5-5"
         with patch.dict(sys.modules):
             del sys.modules["strands"]  # the autouse fake; this test needs the real provider
             strands_models = pytest.importorskip("strands.models")
