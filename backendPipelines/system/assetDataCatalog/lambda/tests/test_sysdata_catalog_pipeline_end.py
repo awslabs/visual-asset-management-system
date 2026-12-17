@@ -4,6 +4,7 @@
 """pipelineEnd of the catalog pipeline: a caught error fails the task token; every other end, a recorded failure
 included, succeeds it."""
 
+import re
 import json
 from unittest.mock import MagicMock
 
@@ -128,8 +129,10 @@ def test_a_caught_error_records_the_generic_failure_code_and_ends_the_run():
     # D21: the record stayed `enabling` with no failureReason, so A1 showed `building` for good.
     m = _end_with_state_table()
     m.lambda_handler(dict(ERROR_STATE), None)
-    m.catalogState.set_failure_reason.assert_called_once_with(m.state_table, "db1", "a1", "DataCatalogRunFailed",
-                                                              keep_existing=True)
+    args, kwargs = m.catalogState.set_failure_reason.call_args
+    assert args == (m.state_table, "db1", "a1", "DataCatalogRunFailed") and kwargs["keep_existing"] is True
+    # C-M2: the time of the failure, which asset sync's cool-down reads (UTC ISO 8601 with a Z).
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", kwargs["failed_at"])
     m.catalogState.stamp_open_run_ended.assert_called_once_with(m.state_table, "db1", "a1", "exec-1")
     m.sfn.send_task_failure.assert_called_once()
 

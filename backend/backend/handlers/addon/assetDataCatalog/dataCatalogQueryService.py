@@ -83,6 +83,7 @@ from models.addon.assetDataCatalog import (
     ERROR_CODE_DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED,
     ERROR_CODE_DATA_CATALOG_CONCURRENCY_LIMIT,
     ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET,
+    ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED,
     ERROR_CODE_DATA_CATALOG_QUERY_INVALID,
     ERROR_CODE_DATA_CATALOG_QUERY_NOT_FOUND,
     ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE,
@@ -411,6 +412,12 @@ _ASSET_TABLE_NAME = asset_table.name
 
 
 UpstreamUnavailable = slots.UpstreamUnavailable  # a dependency could not answer within the request's budget: 503
+
+
+class _TablesNotRegistered(Exception):
+    """The asset keeps a record of the table the request names, but AWS Glue holds no such table: the catalog was
+    deregistered for the asset (an unarchive without files re-enables it with nothing to register). Answered as
+    400 ``DATA_CATALOG_TABLES_NOT_REGISTERED``, after Tier 2."""
 
 
 class _NestedAssetLocation(Exception):
@@ -968,8 +975,14 @@ def _resolve_asset_table(database_id: str, asset_id: str, asset_key_text: str, l
     expected = FILE_INDEX_TABLE if logical_table == FILE_INDEX_TABLE else f"a_{asset_key_text}_{logical_table}"
     time_columns = (frozenset() if logical_table == FILE_INDEX_TABLE
                     else _live_time_columns(row, details, logical_table))
-    return _resolve_glue(logical_table, record["glueTableName"], str(record.get("source") or ABSENT_SOURCE),
-                         expected, time_columns)
+    try:
+        return _resolve_glue(logical_table, record["glueTableName"], str(record.get("source") or ABSENT_SOURCE),
+                             expected, time_columns)
+    except DataCatalogQueryInvalid as error:
+        if logical_table != FILE_INDEX_TABLE and str(error) == UNKNOWN_TABLE_MESSAGE:
+            # The table has a record and Glue no longer holds it: not unknown, not registered.
+            raise _TablesNotRegistered() from error
+        raise
 
 
 def _resolve_glue(logical_table: str, glue_table_name: str, source: str, expected: Optional[str],
@@ -1654,6 +1667,10 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
         return validation_error(
             body={"message": NESTED_ASSET_LOCATION_MESSAGE, "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
             event=event)
+    except _TablesNotRegistered:
+        return validation_error(
+            body={"message": DATA_CATALOG_ERROR_MESSAGES[ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED],
+                  "code": ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED}, event=event)
     except _StartRefused:
         return _concurrency_refusal()
     except _StartFailed:

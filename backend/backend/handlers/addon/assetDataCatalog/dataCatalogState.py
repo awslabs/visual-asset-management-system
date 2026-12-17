@@ -369,6 +369,22 @@ def pending_run_is_live(asset_record: dict) -> bool:
                    for run in asset_record.get("openRuns") or [])
 
 
+def tables_are_registered(asset_record: Optional[dict]) -> bool:
+    """False when the asset's stored table rows are not registered in AWS Glue: asset sync enabled the asset with no
+    run because it had no live file (an unarchive without files), and neither a commit (``lastCatalogCompletedAt``) nor
+    a re-registration (``tablesRegisteredAt``) has happened since (``tablesNotRegisteredAt``). The rows are kept for
+    the run a restored file starts; A1 then lists no table and a query naming one answers
+    ``DATA_CATALOG_TABLES_NOT_REGISTERED``."""
+    if not asset_record:
+        return False
+    marked = asset_record.get("tablesNotRegisteredAt")
+    if not isinstance(marked, str) or not marked:
+        return True
+    later = [value for value in (asset_record.get("lastCatalogCompletedAt"), asset_record.get("tablesRegisteredAt"))
+             if isinstance(value, str) and value]
+    return bool(later) and max(later) > marked
+
+
 def catalog_status(asset_record: Optional[dict], capability_present: bool, now_epoch: Optional[float] = None,
                    database_created_at: Optional[str] = None, database_unreadable: bool = False) -> str:
     """The A1 ``catalogStatus`` from the ``ASSET`` record, first matching row wins (spec 9.1, 7.6): no record is

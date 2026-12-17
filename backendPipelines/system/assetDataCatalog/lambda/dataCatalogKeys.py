@@ -95,6 +95,10 @@ def asset_key(database_id: str, asset_id: str) -> str:
 
 
 def source_key(relative_file_key: str) -> str:
+    # 12 hex characters (48 bits) of SHA-1 name a source folder. The names only have to differ inside one asset's
+    # catalog folder: with 10,000 source files in an asset the chance that two share a name is about
+    # 10,000^2 / 2^49, roughly 1 in 5.6 million, and a collision ends the item as ``partNameCollision`` (a skip the
+    # run reports), never a silent overwrite. The folder name is not a security boundary.
     return _sha1_hex(_require_canonical(relative_file_key))[:12]
 
 
