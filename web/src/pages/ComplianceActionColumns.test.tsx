@@ -62,14 +62,14 @@ jest.mock("@monaco-editor/react", () => ({
 }));
 
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
         () => ({ loading: false, can: () => true })
     )
 );
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 const lastTableProps = () => mockTableProps[mockTableProps.length - 1];

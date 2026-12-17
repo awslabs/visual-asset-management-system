@@ -52,7 +52,7 @@ jest.mock("../core/StylesheetManager", () => ({
 }));
 
 const registry = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../core/PluginRegistry").PluginRegistry.getInstance();
 
 const metadata = (id: string, name: string, extensions: string[]) => ({

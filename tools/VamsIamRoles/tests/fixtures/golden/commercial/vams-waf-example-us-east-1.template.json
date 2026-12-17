@@ -1,0 +1,19 @@
+{
+  "Description": "(SO9299) (uksb-1608h3hqer) (VAMS-WAF) (version:2.7.0) WAF Components for the Visual Asset Management Systems",
+  "Resources": {
+    "Wafv2CFwebaclBBD2C715": {
+      "Metadata": {
+        "aws:cdk:path": "vams-waf-example-us-east-1/Wafv2CF/webacl",
+        "checkov": {
+          "skip": [
+            {
+              "comment": "Reduced test fixture of tools/VamsIamRoles: only the keys the tool reads are kept; this is not a deployable template.",
+              "id": "CKV_AWS_192"
+            }
+          ]
+        }
+      },
+      "Type": "AWS::WAFv2::WebACL"
+    }
+  }
+}

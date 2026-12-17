@@ -19,6 +19,10 @@ the listing cannot decide it, so the route keeps its unscoped answer.
 Every public route with a ``{databaseId}`` segment has an entry (an add-on route in
 ``common/addonScopedListingChecks.py``); a route added without one fails
 ``tests/handlers/auth/test_routes_allowed_scope.py``. Keep an entry in step with its handler.
+
+A route whose path names no database but whose handler takes the database from the request body is
+decided for the scope's database only when ``SCOPED_BODY_DATABASE_CHECKS`` lists it; every other such
+route keeps its unscoped answer in a scoped listing.
 """
 
 from typing import Dict, NamedTuple, Optional, Tuple
@@ -38,6 +42,7 @@ RECORD_UNKNOWN = "unknown"              # the object is decided by a stored reco
 # When a check applies.
 WHEN_ALWAYS = "always"
 WHEN_GLOBAL_DATABASE = "global"         # only when the scope's database is GLOBAL
+WHEN_NOT_GLOBAL_DATABASE = "notGlobal"  # only when the scope's database is not GLOBAL
 WHEN_POLICY_HAS_ASSET_LINES = "asset"   # only when the caller's policy has a line for asset objects
 
 
@@ -77,6 +82,8 @@ def _compliance_asset(action, compliance_state=None):
 
 
 _GLOBAL_PIPELINE_PUT = ScopedCheck("pipeline", "PUT", when=WHEN_GLOBAL_DATABASE)
+# A listing scoped to one database reads the database first; GLOBAL names no database.
+_DATABASE_READ_UNLESS_GLOBAL = ScopedCheck("database", "GET", when=WHEN_NOT_GLOBAL_DATABASE)
 _RECORD_SCHEMA_READ = ScopedCheck("complianceSchema", "GET", record=RECORD_UNKNOWN)
 _RECORD_METADATA_SCHEMA = ScopedCheck("metadataSchema", "GET", record=RECORD_UNKNOWN)
 
@@ -92,7 +99,7 @@ CORE_SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     ("/database/{databaseId}", "PUT"): (_database("PUT"),),
     ("/database/{databaseId}", "DELETE"): (_database("DELETE"),),
     # assets/assetService.py
-    ("/database/{databaseId}/assets", "GET"): (),
+    ("/database/{databaseId}/assets", "GET"): (_database("GET"),),
     (_ASSET, "GET"): (_asset("GET"),),
     (_ASSET, "PUT"): (_asset("PUT"),),
     (_ASSET + "/archiveAsset", "DELETE"): (_asset("DELETE"),),
@@ -128,8 +135,9 @@ CORE_SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     (_ASSET + "/createFolder", "POST"): (_asset("POST"),),
     # assets/assetVersions.py
     (_ASSET + "/createVersion", "POST"): (_asset("POST"),),
-    # A revert with revertMetadata also makes the metadata route's DELETE checks; that route's own
-    # entry answers them, so a caller who may revert without metadata keeps this route.
+    # A revert with revertMetadata also makes the metadata routes' DELETE checks (the file metadata
+    # route's when the version holds files); those routes' own entries answer them, so a caller who
+    # may revert without metadata keeps this route.
     (_ASSET + "/revertAssetVersion/{assetVersionId}", "POST"): (_asset("POST"),),
     (_ASSET + "/getVersions", "GET"): (_asset("GET"),),
     (_ASSET + "/getVersion/{assetVersionId}", "GET"): (_asset("GET"),),
@@ -162,7 +170,7 @@ CORE_SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     # assetLinks/assetLinksService.py
     (_ASSET + "/asset-links", "GET"): (_asset("GET"),),
     # pipelines/pipelineService.py, pipelineTemplateService.py
-    ("/database/{databaseId}/pipelines", "GET"): (),
+    ("/database/{databaseId}/pipelines", "GET"): (_DATABASE_READ_UNLESS_GLOBAL,),
     ("/database/{databaseId}/pipelines", "POST"): (_pipeline("POST"), _GLOBAL_PIPELINE_PUT),
     (_PIPELINE, "GET"): (_pipeline("GET"),),
     (_PIPELINE, "PUT"): (_pipeline("PUT"),),
@@ -175,7 +183,7 @@ CORE_SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     (_PIPELINE + "/templates/{templateId}/tagSchema", "GET"): (_pipeline("GET"),),
     (_PIPELINE + "/templates/{templateId}/tagSchema", "PUT"): (_pipeline("PUT"),),
     # workflows/workflowService.py, workflowTriggerService.py, executionService.py
-    ("/database/{databaseId}/workflows", "GET"): (),
+    ("/database/{databaseId}/workflows", "GET"): (_DATABASE_READ_UNLESS_GLOBAL,),
     ("/database/{databaseId}/workflows", "POST"): (_workflow("POST"),),
     (_WORKFLOW, "GET"): (_workflow("GET"),),
     (_WORKFLOW, "PUT"): (_workflow("PUT"),),
@@ -223,4 +231,26 @@ ADDON_SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
 SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     **CORE_SCOPED_TIER_TWO_CHECKS,
     **ADDON_SCOPED_TIER_TWO_CHECKS,
+}
+
+
+class BodyDatabaseRoute(NamedTuple):
+    """A route whose request body names the database it acts in, decided for the scope's database."""
+    checks: Tuple[ScopedCheck, ...]
+    # The shortest database id the handler's request model accepts in the body; a scope database id
+    # shorter than this is a request the handler refuses, so the method is not listed for it.
+    min_database_id_length: int
+    # Whether the handler accepts GLOBAL as the body's database.
+    accepts_global: bool = False
+
+
+# (route template, method) -> how a listing scoped to one database decides a route whose path names
+# no database: Tier 1 on the route as it is, then each check on an object built from the scope's
+# database alone, in the handler's order, as for SCOPED_TIER_TWO_CHECKS. A check that a rule on any
+# other field can decide (the new asset's name, type or tags) keeps the unscoped answer, which is the
+# Tier 1 answer. A database id the handler's request model refuses is never listed.
+SCOPED_BODY_DATABASE_CHECKS: Dict[Tuple[str, str], BodyDatabaseRoute] = {
+    # assets/createAsset.py: asset PUT on the new asset; CreateAssetRequestModel refuses GLOBAL and a
+    # databaseId shorter than four characters.
+    ("/assets", "POST"): BodyDatabaseRoute((_asset("PUT"),), min_database_id_length=4),
 }
