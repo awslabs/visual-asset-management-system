@@ -15,9 +15,10 @@ from boto3.dynamodb.conditions import Key
 from common.validators import validate, normalize_userid
 from common.assetLocations import (
     NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, derive_asset_preview_prefix,
-    derive_location, layout_fields, normalize_base_prefix, normalize_location, object_key_for_request,
+    contains, derive_location, is_folder_location, layout_fields, normalize_base_prefix, normalize_location,
+    object_key_for_path, object_key_for_request,
 )
-from common.fileAttribution import live_database_id
+from common.fileAttribution import live_database_id, nested_locations_of_asset, stored_location
 from common.resourceNames import get_resource_name, get_table_name, ResourceKeys, ResourceNameUnavailableError
 from common.ssmParameters import read_parameter_value
 from common.s3MetadataKeys import (
@@ -30,6 +31,7 @@ from common.s3MetadataKeys import (
 )
 from common.s3PathPatterns import (
     ALLOWED_PREVIEW_FILE_EXTENSIONS,
+    EXECUTION_OUTPUTS_RESULTS_FILENAME,
     EXECUTION_STATUS_RESULTS_FILENAME,
     PREVIEW_FILE_PATTERN,
 )
@@ -41,7 +43,7 @@ from common.apiRoutes import (
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
-from common.eventLogSummary import event_log_summary
+from common.eventLogSummary import event_log_summary, exception_log_summary
 from customLogging.auditLogging import audited_handler, log_action
 from models.common import success, validation_error, VAMSGeneralErrorResponse, BucketNotConnectedError
 from common.bucketRegistrations import require_connected
@@ -97,6 +99,26 @@ RESULT_CONTENT_READ_BYTES = er.MAX_TEXT_FIELD_BYTES + 4
 # record says it is partial rather than reading as the complete output set.
 OUTPUT_ROWS_TRUNCATED_NOTE = (
     "Some output provenance rows were not recorded: the per-execution recording cap was reached.")
+# The run's list of direct writes (EXECUTION_OUTPUTS_RESULTS_FILENAME under the results prefix) is read
+# with one ranged GET of at most this many bytes plus one; a longer object fails the run.
+EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES = 8 * 1024 * 1024
+# Names the reserved file and the remedy: a pipeline that already wrote its own results file of this name (before
+# 2.8.0 reserved it) learns from the execution error what to rename.
+EXECUTION_OUTPUTS_MANIFEST_FAILURE = (
+    "execution.outputs.json under the results prefix is reserved for the list of files the pipeline wrote into "
+    "the output asset, and this one could not be read as that list (not valid JSON in its schema, or over 8 MiB). "
+    "If the pipeline writes its own results file of that name, rename it.")
+# Result-log note for manifest entries that are not recorded because they name no file of the output asset.
+DIRECT_WRITES_DROPPED_NOTE = (
+    "{count} direct-write manifest entries were not recorded: their paths are not files of the output asset.")
+# Drop reasons, logged with their counts (never a path).
+DIRECT_WRITE_DROP_NOT_A_PATH = "notAPath"
+DIRECT_WRITE_DROP_NOT_A_FILE = "notAFile"
+DIRECT_WRITE_DROP_EMPTY_SEGMENT = "emptySegment"
+DIRECT_WRITE_DROP_BUCKET_NAME = "bucketNameSegment"
+DIRECT_WRITE_DROP_SINGLE_FILE_ASSET = "singleFileAsset"
+DIRECT_WRITE_DROP_OUTSIDE_LOCATION = "outsideLocation"
+DIRECT_WRITE_DROP_NESTED_LOCATION = "nestedLocation"
 # Read timeout of the synchronous cross-calls (file completion, metadata service): above the 900 s
 # (15 minute) timeout of the invoked functions, so a call is never abandoned while it still runs.
 CROSS_CALL_READ_TIMEOUT_SECONDS = 910
@@ -1605,6 +1627,136 @@ def _collect_result_outputs(bucket_name, results_path_key, objects_found):
     return descriptors, failures
 
 
+def _is_non_negative_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _parse_execution_outputs_manifest(body):
+    """The v1 execution outputs manifest in ``body`` (bytes), checked; fields outside v1 are ignored.
+    Raises ValueError naming the first violation (never a value of the manifest)."""
+    try:
+        text = body.decode("utf-8")
+        manifest = json.loads(text[1:] if text.startswith("\ufeff") else text)
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("the manifest is not UTF-8 JSON")
+    if not isinstance(manifest, dict):
+        raise ValueError("the manifest is not an object")
+    version = manifest.get("schemaVersion")
+    if isinstance(version, bool) or version != 1:
+        raise ValueError("schemaVersion is not 1")
+    entries = manifest.get("directWrites")
+    if not isinstance(entries, list):
+        raise ValueError("directWrites is not a list")
+    parsed = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise ValueError(f"directWrites[{index}] is not an object")
+        for field in ("relativeFileKey", "versionId"):
+            if not isinstance(entry.get(field), str) or not entry.get(field):
+                raise ValueError(f"directWrites[{index}].{field} is not a non-empty string")
+        row = {"relativeFileKey": entry["relativeFileKey"], "versionId": entry["versionId"]}
+        if "unchangedCopy" in entry:
+            if not isinstance(entry["unchangedCopy"], bool):
+                raise ValueError(f"directWrites[{index}].unchangedCopy is not a boolean")
+            row["unchangedCopy"] = entry["unchangedCopy"]
+        if "bytes" in entry:
+            if not _is_non_negative_int(entry["bytes"]):
+                raise ValueError(f"directWrites[{index}].bytes is not a non-negative integer")
+            row["bytes"] = entry["bytes"]
+        parsed.append(row)
+    result = {"schemaVersion": 1, "directWrites": parsed}
+    if "directWritesOmitted" in manifest:
+        if not _is_non_negative_int(manifest["directWritesOmitted"]):
+            raise ValueError("directWritesOmitted is not a non-negative integer")
+        result["directWritesOmitted"] = manifest["directWritesOmitted"]
+    return result
+
+
+def _read_execution_outputs_manifest(bucket, results_path_key, objects_found):
+    """``(manifest, None)`` for the run's execution outputs manifest, ``(None, None)`` when the results
+    listing carries none, and ``(None, EXECUTION_OUTPUTS_MANIFEST_FAILURE)`` when it cannot be used: over
+    EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES, malformed, or not readable. One ranged GET; the content is never
+    logged."""
+    if not results_path_key:
+        return None, None
+    key = results_path_key + EXECUTION_OUTPUTS_RESULTS_FILENAME
+    if not any(obj.get('Key') == key for obj in objects_found.get('Contents', [])):
+        return None, None
+    try:
+        body = s3c.get_object(
+            Bucket=bucket, Key=key, Range=f"bytes=0-{EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES}")['Body'].read()
+        if len(body) > EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES:
+            raise ValueError(f"the manifest is over {EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES} bytes")
+        return _parse_execution_outputs_manifest(body), None
+    except ValueError as e:
+        logger.error(f"The execution outputs manifest under the results prefix cannot be used: {e}")
+    except Exception as e:
+        logger.error(f"The execution outputs manifest could not be read: {exception_log_summary(e)}")
+    return None, EXECUTION_OUTPUTS_MANIFEST_FAILURE
+
+
+def _direct_write_drop_reason(raw_key, relative, location, key, bucket_names):
+    """Why a manifest entry names no file of the output asset (a DIRECT_WRITE_DROP_* value), or None.
+    The nested-location rule is applied by the caller."""
+    if "://" in raw_key or raw_key.startswith("s3:"):
+        return DIRECT_WRITE_DROP_NOT_A_PATH
+    segments = relative[1:].split("/")
+    if relative == "/" or relative.endswith("/") or ".." in segments:
+        return DIRECT_WRITE_DROP_NOT_A_FILE
+    if "//" in relative:
+        return DIRECT_WRITE_DROP_EMPTY_SEGMENT
+    if segments[0] in bucket_names:
+        return DIRECT_WRITE_DROP_BUCKET_NAME
+    if not is_folder_location(location):
+        return DIRECT_WRITE_DROP_SINGLE_FILE_ASSET
+    if not key or not contains(location, key):
+        return DIRECT_WRITE_DROP_OUTSIDE_LOCATION
+    return None
+
+
+def _direct_write_descriptors(manifest, asset, registration, asset_bucket, bucket_names):
+    """Output-file descriptors for the manifest's direct writes into the output asset, in manifest order,
+    and the number of entries dropped because they name no file of the asset. Drops are logged per reason
+    with their counts, never a path. The nested asset locations are read once, and only for a manifest
+    with entries."""
+    entries = (manifest or {}).get("directWrites") or []
+    if not entries:
+        return [], 0
+    location = stored_location(asset, registration)
+    nested = None
+    rows = []
+    dropped = {}
+    for entry in entries:
+        raw_key = entry["relativeFileKey"]
+        relative = er.normalize_file_key(raw_key)
+        key = object_key_for_path(location, relative) if is_folder_location(location) else None
+        reason = _direct_write_drop_reason(raw_key, relative, location, key, bucket_names)
+        if reason is None:
+            if nested is None:
+                nested = nested_locations_of_asset(dynamodb.Table(asset_Database), buckets_table, asset,
+                                                   asset_bucket)
+            if not nested.keep(key):
+                reason = DIRECT_WRITE_DROP_NESTED_LOCATION
+        if reason is not None:
+            dropped[reason] = dropped.get(reason, 0) + 1
+            continue
+        row = {
+            "fileType": (er.OUTPUT_FILE_TYPE_DIRECT_WRITE_COPY if entry.get("unchangedCopy")
+                         else er.OUTPUT_FILE_TYPE_DIRECT_WRITE),
+            "relativeFilePath": er.output_file_record_path(relative),
+            "s3Bucket": asset_bucket,
+            "s3Key": key,
+            "s3VersionId": entry["versionId"],
+            "assetFileVersionId": entry["versionId"],
+        }
+        if "bytes" in entry:
+            row["fileSize"] = entry["bytes"]
+        rows.append(row)
+    for reason, count in sorted(dropped.items()):
+        logger.warning(f"Dropped {count} direct-write manifest entries ({reason})")
+    return rows, sum(dropped.values())
+
+
 def _read_status_object(bucket_name, status_key):
     """Fetch the reserved status object as text with a ranged GET that never reads more than one byte
     past EXECUTION_STATUS_FILE_MAX_BYTES, whatever the object has grown to since it was listed. Raises
@@ -1776,7 +1928,8 @@ def _fetch_execution_logs(log_group_arn, execution_id, execution_start_date=""):
 def record_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_execution_id,
                              workflow_database_id, workflow_id, bucket_name,
                              output_files, output_metadata, output_results, result_log, execution_log,
-                             log_group_arn, log_stream_name, execution_status, execution_error=""):
+                             log_group_arn, log_stream_name, execution_status, execution_error="",
+                             direct_writes_omitted=0):
     """Write end-state pipeline output/metadata/log rows and set completion status
     on the end-state PipelineExecutions row and the V2 main execution row.
 
@@ -1795,7 +1948,8 @@ def record_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_e
     The output/metadata/result rows are written in batches, so recording time scales with the number
     of BATCHES rather than with the row count, and output-file rows are capped at
     MAX_RECORDED_OUTPUT_FILE_ROWS. A run whose output is large enough to be truncated says so on its
-    log row rather than presenting a partial set as complete.
+    log row rather than presenting a partial set as complete. ``direct_writes_omitted`` (the count the
+    pipeline's execution outputs manifest says it did not list) marks the record partial the same way.
 
     The run's concurrency locks are released after the recording, and also when a recording step
     raises: this is the run's last step, so its locks must not outlive it because a row write failed.
@@ -1817,7 +1971,8 @@ def record_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_e
         announcement = _write_execution_outputs(
             dynamo, workflow_execution_id, end_state_pipeline_execution_id, workflow_database_id,
             workflow_id, bucket_name, output_files, output_metadata, output_results, result_log,
-            execution_log, log_group_arn, log_stream_name, execution_status, execution_error)
+            execution_log, log_group_arn, log_stream_name, execution_status, execution_error,
+            direct_writes_omitted=direct_writes_omitted)
     finally:
         # The run is terminal, so a launch under a locking restriction may now take the same assets,
         # files or file versions. A no-op under `none`; best-effort by contract (an unreleased row
@@ -1840,12 +1995,13 @@ def record_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_e
 def _write_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_execution_id,
                              workflow_database_id, workflow_id, bucket_name,
                              output_files, output_metadata, output_results, result_log, execution_log,
-                             log_group_arn, log_stream_name, execution_status, execution_error):
+                             log_group_arn, log_stream_name, execution_status, execution_error,
+                             direct_writes_omitted=0):
     """The row writes of record_execution_outputs, in order; see that function. Returns the
     completion announcement's arguments when this call's terminal write landed, None when another
     writer had already finished the run."""
     stop_date = er.iso_now()
-    rows_truncated = False
+    rows_truncated = direct_writes_omitted > 0
 
     # Output files (file + preview)
     if output_files:
@@ -1867,7 +2023,7 @@ def _write_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_e
                     file_type=f.get("fileType", "file"),
                     relative_file_path=f.get("relativeFilePath", ""),
                     s3_bucket=f.get("s3Bucket") or bucket_name, s3_key=f.get("s3Key", ""),
-                    file_size=f.get("fileSize", 0), content_type=f.get("contentType", ""),
+                    file_size=f.get("fileSize"), content_type=f.get("contentType", ""),
                     s3_version_id=f.get("s3VersionId", ""),
                     ingestion_status=f.get("ingestionStatus", ""),
                     asset_file_version_id=f.get("assetFileVersionId", ""),
@@ -2116,7 +2272,8 @@ def _ingest_response(pending, batch_id=""):
 
 
 def _record_and_finish(event, bucket_name, collected_output_files, collected_output_metadata,
-                       collected_output_results, output_failures, context=None, audit_event=None):
+                       collected_output_results, output_failures, context=None, audit_event=None,
+                       result_log_notes=(), direct_writes_omitted=0):
     """Record the end-state pipeline outputs and the run's completion status, then refresh its stored
     log. Shared by the ingest mode (no large outputs pending) and the finalize mode. Non-critical to
     the asset write-back: a recording error is logged.
@@ -2166,10 +2323,11 @@ def _record_and_finish(event, bucket_name, collected_output_files, collected_out
             output_files=attributed_files + preview_descriptors,
             output_metadata=collected_output_metadata,
             output_results=collected_output_results,
-            result_log="Workflow Execution Output Processing Complete",
+            result_log=" ".join(["Workflow Execution Output Processing Complete", *result_log_notes]),
             execution_log=execution_log,
             log_group_arn=log_group_arn, log_stream_name=stream_name,
             execution_status=status, execution_error=error_summary,
+            direct_writes_omitted=direct_writes_omitted,
         )
         if workflow_execution_id and end_state_pipeline_execution_id:
             _refresh_execution_log(
@@ -2314,7 +2472,8 @@ def _descriptor_from_job(row):
 
 def _begin_waiting_for_ingestion(event, bucket_name, source_bucket, collected_output_files,
                                  collected_output_metadata, collected_output_results, output_failures,
-                                 pending_jobs, pending_bytes, deferred_metadata, audit_event=None):
+                                 pending_jobs, pending_bytes, deferred_metadata, audit_event=None,
+                                 result_log_notes=(), direct_writes_omitted=0):
     """Save what the finalize step needs, record the ingestion batch and put the run in the
     INGESTING_OUTPUTS phase. A waiting definition (awaitOutputIngestion) then waits on the batch;
     for one that does not wait the copy engine invokes finalize when the last copy finishes, or this
@@ -2335,6 +2494,8 @@ def _begin_waiting_for_ingestion(event, bucket_name, source_bucket, collected_ou
         "outputFailures": output_failures,
         "pendingJobs": pending_jobs,
         "deferredMetadata": deferred_metadata,
+        "resultLogNotes": list(result_log_notes),
+        "directWritesOmitted": int(direct_writes_omitted),
     }
     s3c.put_object(Bucket=source_bucket, Key=state_key, ContentType="application/json",
                    Body=json.dumps(state, default=str).encode("utf-8"))
@@ -2469,7 +2630,9 @@ def _finalize_ingestion(event, audit_event=None):
     _settle_engine_rows(state_event.get('workflowExecutionId') or batch_id, outcomes_by_rel)
     _record_and_finish(state_event, state.get("bucketName", ""), output_files, output_metadata,
                        state.get("collectedOutputResults") or [], output_failures,
-                       context=_invocation_context, audit_event=audit_event)
+                       context=_invocation_context, audit_event=audit_event,
+                       result_log_notes=state.get("resultLogNotes") or (),
+                       direct_writes_omitted=int(state.get("directWritesOmitted") or 0))
     logger.info(f"Finalized output ingestion of execution {state_event.get('workflowExecutionId')}: "
                 f"{len(succeeded)} landed, {len(failed)} failed")
     return {"finalized": True, "failedFiles": len(failed)}
@@ -3216,6 +3379,7 @@ def lambda_handler(event, context):
                             output_failures.append(METADATA_WRITE_BACK_FAILURE)
 
             # Handle structured result outputs (read content into the results table)
+            outputs_manifest = None
             if('resultsPathKey' in event):
                 resultsPathKey = event['resultsPathKey']
                 logger.info(f"Processing result outputs from: {resultsPathKey}")
@@ -3241,6 +3405,11 @@ def lambda_handler(event, context):
                         source_bucket, resultsPathKey, objectsFound, result_descriptors)
                     if reported:
                         output_failures.insert(0, reported)
+                    # The pipeline's list of the files it wrote into the asset itself.
+                    outputs_manifest, manifest_failure = _read_execution_outputs_manifest(
+                        source_bucket, resultsPathKey, objectsFound)
+                    if manifest_failure:
+                        output_failures.append(manifest_failure)
 
 
             # The outputs earlier attempts of this run ingested are the run's outputs too, though this
@@ -3249,6 +3418,13 @@ def lambda_handler(event, context):
             _merge_earlier_outputs(
                 collected_output_files, _read_ingest_ledger(ledger_execution_id) or ingest_ledger,
                 staged_keys_by_type)
+
+            # The files the pipeline wrote into the asset itself, listed after the staged ones.
+            direct_rows, direct_dropped = _direct_write_descriptors(
+                outputs_manifest, asset, bucketDetails, bucket_name, {bucket_name, source_bucket})
+            collected_output_files.extend(direct_rows)
+            result_log_notes = [DIRECT_WRITES_DROPPED_NOTE.format(count=direct_dropped)] if direct_dropped else []
+            direct_writes_omitted = int((outputs_manifest or {}).get("directWritesOmitted") or 0)
 
             if pending_jobs or engine_held_outputs or _earlier_attempt_started_copies(event):
                 # Large outputs are still being copied (by this attempt, or by an earlier attempt of
@@ -3259,12 +3435,14 @@ def lambda_handler(event, context):
                 return _begin_waiting_for_ingestion(
                     event, bucket_name, source_bucket, collected_output_files,
                     collected_output_metadata, collected_output_results, output_failures,
-                    pending_jobs, pending_bytes, deferred_metadata, audit_event=audit_event)
+                    pending_jobs, pending_bytes, deferred_metadata, audit_event=audit_event,
+                    result_log_notes=result_log_notes, direct_writes_omitted=direct_writes_omitted)
 
             # Record end-state pipeline outputs + completion status, then the ingest and the end.
             _record_and_finish(event, bucket_name, collected_output_files, collected_output_metadata,
                                collected_output_results, output_failures, context=context,
-                               audit_event=audit_event)
+                               audit_event=audit_event, result_log_notes=result_log_notes,
+                               direct_writes_omitted=direct_writes_omitted)
 
             return _ingest_response(pending=False)
 

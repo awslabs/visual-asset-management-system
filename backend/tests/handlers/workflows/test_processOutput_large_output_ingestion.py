@@ -155,6 +155,12 @@ class TestIngestWithLargeOutputsWaits:
             ("big/cloud.e57", "metadata"), ("big/cloud.e57", "attribute")}
         assert state["pendingJobs"] == {"big/cloud.e57": "E1#abc"}
 
+    def test_the_saved_state_carries_the_manifest_notes_and_count(self):
+        _resp, m = _ingest({"awaitOutputIngestion": True})
+        state = json.loads(m["s3"].put_object.call_args.kwargs["Body"])
+        assert state["resultLogNotes"] == []
+        assert state["directWritesOmitted"] == 0
+
     def test_the_finalize_state_is_saved_under_the_execution_input_folder(self):
         _resp, m = _ingest({"awaitOutputIngestion": True,
                             "workflowExecutionS3InputOutputBasePrefix": "vams/"})
@@ -254,8 +260,40 @@ def _finalize(outcome, state=None):
     return result, finish.call_args.args, metadata
 
 
+def _finalize_call(outcome, state=None):
+    """As _finalize, returning the whole _record_and_finish call (args and kwargs)."""
+    batch = {"jobId": "batch#E1", "context": {"workflowExecutionId": "E1", "stateBucket": base.RUN_BUCKET,
+                                              "stateKey": "k"}}
+    s3 = MagicMock()
+    s3.get_object.return_value = {"Body": MagicMock(read=lambda: json.dumps(state or _state()).encode())}
+    with route_to_engine(po, MagicMock()), \
+            patch.object(po.loc, "get_batch", return_value=batch), \
+            patch.object(po.loc, "batch_outcomes", return_value=outcome), \
+            patch.object(po, "s3c", s3), \
+            patch.object(po, "process_metadata_file", return_value=APPLIED), \
+            patch.object(po, "_record_and_finish") as finish:
+        po.lambda_handler({"body": {"mode": "finalize", "batchId": "E1", "workflowExecutionId": "E1"}},
+                          MagicMock())
+    return finish.call_args
+
+
 @pytest.mark.unit
 class TestFinalize:
+    def test_the_saved_notes_and_count_reach_the_recording(self):
+        direct = {"fileType": "directWrite", "relativeFilePath": "catalog/schema.json",
+                  "s3Key": "assets/asset1/catalog/schema.json", "s3VersionId": "v1", "assetFileVersionId": "v1"}
+        state = _state(resultLogNotes=["N"], directWritesOmitted=2,
+                       collectedOutputFiles=[*_state()["collectedOutputFiles"], direct])
+        call = _finalize_call({"big/cloud.e57": {"status": "SUCCEEDED", "destVersionId": "v9"}}, state)
+        assert list(call.kwargs["result_log_notes"]) == ["N"]
+        assert call.kwargs["direct_writes_omitted"] == 2
+        assert direct in call.args[2]
+
+    def test_a_state_saved_without_the_keys_records_no_note(self):
+        call = _finalize_call({"big/cloud.e57": {"status": "SUCCEEDED", "destVersionId": "v9"}})
+        assert list(call.kwargs["result_log_notes"]) == []
+        assert call.kwargs["direct_writes_omitted"] == 0
+
     def test_a_landed_large_output_keeps_its_row_and_gets_its_metadata(self):
         result, (event, bucket, files, metadata_rows, _results, failures), metadata = _finalize(
             {"big/cloud.e57": {"status": "SUCCEEDED", "destVersionId": "v9"}})

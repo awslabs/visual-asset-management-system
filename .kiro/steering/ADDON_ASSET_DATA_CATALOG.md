@@ -59,7 +59,7 @@ Nothing is recorded here yet. The task that builds the first entry adds it.
 
 This section records where the add-on's tests live and the invariant each pins.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+The add-on (`handlers/addon/assetDataCatalog`, `models/addon/assetDataCatalog.py`) is a feature-gated family. Its row in `backend/tests/common/test_indexer_families_import_boundary.py` fails an import between it and core indexing or a search family, in either direction, and `backend/tests/handlers/addon/assetDataCatalog/test_import_boundary.py` checks that its modules and the shared envelope walker (`common/indexing/envelopeWalker.py`) import no search family.
 
 ## CDK
 

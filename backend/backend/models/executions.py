@@ -248,7 +248,8 @@ class PipelineExecutionOutputFileRecord(
     relativeFilePath: str
     s3Bucket: Optional[str] = ""
     s3Key: Optional[str] = ""
-    fileSize: Optional[int] = 0
+    # None when the size is unknown, as on a direct-write row listed without bytes.
+    fileSize: Optional[int] = None
     contentType: Optional[str] = ""
     s3VersionId: Optional[str] = ""
     # Outcome of a large object copy job that ingested this file; absent on every other row.

@@ -28,6 +28,7 @@ dev = [
     "moto==5.2.5",
     "pytest-watch==4.2.0",
     "pytest-xdist==3.8.0",
+    "hypothesis==6.170.27",
     "mypy==1.0",
     "boto3==1.43.126",
     "botocore==1.43.126",

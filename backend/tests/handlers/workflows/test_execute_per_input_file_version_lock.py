@@ -307,7 +307,10 @@ class TestConflictAnswers400:
         table = _LockTable(held={KEY_G: "e-holder"})
         response, _sfn, log, _stop = _run(table)
         body = response["body"]
-        assert json.loads(body) == {"message": el.LOCK_CONFLICT_MESSAGE_BY_SCOPE[el.LOCK_SCOPE_ASSET_FILE_VERSION]}
+        assert json.loads(body) == {
+            "message": el.LOCK_CONFLICT_MESSAGE_BY_SCOPE[el.LOCK_SCOPE_ASSET_FILE_VERSION],
+            "code": "EXECUTION_LOCK_CONFLICT",
+        }
         for identifier in ("db1", "a1", "f.glb", "g.glb", "v-resolved", "wf1", "e-holder", "|"):
             assert identifier not in body
         logged = _warnings(log)

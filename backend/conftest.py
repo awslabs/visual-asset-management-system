@@ -160,6 +160,13 @@ common_log_redaction_early = import_module_from_path_early(
 )
 sys.modules['common.logRedaction'] = common_log_redaction_early
 
+# responseBudget is pure standard library; load early since executionService imports it at module level.
+common_response_budget_early = import_module_from_path_early(
+    'common.responseBudget',
+    os.path.join(os.path.dirname(__file__), 'backend', 'common', 'responseBudget.py')
+)
+sys.modules['common.responseBudget'] = common_response_budget_early
+
 # tagScope is imported at module level by the tag/tagType handlers.
 common_tag_scope_early = import_module_from_path_early(
     'common.tagScope',
@@ -410,6 +417,14 @@ def setup_mock_imports():
     sys.modules['common.indexing.fileEnumeration'] = file_enumeration_module
     indexing_pkg_module.fileEnumeration = file_enumeration_module
 
+    # envelopeWalker is pure JSON walking over an SQS batch (it imports batchItemFailures, indexerEvents and
+    # eventLogSummary), so load the REAL module by path.
+    envelope_walker_module = import_module_from_path(
+        'common.indexing.envelopeWalker',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'indexing', 'envelopeWalker.py')
+    )
+    sys.modules['common.indexing.envelopeWalker'] = envelope_walker_module
+    indexing_pkg_module.envelopeWalker = envelope_walker_module
     # openSearchDocumentWrites sends the indexers' single-document writes through an injected client
     # and imports opensearchpy only inside its functions, so load the REAL module by path.
     document_writes_module = import_module_from_path(

@@ -140,6 +140,18 @@ const CORE_FILES_WITH_ADDON_LINES: Record<string, string[]> = {
 };
 
 /**
+ * Core modules that have no add-on counterpart and no add-on line: shared helpers an add-on calls, which
+ * must stay generic. Each is scanned for every add-on name. A new core-only module is appended here by the
+ * change that creates it.
+ */
+const CORE_FILES_WITHOUT_ADDON_LANE: string[] = [
+    "infra/lib/helper/operationalAlarms.ts",
+    "backend/backend/common/responseBudget.py",
+    "backend/backend/common/workflows/workflowProvenance.py",
+    "backend/backend/common/indexing/envelopeWalker.py",
+];
+
+/**
  * The add-ons VAMS ships: the stacks under `infra/lib/nestedStacks/addon/<name>` (Garnet Framework,
  * Physna, Miris, EDH Workstations and Asset Data Catalog) and the licensed viewers, which ship
  * disabled from the add-on viewer files. EDH Workstations is `workstation` here (`Workstation`,
@@ -187,7 +199,18 @@ const ALLOWED_LINE_SCANS: Scan[] = Object.entries(CORE_FILES_WITH_ADDON_LINES).m
     ([relative, allowed]) => ({ relative, detectors: ADDON_DETECTORS, allowed })
 );
 
-const SCANS: Scan[] = [...AGGREGATOR_SCANS, ...SEAM_SCANS, ...ALLOWED_LINE_SCANS];
+const LANELESS_SCANS: Scan[] = CORE_FILES_WITHOUT_ADDON_LANE.map((relative) => ({
+    relative,
+    detectors: ADDON_DETECTORS,
+    allowed: [],
+}));
+
+const SCANS: Scan[] = [
+    ...AGGREGATOR_SCANS,
+    ...SEAM_SCANS,
+    ...ALLOWED_LINE_SCANS,
+    ...LANELESS_SCANS,
+];
 
 const read = (relative: string): string => fs.readFileSync(path.join(REPO_ROOT, relative), "utf8");
 
@@ -244,6 +267,19 @@ describe("core aggregator files name no add-on", () => {
     test("[control] every core file exists and is non-trivial", () => {
         // The smallest core aggregator, vamsAppFeatures.ts, is a single enum under 1 KB.
         for (const relative of coreFiles) {
+            expect(read(relative).length).toBeGreaterThan(500);
+        }
+    });
+});
+
+describe("core files without an add-on lane name no add-on", () => {
+    test.each(rows(LANELESS_SCANS))("%s", (_relative, entry) => {
+        // Reword the core module so it names no add-on; never widen this guard.
+        expect(scan(entry)).toEqual([]);
+    });
+
+    test("[control] every file exists and is non-trivial", () => {
+        for (const relative of CORE_FILES_WITHOUT_ADDON_LANE) {
             expect(read(relative).length).toBeGreaterThan(500);
         }
     });
