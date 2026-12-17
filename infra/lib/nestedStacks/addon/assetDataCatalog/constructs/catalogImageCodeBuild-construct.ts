@@ -24,6 +24,7 @@ import {
     NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY,
     NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
     addIamNagSuppressions,
+    suppressCdkNagEcrAuthTokenWildcard,
 } from "../../../../helper/security";
 import { codeBuildTriggerCode } from "../../../pipelines/constructs/codeBuildTrigger";
 import { CATALOG_LAMBDA_DIR } from "../lambdaBuilder/assetDataCatalogFunctions";
@@ -211,10 +212,27 @@ export class CatalogImageCodeBuildConstruct extends Construct {
                 reason: "Privileged mode is required for Docker image builds in CodeBuild.",
             },
         ]);
+        suppressCdkNagEcrAuthTokenWildcard(project);
         addIamNagSuppressions(project, [
             {
                 id: "AwsSolutions-IAM5",
-                reason: "ecr:GetAuthorizationToken acts on the account's registry and supports no resource-level permission; the CodeBuild log, report and source grants are CDK's own.",
+                reason: "Read of the build source staged under the CDK asset bucket, as the asset grant renders it; the image push actions are scoped to the catalog image repository.",
+                appliesTo: [
+                    { regex: "/^Action::s3:(GetObject|GetBucket|List)\\*$/g" },
+                    { regex: "/^Resource::arn:.*:s3:::cdk-.*-assets-.*/\\*$/g" },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "CodeBuild's default role writes the project's own log group; streams are created per build, so the log-stream suffix is the wildcard CodeBuild emits.",
+                appliesTo: [
+                    { regex: "/^Resource::arn:.*:logs:.*:log-group:/aws/codebuild/<.*>:\\*$/g" },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "CodeBuild's default role creates report groups named after the project; the suffix is the wildcard CodeBuild emits for the project's own report groups.",
+                appliesTo: [{ regex: "/^Resource::arn:.*:codebuild:.*:report-group/<.*>-\\*$/g" }],
             },
         ]);
         NagSuppressions.addResourceSuppressions(
@@ -238,7 +256,8 @@ export class CatalogImageCodeBuildConstruct extends Construct {
         addIamNagSuppressions(provider, [
             {
                 id: "AwsSolutions-IAM5",
-                reason: "The provider framework invokes its own handlers and waiter state machine and writes its log groups; CDK-managed.",
+                reason: "The provider framework invokes its own handlers and waiter state machine; the version suffix of each Lambda ARN is the wildcard the framework emits. CDK-managed.",
+                appliesTo: [{ regex: "/^Resource::<.*\\.Arn>:\\*$/g" }],
             },
             {
                 id: "AwsSolutions-IAM4",
@@ -249,10 +268,6 @@ export class CatalogImageCodeBuildConstruct extends Construct {
         ]);
         for (const fn of [startBuildFunction, waitForBuildFunction]) {
             addIamNagSuppressions(fn, [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: "The image build custom resource function writes log streams under its own log group.",
-                },
                 {
                     id: "AwsSolutions-IAM4",
                     reason: "The image build custom resource function uses AWSLambdaBasicExecutionRole for CloudWatch logging.",
