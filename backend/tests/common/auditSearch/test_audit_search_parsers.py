@@ -8,10 +8,13 @@ None of the hostile inputs may change the matched user, database, entity or outc
 never raises.
 """
 
+import csv
 import importlib
+import io
 import json
 
 import pytest
+from test_audit_action_records import LAMBDA_CONTEXT
 from auditSearchRecords import (
     LEGACY_ACTIONS,
     LEGACY_AUTH_CHANGES,
@@ -37,6 +40,7 @@ from auditSearchRecords import (
 )
 
 parsers = importlib.import_module("common.auditSearch.parsers")
+exportEncoding = importlib.import_module("common.auditSearch.exportEncoding")
 base = importlib.import_module("common.auditSearch.parsers.base")
 rowModel = importlib.import_module("common.auditSearch.rowModel")
 
@@ -45,6 +49,16 @@ TS = "2026-11-16T12:00:00.000Z"
 
 def parse(message, group="auditActions", length=None):
     return parsers.parse_record(message, descriptor(group), TS, len(message) if length is None else length)
+
+
+def _upload_denial_in_context(writer, reason):
+    """The record ``log_file_upload`` writes for a denied upload inside a request audit context."""
+    event = api_event(path="/uploads/u1/complete", method="POST")
+    with auditLogging.audit_request(event, LAMBDA_CONTEXT):
+        auditLogging.log_file_upload(event, "db-1", "a-1", "dir/f.exe", True, reason)
+    group, message = written(writer)[-1]
+    assert group == "auditFileUpload"
+    return message
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -150,6 +164,40 @@ class TestContractRecords:
             row = parse(message, group)
             assert row.parseStatus == "parsed" and row.databaseId == "db-1" and row.filePath == "dir/f.glb"
             assert row.outcome == "success" and row.legacyType is None
+
+    def test_a_file_upload_denial_in_a_request_context_has_its_reason(self, writer):
+        message = _upload_denial_in_context(writer, "File content is an executable")
+        payload = contract_payload(message)
+        assert payload["auditVersion"] == 1 and "reason" not in payload
+        assert payload["uploadDeniedReason"] == "File content is an executable"
+        row = parse(message, "auditFileUpload")
+        assert (row.formatVersion, row.outcome, row.filePath) == ("contract-v1", "denied", "dir/f.exe")
+        assert row.reason == "File content is an executable"
+
+    def test_the_export_of_that_row_carries_its_reason(self, writer):
+        row = parse(_upload_denial_in_context(writer, "File content is an executable"), "auditFileUpload")
+        (exported,) = csv.DictReader(io.StringIO(exportEncoding.rows_to_csv([row.to_dict()])))
+        assert exported["outcome"] == "denied" and exported["reason"] == "File content is an executable"
+
+    def test_a_contract_reason_is_kept(self, writer):
+        assert parse(one_action_message(writer, "assetUpdate", outcome="denied", reason="forbidden")).reason \
+            == "forbidden"
+        message = _upload_denial_in_context(writer, "File content is an executable")
+        payload = contract_payload(message)
+        payload["reason"] = "forbidden"
+        record = message[:message.index("{")] + json.dumps(payload)
+        assert parse(record, "auditFileUpload").reason == "forbidden"
+
+    def test_a_record_without_either_reason_has_none(self, writer):
+        assert parse(_upload_denial_in_context(writer, None), "auditFileUpload").reason is None
+        assert parse(one_action_message(writer, "assetUpdate", outcome="denied")).reason is None
+
+    def test_the_upload_denial_reason_is_read_only_for_a_denied_upload(self, writer):
+        message = _upload_denial_in_context(writer, "File content is an executable")
+        prefix, payload = message[:message.index("{")], contract_payload(message)
+        assert parse(prefix + json.dumps(payload), "auditActions").reason is None
+        payload["uploadDenied"] = False
+        assert parse(prefix + json.dumps(payload), "auditFileUpload").reason is None
 
     def test_authentication_record(self, writer):
         auditLogging.log_authentication(api_event(), True, {"method": "cognito"})
