@@ -57,7 +57,7 @@ A bug fix is a candidate for a patch release when it fixes a defect in released 
 
 ## Release line support
 
-The newest line is LTS from the day it is released. Each older line is supported in two stages and then ends. The [Support Policy](../additional/support-policy.md) holds the current table and the rules for how long each stage lasts. The stages work as follows:
+The newest two lines are LTS. The line before them is in Maintenance, and older lines have ended. The [Support Policy](../additional/support-policy.md) holds the current table and the rules for how long each stage lasts. The stages work as follows:
 
 | Stage       | Receives                                                                                                                                             | Branch                                                    |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
@@ -65,7 +65,7 @@ The newest line is LTS from the day it is released. Each older line is supported
 | Maintenance | Critical and High severity security fixes, library security updates, and fixes for data loss or for a deployment or upgrade that no longer completes | `support/X.Y`                                             |
 | End of life | Nothing                                                                                                                                              | `support/X.Y` is locked and kept for reference            |
 
-A line changes stage only when a new release line is cut, never between releases, and after a major version the last two lines of the earlier major version get a longer LTS and Maintenance period. The release notes of each release name the stage changes.
+A line changes stage only when a new release line is published, never on a date: the newest two lines are LTS, the line before them is in Maintenance, and older lines have reached end of life. The release notes of each release name the stage changes, and the release notes of a new major version state any longer support for the last lines of the previous major version.
 
 ### Support branches
 
