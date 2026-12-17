@@ -1,0 +1,76 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { appCache } from "../../services/appCache";
+import { normalizeFeaturesEnabled } from "../../common/constants/featuresEnabled";
+import Synonyms from "../../synonyms";
+import { addonFeaturesEnabled } from "../addonFeatures";
+
+/** Whether this deployment publishes the Asset Data Catalog switch (read from the cached config). */
+export function isAssetDataCatalogFeatureEnabled(): boolean {
+    return normalizeFeaturesEnabled(appCache.getItem("config")?.featuresEnabled).includes(
+        addonFeaturesEnabled.ASSET_DATA_CATALOG_ADDON
+    );
+}
+
+/**
+ * The plain-words text of each catalog pipeline code the status route reports in `failureReason`.
+ * The keys are the fourteen PascalCase codes of catalogConstants.py (a test reads that file).
+ */
+export const FAILURE_REASON_TEXT: Record<string, string> = {
+    AssetNotSetForDataCatalog: `This ${Synonyms.asset} is not set for Data Catalog, or lost it while the run was queued. Add the capability again. If its id cannot be used, ask an administrator.`,
+    DataCatalogFolderConflict: `The ${Synonyms.asset}'s catalog/ folder holds something Data Catalog does not own: a catalog/schema.json that is not valid, other files, or another ${Synonyms.asset}. Fix or move it, then reprocess.`,
+    DataCatalogSchemaIncompatible: `Every table in this run was taken out of the catalog because the ${Synonyms.asset}'s data does not match the declared schema. Fix the data or catalog/schema.json, then reprocess.`,
+    DataCatalogBucketKeyNotConfigured: `The ${Synonyms.asset}'s bucket uses KMS encryption and its registration has no key. Ask an administrator to add the key, then reprocess.`,
+    DataCatalogAssetLocationNotSupported: `Data Catalog needs a folder location. The ${Synonyms.asset} is a single file, its location changed after the run started, or its location is not supported. Reprocess, or ask an administrator.`,
+    DataCatalogCommitConflict: `Another change to the catalog kept this run from committing, or an object this run did not write is in its catalog folder. Nothing was written. Reprocess the ${Synonyms.asset}; if it repeats, remove the foreign object.`,
+    DataCatalogCommitFailed: `The catalog build failed while committing and put back what it had changed. Reprocess the ${Synonyms.asset}. If it repeats, or its file index is too large, ask an administrator.`,
+    DataCatalogAssetBucketCrossRegion: `This ${Synonyms.asset}'s bucket is in another AWS Region than the deployment. Use a bucket in the deployment's Region.`,
+    DataCatalogAssetBucketNotVersioned: `This ${Synonyms.asset}'s bucket does not have S3 versioning enabled. Enable versioning on the bucket, then reprocess.`,
+    DataCatalogTemplateValueInvalid:
+        "The Data Catalog system template holds an invalid value. Ask an administrator to fix the template.",
+    DataCatalogTableRegistrationFailed:
+        "At least one table was not registered in the Glue database, or was taken out of the catalog for a reason other than its schema. The other tables are committed. Fix the cause and reprocess.",
+    DataCatalogGlueCatalogAccessDenied:
+        "Data Catalog cannot use this account's AWS Glue Data Catalog. Ask an administrator to grant the access.",
+    DataCatalogAssetLocationShared: `Another ${Synonyms.asset} is stored at this ${Synonyms.asset}'s location, which Data Catalog does not support.`,
+    DataCatalogRunFailed: `The last catalog build stopped on an unexpected error and did not finish. Reprocess the ${Synonyms.asset}. If it repeats, ask an administrator to check the catalog pipeline's logs.`,
+};
+
+/** Shown for a `failureReason` this web app has no text for. */
+export const UNKNOWN_FAILURE_REASON_TEXT = "The last catalog build failed.";
+
+/** How long the tab polls a building catalog before it offers Refresh. */
+export const DATA_CATALOG_POLL_WINDOW_MS = 120_000;
+
+/** The delay before poll `attempt` (0-based): 1, 2, 4, 8 s, then 10 s. */
+export function nextPollDelayMs(attempt: number): number {
+    return Math.min(1000 * 2 ** attempt, 10_000);
+}
+
+/** The API route templates the web gates on, in the form GET /auth/routes/api/allowed lists them. */
+export const DATA_CATALOG_API_ROUTES = {
+    assetStatus: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/status",
+    reprocess: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess",
+    assetQueries: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries",
+    databaseSchema: "/addon/data-catalog/database/{databaseId}/schema",
+    databaseQueries: "/addon/data-catalog/database/{databaseId}/queries",
+    query: "/addon/data-catalog/queries/{queryId}",
+    queryResolve: "/addon/data-catalog/queries/{queryId}/resolve",
+} as const;
+
+/** The web route of the database page (the route addonRoutes.tsx registers). */
+export const DATABASE_DATA_CATALOG_WEB_ROUTE = "/databases/:databaseId/data-catalog";
+
+/** The href of the database page for a database id. */
+export const databasePageHref = (databaseId: string): string =>
+    `#/databases/${encodeURIComponent(databaseId)}/data-catalog`;
+
+export const REPROCESS_OUTCOME_UNKNOWN_MESSAGE =
+    "The reprocess request got no reply, so a reprocess may have been queued. Refresh the status before trying again.";
+
+export const REPROCESS_DENIED_MESSAGE = `You do not have permission to reprocess this ${Synonyms.asset}.`;
+export const DATABASE_QUERY_DENIED_MESSAGE = `You do not have permission to query this ${Synonyms.database}.`;
+export const ASSET_QUERY_DENIED_MESSAGE = `You do not have permission to query this ${Synonyms.asset}.`;

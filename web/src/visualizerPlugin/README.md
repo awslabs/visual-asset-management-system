@@ -24,7 +24,7 @@ web/src/visualizerPlugin/
 │   └── types.ts                  # TypeScript interfaces
 ├── config/
 │   ├── viewerConfig.json         # Core plugin configuration
-│   ├── addonViewerConfig.json    # Add-on viewers (Physna, Miris; licensed VNTANA, VEERUM)
+│   ├── addonViewerConfig.json    # Add-on viewers (Physna, Miris, Parquet Table, Time-Series Chart, Image Set; licensed VNTANA, VEERUM)
 │   └── customViewerConfig.json   # Fork extension point (shipped empty)
 ├── components/                    # UI components
 │   ├── DynamicViewer.tsx         # Main viewer component
@@ -369,6 +369,39 @@ All plugin behavior is defined in `viewerConfig.json`:
 -   **Feature restriction**: `LOCATIONSERVICES`
 -   **Limits**: placed path up to 128 MiB, 100 km across, 100 Mpx / 256 MiB decoded (`rasterEligibility.ts`)
 -   **Note**: Only EPSG:3857 COGs take the tile path; the tile library does not reproject. See `CLAUDE.md` for the eligibility rules.
+
+### 23. ParquetTableViewerPlugin
+
+-   **ID**: `parquet-table-viewer`
+-   **Extensions**: `.parquet`
+-   **Features**: A virtualised grid of a Parquet file, 500 rows at a time with a column picker. The file is read in byte ranges from a presigned URL (`rangeReadBuffer.ts`; the bucket must expose `Content-Range`), so a large file opens without downloading it. Int64 values keep every digit.
+-   **Multi-file**: No; opens up to 1,500 files as a dataset
+-   **Dependencies**: `hyparquet`
+-   **Priority**: 1
+-   **Category**: data
+-   **Feature restriction**: `ASSET_DATA_CATALOG_ADDON`
+
+### 24. TimeseriesChartViewerPlugin
+
+-   **ID**: `timeseries-chart-viewer`
+-   **Extensions**: `.parquet`, `.csv`
+-   **Features**: One numeric column against a time column (uPlot), with time and series pickers. A series is cut to 10,000 points by min-max downsampling; the chart numbers are for display only.
+-   **Multi-file**: No; opens up to 1,500 files as a dataset
+-   **Dependencies**: `hyparquet`, `uplot`, `papaparse`
+-   **Priority**: 3 (the Columnar Data Viewer stays first for `.csv`)
+-   **Category**: data
+-   **Feature restriction**: `ASSET_DATA_CATALOG_ADDON`
+
+### 25. ImageSetViewerPlugin
+
+-   **ID**: `image-set-viewer`
+-   **Extensions**: `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, `.bmp`
+-   **Features**: A lazy grid of images that mints each link when its tile scrolls into view, re-mints once on a load error, and opens a full-size lightbox.
+-   **Multi-file**: Yes; opens up to 1,500 files as a dataset
+-   **Dependencies**: None
+-   **Priority**: 2
+-   **Category**: media
+-   **Feature restriction**: `ASSET_DATA_CATALOG_ADDON`
 
 ## 🚀 Usage
 

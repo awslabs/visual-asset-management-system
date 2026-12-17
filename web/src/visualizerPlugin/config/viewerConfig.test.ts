@@ -374,9 +374,11 @@ describe("visualizerPlugin/CLAUDE.md catalog", () => {
             expect(/\bdisabled\b/.test(row.status)).toBe(config.enabled === false);
             const gates: string[] = config.featuresEnabledRestriction || [];
             gates.forEach((gate) => expect(row.status).toContain(gate));
-            ["ALLOWUNSAFEEVAL", "PHYSNA_ADDON", "MIRIS_ADDON"].forEach((gate) => {
-                if (row.status.includes(gate)) expect(gates).toContain(gate);
-            });
+            ["ALLOWUNSAFEEVAL", "PHYSNA_ADDON", "MIRIS_ADDON", "ASSET_DATA_CATALOG_ADDON"].forEach(
+                (gate) => {
+                    if (row.status.includes(gate)) expect(gates).toContain(gate);
+                }
+            );
         }
     );
 
@@ -576,5 +578,39 @@ describe("robotics-data-viewer dataset mode", () => {
         const robotics = byId("robotics-data-viewer");
         expect(robotics.datasetMode).toEqual({ enabled: true, maxFiles: 100 });
         expect(robotics.featuresEnabledRestriction).toEqual(["ALLOWUNSAFEEVAL"]);
+    });
+});
+
+describe("the Asset Data Catalog add-on viewers", () => {
+    const gated = ["parquet-table-viewer", "timeseries-chart-viewer", "image-set-viewer"];
+
+    it("are gated on ASSET_DATA_CATALOG_ADDON and open as a dataset", () => {
+        gated.forEach((id) => {
+            const viewer = byId(id);
+            expect((addonViewerConfig as any).viewers.map((v: any) => v.id)).toContain(id);
+            expect(viewer.featuresEnabledRestriction).toEqual(["ASSET_DATA_CATALOG_ADDON"]);
+            expect(viewer.enabled).toBe(true);
+            expect(viewer.datasetMode).toEqual({ enabled: true, maxFiles: 1500 });
+            expect(viewer.loadStrategy).toBe("lazy");
+        });
+    });
+
+    it("register the extensions the plan names", () => {
+        expect(byId("parquet-table-viewer").supportedExtensions).toEqual([".parquet"]);
+        expect(byId("timeseries-chart-viewer").supportedExtensions).toEqual([".parquet", ".csv"]);
+        const images = byId("image-set-viewer");
+        expect(images.supportedExtensions).toEqual(byId("image-viewer").supportedExtensions);
+        expect(images.supportsMultiFile).toBe(true);
+        ["tiff-tga-viewer"].forEach(() =>
+            [".tif", ".tiff", ".tga"].forEach((e) =>
+                expect(images.supportedExtensions).not.toContain(e)
+            )
+        );
+    });
+
+    it("leaves columnar-viewer ahead of the chart viewer for .csv", () => {
+        expect(byId("timeseries-chart-viewer").priority).toBeGreaterThan(
+            byId("columnar-viewer").priority
+        );
     });
 });

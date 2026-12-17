@@ -267,7 +267,7 @@ web/
       README.md             # Plugin development docs
       config/
         viewerConfig.json   # Plugin configuration (core)
-        addonViewerConfig.json   # Add-on viewers (Physna and the other add-ons'; licensed VNTANA, VEERUM)
+        addonViewerConfig.json   # Add-on viewers (Physna, the other add-ons', Parquet Table, Time-Series Chart, Image Set; licensed VNTANA, VEERUM)
         customViewerConfig.json  # FORK EXTENSION POINT (shipped empty)
       core/
         PluginRegistry.ts   # Singleton registry (manages all viewers)
@@ -1098,7 +1098,7 @@ Every asset path comes from `components/form/uploadPaths.ts`. A page stores the 
 The 3D/media viewer system uses a plugin-based architecture:
 
 -   **PluginRegistry** (`src/visualizerPlugin/core/PluginRegistry.ts`) -- Singleton that manages all viewer plugins
--   **viewerConfig.json** (`src/visualizerPlugin/config/viewerConfig.json`) -- JSON configuration for the core plugins; add-on viewers (Physna, the other add-ons' viewers and the licensed VNTANA and VEERUM viewers) are configured in `addonViewerConfig.json` and a fork's in `customViewerConfig.json` (fork extension point, shipped `{ "viewers": [] }`)
+-   **viewerConfig.json** (`src/visualizerPlugin/config/viewerConfig.json`) -- JSON configuration for the core plugins; add-on viewers (Physna, the other add-ons' viewers, the Asset Data Catalog viewers (Parquet Table, Time-Series Chart, Image Set) and the licensed VNTANA and VEERUM viewers) are configured in `addonViewerConfig.json` and a fork's in `customViewerConfig.json` (fork extension point, shipped `{ "viewers": [] }`)
 -   **manifest.ts** (`src/visualizerPlugin/viewers/manifest.ts`) -- Vite static analysis paths for dynamic imports; `viewers/addonManifest.ts` and `viewers/custom/customManifest.ts` hold the add-on and fork entries
 -   **viewerSources.ts** (`src/visualizerPlugin/core/viewerSources.ts`) -- merges core, add-on and custom configs and manifests; a custom viewer whose `id` repeats a shipped one is skipped with a console error, and a shipped manifest key always wins
 -   **StylesheetManager** -- Per-plugin CSS lifecycle management
@@ -1137,6 +1137,9 @@ The 3D/media viewer system uses a plugin-based architecture:
 | `miris-stream-viewer`              | Miris Spatial Streaming            | 3d       | .usd, .usda, .usdc, .usdz                                                                                                                | enabled (requires MIRIS_ADDON, ALLOWUNSAFEEVAL)     |
 | `thatopenwebifc-viewer`            | ThatOpen IFC BIM Viewer            | 3d       | .ifc, .ifczip                                                                                                                            | enabled (requires ALLOWUNSAFEEVAL)                  |
 | `robotics-data-viewer`             | Robotics Data Viewer (Lichtblick)  | data     | .mcap, .bag, .db3, .ulg, .ulog                                                                                                           | enabled (requires ALLOWUNSAFEEVAL, iframe-embedded) |
+| `parquet-table-viewer`             | Parquet Table Viewer               | data     | .parquet                                                                                                                                 | enabled (requires ASSET_DATA_CATALOG_ADDON)         |
+| `timeseries-chart-viewer`          | Time-Series Chart Viewer           | data     | .parquet, .csv                                                                                                                           | enabled (requires ASSET_DATA_CATALOG_ADDON)         |
+| `image-set-viewer`                 | Image Set Viewer                   | media    | .png, .jpg, .jpeg, .svg, .gif, .webp, .bmp                                                                                               | enabled (requires ASSET_DATA_CATALOG_ADDON)         |
 | `preview-viewer`                   | Preview Viewer                     | preview  | \* (wildcard)                                                                                                                            | enabled                                             |
 
 > Note: `supersplat-viewer` is a **iframe-embedded** viewer — it self-hosts a from-source SuperSplat build under `public/viewers/supersplat/` and loads files via a presigned URL `?load=` parameter (see 8.6 before copying that pattern). The build is WebGPU-only (no WebGL2 fallback). Under the production CSP its `<base>` element, inline script, and embedded `pc-icon` data-URI font are blocked without breaking the editor. The install removes the editor's WebMCP tool registration (`registerWebMCP` in upstream `src/main.ts`, v3.7.0+) before building and fails if the built bundle still references `modelContext`: the framed editor is same-origin with VAMS, so its tools must not be offered to a browser agent.

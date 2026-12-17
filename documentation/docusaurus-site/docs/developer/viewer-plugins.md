@@ -344,12 +344,13 @@ To enable this viewer, set `app.webUi.allowUnsafeEvalFeatures` to `true` in the 
 
 ### Available Feature Flags
 
-| Flag               | Effect on Viewers                                                                                                                                                                                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ALLOWUNSAFEEVAL`  | Enables the Needle USD, SuperSplat Editor, ThatOpen IFC BIM, Robotics Data and Miris viewers, plus the Online 3D Viewer `.3dm` and Three.js CAD formats (all require the `unsafe-eval` CSP directive) |
-| `LOCATIONSERVICES` | Enables the GeoTIFF Map Viewer; can also gate other geospatial viewers                                                                                                                                |
-| `MIRIS_ADDON`      | Enables the Miris Spatial Streaming viewer, together with `ALLOWUNSAFEEVAL`                                                                                                                           |
-| `MIRIS_UPLOAD`     | Offers the Miris viewer's **Stream with Miris** button                                                                                                                                                |
+| Flag                       | Effect on Viewers                                                                                                                                                                                        |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ALLOWUNSAFEEVAL`          | Enables the Needle USD, SuperSplat Editor, ThatOpen IFC BIM, Robotics Data and Miris viewers, plus the Online 3D Viewer `.3dm` and Three.js CAD formats (all require the `unsafe-eval` CSP directive)    |
+| `LOCATIONSERVICES`         | Enables the GeoTIFF Map Viewer; can also gate other geospatial viewers                                                                                                                                   |
+| `ASSET_DATA_CATALOG_ADDON` | Enables the Parquet Table, Time-Series Chart and Image Set viewers. In dataset mode they re-mint a file's download link once when the browser or S3 refuses it, and show the reason when that fails too. |
+| `MIRIS_ADDON`              | Enables the Miris Spatial Streaming viewer, together with `ALLOWUNSAFEEVAL`                                                                                                                              |
+| `MIRIS_UPLOAD`             | Offers the Miris viewer's **Stream with Miris** button                                                                                                                                                   |
 
 ### Multiple Requirements
 

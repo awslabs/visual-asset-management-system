@@ -78,4 +78,14 @@ export const allowed: AddonDocsAllowance[] = [
         sections: ["## Shipped system pipelines"],
         reason: "Registry: the catalog pipeline's row in the table of shipped system pipelines.",
     },
+    {
+        page: "concepts/viewers.md",
+        sections: ["## Add-on viewers"],
+        reason: "Registry: the add-on's rows in the table of add-on viewers.",
+    },
+    {
+        page: "developer/viewer-plugins.md",
+        sections: ["### Available Feature Flags"],
+        reason: "Registry: the add-on's row in the table of viewer feature flags.",
+    },
 ];
