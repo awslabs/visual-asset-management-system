@@ -117,6 +117,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Dependency security update: vite** — `vite` 8.3.7 resolves a security advisory (GHSA-p4f5-76q4-ffq7) in the `web/` build tooling and development server. (issue #2819)
 -   **Dependency update: dompurify and ws** — `dompurify` 3.5.1 (`web/`, the Cesium 3D Tileset viewer install and the documentation site) and `ws` 8.23.1 (`web/` test tooling and the documentation site's dev server) are resolved in the lockfiles.
 -   **Install-source test** — The install-source test also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks. (issue #2566)
+-   **Bucket list fields in the MCP README** — The MCP server README's `list_buckets` entry names `bucketRegion`, `bucketAccountId` and `isAccelerated`, and the external S3 bucket guide says the CLI and the MCP tool show `isAccelerated` too. (issue #1654)
 
 **Known issues:**
 
