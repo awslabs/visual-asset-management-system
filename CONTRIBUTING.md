@@ -100,7 +100,8 @@ terms of the Apache-2.0 license, as the template states.
 
 Every pull request runs the repository's automated checks, and they must pass before a change is merged: linting and
 formatting, the backend and CLI test suites, and CDK synthesis. Running the equivalent checks locally before you push
-(the `/deploy-check` helper documented under `.claude/commands/` runs them in one pass) avoids a round trip through CI.
+(the `/deploy-check` helper documented under `.claude/commands/` runs them in one pass) avoids a round trip through CI. From the repository root, after `npm ci`, `npm run lint` checks web and infra with the flat
+config in `eslint.config.mjs`, and `npm run lint-fix` applies the automatic fixes.
 
 ### Changelog and revision history
 

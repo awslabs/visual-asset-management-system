@@ -16,7 +16,7 @@ needs. Pure Python (no pyvista), shared by the referenced-file fetch and the spl
 A thumbnail reads one level: the finest whose splat count is at most ``LOD_SPLAT_FACTOR`` times the
 splat budget, else the coarsest. For an LCC 2 scene only that level's chunk files are fetched.
 
-The description is untrusted input (ARCC BSC1): it is read up to a size limit, and a chunk file name
+The description is untrusted input (input validation): it is read up to a size limit, and a chunk file name
 is accepted only as a relative path that stays beside the scene; the caller resolves it against the
 asset with the referenced-file rules and refuses the conversion when any name is not accepted.
 """

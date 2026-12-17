@@ -179,6 +179,9 @@ def lambda_handler(event, context):
             # Metadata + config S3 locations only; container reads from S3 if needed
             "inputMetadataS3Location": resolved["inputMetadataS3Location"],
             "inputConfigurationS3Location": resolved["inputConfigurationS3Location"],
+            # The step's manifest, from which openPipeline and the container read the locations of the
+            # assets stored inside the run's asset when the run stages asset files.
+            "inputManifestS3Location": manifestHelper.manifest_location(data),
             # The Regions of the input and output asset buckets, from the manifest (empty when a bucket
             # is in the deployment Region), so the Batch container signs its requests for each bucket
             # with a client for that bucket's Region.
