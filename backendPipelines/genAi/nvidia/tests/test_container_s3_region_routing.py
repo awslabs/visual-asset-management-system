@@ -222,7 +222,7 @@ def test_the_entry_points_download_and_upload_pass_region_for_a_registered_bucke
     local.write_bytes(b"x")
     with patch.object(entry.subprocess, "run", fake_run):
         if name == "gr00t":
-            entry.download_asset_from_s3("s3://remote-bkt/xid/asset/", tmp_path / "in")
+            entry.download_asset_from_s3("s3://remote-bkt/xid/asset/", tmp_path / "in", [])
             entry.upload_output_to_s3(tmp_path, "s3://local-bkt/pipelines/out/", "gr00tOutput_1")
         else:
             entry.download_from_s3("s3://remote-bkt/xid/clip.mp4", tmp_path / "in" / "clip.mp4")

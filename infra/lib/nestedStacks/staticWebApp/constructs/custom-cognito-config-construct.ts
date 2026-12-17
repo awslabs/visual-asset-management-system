@@ -10,7 +10,6 @@ import { Config } from "../../../../config/config";
 import { cognitoWebClientUpdateParameters } from "../../auth/constructs/cognito-web-native-construct";
 import { vamsAwsCustomResource } from "../../../helper/customResourceRole";
 
-/* eslint-disable @typescript-eslint/no-empty-interface */
 export interface CustomCognitoConfigConstructProps {
     name: string;
     config: Config;

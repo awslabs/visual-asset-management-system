@@ -20,7 +20,7 @@ import * as Service from "../../lib/helper/service-helper";
 
 jest.mock("../../lib/helper/security");
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { buildApiOriginVerifyRotationFunction } = require("../../lib/lambdaBuilder/authFunctions");
 
 const REGIONAL_ACL = `arn:aws:wafv2:${REGION}:${ACCOUNT}:regional/webacl/Wafv2CFwebacl-x/11111111-2222-3333-4444-555555555555`;

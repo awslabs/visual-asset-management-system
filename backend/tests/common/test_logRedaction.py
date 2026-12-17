@@ -225,7 +225,7 @@ def _describe_jobs_cause(env_name="TASK_TOKEN", token=TASK_TOKEN, escaped=False)
 class TestEnvironmentNameValueRedaction:
     """{"Name": "TASK_TOKEN", "Value": "<token>"} — the environment-variable shape a Batch DescribeJobs
     object carries. The sensitive label is the VALUE of "Name", so the key-driven rules cannot see it;
-    a dedicated rule reads the Name and masks the Value that follows. (ARCC BSC4 "Log Every Security
+    a dedicated rule reads the Name and masks the Value that follows. (security-logging guidance: "Log Every Security
     Event", Anti-Patterns → Logging Sensitive Data; VAMS #319/#307.)"""
 
     @pytest.mark.parametrize("env_name", [

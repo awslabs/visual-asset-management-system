@@ -29,6 +29,10 @@ VAMS also refuses an archive that holds a file and a folder of the same name, su
     - **Archive name** -- optional. VAMS adds the extension for the format and replaces characters that are not allowed in file names.
 5. Choose **Create zip download**. The archive job appears with the status **Queued** in the asset's **Download Queue** tab and in **My Download Queue**. The confirmation message's **View Download Queue** switches this asset page to its **Download Queue** tab (the page address gains `?tab=zipDownloads`, so the link can be bookmarked or shared).
 
+![Export menu on the File Manager tab with three files selected, listing Download Files, Download as Zip and Share File(s) URL](/img/download_as_zip_export_menu_20261208_v2.7.png)
+
+![Download as Zip dialog showing the selection, contents, format, compression and archive name options](/img/download_as_zip_dialog_20261208_v2.7.png)
+
 **Download as Zip** is hidden for an asset that is not distributable or is archived.
 
 When the selection includes an archived or deleted file or folder, the dialog lists it and **Create zip download** stays unavailable; remove it from the selection, or restore it first. A selection can hold up to 1,000 files and folders; files inside a selected folder count as that folder, so select folders for larger selections.
@@ -36,6 +40,8 @@ When the selection includes an archived or deleted file or folder, the dialog li
 ## The Download Queue
 
 The Download Queue lists your download jobs. Archive jobs from Download as Zip are the only kind today. Each asset has a **Download Queue** tab that lists your jobs for that asset. The **My Download Queue** page in the profile menu (the menu with your user name in the top bar; `#/zipdownloads`) lists them across every asset, and shows only your own jobs.
+
+![Download Queue tab listing two finished archive jobs with their format, size, status, expiry and download and delete actions](/img/download_queue_tab_20261208_v2.7.png)
 
 ### Your jobs and every user's jobs
 

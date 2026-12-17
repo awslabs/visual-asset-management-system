@@ -48,7 +48,7 @@ class AssetExportRequestModel(BaseModel, extra='ignore'):
     startingToken: Optional[str] = Field(default=None, description="Pagination token for subsequent requests",
                                          max_length=MAX_EXPORT_TOKEN_LENGTH)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         (valid, message) = validate({
             'fileExtensions': {

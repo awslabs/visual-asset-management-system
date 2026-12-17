@@ -1,10 +1,10 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""#1125 in-dev D16, round 2 (the #1123 D5 rule after the demo21 recheck): an abort's immediate
+"""#1125 in-dev D16, round 2 (the #1123 D5 rule after the test-deployment recheck): an abort's immediate
 answer is not final.
 
-On demo21 every copy cancel path ended its cleanup on ListParts = NoSuchUpload right after its own
+On a test deployment every copy cancel path ended its cleanup on ListParts = NoSuchUpload right after its own
 abort, yet the upload was listed again 2 to 8 minutes later with a part accepted before the stop. The
 zip stoppers (the user's cancel, the read-time reconcile, the delete) had the same immediate-only
 sweep. Now each also starts the job's delayed sweep (schedule_delayed_sweep, once per job), whose
@@ -12,7 +12,7 @@ passes (the zip download service's ``sweep`` action, about 5 and 15 minutes late
 the archive uploads the container recorded on the job row (archiveUploadIds) when still listed at
 the job's exact archive key, unless the job's archive landed.
 
-``GhostS3`` is the harness S3 with what demo21 showed: the first abort of an upload answers 204 and
+``GhostS3`` is the harness S3 with what a test deployment showed: the first abort of an upload answers 204 and
 leaves it; for ``hidden_for`` seconds ListParts and a repeated abort answer NoSuchUpload and
 ListMultipartUploads does not list it; after that it is listed again and an abort removes it.
 
@@ -118,7 +118,7 @@ def _listed(s3, key):
 # End to end: each stopper leaves zero uploads once the delayed sweep ran
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("hidden_for", [120, 480])  # listed again 2 and 8 minutes later (demo21)
+@pytest.mark.parametrize("hidden_for", [120, 480])  # listed again 2 and 8 minutes later (seen on a test deployment)
 def test_the_users_cancel_leaves_no_upload_after_the_delayed_sweep(env, hidden_for):
     s3 = _ghost(env, hidden_for)
     assert env.zd.cancel_job(env.zip, s3, h.AUX, dict(_row(env)), env.zd.CANCELLED_BY_USER) \
@@ -248,7 +248,7 @@ def _deny_head(s3):
 
 
 def test_a_403_on_the_missing_archive_is_settled_by_the_listing_and_the_pass_sweeps(env):
-    """#1125 D21 (demo22: every sweep pass failed with HeadObject 403). S3 answers HeadObject on a
+    """#1125 D21 (a test deployment: every sweep pass failed with HeadObject 403). S3 answers HeadObject on a
     missing key with 403 unless the role holds s3:ListBucket; a listing at the exact key that shows
     no object settles it as "not landed", so the pass aborts the recorded upload."""
     s3 = _plain(env)
