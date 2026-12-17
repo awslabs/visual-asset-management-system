@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 import requests
 from typing import Dict, Any, List, Optional
 from urllib.parse import unquote, urljoin, urlparse
@@ -465,7 +466,7 @@ from ..constants import (
 )
 from ..version import get_version
 from .exceptions import (
-    APIError, ConfigurationError, VersionMismatchError, AuthenticationError, OverrideTokenError,
+    APIError, UserRolesListingNotReadyError, ConfigurationError, VersionMismatchError, AuthenticationError, OverrideTokenError,
     TokenExpiredError, PermissionDeniedError, RequestBlockedError,
     APIUnavailableError, AssetNotFoundError, AssetAlreadyExistsError,
     DatabaseNotFoundError, DatabaseAlreadyExistsError, DatabaseDeletionError,
@@ -498,6 +499,9 @@ from .addon_api_client import AddonAPIClientMixin
 from .custom_api_client import CustomAPIClientMixin
 from .request_paths import _path_segment, route_path  # noqa: F401 - route_path is re-exported
 from .logging import scrub_text
+
+# How many times `list_user_roles` asks again on a 503 (the listing is being prepared after an upgrade).
+USER_ROLES_UNAVAILABLE_RETRIES = 3
 
 # The exact 429 bodies that are a handler's business refusal rather than throttling
 # (_is_business_refusal_429): retrying cannot clear them. The core one is the per-user active zip
@@ -6172,7 +6176,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         Args:
             database_id: Optional database the listing is decided for: each route with a
-                {databaseId} segment is then evaluated for this database.
+                {databaseId} segment, and POST /assets, is then evaluated for this database.
             asset_id: Optional asset in that database (requires database_id): {assetId}
                 segments are then evaluated for this asset.
 
@@ -6491,7 +6495,29 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         
         try:
             query_params = params or {}
-            response = self.get(API_USER_ROLES, include_auth=True, params=query_params, raise_http_errors=True)
+            retry_config = get_retry_config()
+            attempt = 0
+            while True:
+                try:
+                    response = self.get(API_USER_ROLES, include_auth=True, params=query_params,
+                                        raise_http_errors=True)
+                    break
+                except requests.exceptions.HTTPError as e:
+                    # 503: the listing is being prepared after an upgrade; each request prepares more of
+                    # it. Ask again after the server's Retry-After, a bounded number of times.
+                    if e.response.status_code != 503:
+                        raise
+                    if attempt >= min(USER_ROLES_UNAVAILABLE_RETRIES, retry_config.max_retry_attempts):
+                        raise UserRolesListingNotReadyError(
+                            "The user role listing is still being prepared after an upgrade "
+                            f"({attempt + 1} attempts). Run the command again in a minute.") from None
+                    retry_after = None
+                    try:
+                        retry_after = int(e.response.headers.get('Retry-After'))
+                    except (ValueError, TypeError):
+                        pass
+                    time.sleep(retry_config.calculate_delay(attempt, retry_after))  # nosemgrep: arbitrary-sleep
+                    attempt += 1
             result = response.json()
             
             # Backend wraps response in "message" field for backward compatibility
@@ -6500,6 +6526,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 return result['message']
             return result
             
+        except UserRolesListingNotReadyError:
+            raise
         except requests.exceptions.HTTPError as e:
             raise _generic_api_error(e, "Failed to list user roles: ")
                 

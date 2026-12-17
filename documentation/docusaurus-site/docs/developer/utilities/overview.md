@@ -4,10 +4,11 @@ VAMS includes a set of standalone utility scripts for administration, maintenanc
 
 ## Available Utilities
 
-| Utility                                           | Script                              | Description                                                               |
-| :------------------------------------------------ | :---------------------------------- | :------------------------------------------------------------------------ |
-| [Reindex](reindex.md)                             | `reindex_utility.py`                | Re-indexes Amazon OpenSearch and downstream indexers for assets and files |
-| [Asset topic separation](#asset-topic-separation) | `asset_topic_separation_utility.py` | Gives each asset whose notification topic name collides its own topic     |
+| Utility                                                         | Script                                  | Description                                                                                                                                  |
+| :-------------------------------------------------------------- | :-------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Reindex](reindex.md)                                           | `reindex_utility.py`                    | Re-indexes Amazon OpenSearch and downstream indexers for assets and files                                                                    |
+| [Asset topic separation](#asset-topic-separation)               | `asset_topic_separation_utility.py`     | Gives each asset whose notification topic name collides its own topic                                                                        |
+| [IAM roles tool](../../deployment/precreated-iam-roles-tool.md) | `tools/VamsIamRoles` (`vams-iam-roles`) | Plans, creates and checks pre-created IAM roles from a `cdk.out` folder (a separate Python package, not in `deploymentDataMigration/tools/`) |
 
 ## Asset topic separation
 
@@ -25,7 +26,7 @@ The credentials need these permissions, with the partition and Region of your de
 -   `dynamodb:GetItem` on the subscription and user tables
 -   `ssm:GetParametersByPath` under the deployment's resource-name prefix
 -   `sns:CreateTopic`, `sns:Subscribe` and `sns:ListSubscriptionsByTopic` on `arn:<partition>:sns:<region>:<account>:AssetTopic*`
--   `kms:Decrypt` on the tables' key
+-   With a customer-managed key on the tables (`app.useKmsCmkEncryption.enabled`): `kms:Decrypt`, `kms:Encrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*` and `kms:DescribeKey` on the tables' key, because the utility updates asset items; the AWS DynamoDB documentation scopes them with the `kms:ViaService` condition `dynamodb.*.amazonaws.com`, which is the same in every partition, the China Regions included
 -   `cognito-idp:AdminGetUser` on the user pool, only with `--user-pool-id`
 
 It needs no `sns:DeleteTopic` and no `sns:Unsubscribe`, and you should not grant them.

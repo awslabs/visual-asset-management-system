@@ -26,6 +26,7 @@ import types
 from unittest.mock import MagicMock, patch
 
 import pytest
+from tests.handlers.osSemanticSearch.bulkWriteShim import route_bulk_to_single_document_calls
 
 # Env vars the indexers read at import time; SSM is stubbed in the fixtures below.
 os.environ.setdefault("ASSET_STORAGE_TABLE_NAME", "test-asset-table")
@@ -95,7 +96,7 @@ def _load_indexer(module_name):
 
 def _captured_index_body(module, index_callable, document):
     """Run the module's index call against a stub OpenSearch client and return the body."""
-    client = MagicMock()
+    client = route_bulk_to_single_document_calls(MagicMock())
     manager = MagicMock()
     manager.is_available.return_value = True
     manager.get_client.return_value = client

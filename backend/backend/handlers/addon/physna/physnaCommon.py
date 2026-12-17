@@ -417,7 +417,11 @@ def _invalidate_secret_cache() -> None:
 
 
 def _http_post_token(client_id: str, client_secret: str):
-    """Perform the OAuth2 client-credentials POST and return the response."""
+    """Perform the OAuth2 client-credentials POST and return the response.
+
+    A redirect is not followed: a 3xx comes back as the response, which
+    ``_ensure_token`` treats as a failed token request.
+    """
     basic = base64.b64encode(f"{client_id}:{client_secret}".encode("utf-8")).decode("utf-8")
     return _get_http_pool().request(
         "POST",
@@ -427,15 +431,18 @@ def _http_post_token(client_id: str, client_secret: str):
             "Content-Type": "application/x-www-form-urlencoded",
         },
         body="grant_type=client_credentials",
+        redirect=False,
     )
 
 
 def _http_request(method: str, url: str, **kwargs):
     """Thin wrapper around the module-level urllib3 pool.
 
-    Split out so tests can monkeypatch a single seam.
+    Split out so tests can monkeypatch a single seam. Redirects are not
+    followed: a 3xx is an answer for ``PhysnaClient.request`` to classify, not
+    a hop to another location.
     """
-    return _get_http_pool().request(method, url, **kwargs)
+    return _get_http_pool().request(method, url, redirect=False, **kwargs)
 
 
 def _reset_client_state_for_tests() -> None:
@@ -456,6 +463,8 @@ class PhysnaClient:
         buffer, (c) a 401 comes back from any API call.
       - On 401 we retry exactly once after refreshing. A second 401 raises
         ``PhysnaAuthError``.
+
+    Redirects are not followed; a 3xx raises ``PhysnaApiError`` at once.
     """
 
     # Refresh a bit early so we never serve an expired token.
@@ -525,6 +534,11 @@ class PhysnaClient:
                 # nosemgrep: arbitrary-sleep
                 time.sleep(min(2 ** attempt, 10))
                 continue
+
+            if 300 <= response.status < 400:
+                raise PhysnaApiError(
+                    f"Physna {method} returned a redirect (HTTP {response.status}); not followed"
+                )
 
             if response.status == 401:
                 if attempted_refresh:

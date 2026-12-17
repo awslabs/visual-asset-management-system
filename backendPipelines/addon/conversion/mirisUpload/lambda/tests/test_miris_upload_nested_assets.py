@@ -1,9 +1,9 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
-"""Another asset stored inside the asset's location keeps its files: vamsExecute looks the nested
-locations up in the location index once and writes them to an object under the run's auxiliary
-path; the gate and the container read them from there, and only the object's URI travels through
-openPipeline, constructPipeline and the job's command."""
+"""Another asset stored inside the asset's location keeps its files: vamsExecute reads the nested
+locations from the step's manifest (`assetNestedLocations`, which VAMS writes) and writes them to an
+object under the run's auxiliary path; the gate and the container read them from there, and only the
+object's URI travels through openPipeline, constructPipeline and the job's command."""
 import importlib
 import json
 import os
@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from miris_upload_fakes import FakeS3
+from miris_upload_fakes import FakeS3, input_asset, patch_inputs
 
 pytestmark = pytest.mark.unit
 
@@ -25,83 +25,56 @@ NESTED_KEY = "pipelines/miris-upload/nested-locations/exec-aaaa1111.json"
 NESTED = "s3://vams-aux-bucket/" + NESTED_KEY
 
 
-class IndexTable:
-    """An asset table whose location index answers with `rows`, `page_size` rows per page."""
-
-    def __init__(self, rows, page_size=2):
-        self.rows, self.page_size, self.queries = rows, page_size, []
-
-    def query(self, **kwargs):
-        self.queries.append(kwargs)
-        start = int((kwargs.get("ExclusiveStartKey") or {}).get("i", 0))
-        page = self.rows[start:start + self.page_size]
-        result = {"Items": page}
-        if start + self.page_size < len(self.rows):
-            result["LastEvaluatedKey"] = {"i": start + self.page_size}
-        return result
+def _manifest(locations, bucket="b", root=ROOT):
+    """A step manifest whose `assetNestedLocations` record for `root` in `bucket` lists `locations`
+    (no record when `locations` is [])."""
+    records = [{"bucket": bucket, "assetRootS3Key": root, "locations": locations}] if locations != [] else []
+    return {"inputAssets": [input_asset()], "assetNestedLocations": records}
 
 
-def _row(location, asset_id="n1", database_id="db1"):
-    return {"databaseId": database_id, "assetId": asset_id, "locationBucket": "b", "locationKey": location}
+# --- the manifest record and the rule ---------------------------------------------------------
 
 
-# --- the lookup and the rule ------------------------------------------------------------------
-
-
-def test_the_lookup_reads_the_location_index_under_the_asset_root_across_pages():
+def test_the_lookup_takes_the_record_of_the_asset_root_from_the_manifest():
     import assetNesting
 
-    table = IndexTable([
-        _row(ROOT, asset_id="a1"),                       # the asset itself
-        _row(ROOT, asset_id="same-place"),               # another asset at the same location
-        _row(f"{ROOT}parts/", asset_id="n1"),            # a nested folder asset
-        _row(f"{ROOT}scans/scan.e57", asset_id="n2"),    # a nested single-file asset
-        _row(f"{ROOT}parts/bolt/", asset_id="n3", database_id="db2"),
-    ])
+    manifest = {"assetNestedLocations": [
+        {"bucket": "other", "assetRootS3Key": ROOT, "locations": ["x/"]},
+        {"bucket": "b", "assetRootS3Key": "vams/data/a2/", "locations": ["vams/data/a2/y/"]},
+        {"bucket": "b", "assetRootS3Key": ROOT,
+         "locations": [f"{ROOT}scans/scan.e57", f"{ROOT}parts/", f"/{ROOT}parts/bolt/"]},
+    ]}
 
-    nested = assetNesting.nested_locations(table, "b", ROOT, "db1", "a1")
+    nested = assetNesting.nested_locations_of_root(manifest, "b", ROOT)
 
     assert nested == [f"{ROOT}parts/", f"{ROOT}parts/bolt/", f"{ROOT}scans/scan.e57"]
-    first = table.queries[0]
-    assert first["IndexName"] == "AssetLocationGSI"
-    assert first["KeyConditionExpression"] == "locationBucket = :bucket AND begins_with(locationKey, :root)"
-    assert first["ExpressionAttributeValues"] == {":bucket": "b", ":root": ROOT}
-    assert len(table.queries) == 3
+    # The root matches in its stored form, with or without a leading '/'.
+    assert assetNesting.nested_locations_of_root(manifest, "b", "/" + ROOT) == nested
 
 
-
-class EndlessIndex(IndexTable):
-    """A location index that always reports a further page."""
-
-    def query(self, **kwargs):
-        self.queries.append(kwargs)
-        return {"Items": [], "LastEvaluatedKey": {"i": len(self.queries)}}
-
-
-def test_the_walk_stops_only_when_a_page_has_no_last_evaluated_key():
+def test_a_root_without_a_record_has_none_nested():
     import assetNesting
 
-    class EmptyKeyThenDone(IndexTable):
-        def query(self, **kwargs):
-            self.queries.append(kwargs)
-            if len(self.queries) == 1:
-                return {"Items": [_row(f"{ROOT}a/")], "LastEvaluatedKey": {}}
-            return {"Items": [_row(f"{ROOT}b/", asset_id="n2")]}
-
-    table = EmptyKeyThenDone([])
-    assert assetNesting.nested_locations(table, "b", ROOT, "db1", "a1") == [f"{ROOT}a/", f"{ROOT}b/"]
-    assert len(table.queries) == 2
+    assert assetNesting.nested_locations_of_root({"assetNestedLocations": []}, "b", ROOT) == []
 
 
-def test_a_walk_past_the_page_limit_fails_instead_of_returning_part_of_the_list():
+@pytest.mark.parametrize("manifest, bucket, root", [
+    ({}, "b", ROOT),
+    ({"assetNestedLocations": None}, "b", ROOT),
+    ({"assetNestedLocations": [{"bucket": "b", "assetRootS3Key": ROOT, "locations": None}]}, "b", ROOT),
+    ({"assetNestedLocations": [{"bucket": "b", "assetRootS3Key": ROOT, "locations": [1]}]}, "b", ROOT),
+    ({"assetNestedLocations": []}, "", ROOT),
+    ({"assetNestedLocations": []}, "b", ""),
+    (None, "b", ROOT),
+], ids=["no-field", "field-null", "locations-null", "not-locations", "no-bucket", "no-root", "no-manifest"])
+def test_locations_the_manifest_does_not_give_fail_instead_of_returning_none(manifest, bucket, root):
     import assetNesting
 
-    table = EndlessIndex([])
     with pytest.raises(Exception) as raised:
-        assetNesting.nested_locations(table, "b", ROOT, "db1", "a1")
+        assetNesting.nested_locations_of_root(manifest, bucket, root)
 
-    assert len(table.queries) == assetNesting.MAX_NESTED_LOCATION_PAGES == 50
-    assert "nested" in str(raised.value) and "Miris" in str(raised.value)
+    assert "could not list the assets stored inside" in str(raised.value)
+    assert len(str(raised.value)) <= 256
 
 
 def test_no_nested_location_writes_no_object():
@@ -226,7 +199,6 @@ class FakeS3Copy(FakeS3):
 def handler(monkeypatch):
     monkeypatch.setenv("OPEN_PIPELINE_FUNCTION_NAME", "open-fn")
     monkeypatch.setenv("MIRIS_UPLOAD_GATE_FUNCTION_NAME", "gate-fn")
-    monkeypatch.setenv("ASSET_STORAGE_TABLE_NAME", "asset-table")
     import vamsExecuteMirisUpload
     return importlib.reload(vamsExecuteMirisUpload)
 
@@ -239,18 +211,15 @@ def _resolved(aux=AUX):
         "outputS3AssetMetadataPath": "", "inputOutputS3AssetAuxiliaryFilesPath": aux,
         "inputMetadataS3Location": "", "inputConfigurationS3Location": "s3://b/cfg.json",
         "orchestrationEventPrefix": "", "manifestUsed": True, "inputVersionId": "",
-        "inputFiles": [{"assetId": "a1", "bucket": "b", "assetRootS3Key": ROOT}],
+        "inputFiles": [{"assetId": "a1", "bucket": "b", "assetRootS3Key": ROOT, "assetRootBucket": "b"}],
     }
 
 
-def _execute(handler, index_rows, page_size=100_000, aux=AUX):
-    table = IndexTable(index_rows, page_size=page_size)
-    table.get_item = MagicMock(return_value={"Item": {"assetName": "Pump", "isDistributable": True}})
+def _execute(handler, locations, aux=AUX):
     gate_reply = {"StatusCode": 200, "Payload": MagicMock(
         read=lambda: json.dumps({"gate": "proceed", "claimFingerprint": "f" * 64}).encode())}
     s3 = FakeS3()
-    with patch.object(handler.manifestHelper, "resolve_pipeline_inputs", return_value=_resolved(aux)), \
-         patch.object(handler, "_asset_table", return_value=table), \
+    with patch_inputs(handler, _resolved(aux), _manifest(locations)), \
          patch.object(handler, "s3_client", s3), \
          patch.object(handler, "sfn_client") as sfn, \
          patch.object(handler, "lambda_client") as lc:
@@ -266,7 +235,7 @@ def _execute(handler, index_rows, page_size=100_000, aux=AUX):
 def test_vams_execute_writes_the_nested_locations_and_hands_on_only_their_uri(handler):
     import assetNesting
 
-    response, gate_body, open_payload, _, s3 = _execute(handler, [_row(f"{ROOT}parts/")])
+    response, gate_body, open_payload, _, s3 = _execute(handler, [f"{ROOT}parts/"])
 
     assert response["statusCode"] == 200
     uri = NESTED
@@ -280,7 +249,7 @@ def test_a_workflow_job_name_does_not_move_the_nested_locations_object(handler):
     import assetNesting
 
     custom = "s3://vams-aux-bucket/pipelines/miris-upload-nightly/exec-aaaa1111/"
-    response, gate_body, open_payload, _, s3 = _execute(handler, [_row(f"{ROOT}parts/")], aux=custom)
+    response, gate_body, open_payload, _, s3 = _execute(handler, [f"{ROOT}parts/"], aux=custom)
 
     assert response["statusCode"] == 200
     assert gate_body["nestedLocationsS3Uri"] == NESTED == open_payload["nestedLocationsS3Uri"]
@@ -294,25 +263,21 @@ def test_an_asset_with_no_nested_asset_hands_on_no_uri_and_writes_nothing(handle
 
 
 def test_many_nested_locations_keep_the_payloads_small(handler):
-    rows = [_row(f"{ROOT}parts/subassembly-{i:05d}/", asset_id=f"n{i}") for i in range(5000)]
+    locations = [f"{ROOT}parts/subassembly-{i:05d}/" for i in range(2000)]
 
-    _, gate_body, open_payload, _, _ = _execute(handler, rows)
+    _, gate_body, open_payload, _, _ = _execute(handler, locations)
 
     assert len(json.dumps(open_payload)) < 4096 and len(json.dumps(gate_body)) < 4096
 
 
-def test_an_unfinished_index_walk_fails_the_run_before_the_gate_claims(handler, monkeypatch):
-    import assetNesting
-
-    monkeypatch.setattr(assetNesting, "MAX_NESTED_LOCATION_PAGES", 2)
-    rows = [_row(f"{ROOT}p{i}/", asset_id=f"n{i}") for i in range(10)]
-
-    response, gate_body, _, sfn, _ = _execute(handler, rows, page_size=3)
+def test_locations_vams_could_not_list_fail_the_run_before_the_gate_claims(handler):
+    response, gate_body, _, sfn, s3 = _execute(handler, None)
 
     assert response["statusCode"] == 500
     assert gate_body is None
+    assert s3.objects == {}
     cause = sfn.send_task_failure.call_args.kwargs["cause"]
-    assert "nested" in cause and "Miris" in cause
+    assert "could not list the assets stored inside" in cause and "Miris" in cause
 
 
 # --- openPipeline and constructPipeline -------------------------------------------------------
