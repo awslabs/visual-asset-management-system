@@ -319,6 +319,20 @@ The job reads the asset bucket and writes only under the run's `output/` folders
 
 AWS Batch cannot request GPU memory, so the `instanceTypes` list is the only control over which GPU a job lands on.
 
+### Measured Figures
+
+These figures were measured on a test deployment in the `us-east-1` Region with `useCodeBuild: true`, a global VPC and a plumbing-test weights file. They show the order of magnitude to plan for. They are not performance guarantees, and they say nothing about detection quality.
+
+| Figure                           | Measured value                                                                                       | Notes                                                                                                                   |
+| :------------------------------- | :--------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
+| Image build                      | 32.5 minutes                                                                                         | One AWS CodeBuild build on the `BUILD_GENERAL1_XLARGE` compute type                                                     |
+| Image size                       | 5,352,128,479 bytes (about 5.0 GiB), compressed                                                      | As stored in Amazon ECR                                                                                                 |
+| First run on a cold GPU instance | 7.5 minutes, from the start of the execution to its end                                              | A 170,000-point PLY file. Includes the cold start of the GPU instance                                                   |
+| Time in the container            | About 12 seconds in both succeeded jobs, from the container's first log line to the success callback | The same 170,000-point PLY file. About 11.5 seconds pass before the model finishes loading and about 0.5 seconds follow |
+| GPU spike                        | 0.35 seconds and 528 MiB of peak GPU memory for 1,000,000 synthetic points on an NVIDIA A10G         | A stand-alone spike on a test instance, not a pipeline run                                                              |
+
+Both succeeded jobs waited about 5 minutes and about 7 minutes (298 and 434 seconds) in the AWS Batch queue for a GPU instance to start, so these figures include no warm run. The warm run time, the split of the container time between the download and the inference, and the GPU instance type that served each job are not measured. The container image holds these stack versions: PyTorch 2.13.0 with CUDA 12.9 (`2.13.0+cu129`), MMEngine 0.10.7, MMCV 2.1.0, MMDetection 3.2.0, MMDetection3D 1.4.0 and MinkowskiEngine 0.5.4.
+
 ## Failed and Refused Runs
 
 A refused file or a failed run ends the VAMS execution as failed, with the reason as the error text. The container reports the failure with the name `Pipeline Failure` and a cause that starts with `[exit <code>]`, because AWS Step Functions rejects a failure whose name is long. The container exits with one of these codes, which also appear in the container log:
@@ -335,6 +349,23 @@ A refused file or a failed run ends the VAMS execution as failed, with the reaso
 | 17        | The class list is missing from the weights file, or the weights do not fit the detection head | Re-export the weights from the trainer                                      |
 | 143       | The job was stopped (SIGTERM) before it finished                                              | Run the pipeline again                                                      |
 | 1         | Any other error. The failure text names the exception class                                   | Read the container log                                                      |
+
+### Messages You See
+
+A run that is refused before any GPU starts ends as failed with the error name `PointCloudLabelingRefused` and a message for the person who launched it. A refusal starts no AWS Batch job and incurs no GPU cost. These cases were reproduced on a test deployment.
+
+| Case                                                      | What you see                                                                                                                                                                         | Fix                                                                 |
+| :-------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| An input with an extension other than the four listed     | The workflow does not start. The execute API refuses the file because of the workflow's input-file filters                                                                           | Use a `.e57`, `.las`, `.laz` or `.ply` file                         |
+| No weights configured and the opt-in is off               | `No detection weights are configured for architecture 'fcaf3d_scannet', so the run was not started.` The message then names both remedies: set a weights entry, or enable the opt-in | Ask your deployment administrator to configure weights              |
+| A weights, path or location key in the template body      | `The run option '<key>' is not allowed. Weights, paths and locations are set by the deployment administrator, not by a run.`                                                         | Remove the key. Weights come only from the deployment configuration |
+| A run option outside its range, such as `CONFIDENCE` of 2 | `confidence must be a number from 0 to 1, not 2.`                                                                                                                                    | Use a value inside the range in [Run Options](#run-options)         |
+| An input over the size limit                              | `The input file is <size> bytes, which is over this deployment's limit of <limit> bytes. Ask your deployment administrator to raise maxInputFileBytes, or use a smaller file.`       | Use a smaller file, or raise `maxInputFileBytes`                    |
+
+Two failures happen inside the container, after a GPU instance starts. Both end the execution as failed with `Pipeline Failure` and a cause that starts with the exit code:
+
+-   **Wrong SHA-256 (`[exit 16]`).** The SHA-256 of the weights file in Amazon S3 differs from the `sha256` in the configuration. The container stops before it loads the file.
+-   **Content does not match the extension (`[exit 13]`).** The file is not valid in the format its extension names, for example a text file renamed to `.ply`.
 
 A mismatch between the weights and the model fails the run. The pipeline refuses any missing, unexpected or mismatched layer, so a randomly initialised head cannot produce a result.
 
