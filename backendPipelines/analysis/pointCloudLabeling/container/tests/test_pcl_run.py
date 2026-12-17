@@ -498,3 +498,133 @@ def test_an_unsupported_extension_message_shows_only_a_short_clean_extension():
     with pytest.raises(pcl("errors").InputFormatError) as caught:
         ingest.input_extension("a/b.x\nyz" + "q" * 100)
     assert "\n" not in caught.value.message and len(caught.value.message) < 150
+
+
+# -- tiled route: progress and early refusal --------------------------------------------------------
+
+def _tiled(job, up, tiles, seconds, limit="7200"):
+    up.plan = (True, [0, 0, 0], [1, 1, 1])
+    up.tiles = tiles
+    up.tile_seconds = seconds
+    if limit is not None:
+        job.environ["PCL_ATTEMPT_TIMEOUT_SECONDS"] = limit
+
+
+def test_a_small_tile_plan_logs_the_count_and_every_tile(job, up, caplog):
+    caplog.set_level("INFO")
+    _tiled(job, up, 4, 10)
+    assert job.run() == 0
+    assert "Tile plan: 4 tiles" in caplog.text
+    for done in range(1, 5):
+        assert f"Tile progress: {done} of 4 tiles done, {done * 10} s elapsed." in caplog.text
+
+
+def test_a_large_tile_plan_logs_at_most_one_line_a_minute_and_the_last_tile(job, up, caplog):
+    caplog.set_level("INFO")
+    _tiled(job, up, 200, 5)
+    assert job.run() == 0
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Tile progress")]
+    assert 1 < len(lines) <= 200 * 5 // 60 + 2
+    assert lines[-1].startswith("Tile progress: 200 of 200 tiles done")
+
+
+def test_a_run_that_cannot_finish_is_refused_early_with_exit_18(job, up):
+    # 1,204 tiles at 6 s each need 7,224 s; the job has 7,200 s. The run stops after the timed tiles.
+    _tiled(job, up, 1204, 6)
+    assert job.run() == 18
+    cause = _cause(job)
+    assert "scan.laz" in cause and "covers too much area for one run" in cause and "1204 tiles" in cause
+    assert "Crop or split" in cause and "/tmp" not in cause and "assets/asset1" not in cause
+    assert up.clock.now < 120  # refused after a few tiles, not after the whole plan
+    assert not job.sfn.successes and job.sfn.failures[0]["error"] == "Pipeline Failure"
+
+
+def test_a_dense_scan_with_few_tiles_is_not_refused(job, up):
+    _tiled(job, up, 9, 120)
+    assert job.run() == 0
+
+
+def test_a_plan_that_cannot_fit_even_at_one_second_a_tile_is_refused_before_any_tile(job, up):
+    _tiled(job, up, 8000, 1)
+    assert job.run() == 18
+    assert up.clock.now == 0
+    assert "at least" in _cause(job)
+
+
+def test_a_slowdown_part_way_through_is_refused(job, up):
+    _tiled(job, up, 1000, 2)
+    original = up.state_clock_advance = up.clock.advance
+    count = {"n": 0}
+
+    def slowing(seconds):
+        count["n"] += 1
+        original(seconds if count["n"] < 100 else 30)
+
+    up.clock.advance = slowing
+    assert job.run() == 18
+    assert count["n"] < 200
+
+
+def test_without_a_known_time_limit_progress_is_logged_and_nothing_is_refused(job, up, caplog):
+    caplog.set_level("INFO")
+    _tiled(job, up, 1204, 6, limit=None)
+    assert job.run() == 0
+    assert "time limit is unknown" in caplog.text
+
+
+def test_a_bad_time_limit_is_treated_as_unknown(job, up):
+    for bad in ("", "abc", "-5", "0", "nan"):
+        _tiled(job, up, 1204, 6, limit=bad)
+        up.clock.now = 0
+        assert job.run() == 0, bad
+
+
+def test_the_whole_route_does_not_use_the_tile_guard(job, up, caplog):
+    caplog.set_level("INFO")
+    job.environ["PCL_ATTEMPT_TIMEOUT_SECONDS"] = "10"
+    assert job.run() == 0
+    assert "Tile plan" not in caplog.text and "Tile progress" not in caplog.text
+
+
+def test_the_plan_wrapper_is_removed_after_the_run(job, up):
+    original = up.state_streaming = sys.modules["pointcloud_detect.streaming"].plan_tile_extents
+    _tiled(job, up, 4, 1)
+    assert job.run() == 0
+    assert sys.modules["pointcloud_detect.streaming"].plan_tile_extents is original
+
+
+def test_progress_lines_carry_no_path_and_no_token(job, up, caplog):
+    caplog.set_level("DEBUG")
+    _tiled(job, up, 4, 1)
+    assert job.run() == 0
+    lines = " ".join(r.getMessage() for r in caplog.records if r.getMessage().startswith("Tile "))
+    assert "/tmp" not in lines and "/" not in lines and TOKEN not in lines
+
+
+def test_the_time_limit_message_for_sigterm_names_the_limit(up):
+    sfn = stubs.FakeSfn()
+    reporter = pcl("report").Reporter(TOKEN, None, sfn_factory=lambda: sfn)
+    handler = reporter.install_sigterm_handler()
+    try:
+        with pytest.raises(SystemExit):
+            handler(signal.SIGTERM, None)
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    assert "time limit" in sfn.failures[-1]["cause"] and "crop or split" in sfn.failures[-1]["cause"]
+
+
+def test_an_input_too_large_message_gives_advice_a_user_can_follow(job, up):
+    up.plan_error = ValueError("x is 99 bytes, more than tiling.memory_budget_gb allows")
+    assert job.run() == 14
+    cause = _cause(job)
+    assert "Convert it to LAS, LAZ or E57" in cause and "raise" not in cause.lower()
+
+
+def test_the_tile_planner_exists_in_the_pinned_upstream_tree_when_present(container_dir):
+    source_root = os.environ.get("PCL_UPSTREAM_SRC") or os.path.join(container_dir, "src")
+    streaming = os.path.join(source_root, "pointcloud_detect", "streaming.py")
+    if not os.path.exists(streaming):
+        pytest.skip("the upstream tree is not synced here")
+    tree = ast.parse(open(streaming, encoding="utf-8").read())
+    functions = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
+    assert {"plan_tile_extents", "stream_tiles"} <= functions

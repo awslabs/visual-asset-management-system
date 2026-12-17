@@ -14,9 +14,10 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 
-from . import ingest, preflight, weights as weights_module
+from . import ingest, preflight, tiles, weights as weights_module
 from .definition import PipelineDefinition, build_definition, params_from_argv
 from .errors import (EXIT_OK, UPSTREAM_MESSAGE, DefinitionError, PclError, UpstreamContractError,
                      classify_exception)
@@ -30,13 +31,14 @@ WORK_ROOT = "/tmp"
 __all__ = ["PipelineDefinition", "run", "main", "self_check"]
 
 
-def run(params, work_root=WORK_ROOT, environ=None, s3=None, reporter=None):
+def run(params, work_root=WORK_ROOT, environ=None, s3=None, reporter=None, clock=time.monotonic):
     """Run one labeling job from the launch parameters and return the process exit code.
 
     The parameters are the definition document. The job name is logged at entry; the definition itself and
     its task token are never logged.
     """
     environ = os.environ if environ is None else environ
+    started_at = clock()
     definition = PipelineDefinition.from_params(params)
     logger.info(f"Point cloud labeling job: {definition.jobName}")
     stage = definition.stages.pop(0) if definition.stages else None
@@ -53,7 +55,7 @@ def run(params, work_root=WORK_ROOT, environ=None, s3=None, reporter=None):
             reporter = Reporter(token, s3, launch.results_bucket, launch.results_dir)
         reporter.install_sigterm_handler()
         work_dir = tempfile.mkdtemp(prefix="pcl-", dir=work_root)
-        _execute(launch, work_dir, s3, reporter, environ)
+        _execute(launch, work_dir, s3, reporter, environ, clock, started_at)
         reporter.success()
         return EXIT_OK
     except Exception as exc:
@@ -69,7 +71,7 @@ def run(params, work_root=WORK_ROOT, environ=None, s3=None, reporter=None):
             shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def _execute(launch, work_dir, s3, reporter, environ):
+def _execute(launch, work_dir, s3, reporter, environ, clock, started_at):
     options = launch.options
     if options.dropped_reserved or options.dropped_unknown:
         logger.warning("Run option keys dropped: reserved %s, unknown %s",
@@ -114,10 +116,19 @@ def _execute(launch, work_dir, s3, reporter, environ):
         logger.info("Tiled route: the point cap is not passed to the detector.")
     header_count = ingest.header_point_count(input_path)
 
+    guard = None
+    if route == ingest.ROUTE_STREAMING:
+        guard = tiles.TileGuard(tiles.parse_limit_seconds(environ), launch.input_key, clock=clock,
+                                started_at=started_at)
     holder = BackendHolder()
-    factory = make_factory(weights, holder=holder)
+    factory = make_factory(weights, holder=holder, guard=guard)
     with installed_factory(pipeline_module, factory), ingest.CountingHooks(pipeline_module) as hooks:
-        result = pipeline_module.run_pipeline(input_path, config)
+        if guard is None:
+            result = pipeline_module.run_pipeline(input_path, config)
+        else:
+            streaming_module = importlib.import_module("pointcloud_detect.streaming")
+            with tiles.PlanHook(streaming_module, guard):
+                result = pipeline_module.run_pipeline(input_path, config)
     if result.segmentation is not None:
         raise PclError("The detector returned a segmentation although segmentation is off.",
                        error_name="SegmentationProduced")
@@ -183,8 +194,10 @@ def self_check(work_root=WORK_ROOT):
         pipeline_module = importlib.import_module("pointcloud_detect.pipeline")
         config_module = importlib.import_module("pointcloud_detect.config")
         mmdet3d_module = importlib.import_module("pointcloud_detect.backends.mmdet3d")
+        streaming_module = importlib.import_module("pointcloud_detect.streaming")
         for module, attribute in ((pipeline_module, "create_detection_backend"), (pipeline_module, "_plan_ingest"),
-                                  (pipeline_module, "run_pipeline"), (mmdet3d_module, "MMDet3DDetectionBackend"),
+                                  (pipeline_module, "run_pipeline"), (streaming_module, "plan_tile_extents"),
+                                  (mmdet3d_module, "MMDet3DDetectionBackend"),
                                   (mmdet3d_module, "_find_mmdet3d_configs_dir"),
                                   (config_module, "PipelineConfig")):
             if not hasattr(module, attribute):

@@ -53,6 +53,8 @@ import {
  * duration is shorter than the state bound, so the container's own failure path reports first.
  */
 export const POINT_CLOUD_LABELING_BATCH_ATTEMPT_DURATION = Duration.hours(2);
+/** Environment variable that carries the attempt duration, in seconds, into the container. */
+export const POINT_CLOUD_LABELING_ATTEMPT_SECONDS_ENV = "PCL_ATTEMPT_TIMEOUT_SECONDS";
 export const POINT_CLOUD_LABELING_STATE_MACHINE_TIMEOUT = Duration.hours(3);
 export const POINT_CLOUD_LABELING_BATCH_STATE_TIMEOUT =
     POINT_CLOUD_LABELING_STATE_MACHINE_TIMEOUT.minus(Duration.minutes(15));
@@ -279,8 +281,15 @@ export class PointCloudLabelingConstruct extends Construct {
                 timeoutSeconds: POINT_CLOUD_LABELING_BATCH_ATTEMPT_DURATION.toSeconds(),
                 instanceTypes: [...pcl.instanceTypes],
                 maxVCpus: pcl.maxVCpus,
-                // Runtime variables are passed through Step Functions containerOverrides.
-                additionalEnvironmentVariables: [],
+                // Runtime variables are passed through Step Functions containerOverrides. The attempt
+                // duration is also handed to the container so a run that cannot finish in it is
+                // refused early, with a message, instead of ending at the Batch timeout (exit 143).
+                additionalEnvironmentVariables: [
+                    {
+                        name: POINT_CLOUD_LABELING_ATTEMPT_SECONDS_ENV,
+                        value: POINT_CLOUD_LABELING_BATCH_ATTEMPT_DURATION.toSeconds().toString(),
+                    },
+                ],
             }
         );
 

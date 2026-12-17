@@ -70,9 +70,10 @@ def compare_state_dicts(model_state, file_state):
 class VamsDetectionBackend(MMDet3DDetectionBackend):
     """The upstream MMDetection3D detection backend with a ``load_model`` that matches the weights file."""
 
-    def __init__(self, device="auto", weights=None):
+    def __init__(self, device="auto", weights=None, guard=None):
         super().__init__(device=device)
         self._weights = weights
+        self._guard = guard
         self._model_key = None
 
     @property
@@ -93,6 +94,8 @@ class VamsDetectionBackend(MMDet3DDetectionBackend):
     def detect(self, tile):
         """The upstream detections, each with its centre at the middle of the box."""
         detections = super().detect(tile)
+        if self._guard is not None:
+            self._guard.tile_done()
         if TENSOR_BOX_CENTER.get(self._model_key) == BOX_CENTER_BOTTOM:
             detections = [to_gravity_center(detection) for detection in detections]
         return detections
@@ -152,10 +155,11 @@ def _build_model(init_model, model_config, device):
 class BackendLoadOptions:
     model_config: object
     device: str
+    guard: object = None
 
 
 def _load_mmdetection3d(weights, options):
-    backend = VamsDetectionBackend(device=options.device, weights=weights)
+    backend = VamsDetectionBackend(device=options.device, weights=weights, guard=options.guard)
     backend.load_model(options.model_config)
     return backend
 
@@ -198,7 +202,7 @@ class BackendHolder:
         self.backend = None
 
 
-def make_factory(weights, backend_name="mmdetection3d", holder=None):
+def make_factory(weights, backend_name="mmdetection3d", holder=None, guard=None):
     """A replacement for ``pointcloud_detect.pipeline.create_detection_backend``.
 
     It builds and loads the VAMS backend for the weights of this run. It does not catch ImportError and
@@ -207,7 +211,7 @@ def make_factory(weights, backend_name="mmdetection3d", holder=None):
     spec = BACKENDS[backend_name]
 
     def vams_create_backend(config, device="auto"):
-        backend = spec.load(weights, BackendLoadOptions(model_config=config, device=device))
+        backend = spec.load(weights, BackendLoadOptions(model_config=config, device=device, guard=guard))
         if holder is not None:
             holder.backend = backend
         return backend

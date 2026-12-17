@@ -67,6 +67,22 @@ has one, `outputFiles`, `outputMetadata`, `outputResults`, `temporaryFiles`), `i
 `false`), `weights` (or `null` under the non-commercial opt-in), `allowNonCommercial`, `maxInputFileBytes` and
 the metadata and configuration locations and the task token.
 
+## Tiled scans: progress and early refusal
+
+A LAS, LAZ or E57 file above the 16 GB memory budget is processed in tiles, and its run time follows the
+tile count, which follows the area covered, not the point count. `container/src/vams_pointcloud_labeling/tiles.py`
+wraps the upstream tile planner and the VAMS backend's `detect` call:
+
+-   The log gets `Tile plan: <n> tiles.` once the plan is known, then `Tile progress: <done> of <n> tiles done, <s> s elapsed.`
+    (every tile for a plan of up to 50 tiles, otherwise at most one line a minute). No line holds a path.
+-   The time limit is the job definition's attempt duration, passed as `PCL_ATTEMPT_TIMEOUT_SECONDS` by the CDK
+    construct. Without it nothing is refused for length.
+-   The plan is refused before any tile when it needs more than 1 second per tile of the time left. After tile 6
+    the mean time of tiles 2 onward is projected over the tiles left, and the run is refused when that exceeds the
+    time left (limit, less elapsed, less 300 s). The check repeats after every tile.
+-   The refusal is exit 18 (`TilePlanTooLongError`): the file name, the tile count and what to do (crop or split the scan).
+-   Exit 143 reports that the job most likely reached its time limit.
+
 ## Tests
 
 ```bash

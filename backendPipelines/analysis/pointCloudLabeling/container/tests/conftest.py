@@ -134,7 +134,7 @@ class Job:
             stage["outputResults"]["objectDir"], sfn_factory=lambda: self.sfn)
         self.reporter = reporter
         self.code = main.run(copy.deepcopy(self.params), work_root=str(self.tmp_path), environ=self.environ, s3=s3,
-                             reporter=reporter)
+                             reporter=reporter, clock=self.up.clock)
         return self.code
 
     def output(self, bucket, key):

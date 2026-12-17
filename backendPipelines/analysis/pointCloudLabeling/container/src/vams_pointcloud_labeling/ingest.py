@@ -57,12 +57,13 @@ def check_size_and_disk(size, max_input_bytes, work_dir, disk_usage=shutil.disk_
     """Refuse an input larger than the deployer's ceiling or than the free disk can hold (exit 14)."""
     if size > max_input_bytes:
         raise InputTooLargeError(
-            f"The input is {size} bytes, more than the {max_input_bytes} bytes this deployment allows.")
+            f"The input is {size} bytes, more than the {max_input_bytes} bytes this deployment allows. "
+            "Use a smaller file, or ask the deployment administrator to raise maxInputFileBytes.")
     free = disk_usage(work_dir).free
     needed = size * DISK_FACTOR + DISK_MARGIN_BYTES
     if free < needed:
         raise InputTooLargeError(
-            f"The input needs about {needed} bytes of free disk and the job has {free}.")
+            f"The input needs about {needed} bytes of free disk and the job has {free}. Use a smaller file.")
 
 
 def stage_name(extension):

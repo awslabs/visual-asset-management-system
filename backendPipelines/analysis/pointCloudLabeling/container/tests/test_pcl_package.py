@@ -162,7 +162,8 @@ def test_the_exit_codes_are_the_documented_set(up):
     errors = pcl("errors")
     assert (errors.EXIT_NO_WEIGHTS, errors.EXIT_WEIGHTS_NOT_PLAIN, errors.EXIT_GPU_RUNTIME,
             errors.EXIT_FORMAT_MISMATCH, errors.EXIT_INPUT_TOO_LARGE, errors.EXIT_OUT_OF_MEMORY,
-            errors.EXIT_WEIGHTS_SHA_MISMATCH, errors.EXIT_CLASS_META) == (10, 11, 12, 13, 14, 15, 16, 17)
+            errors.EXIT_WEIGHTS_SHA_MISMATCH, errors.EXIT_CLASS_META, errors.EXIT_TILE_PLAN_TOO_LONG) == (
+        10, 11, 12, 13, 14, 15, 16, 17, 18)
     assert errors.classify_exception(MemoryError()).exit_code == 15
     assert errors.classify_exception(ValueError("x")).exit_code == 1
     assert errors.classify_exception(FileNotFoundError("missing.pth")).exit_code == 1
