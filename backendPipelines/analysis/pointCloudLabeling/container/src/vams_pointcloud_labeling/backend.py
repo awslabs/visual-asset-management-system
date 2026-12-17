@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pointcloud_detect.backends import mmdet3d as upstream_mmdet3d
 from pointcloud_detect.backends.mmdet3d import MMDet3DDetectionBackend
 
-from .errors import ClassMetaError, UpstreamContractError
+from .errors import UPSTREAM_MESSAGE, ClassMetaError, UpstreamContractError
 from .weights import ORIGIN_OPTIN, WeightsInfo, has_url_scheme
 
 logger = logging.getLogger("vams_pointcloud_labeling")
@@ -106,7 +106,8 @@ class VamsDetectionBackend(MMDet3DDetectionBackend):
         model_key = config.detection.config
         info = upstream_mmdet3d.DETECTION_CONFIGS.get(model_key)
         if info is None:
-            raise UpstreamContractError(f"The detection config {model_key!r} is not known to the detector.")
+            logger.error("The detection config %r is not known to the detector.", model_key)
+            raise UpstreamContractError(UPSTREAM_MESSAGE)
         if has_url_scheme(str(config.detection.weights)):
             raise ClassMetaError("The weights location must be a local file.")
 
@@ -226,8 +227,8 @@ class installed_factory:
 
     def __enter__(self):
         if not hasattr(self._module, self.FACTORY_ATTRIBUTE):
-            raise UpstreamContractError(
-                f"The upstream pipeline module has no {self.FACTORY_ATTRIBUTE}; the pinned source changed.")
+            logger.error("The upstream pipeline module has no %s; the pinned source changed.", self.FACTORY_ATTRIBUTE)
+            raise UpstreamContractError(UPSTREAM_MESSAGE)
         self._original = getattr(self._module, self.FACTORY_ATTRIBUTE)
         setattr(self._module, self.FACTORY_ATTRIBUTE, self._factory)
         return self

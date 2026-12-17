@@ -26,6 +26,11 @@ NO_WEIGHTS_MESSAGE = (
     "together with acceptNonCommercialLicenseTerms."
 )
 
+UPSTREAM_MESSAGE = (
+    "The detector built into this deployment does not match the pipeline. Ask the deployment administrator "
+    "to rebuild the pipeline image."
+)
+
 EXPORT_HINT = (
     "Export the trained weights as model.pth, the file the upstream trainer writes with only tensors "
     "and plain containers, not an epoch_*.pth training checkpoint."
@@ -91,24 +96,65 @@ class ClassMetaError(PclError):
     exit_code = EXIT_CLASS_META
 
 
-def classify_exception(exc):
+FILE_NAME_LIMIT = 128
+_FILE_NAME_UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
+_CODE_SAFE = re.compile(r"^[A-Za-z0-9_.]{1,64}$")
+
+
+def display_file_name(key):
+    """The file name of an object key for a message: the last segment, no control characters, bounded."""
+    name = _FILE_NAME_UNSAFE.sub("", str(key or "").rsplit("/", 1)[-1])
+    return name[:FILE_NAME_LIMIT] or "the input file"
+
+
+def format_mismatch_message(input_name):
+    return (f"The content of {display_file_name(input_name)} does not match its file extension. "
+            "Check that the file is a valid point cloud of the type its extension names, then upload it again.")
+
+
+def unsupported_format_message(input_name):
+    return (f"The point cloud format of {display_file_name(input_name)} is not supported. "
+            "Supported: .e57, .las, .laz, .ply.")
+
+
+def input_too_large_message(input_name):
+    return (f"{display_file_name(input_name)} is too large for the detector to process within its memory "
+            "budget. Use a smaller file.")
+
+
+def classify_exception(exc, input_name=None):
     """The PclError an arbitrary exception stands for, or the exception itself when it is already one.
 
     An out-of-memory error from torch or the interpreter becomes exit 15, an import or shared-library
     failure becomes exit 12, an upstream format refusal becomes exit 13, and anything else is exit 1
-    with the exception class name in the text.
+    with the exception class name in the text. The text of an arbitrary exception is never copied into the
+    message: it can carry container paths, bucket names, object keys or upstream internals, and the log
+    keeps the traceback. ``input_name`` is the selected file's key or name, shown by its file name only.
     """
     if isinstance(exc, PclError):
         return exc
     name = type(exc).__name__
     text = str(exc)
     if isinstance(exc, MemoryError) or name == "OutOfMemoryError" or "out of memory" in text.lower():
-        return OutOfMemoryFailure(f"The run ran out of memory ({name}).", error_name=name)
+        return OutOfMemoryFailure(f"The run ran out of memory ({name}). Use a smaller file.", error_name=name)
     if isinstance(exc, (ImportError, OSError)) and _looks_like_runtime_failure(exc):
-        return GpuRuntimeError(f"The GPU runtime could not be loaded ({name}: {text[:300]}).", error_name=name)
-    if name in ("FormatMismatchError", "UnsupportedFormatError"):
-        return InputFormatError(text[:500], error_name=name)
-    return PclError(f"{name}: {text[:500]}", error_name=name)
+        return GpuRuntimeError(
+            f"The GPU runtime could not be loaded ({name}). Ask the deployment administrator to check the "
+            "pipeline image and the GPU compute environment.", error_name=name)
+    if name == "FormatMismatchError":
+        return InputFormatError(format_mismatch_message(input_name), error_name=name)
+    if name == "UnsupportedFormatError":
+        return InputFormatError(unsupported_format_message(input_name), error_name=name)
+    code = _client_error_code(exc)
+    detail = f"{name}, {code}" if code else name
+    return PclError(f"The run failed with an unexpected error ({detail}). The job log has the details.",
+                    error_name=name)
+
+
+def _client_error_code(exc):
+    response = getattr(exc, "response", None)
+    code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
+    return code if isinstance(code, str) and _CODE_SAFE.match(code) else ""
 
 
 def _looks_like_runtime_failure(exc):

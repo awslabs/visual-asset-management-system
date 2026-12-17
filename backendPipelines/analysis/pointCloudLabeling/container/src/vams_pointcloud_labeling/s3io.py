@@ -79,7 +79,7 @@ class S3Access:
                 close()
         expected = response.get("ContentLength")
         if expected is not None and int(expected) != written:
-            raise IOError(f"The download of s3://{bucket}/{key} ended after {written} of {expected} bytes")
+            raise IOError(f"A download ended after {written} of {expected} bytes")
         return {
             "sha256": digest.hexdigest(),
             "size": written,
