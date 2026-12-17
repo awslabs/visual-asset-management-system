@@ -98,7 +98,10 @@ class Reporter:
     def install_sigterm_handler(self):
         """On SIGTERM, report a failure and exit 143."""
         def handler(signum, frame):
-            self.failure(EXIT_SIGTERM, "Terminated", "The job was stopped before it finished.")
+            self.failure(EXIT_SIGTERM, "Terminated", (
+                "The job stopped before it finished. It most likely reached its time limit. A scan that covers "
+                "a large area can take longer than the limit: crop or split it into smaller parts, then run "
+                "the pipeline again."))
             raise SystemExit(EXIT_SIGTERM)
 
         signal.signal(signal.SIGTERM, handler)

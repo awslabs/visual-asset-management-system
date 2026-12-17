@@ -306,16 +306,17 @@ The job reads the asset bucket and writes only under the run's `output/` folders
 
 ## Limits and Sizing
 
-| Limit              | Value                                                                                                                                                                                       |
-| :----------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Input file formats | `.e57`, `.las`, `.laz`, `.ply`                                                                                                                                                              |
-| Input file size    | `maxInputFileBytes`, 16 GiB by default and at most 100 GiB, refused before the download                                                                                                     |
-| Job resources      | One GPU, 4 vCPU and 28,000 MiB of memory per job                                                                                                                                            |
-| GPU instance types | One-GPU instances only: NVIDIA L40S (`g6e`), A10G (`g5`) and L4 (`g6`) by default. The 16 GB `g4dn` family is not in the default list, because the model may not fit in 16 GB of GPU memory |
-| Point cap          | `MAX_POINTS`, at most 50,000,000 points, on the in-memory route. Streaming scenes ignore the cap, and the sidecar records which route ran                                                   |
-| PLY files          | A PLY file above the memory budget is refused. LAS, LAZ and E57 files above it are processed in tiles                                                                                       |
-| Run time           | An AWS Batch attempt is limited to 2 hours. The state machine, which counts the time a job waits in the AWS Batch queue, ends after 3 hours, and the workflow task after 4 hours            |
-| CPU                | No CPU path ships. The container requires CUDA and fails fast without it                                                                                                                    |
+| Limit              | Value                                                                                                                                                                                                |
+| :----------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Input file formats | `.e57`, `.las`, `.laz`, `.ply`                                                                                                                                                                       |
+| Input file size    | `maxInputFileBytes`, 16 GiB by default and at most 100 GiB, refused before the download                                                                                                              |
+| Job resources      | One GPU, 4 vCPU and 28,000 MiB of memory per job                                                                                                                                                     |
+| GPU instance types | One-GPU instances only: NVIDIA L40S (`g6e`), A10G (`g5`) and L4 (`g6`) by default. The 16 GB `g4dn` family is not in the default list, because the model may not fit in 16 GB of GPU memory          |
+| Point cap          | `MAX_POINTS`, at most 50,000,000 points, on the in-memory route. Streaming scenes ignore the cap, and the sidecar records which route ran                                                            |
+| PLY files          | A PLY file above the 16 GB memory budget is refused. LAS, LAZ and E57 files above it are processed in tiles. Convert a large PLY file to LAS, LAZ or E57                                             |
+| Tiled scans        | The run time of a tiled scan follows the number of tiles, which follows the area the scan covers, not its point count. A scan that cannot finish in the attempt's 2 hours is refused early (exit 18) |
+| Run time           | An AWS Batch attempt is limited to 2 hours. The state machine, which counts the time a job waits in the AWS Batch queue, ends after 3 hours, and the workflow task after 4 hours                     |
+| CPU                | No CPU path ships. The container requires CUDA and fails fast without it                                                                                                                             |
 
 AWS Batch cannot request GPU memory, so the `instanceTypes` list is the only control over which GPU a job lands on.
 
@@ -337,18 +338,19 @@ Both succeeded jobs waited about 5 minutes and about 7 minutes (298 and 434 seco
 
 A refused file or a failed run ends the VAMS execution as failed, with the reason as the error text. The container reports the failure with the name `Pipeline Failure` and a cause that starts with `[exit <code>]`, because AWS Step Functions rejects a failure whose name is long. The container exits with one of these codes, which also appear in the container log:
 
-| Exit code | Meaning                                                                                       | Action                                                                      |
-| :-------- | :-------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- |
-| 10        | No usable weights: none configured for the architecture and the opt-in is off                 | Configure a weights entry, or enable the opt-in                             |
-| 11        | The weights are not loadable as plain weights, or weights-only loading is not enforced        | Export `model.pth` as the trainer writes it                                 |
-| 12        | The GPU runtime is unavailable                                                                | Check the instance types and the image build                                |
-| 13        | The file content does not match its extension                                                 | Re-export the point cloud in the format its extension names                 |
-| 14        | The input is too large: file size, free disk, or a PLY file above the memory budget           | Split or downsample the file, or raise `maxInputFileBytes` within its limit |
-| 15        | Out of memory                                                                                 | Increase `DOWNSAMPLE_VOXEL_M` or lower `MAX_POINTS`                         |
-| 16        | The SHA-256 of the weights file does not match the configured value                           | Correct `sha256` in the config, or upload the right file                    |
-| 17        | The class list is missing from the weights file, or the weights do not fit the detection head | Re-export the weights from the trainer                                      |
-| 143       | The job was stopped (SIGTERM) before it finished                                              | Run the pipeline again                                                      |
-| 1         | Any other error. The failure text names the exception class                                   | Read the container log                                                      |
+| Exit code | Meaning                                                                                       | Action                                                                                                                                  |
+| :-------- | :-------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- |
+| 10        | No usable weights: none configured for the architecture and the opt-in is off                 | Configure a weights entry, or enable the opt-in                                                                                         |
+| 11        | The weights are not loadable as plain weights, or weights-only loading is not enforced        | Export `model.pth` as the trainer writes it                                                                                             |
+| 12        | The GPU runtime is unavailable                                                                | Check the instance types and the image build                                                                                            |
+| 13        | The file content does not match its extension                                                 | Re-export the point cloud in the format its extension names                                                                             |
+| 14        | The input is too large: file size, free disk, or a PLY file above the memory budget           | Use a smaller file, convert a large PLY file to LAS, LAZ or E57, or ask the administrator to raise `maxInputFileBytes` within its limit |
+| 15        | Out of memory                                                                                 | Increase `DOWNSAMPLE_VOXEL_M` or lower `MAX_POINTS`                                                                                     |
+| 16        | The SHA-256 of the weights file does not match the configured value                           | Correct `sha256` in the config, or upload the right file                                                                                |
+| 17        | The class list is missing from the weights file, or the weights do not fit the detection head | Re-export the weights from the trainer                                                                                                  |
+| 18        | A tiled scan covers too much area to finish in the time the job has left                      | Crop or split the scan, or lower its extent                                                                                             |
+| 143       | The job was stopped (SIGTERM), most likely because it reached its 2-hour time limit           | Run the pipeline again, or crop or split a scan that covers a large area                                                                |
+| 1         | Any other error. The failure text names the exception class                                   | Read the container log                                                                                                                  |
 
 ### Messages You See
 
@@ -368,6 +370,33 @@ Two failures happen inside the container, after a GPU instance starts. Both end 
 -   **Content does not match the extension (`[exit 13]`).** The file is not valid in the format its extension names, for example a text file renamed to `.ply`.
 
 A mismatch between the weights and the model fails the run. The pipeline refuses any missing, unexpected or mismatched layer, so a randomly initialised head cannot produce a result.
+
+### Tiled Scans: Progress and Early Refusal
+
+A LAS, LAZ or E57 file above the memory budget is processed in tiles of up to 100,000 points. Tiles are not split below 5 m, so the number of tiles follows the area the scan covers. A scan of 46.5 million points in 9 tiles ran in under 3 minutes in the container. The same point count spread over about 1,200 tiles does not finish in the 2-hour attempt.
+
+The container logs the plan and its progress without the file path:
+
+```
+Tile plan: 1204 tiles. The job has about 6900 s left for them.
+Tile progress: 1 of 1204 tiles done, 6 s elapsed.
+Tile progress: 11 of 1204 tiles done, 66 s elapsed.
+```
+
+A plan of up to 50 tiles logs a line for every tile. A larger plan logs at most one line a minute, and a line for the last tile.
+
+The container refuses a run that cannot finish, as early as it can tell:
+
+-   **Plan check.** When the plan is known, a plan that needs more than 1 second per tile of the time left is refused before any tile runs.
+-   **Projection.** Tile 1 is not timed, because it carries the warm-up. After tile 6, the container takes the mean time of the tiles finished after the first and multiplies it by the tiles left. The run is refused when that exceeds the time left. The check repeats after every tile.
+
+The time left is the job's 2-hour attempt duration, which the deployment passes to the container, less the time since the container started the run and 5 minutes for the sidecar and the report. The refusal ends the run as failed with exit 18 and this message, which names the file by its name only:
+
+```
+scan.laz covers too much area for one run. It is planned as 1204 tiles, which needs about 120 more minutes, and the job has about 114 minutes left. Crop or split the scan into smaller parts, or lower its extent, then run the pipeline again.
+```
+
+If the container does not know the attempt duration, it logs progress and refuses no run for its length. A run that is stopped at the time limit anyway ends with exit 143 and a message that names the time limit.
 
 ## Execution Logs
 

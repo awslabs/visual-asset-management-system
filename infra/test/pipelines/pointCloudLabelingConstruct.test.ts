@@ -15,6 +15,7 @@ import { Template } from "aws-cdk-lib/assertions";
 import * as Config from "../../config/config";
 import {
     PointCloudLabelingConstruct,
+    POINT_CLOUD_LABELING_ATTEMPT_SECONDS_ENV,
     POINT_CLOUD_LABELING_BATCH_ATTEMPT_DURATION,
     POINT_CLOUD_LABELING_BATCH_STATE_TIMEOUT,
     POINT_CLOUD_LABELING_STATE_MACHINE_TIMEOUT,
@@ -142,6 +143,18 @@ describe("Point Cloud Labeling construct", () => {
                 POINT_CLOUD_LABELING_BATCH_ATTEMPT_DURATION.toSeconds()
             );
             expect(definition.RetryStrategy.Attempts).toBe(1);
+        });
+
+        test("the container learns the attempt duration from the job definition", () => {
+            const definition = single(template, "AWS::Batch::JobDefinition").Properties;
+            const env = (definition.ContainerProperties.Environment ?? []).find(
+                (e: any) => e.Name === POINT_CLOUD_LABELING_ATTEMPT_SECONDS_ENV
+            );
+            expect(env).toBeDefined();
+            expect(env.Value).toBe(
+                POINT_CLOUD_LABELING_BATCH_ATTEMPT_DURATION.toSeconds().toString()
+            );
+            expect(definition.Timeout.AttemptDurationSeconds).toBe(Number(env.Value));
         });
     });
 

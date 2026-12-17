@@ -22,6 +22,19 @@ SCANNET18 = [
 CRAS9 = ["door", "window", "desk", "chair", "cabinet", "shelf", "bin", "board", "screen"]
 
 
+class FakeClock:
+    """A clock the tests advance by hand, so a run's timing is exact."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
 class FakeTensor:
     def __init__(self, shape):
         self.shape = tuple(shape)
@@ -121,7 +134,7 @@ def install(monkeypatch, tmp_path, cuda=True, missing=()):
     state = types.SimpleNamespace(
         calls=[], factory_seen=None, stub_backend_used=False, plan=(False, [0, 0, 0], [0, 0, 0]),
         plan_error=None, detections=[], parent_load_called=False, unsafe={}, load_kwargs=[],
-        cloud_points=1000, header_count=1000, run_error=None, init_model_raises_type_error=False,
+        cloud_points=1000, header_count=1000, run_error=None, tiles=0, tile_seconds=1.0, clock=FakeClock(), init_model_raises_type_error=False,
         configs_dir=tmp_path / "mmdet3d_configs")
     state.configs_dir.mkdir(exist_ok=True)
 
@@ -191,7 +204,8 @@ def install(monkeypatch, tmp_path, cuda=True, missing=()):
                         UnsupportedFormatError=UnsupportedFormatError,
                         detect_format=lambda p: Path(p).suffix.lstrip(".").lower())
     streaming = module("pointcloud_detect.streaming", is_streamable=lambda fmt: fmt in ("las", "laz", "e57"),
-                       scan_bounds=lambda p, fmt: ([0, 0, 0], [1, 1, 1], state.header_count))
+                       scan_bounds=lambda p, fmt: ([0, 0, 0], [1, 1, 1], state.header_count),
+                       plan_tile_extents=lambda *args, **kwargs: [object()] * state.tiles)
 
     class Checkpoints:
         @staticmethod
@@ -259,6 +273,12 @@ def install(monkeypatch, tmp_path, cuda=True, missing=()):
         backend = pipeline.create_detection_backend(config.model, device=config.inference.device)
         cloud = pipeline.preprocess(pipeline.read_point_cloud(path, max_points=config.preprocessing.max_points), None)
         state.backend = backend
+        if state.tiles:
+            # The tiled route: plan, then one detect call per tile, each taking ``tile_seconds``.
+            leaves = streaming.plan_tile_extents(None, None, config)
+            for _ in leaves:
+                state.clock.advance(state.tile_seconds)
+                backend.detect(types.SimpleNamespace())
         out = Path(config.output.directory)
         (out / "input_detections.json").write_text("{}")
         return PipelineResult(source_file=str(path), detections=list(state.detections))

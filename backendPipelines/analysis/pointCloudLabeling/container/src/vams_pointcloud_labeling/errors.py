@@ -15,6 +15,7 @@ EXIT_INPUT_TOO_LARGE = 14
 EXIT_OUT_OF_MEMORY = 15
 EXIT_WEIGHTS_SHA_MISMATCH = 16
 EXIT_CLASS_META = 17
+EXIT_TILE_PLAN_TOO_LONG = 18
 EXIT_SIGTERM = 143
 
 # The text of the no-usable-weights failure. The task-token failure and the log carry this same text.
@@ -96,6 +97,12 @@ class ClassMetaError(PclError):
     exit_code = EXIT_CLASS_META
 
 
+class TilePlanTooLongError(PclError):
+    """The scan is planned as more tiles than the job's remaining time can process (exit 18)."""
+
+    exit_code = EXIT_TILE_PLAN_TOO_LONG
+
+
 FILE_NAME_LIMIT = 128
 _FILE_NAME_UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
 _CODE_SAFE = re.compile(r"^[A-Za-z0-9_.]{1,64}$")
@@ -118,8 +125,20 @@ def unsupported_format_message(input_name):
 
 
 def input_too_large_message(input_name):
-    return (f"{display_file_name(input_name)} is too large for the detector to process within its memory "
-            "budget. Use a smaller file.")
+    return (f"{display_file_name(input_name)} is too large for the detector to load into memory, and its "
+            "format cannot be processed in tiles. Convert it to LAS, LAZ or E57, which are processed in tiles, "
+            "or use a smaller file.")
+
+
+def tile_plan_too_long_message(input_name, planned_tiles, needed_seconds, available_seconds, at_least=False):
+    """The refusal text for a scan whose tile plan cannot finish in the time the job has left."""
+    needed = max(1, round(needed_seconds / 60))
+    available = max(0, round(available_seconds / 60))
+    qualifier = "at least " if at_least else ""
+    return (f"{display_file_name(input_name)} covers too much area for one run. It is planned as "
+            f"{planned_tiles} tiles, which needs {qualifier}about {needed} more minutes, and the job has "
+            f"about {available} minutes left. Crop or split the scan into smaller parts, or lower its "
+            "extent, then run the pipeline again.")
 
 
 def classify_exception(exc, input_name=None):
