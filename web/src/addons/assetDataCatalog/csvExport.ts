@@ -21,7 +21,11 @@ const NUMERIC_TYPES = [
     "double",
     "decimal",
 ];
-const FORMULA_START = /^[=+\-@\t\r]/;
+const FORMULA_START = /^[=+\-@\t\r\n]/;
+// Some spreadsheet importers trim leading spaces before they read a formula, so the value is tested trimmed too.
+const LEADING_SPACES = /^[ \u00a0]+/;
+const startsLikeFormula = (text: string): boolean =>
+    FORMULA_START.test(text) || FORMULA_START.test(text.replace(LEADING_SPACES, ""));
 const PLAIN_NUMBER = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
 
 const isNumericColumn = (columnType?: string): boolean => {
@@ -43,7 +47,7 @@ export function formatCellText(value: unknown): string {
  * numeric column is left as it is, so a negative value stays a number.
  */
 export function neutralizeCell(text: string, columnType?: string): string {
-    if (!FORMULA_START.test(text)) return text;
+    if (!startsLikeFormula(text)) return text;
     if (isNumericColumn(columnType) && PLAIN_NUMBER.test(text)) return text;
     return `'${text}`;
 }

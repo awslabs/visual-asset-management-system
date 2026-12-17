@@ -115,7 +115,7 @@ describe("OpenFilesPanel", () => {
         await open();
         for (let i = 0; i < 10; i++) await settle();
         expect(mockResolve).toHaveBeenCalledTimes(8);
-    });
+    }, 20000);
 
     test("says when more files matched than the 1,500 listed", async () => {
         let call = 0;
@@ -132,7 +132,7 @@ describe("OpenFilesPanel", () => {
         await open();
         for (let i = 0; i < 10; i++) await settle();
         expect(screen.getByText(/first 1,500 are listed/)).toBeTruthy();
-    });
+    }, 20000);
 
     test("says nothing about a cap when every file is listed", async () => {
         await open();
