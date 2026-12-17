@@ -62,6 +62,14 @@ const MIN_BYTES_SCANNED_CUTOFF = 10_000_000;
 /** More concurrent queries than this exceed the default Athena DML active-query quota. */
 const ATHENA_DML_QUOTA_WARNING_THRESHOLD = 20;
 
+/**
+ * With `app.govCloud.enabled` the launcher's `maxConcurrency` is the function's reserved concurrency, which must
+ * cover Lambda's five SQS pollers.
+ */
+export const RESTRICTED_MIN_LAUNCHER_CONCURRENCY = 5;
+/** The asset-sync function's reserved concurrency with `app.govCloud.enabled` (the builder's ASSET_SYNC_MAX_CONCURRENCY). */
+export const RESTRICTED_ASSET_SYNC_RESERVED_CONCURRENCY = 5;
+
 /** `app.addons.useAssetDataCatalog`. */
 export interface ConfigAssetDataCatalog {
     enabled: boolean;
@@ -204,6 +212,20 @@ export function validateAssetDataCatalogConfig(config: Config): void {
     integerInRange("query.maxQueryRuntimeSeconds", query.maxQueryRuntimeSeconds, 30, 1800);
     integerInRange("query.resultReuseMaxAgeMinutes", query.resultReuseMaxAgeMinutes, 0, 60);
     integerInRange("query.maxAssetsPerDatabaseQuery", query.maxAssetsPerDatabaseQuery, 1, 5000);
+
+    // With app.govCloud.enabled (the GovCloud and EU Sovereign templates) the launcher and asset-sync queue mappings
+    // carry no ScalingConfig; each function's reserved concurrency is the cap instead. Lambda polls an SQS source
+    // with up to five pollers, so a reservation below that throttles them.
+    if (config.app.govCloud?.enabled === true) {
+        if (launcher.maxConcurrency < RESTRICTED_MIN_LAUNCHER_CONCURRENCY) {
+            throw new Error(
+                `Configuration Error: app.addons.useAssetDataCatalog.launcher.maxConcurrency must be at least ${RESTRICTED_MIN_LAUNCHER_CONCURRENCY} when app.govCloud.enabled is true. There the launcher's concurrency is the function's reserved concurrency, and Lambda runs up to five pollers on an SQS source, so a lower value throttles them and moves launch messages toward the dead-letter queue. Received: ${launcher.maxConcurrency}`
+            );
+        }
+        console.warn(
+            `Configuration Warning: app.govCloud.enabled is true, so the Asset Data Catalog reserves Lambda concurrency: ${launcher.maxConcurrency} for the launcher and ${RESTRICTED_ASSET_SYNC_RESERVED_CONCURRENCY} for asset sync. The account's unreserved concurrency in the Region must stay at least 100 after these reservations (Lambda's floor), or the deploy fails; check the account's concurrency quota before deploying.`
+        );
+    }
 
     // The four integer keys with no fixed upper bound, then their cross-field rules.
     integerValue("query.bytesScannedCutoffPerQuery", query.bytesScannedCutoffPerQuery);

@@ -281,6 +281,18 @@ export const ASSET_DATA_CATALOG_RULES: Rule[] = [
             "addons.useAssetDataCatalog.query.maxConcurrentQueries is above 20, the default Amazon Athena active DML query quota per account and Region. Queries over the quota fail until the quota is raised.",
     },
     {
+        // assetDataCatalogConfig.ts: "must be at least 5 when app.govCloud.enabled is true"
+        id: "data-catalog-restricted-launcher-min-concurrency",
+        severity: "error",
+        fieldPaths: [`${BLOCK}.launcher.maxConcurrency`, "app.govCloud.enabled"],
+        appliesWhen: (c) => {
+            const v = num(c, "launcher.maxConcurrency");
+            return enabled(c) && g(c, "app.govCloud.enabled") === true && v !== undefined && v < 5;
+        },
+        message:
+            "addons.useAssetDataCatalog.launcher.maxConcurrency must be at least 5 when app.govCloud.enabled is true: there it is the launcher function's reserved concurrency, and Lambda runs up to five pollers on an SQS source. The account's unreserved concurrency must stay at least 100 after the launcher's and asset sync's (5) reservations.",
+    },
+    {
         // assetDataCatalogConfig.ts: "is not available in the '...' partition"
         id: "data-catalog-partition",
         severity: "error",
