@@ -32,6 +32,17 @@ BOX_CENTER_BOTTOM = "bottom"
 BOX_CENTER_GRAVITY = "gravity"
 TENSOR_BOX_CENTER = {"fcaf3d_scannet": BOX_CENTER_BOTTOM}
 
+# The upstream test pipeline picks the points a model sees with the global NumPy generator. Each tile starts
+# from this seed, so two runs on the same file sample the same points.
+SAMPLING_SEED = 0
+
+
+def seed_sampling():
+    """Set the global NumPy generator to ``SAMPLING_SEED``."""
+    import numpy  # pyright: ignore[reportMissingImports]
+
+    numpy.random.seed(SAMPLING_SEED)
+
 
 def to_gravity_center(detection):
     """Move a bottom-centre box centre to the middle of the box: z plus half the height. Returns it."""
@@ -93,6 +104,7 @@ class VamsDetectionBackend(MMDet3DDetectionBackend):
 
     def detect(self, tile):
         """The upstream detections, each with its centre at the middle of the box."""
+        seed_sampling()
         detections = super().detect(tile)
         if self._guard is not None:
             self._guard.tile_done()

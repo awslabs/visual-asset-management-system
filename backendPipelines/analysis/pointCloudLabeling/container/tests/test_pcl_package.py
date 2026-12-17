@@ -79,7 +79,7 @@ def test_the_synced_dockerfile_matches_the_runtime_assumptions_when_present(cont
 
 
 def test_the_package_has_no_third_party_import_beyond_boto3(package_dir):
-    allowed = {"boto3", "botocore", "pointcloud_detect", "mmdet3d", "mmengine", "torch"}
+    allowed = {"boto3", "botocore", "pointcloud_detect", "mmdet3d", "mmengine", "numpy", "torch"}
     stdlib = set(sys.stdlib_module_names)
     for name in sorted(os.listdir(package_dir)):
         if not name.endswith(".py"):

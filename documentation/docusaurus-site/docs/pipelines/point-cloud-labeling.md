@@ -199,8 +199,9 @@ A detection looks like this:
 }
 ```
 
--   `bbox_obb` is the oriented box: the centre, the size along the box axes and the heading in radians about the Z axis. `bbox_aabb` is the axis-aligned box as a minimum and a maximum, not a centre and a size.
--   `bbox_obb.center` is the middle of the box on all three axes. The sidecar records the box convention under `model.boxConvention`: `centerOrigin` is `gravity`, `sizeOrder` gives the size along x, y and z, and `verifiedFields` lists the fields checked against the model on a GPU. The `fcaf3d_scannet` model predicts boxes with no rotation, so `heading` is `0` and its direction is not in `verifiedFields`; `verified` stays `false` until every field is.
+-   `bbox_obb` is the box as a centre, a size and a heading: the centre, the size along the box axes and the heading in radians about the Z axis. `bbox_aabb` is the axis-aligned box as a minimum and a maximum, not a centre and a size.
+-   `bbox_obb.center` is the middle of the box on all three axes. The sidecar records the box convention under `model.boxConvention`: `centerOrigin` is `gravity`, `sizeOrder` gives the size along x, y and z, and `verifiedFields` lists the fields checked against the model on a GPU. The `fcaf3d_scannet` model predicts boxes with no rotation, so `heading` is `0` and its direction is not in `verifiedFields`; `verified` stays `false` until every field is. The boxes stay aligned with the file's X and Y axes, so a scan whose walls run along those axes gives tighter boxes and more detections than the same scan turned by an angle.
+-   The pipeline starts each tile from a fixed sampling seed, so two runs on the same file with the same weights and settings pick the same points for the model.
 -   `source.path` is the asset-relative path. A container-local path is never written to the sidecar.
 -   Labels pass a pattern that bounds what the pipeline writes: letters, digits, spaces, `_`, `.` and `-`, up to 64 characters. A class name outside the pattern is written as `class_<index>`, and the original appears in `labelRaw`.
 -   `pointsBefore` and `pointsAfter` under `sampling` are filled when the pipeline can obtain them and are `null` otherwise. The tiled route reports the tile count only.
