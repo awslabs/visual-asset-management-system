@@ -202,7 +202,7 @@ class CreateResourceRequestModel(BaseModel, extra='ignore'):
     _trim_names = validator('name', pre=True, allow_reuse=True)(trim_name)
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Use the validate() dispatcher for complex validation
         return values

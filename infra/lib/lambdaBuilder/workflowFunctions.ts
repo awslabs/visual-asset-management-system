@@ -13,6 +13,7 @@ import { Duration, Names } from "aws-cdk-lib";
 import {
     addIamNagSuppressions,
     suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
     suppressCdkNagUnscopableResourceWildcard,
 } from "../helper/security";
 import {
@@ -32,6 +33,8 @@ import * as eventsTargets from "aws-cdk-lib/aws-events-targets";
 import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as s3AssetBuckets from "../helper/s3AssetBuckets";
+import { recordPassedRole } from "../helper/iamRoleBundle";
+import { RuleScopedSqsTarget } from "../helper/eventRuleSqsTarget";
 import {
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
@@ -71,11 +74,12 @@ function batchJobArnPattern(config: Config.Config): string {
 // One sentence, shared by the abort and failure paths: cdk-nag stamps a reason onto every resource it
 // applies to, so its length is a template-body cost (see infra/CLAUDE.md, API stack ceilings).
 const SAGEMAKER_SUB_PROCESS_NAG_REASON =
-    "SageMaker job and pipeline-execution names are recorded on execution registration rows at run " +
-    "time rather than known at deploy time, so the Stop (and Describe) actions are scoped to this " +
-    "account and Region's training-job and pipeline-execution namespaces and the handler only ever " +
-    "passes an ARN read from a registration row on the execution being aborted or read (ARCC BSC6 " +
-    "cnt_aYRj0iNeXVuaiu).";
+    "Intentionally broad: SageMaker job and pipeline-execution names are recorded on execution " +
+    "registration rows at run time, so the Stop and Describe actions are granted on all training jobs " +
+    "and pipeline executions (training-job/*, pipeline/*/execution/*) of this account and Region. The " +
+    "breadth is intentional so the policy also applies to pipelines outside VAMS's own workflows; " +
+    "tighter per-workflow scoping is planned for a later revision. The handler only ever passes an ARN " +
+    "read from a registration row on the execution being aborted or read.";
 
 /**
  * The WorkflowExecutionLocksStorageTable actions the lock code issues, and nothing more: a launch takes
@@ -626,6 +630,8 @@ export function buildExecutionServiceFunction(
         vpc,
         subnets
     );
+    // The asset-scoped and global execution lists return NextToken.
+    grantPagingTokenSecretRead(fun, storageResources);
     for (const statement of executionRouteSetDynamoStatements(
         storageResources,
         EXECUTION_SERVICE_ROUTE_SET_SERVICE
@@ -718,7 +724,8 @@ function addExecutionReadGrants(fun: lambda.Function, config: Config.Config) {
     suppressCdkNagUnscopableResourceWildcard(
         fun,
         "batch:DescribeJobs is read-only and supports no resource-level permissions, so Resource " +
-            "must be '*'."
+            "must be '*'. Batch resolves job ids in the caller's own account and Region, and the " +
+            "handler only passes job ids read from registration rows of the execution being read."
     );
     addSageMakerSubProcessGrant(fun, config, false);
 }
@@ -1163,6 +1170,11 @@ export function buildInterimPipelineTrackingFunction(
             // each next pipeline's manifest.
             ORCHESTRATION_BUS_ARN: storageResources.eventBridge.orchestrationBus.eventBusArn,
             ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
+            // Each next manifest's inputAssets carries the input assets' quarantine state, as step 1's
+            // does (common/compliance/quarantineGuard.py); the asset-state table name resolves from SSM.
+            ...(config.app.compliance.quarantineBlocksDownload && {
+                COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD: "true",
+            }),
         },
     });
     // The main execution row belongs to the launch, interim-status and end-state handlers; this
@@ -1183,6 +1195,19 @@ export function buildInterimPipelineTrackingFunction(
             ],
         })
     );
+    // The next manifest's inputAssets: one asset record by key per distinct input asset, and while the
+    // quarantine block is on, its asset-state row (check_quarantine_block reads one row by key).
+    fun.addToRolePolicy(
+        dynamoStatement(["GetItem"], [storageResources.dynamo.assetStorageTable.tableArn])
+    );
+    if (config.app.compliance.quarantineBlocksDownload) {
+        fun.addToRolePolicy(
+            dynamoStatement(
+                ["GetItem"],
+                [storageResources.dynamo.complianceAssetStateStorageTable.tableArn]
+            )
+        );
+    }
     // The Region-routing S3 client resolves a bucket name's Region through the buckets table.
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
     // Reads original input files + output-files folder, and writes the next pipeline's
@@ -1491,7 +1516,6 @@ export function buildWorkflowTriggerDispatchFunction(
         enforceSSL: true,
         deadLetterQueue: { queue: dispatchDlq, maxReceiveCount: 3 },
     });
-    dispatchQueue.grantSendMessages(Service("EVENTS").Principal);
 
     const name = "workflowTriggerDispatch";
     const fun = new lambda.Function(scope, name, {
@@ -1512,6 +1536,7 @@ export function buildWorkflowTriggerDispatchFunction(
                 : undefined,
         environment: {
             EXECUTE_WORKFLOW_V2_LAMBDA_FUNCTION_NAME: executeWorkflowV2Function.functionName,
+            ORCHESTRATION_EVENT_SOURCE_PREFIX: storageResources.eventBridge.eventSourcePrefix,
         },
     });
     storageResources.dynamo.workflowTriggersStorageTable.grantReadData(fun);
@@ -1534,7 +1559,7 @@ export function buildWorkflowTriggerDispatchFunction(
             detailType: ["asset.file.uploaded"],
         },
     });
-    uploadRule.addTarget(new eventsTargets.SqsQueue(dispatchQueue));
+    uploadRule.addTarget(new RuleScopedSqsTarget(dispatchQueue));
 
     // Setup event source mapping for the dispatch buffer with GovCloud support
     dispatchQueue.grantConsumeMessages(fun);
@@ -2069,8 +2094,10 @@ export function buildWorkflowServiceV2Function(
             },
         })
     );
+    recordPassedRole(fun.role, workflowRole);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(fun);
@@ -2118,6 +2145,8 @@ export function buildWorkflowTriggerServiceFunction(
     grantReadPermissionsToAllAssetBuckets(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    // The trigger list returns NextToken.
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(fun);

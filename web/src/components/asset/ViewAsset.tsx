@@ -146,7 +146,9 @@ export default function ViewAsset() {
         `Your role does not allow archiving or deleting this ${Synonyms.asset}.`
     );
     // The metadata editor adds with POST and updates with PUT; either grant keeps it editable.
-    const canWriteMetadata = can("POST", ASSET_METADATA_ROUTE) || can("PUT", ASSET_METADATA_ROUTE);
+    const canAddMetadata = can("POST", ASSET_METADATA_ROUTE);
+    const canEditMetadata = can("PUT", ASSET_METADATA_ROUTE);
+    const canWriteMetadata = canAddMetadata || canEditMetadata;
     // Row delete calls DELETE on the same route, which a role may lack while it may add and edit.
     const canDeleteMetadata = can("DELETE", ASSET_METADATA_ROUTE);
     const unarchiveDisabledReason = routeDisabledReason(
@@ -506,6 +508,8 @@ export default function ViewAsset() {
                                                         isArchived
                                                     }
                                                     canDelete={canDeleteMetadata}
+                                                    canAdd={canAddMetadata}
+                                                    canEdit={canEditMetadata}
                                                 />
                                             )}
                                         </ErrorBoundary>
