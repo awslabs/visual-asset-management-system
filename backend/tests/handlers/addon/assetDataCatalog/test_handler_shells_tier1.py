@@ -26,6 +26,10 @@ pytestmark = [pytest.mark.unit,
 
 SERVICE = {routes.API_ADDON_DATA_CATALOG_ASSET_STATUS, routes.API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
            routes.API_ADDON_DATA_CATALOG_ASSET_REPROCESS, routes.API_ADDON_DATA_CATALOG_DATABASE_SCHEMA}
+# The query lifecycle handler (A4, A6, A7) replaced its shell: A4 and A6 answer 400 to an event with no path
+# parameters, A7 answers its own 404 for an id that is not a query id. A8 and A9 are still shells.
+QUERY_START = {routes.API_ADDON_DATA_CATALOG_ASSET_QUERIES, routes.API_ADDON_DATA_CATALOG_DATABASE_QUERIES}
+QUERY_STATUS = {routes.API_ADDON_DATA_CATALOG_QUERY}
 PAIRS = [(route, method) for route in routes.ADDON_ASSET_DATA_CATALOG_ROUTES for method in route.methods]
 
 
@@ -52,10 +56,19 @@ def test_there_are_ten_route_methods():
 
 
 @pytest.mark.parametrize("route,method", PAIRS, ids=lambda x: getattr(x, "path", x))
-def test_a_role_holding_the_route_reaches_the_shell_404(route, method, template_enforcer):  # noqa: F811
+def test_a_role_holding_the_route_reaches_the_shell_or_handler(route, method, template_enforcer):  # noqa: F811
     response, audit = _call(route, method, _stored_constraints("asset-data-catalog-user.json"), template_enforcer)
-    assert response["statusCode"] == 404
-    assert json.loads(response["body"]) == {"message": "Not Found"}
+    if route in SERVICE or route in QUERY_START:
+        # The handler replaced the shell: a role holding the route passes Tier 1 and reaches the handler, which
+        # answers 400 to this event (it carries no path parameters), never the generic 403.
+        assert response["statusCode"] == 400
+    elif route in QUERY_STATUS:
+        assert response["statusCode"] == 404
+        assert json.loads(response["body"]) == {"message": "Query not found",
+                                                "code": "DATA_CATALOG_QUERY_NOT_FOUND"}
+    else:
+        assert response["statusCode"] == 404
+        assert json.loads(response["body"]) == {"message": "Not Found"}
     assert audit.call_args[0][1] is True
 
 

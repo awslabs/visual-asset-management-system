@@ -218,7 +218,7 @@ def test_module_imports_no_aws_sdk():
             imported.add(node.module.split(".")[0])
     assert not imported & {"boto3", "botocore"}
     # Standard library only, so the pipeline can vendor the file.
-    assert imported <= {"hashlib", "re"}
+    assert imported <= {"copy", "hashlib", "json", "re"}
 
 
 def test_capability_id_matches_the_lane_constant():

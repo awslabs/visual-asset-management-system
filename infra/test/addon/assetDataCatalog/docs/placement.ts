@@ -63,4 +63,14 @@ export const allowed: AddonDocsAllowance[] = [
         ],
         reason: "Rule-mandated: the add-on's configuration section, and the subnet and VPC rows its validation drives.",
     },
+    {
+        page: "api/addon.md",
+        sections: ["## Asset Data Catalog add-on"],
+        reason: "Rule-mandated: every add-on route is documented on the add-on API reference page.",
+    },
+    {
+        page: "concepts/permissions-model.md",
+        sections: ["#### Asset Data Catalog routes"],
+        reason: "Registry: the permission model's route tables give every registered route's Tier 2 check, add-on routes included.",
+    },
 ];
