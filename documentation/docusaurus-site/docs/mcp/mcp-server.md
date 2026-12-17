@@ -166,6 +166,7 @@ Keep these tools off the list:
 -   `generate_download_url` and `generate_download_urls_bulk` return presigned Amazon S3 URLs. Each URL is a bearer credential: anyone holding it can download the file until it expires (24 hours by default), and it is stored wherever the client keeps its conversation log.
 -   `get_api_key`, `get_user_api_key`, `list_api_keys` and `list_user_api_keys` return API key inventory: key names and the users they act as. `list_subscriptions` returns the caller's own user ID and the assets whose notifications it receives. None of these returns a usable credential, but their output is stored wherever the client keeps its conversation log, so they stay off the list.
 -   `search_nlp` changes nothing, but every call embeds the query with Amazon Bedrock and is billed.
+-   The Asset Data Catalog add-on's query tools change nothing, but each runs an Amazon Athena query billed for the data it scans.
 -   `get_zip_download_url` returns a presigned URL to a whole Download as Zip archive, a bearer credential like the file download URLs.
 -   The four audit tools (`vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`). A search starts a billable Amazon CloudWatch Logs Insights query, and audit records may be sensitive.
 -   Every write and destructive tool, and above all the tools that start, stop or extend billed compute (`execute_workflow`, `rerun_execution`, `abort_execution`, `create_zip_download`, `cancel_zip_download`). `create_api_key` and `create_user_api_key` return a usable API key.
@@ -236,17 +237,18 @@ The `VAMS_MCP_TRANSPORT`, `VAMS_MCP_AUTH_CONFIG`, `VAMS_MCP_HOST`, `VAMS_MCP_POR
 
 `VAMS_MCP_TOOLSETS` selects which tools the server registers. The default, `all`, registers every tool the tiers allow. Sets combine (`consumer,edh`), and the tiers still apply inside a set: the write tools of a set are registered only with `VAMS_ENABLE_WRITES=true`.
 
-| Set          | Tools                                                                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consumer`   | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
-| `operator`   | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
-| `admin`      | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list and API keys                  |
-| `compliance` | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades and the compliance audit trail                     |
-| `audit`      | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop` (opt-in, see below)                       |
-| `edh`        | EDH Workstations add-on: workstations, the catalog and container jobs                                                                         |
-| `edh-admin`  | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances and settings                                                   |
-| `custom`     | The tools a fork adds                                                                                                                         |
-| `all`        | Every tool (the default)                                                                                                                      |
+| Set            | Tools                                                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `consumer`     | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
+| `operator`     | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
+| `admin`        | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list and API keys                  |
+| `compliance`   | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades and the compliance audit trail                     |
+| `audit`        | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop` (opt-in, see below)                       |
+| `edh`          | EDH Workstations add-on: workstations, the catalog and container jobs                                                                         |
+| `edh-admin`    | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances and settings                                                   |
+| `data-catalog` | Asset Data Catalog add-on: status, schemas, queries, results and file resolution                                                              |
+| `custom`       | The tools a fork adds                                                                                                                         |
+| `all`          | Every tool (the default)                                                                                                                      |
 
 Each named set holds at most 100 tools with every tier and add-on on, for clients that list at most 100 tools per connection, and keeps its descriptions short enough for an agent to read at the start of every session. `vams_status` reports the selected sets in `gates.toolsets`.
 
@@ -277,7 +279,7 @@ A result carries `queryId`, `status`, `statistics` and `warnings`. `truncated` a
 
 ### Add-on tools
 
-The tools of an optional add-on are registered only when the deployment enables that add-on. The server reads the deployment's feature switches from the profile's last sign-in, once, when it starts. After an administrator enables an add-on, sign in again with `vamscli auth login` and restart the server in the client to see its tools. Each add-on's documentation lists its tools with their tiers and parameters. See [Add-ons](../developer/addons-overview.md).
+The tools of an optional add-on are registered only when the deployment enables that add-on. The server reads the deployment's feature switches from the profile's last sign-in, once, when it starts. After an administrator enables an add-on, sign in again with `vamscli auth login` and restart the server in the client to see its tools. The Asset Data Catalog add-on's tools form the `data-catalog` tool set; its read tools other than the query tools can join the approval list, as the add-on's MCP tools page lists. Each add-on's documentation lists its tools with their tiers and parameters. See [Add-ons](../developer/addons-overview.md).
 
 ## Check that it works
 

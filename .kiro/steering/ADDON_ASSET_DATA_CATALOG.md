@@ -316,14 +316,17 @@ This section records the `vamscli data-catalog` command group and its API client
 
 This section records the data catalog MCP tool set and its registration.
 
-Nothing is recorded here yet. The task that builds the first entry adds it.
+-   `vams_mcp/addon_tools/data_catalog.py` (`FEATURE = FEATURE_ASSET_DATA_CATALOG_ADDON`) registers the tools only when the profile's feature snapshot carries the switch; each tool pre-flights it again with `DATA_CATALOG_ADDON_DISABLED_MESSAGE`. They form the `data-catalog` tool set.
+-   Reads: `get_asset_data_catalog_status`, `get_asset_data_catalog_schema`, `get_database_data_catalog_schema`, `get_data_catalog_query`, `get_data_catalog_query_results`, `resolve_data_catalog_query_files`, and the two billed reads `query_asset_data_catalog` and `query_database_data_catalog`, which stay out of `autoApprove`. Writes (compute, `enable_writes`): `reprocess_asset_data_catalog` and `cancel_data_catalog_query`.
+-   The results tool returns `columns`, `warnings` and `resultTruncated` beside `paginate()`'s result (items key `rows`); a catalog warning withholds no row the tool returns, so `truncated` and `note` come from the walk alone. The resolve tool pages by `files`.
+-   `OUTCOME_CHECKS` names `get_data_catalog_query` and `get_asset_data_catalog_status`.
 
 ### CLI and MCP tests
 
 This section records where the CLI and MCP tests live and the invariant each pins.
 
 -   Tests: `tests/addon/test_data_catalog.py`, `tests/addon/test_data_catalog_client.py` and `tests/addon/test_data_catalog_help_listing.py`; option semantics, output and error texts: `documentation/docusaurus-site/docs/developer/asset-data-catalog/cli-commands.md` and `cli-troubleshooting.md`.
--   `tools/VamsMCP/tests/api_coverage.py` lists the ten client methods in `NOT_YET_EXPOSED` until the MCP tools exist.
+-   MCP tests: `tools/VamsMCP/tests/addon/test_data_catalog_tools.py` (gates, tiers, requests, paging, errors, descriptions, README and docs page); `tools/VamsMCP/tests/api_coverage.py` maps the ten client methods to their tools.
 
 ## Documentation
 

@@ -186,17 +186,18 @@ write and destructive gates still apply inside a set. Each named set holds at mo
 30,000 characters of descriptions with every gate and add-on on, so it fits a client that lists at
 most 100 tools per connection.
 
-| Set          | Tools                                                                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consumer`   | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
-| `operator`   | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
-| `admin`      | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                     |
-| `compliance` | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                        |
-| `audit`      | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                        |
-| `edh`        | EDH Workstations add-on: workstations, catalog and container jobs                                                                             |
-| `edh-admin`  | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                      |
-| `custom`     | The tools a fork adds in `custom_tools.py`                                                                                                    |
-| `all`        | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                      |
+| Set            | Tools                                                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `consumer`     | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
+| `operator`     | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
+| `admin`        | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                     |
+| `compliance`   | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                        |
+| `audit`        | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                        |
+| `edh`          | EDH Workstations add-on: workstations, catalog and container jobs                                                                             |
+| `edh-admin`    | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                      |
+| `data-catalog` | Asset Data Catalog add-on: status, schemas, queries, results and file resolution                                                              |
+| `custom`       | The tools a fork adds in `custom_tools.py`                                                                                                    |
+| `all`          | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                      |
 
 The `audit` set is opt-in on both transports: name it (`VAMS_MCP_TOOLSETS=consumer,audit`) and the four
 audit tools register. It is not part of `consumer`, `operator`, `admin` or `all`, because a search starts a
@@ -1445,6 +1446,46 @@ status, or a build whose stack cannot be found, is refused (409).
     refuses, before any request, an id that is not a single path segment and
     any request path with an empty, `.` or `..` segment, so no workstation id
     can address the sign-in route.
+
+### Asset Data Catalog
+
+The Asset Data Catalog add-on's tools read the catalog of an asset or a database, run queries on its tables,
+page the results and resolve the files a query matched. The add-on's guide is in
+`documentation/docusaurus-site/docs/developer/asset-data-catalog/`, and the tools are in
+`vams_mcp/addon_tools/data_catalog.py`. They form the `data-catalog` tool set.
+
+#### Read (always available)
+
+`get_asset_data_catalog_status`, `get_asset_data_catalog_schema`, `get_database_data_catalog_schema`,
+`get_data_catalog_query`, `query_asset_data_catalog`, `query_database_data_catalog`,
+`get_data_catalog_query_results` and `resolve_data_catalog_query_files`. On a deployment that has not enabled the
+add-on the server lists no Asset Data Catalog tool; should the profile sign in to such a deployment while the
+server runs, every one of them answers `The Asset Data Catalog add-on is not enabled for this deployment ...`
+until the server restarts. `get_data_catalog_query_results` and `resolve_data_catalog_query_files` page through
+`max_items` and `starting_token`: a walk that stops at `max_items` or `max_pages` sets `truncated` and a `note`
+and returns `NextToken`, which the agent passes back as `starting_token`. The results tool also returns
+`columns`, `warnings` and `resultTruncated` (the query's own row limit cut the result).
+
+The reads that are safe to add to the sample's `autoApprove`:
+
+```json
+[
+    "get_asset_data_catalog_status",
+    "get_asset_data_catalog_schema",
+    "get_database_data_catalog_schema",
+    "get_data_catalog_query",
+    "get_data_catalog_query_results",
+    "resolve_data_catalog_query_files"
+]
+```
+
+`query_asset_data_catalog` and `query_database_data_catalog` change no stored data, but each runs an Amazon
+Athena query billed for the data it scans, so neither is in the `autoApprove` addition above.
+
+#### Write (require `VAMS_ENABLE_WRITES=true`)
+
+`reprocess_asset_data_catalog` (starts a catalog pipeline run) and `cancel_data_catalog_query`. Both are compute
+tools and stay out of `autoApprove`.
 
 ## Adding tools in a fork
 

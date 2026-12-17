@@ -24,9 +24,9 @@ fork's. ``tests/test_addon_tools.py`` holds every module here to that layout.
 
 from typing import Any, Callable, Tuple
 
-from . import edh
+from . import data_catalog, edh
 
-ADDON_TOOL_MODULES = (edh,)
+ADDON_TOOL_MODULES = (edh, data_catalog)
 
 
 def addon_deployed(client: Any, module: Any) -> bool:
