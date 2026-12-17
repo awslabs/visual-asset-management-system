@@ -17,7 +17,7 @@ import pytest
 
 from backend.tests.handlers.compliance._harness import (
     ASSET, CASCADE_ID, DB, USER, body_of, claims_for, database_table_with, enforcer,
-    live_only_asset_table, put_items, rest_event, stored_id_checks, update_values,
+    live_only_asset_table, put_items, rest_event, stored_id_checks, token_cursor, update_values,
 )
 from handlers.compliance import complianceCascadeService as svc
 from handlers.compliance import complianceEvaluationStore as store
@@ -399,8 +399,8 @@ class TestListingFilters:
         response, _ = self._query({"maxItems": "2"}, rows)
         body = body_of(response)
         assert [r["cascadeId"] for r in body["cascades"]] == ["c1", "c2"]
-        from common.compliance import listing
-        assert listing.decode_token(body["NextToken"], svc.CASCADE_STATE_INDEX_KEYS) == {
+        assert token_cursor(body["NextToken"],
+                            rest_event("GET", LIST_PATH, query_params={"maxItems": "2"})) == {
             "cascadeId": "c2", "state": "pending_approval", "createdAt": "2026-10-02"}
 
     @pytest.mark.parametrize("params", [{"state": "deleted"}, {"maxItems": "x"},

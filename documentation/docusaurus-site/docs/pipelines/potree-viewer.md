@@ -66,6 +66,8 @@ s3://<auxiliary-bucket>/<assetId>/preview/PotreeViewer/
 
 The octree files at this location include `metadata.json`, `hierarchy.bin`, and the octree node files that the Potree web viewer loads on demand.
 
+This location belongs to an asset file. A file that an earlier step of the same workflow run writes is not an asset file until the workflow adds it to the asset, so the pipeline refuses it as a later step with `The input file has no viewer data location: it was written by an earlier step of this workflow and is not an asset file yet. Run the Potree viewer pipeline on it after the workflow adds it to the asset.`, and no AWS Batch job starts.
+
 For an E57 or PLY file, or a LAS or LAZ file that is converted first, the intermediate LAZ file is written to a working folder of that run's own, `<file>/preview/PotreeViewerRuns/<jobName>/` in the auxiliary bucket, and the Potree stage removes it when it ends, whether the run succeeded or failed. The previous octree is replaced only after every new octree file is uploaded, so a failed run leaves the previous preview in place. When several runs on one file overlap, each one completes and the last one to finish is the preview.
 
 Both AWS Batch jobs are submitted by job definition name without a revision, so AWS Batch runs the latest active revision. An E57 or PLY run that is in progress while a deploy changes the pipeline's container images finishes on the new job definition.

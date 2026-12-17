@@ -387,8 +387,8 @@ pyzmq==27.3.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:c2f68255885be811e645610a1987523b1c028fed37dd263a51420754fd93764d \
     --hash=sha256:d317685b83663fbd03ca8b5c34add7463e9bed094e3e1a69d2a895130b64ffaf \
     --hash=sha256:e84d88c42ac2ea32314aaa9ef879da16c372ebfb8ad6f2ce1953d88538b44831
-ray==2.56.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:58be75df2d4a6a85b5e514e4d3261760fe21cc09ba974ce22cc08a8e4e07c449
+ray==2.57.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:caff5184f13a90ca5e15e00c9faaa61e95b0cfdf0bd43284d4ce75c61a07ccd3
 referencing==0.37.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231 \
     --hash=sha256:44aefc3142c5b842538163acb373e24cce6632bd54bdb01b21ad5863489f50d8

@@ -49,6 +49,7 @@ class TestDeleteWarnsAboutWorkflowSteps:
         table.scan.return_value = {"Items": [
             {"databaseId": "wfdb", "workflowId": f"wf{i}", "specifiedPipelines": refs}
             for i, refs in enumerate(specified_pipeline_lists)]}
+        table.get_item.return_value = {"Item": {"databaseId": "wfdb", "workflowName": "W"}}
         return table
 
     def _delete(self, workflows_table):
@@ -99,3 +100,54 @@ class TestDeleteWarnsAboutWorkflowSteps:
         table.scan.side_effect = RuntimeError("throttled")
         refs, complete = pts.workflows_referencing_template(table, "db1", "pipe1", "tmpl1")
         assert refs == [] and complete is False
+
+
+@pytest.mark.unit
+class TestDeleteWarningNamesOnlyReadableWorkflows:
+    USES = [{"pipelineDatabaseId:pipelineId": "db1:pipe1", "defaultTemplateId": "tmpl1"}]
+
+    def _run(self, claims, enforce_result, trigger_refs=()):
+        helper = TestDeleteWarnsAboutWorkflowSteps()
+        table = helper._workflows(self.USES, self.USES)
+        with patch(f"{MOD}._enforce_parent_pipeline", return_value=(True, PIPELINE_ITEM)), \
+                patch(f"{MOD}.request_to_claims", return_value=claims), \
+                patch(f"{MOD}.CasbinEnforcer") as enforcer_cls, \
+                patch(f"{MOD}.triggers_referencing_template", return_value=list(trigger_refs)):
+            enforcer_cls.return_value = _enforcer(obj=enforce_result)
+            resp, templates = helper._delete(table)
+        return resp, templates, enforcer_cls.return_value
+
+    def test_caller_without_workflow_read_sees_a_count_and_no_ids(self):
+        resp, templates, _ = self._run({"tokens": ["u"]}, False, [("wfdb", "wf0", "fileUpload")])
+        assert resp["statusCode"] == 200
+        templates.delete_item.assert_called_once()
+        text = " ".join(json.loads(resp["body"])["warnings"])
+        assert "wfdb" not in text and "wf0" not in text and "wf1" not in text
+        assert "and 1 other workflow(s) not shown" in text
+        assert "and 2 other workflow(s) not shown" in text
+
+    def test_caller_with_workflow_read_sees_the_ids(self):
+        resp, _templates, enforcer = self._run({"tokens": ["u"]}, True, [("wfdb", "wf0", "fileUpload")])
+        text = " ".join(json.loads(resp["body"])["warnings"])
+        assert "'wfdb:wf0' (trigger 'fileUpload')" in text and "'wfdb:wf1'" in text
+        assert "not shown" not in text
+        calls = enforcer.enforce.call_args_list
+        assert len(calls) == 3
+        assert {(c.args[0]["object__type"], c.args[1]) for c in calls} == {("workflow", "GET")}
+
+    def test_missing_or_empty_claims_fail_closed(self):
+        table = TestDeleteWarnsAboutWorkflowSteps._workflows(self.USES)
+        with patch(f"{MOD}._workflow_table", return_value=table):
+            for claims in (None, {"tokens": []}):
+                out = pts._delete_workflow_reference_warnings("db1", "pipe1", "tmpl1", claims)
+                assert "wf0" not in out[0] and "and 1 other workflow(s) not shown" in out[0]
+
+    def test_enforcement_error_fails_closed(self):
+        helper = TestDeleteWarnsAboutWorkflowSteps()
+        table = helper._workflows(self.USES)
+        enforcer = MagicMock()
+        enforcer.enforce.side_effect = RuntimeError("boom")
+        with patch(f"{MOD}.CasbinEnforcer", return_value=enforcer):
+            with patch(f"{MOD}._workflow_table", return_value=table):
+                out = pts._delete_workflow_reference_warnings("db1", "pipe1", "tmpl1", {"tokens": ["u"]})
+        assert "wf0" not in out[0] and "and 1 other workflow(s) not shown" in out[0]

@@ -6,10 +6,10 @@ import boto3
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config
 import json
-import unicodedata
 from common.constants import STANDARD_JSON_RESPONSE
 from common.notificationRecipients import clear_recipients
 from common.resourceNames import get_table_name, ResourceKeys
+from common.snsSubject import SNS_SUBJECT_MAX_LENGTH, clean_subject_text, cut_subject
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler
 
@@ -18,10 +18,6 @@ retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 dynamodb_client = boto3.client('dynamodb', config=retry_config)
 sns_client = boto3.client('sns', config=retry_config)
 deserializer = TypeDeserializer()
-
-# SNS rejects a Subject carrying a line break or control character, or one that is
-# 100 characters or longer, so the line is folded and trimmed before publish.
-SNS_SUBJECT_MAX_LENGTH = 99
 
 main_rest_response = copy.deepcopy(STANDARD_JSON_RESPONSE)
 
@@ -34,11 +30,9 @@ except Exception as e:
 
 
 def sanitize_sns_subject(subject):
-    """Fold line breaks and control characters to spaces and trim to the SNS Subject bound."""
-    folded = ''.join(
-        ' ' if unicodedata.category(character) in ('Cc', 'Cf', 'Zl', 'Zp') else character
-        for character in subject)
-    return folded[:SNS_SUBJECT_MAX_LENGTH].rstrip()
+    """The subject within the SNS Subject rules (`common/snsSubject.py`): each run of whitespace and
+    control characters made one space, cut to the bound on a whole character."""
+    return cut_subject(clean_subject_text(subject), SNS_SUBJECT_MAX_LENGTH).rstrip()
 
 
 @audited_handler
