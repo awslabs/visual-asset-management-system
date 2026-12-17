@@ -476,7 +476,21 @@ CASES = [
     Case("compliance.complianceQuarantineService",
          "/compliance/quarantine/{databaseId}/{assetId}/exception", "DELETE"),
     Case("compliance.complianceAuditService", "/compliance/audit/{databaseId}/{assetId}", "GET"),
+    # Then one per SCOPED_BODY_DATABASE_CHECKS entry: the body names the scope's database.
+    # assets/createAsset.py
+    Case("assets.createAsset", "/assets", "POST",
+         {"databaseId": DATABASE_ID, "assetName": "a new asset", "description": "a new asset",
+          "isDistributable": True}),
 ]
+
+
+def entry_for(case):
+    """The table entry a case drives: its route's SCOPED_TIER_TWO_CHECKS entry, or the checks of its
+    SCOPED_BODY_DATABASE_CHECKS entry."""
+    key = (case.template, case.method)
+    if key in sc.SCOPED_TIER_TWO_CHECKS:
+        return sc.SCOPED_TIER_TWO_CHECKS[key]
+    return sc.SCOPED_BODY_DATABASE_CHECKS[key].checks
 
 
 def cases_for(directory):
@@ -547,6 +561,8 @@ ALLOW_ALL_STOPS = {
     "DELETE /database/{databaseId}/pipelines/{pipelineId}/templates/{templateId}": (500, "KeyError"),
     "PUT /database/{databaseId}/pipelines/{pipelineId}/templates/{templateId}/tagSchema": (500, "KeyError"),
     "GET /database/{databaseId}/assets/{assetId}/asset-links": (500, "KeyError"),
+    # The required tag types read gets the stored record, which has no tagName.
+    "POST /assets": (500, "KeyError"),
     "DELETE /comments/database/{databaseId}/assets/{assetId}/{commentId}": (500, "Internal Server Error"),
 }
 
@@ -677,7 +693,7 @@ def assert_case(monkeypatch, module, case):
     so does a run that stops early or for another cause. Refusing a per-item check or a Tier 1 check on
     another route must still answer a 2xx. Each entry is driven in every pass ``_passes`` names.
     """
-    entry = sc.SCOPED_TIER_TWO_CHECKS[(case.template, case.method)]
+    entry = entry_for(case)
     calls, response = run(monkeypatch, module, case)
     if not entry:
         # A list filtered per item answers its (possibly empty) list, whatever is refused.

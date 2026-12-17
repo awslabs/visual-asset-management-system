@@ -104,7 +104,7 @@ This software includes third party software subject to the following copyrights:
 | tough-cookie                        | ^4.1.3        | BSD-3-Clause            |
 | typescript                          | ^5.0.0        | Apache-2.0              |
 | utif2                               | 4.1.0         | MIT                     |
-| vite                                | 8.3.5         | MIT                     |
+| vite                                | 8.3.7         | MIT                     |
 | zod                                 | ^4.6.7        | MIT                     |
 
 The GeoTIFF Map Viewer's raster libraries bring these transitive dependencies: `d3-scale` 4 and its `d3-*` and `internmap` dependencies (ISC), `quick-lru` (MIT), `@mapbox/sphericalmercator` 2 (BSD-3-Clause; its package.json declares only "BSD"), `pako` 2 (MIT AND Zlib), `lerc` 3 (Apache-2.0), `zstddec` (MIT AND BSD-3-Clause), `xml-utils` (CC0-1.0), `web-worker` (Apache-2.0), `parse-headers` (MIT), `@petamoriken/float16` (MIT), `wkt-parser` and `mgrs` (MIT).

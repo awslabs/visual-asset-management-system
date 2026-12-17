@@ -4,8 +4,9 @@
  */
 
 /**
- * Edit is offered to every role that can open the asset (#2451), so a refused save must show the
- * API's reason in the Edit dialog and keep it open. A 403 leads with what it means for the role; a
+ * The API decides every save, and a role whose rule reads the asset's name, type or tags is offered
+ * Edit on the unscoped answer (#2451, #943), so a refused save must show the API's reason in the Edit
+ * dialog and keep it open. A 403 leads with what it means for the role; a
  * request the AWS WAF web ACL blocked (also a 403) and other refusals show the API's text alone. The
  * real `updateAsset` wrapper and the real `ApiError` run over a stubbed `apiClient.put`.
  */
