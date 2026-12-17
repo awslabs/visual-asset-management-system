@@ -123,6 +123,10 @@ Schema validation is enforced when metadata is created or updated through the VA
 
 Databases can optionally restrict metadata to schema-defined fields only. When this restriction is enabled and at least one schema exists for the entity type, the API rejects metadata keys that are not defined in any applicable schema.
 
+### Reading metadata returns the applicable schema definitions
+
+Reading an entity's metadata also returns the definitions of the metadata schemas that apply to it: field names and types, required flags, defaults, controlled lists, dependencies, and fields that have no value yet. Every reader who may read the entity receives the same schema-enriched metadata, regardless of whether the reader holds read permission on the `metadataSchema` objects. The schema list API remains permission-controlled. Grant the metadata-read permission with this in mind.
+
 ### Required fields apply to existing records
 
 Required-field validation is evaluated against the complete metadata state of an entity, not only against the keys carried in the request. A field marked `required` therefore governs records that were written before the field was defined.
