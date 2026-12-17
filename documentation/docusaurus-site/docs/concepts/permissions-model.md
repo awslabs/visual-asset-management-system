@@ -84,21 +84,23 @@ routes through broad prefixes such as `/workflows`, which also match those two p
 withheld by an explicit `deny` constraint on the path suffix. A `deny` overrides any matching `allow`,
 which makes it the reliable way to carve an exception out of a prefix grant.
 
-:::warning[The default roles and their constraints are re-seeded on every deployment]
-Each AWS CDK deployment writes the seeded authorization defaults back to Amazon DynamoDB, replacing the
-stored records in full and re-creating any that were deleted. This is deliberate: read-only role
-constraints are added and adjusted between releases, and re-seeding is how an existing deployment
-receives those changes.
+:::warning[The default roles and their constraints are rewritten when a release changes them]
+The seeded authorization defaults are written to Amazon DynamoDB by the AWS CDK deployment. When a release
+changes the shipped seed, which a version upgrade can do, the deployment replaces the stored records in
+full and re-creates any that were deleted. This is deliberate: read-only role constraints are added and
+adjusted between releases, and rewriting is how an existing deployment receives those changes.
 
 The records rewritten are the `admin` and `basicReadOnly` role definitions (ids
 `initial_admin_role_creation` and `initial_basicro_role_creation`, including their `mfaRequired`
 setting), the `admin` assignments for `app.adminUserId` and `SYSTEM_USER`, and every constraint whose id
 begins with `initial_admin_` or `initial_basicro_`.
 
-**A hand-edit to any of those records is lost on the next deployment.** To customize permissions, create
-a separate role carrying its own constraints and assign users to it, rather than modifying a default role
-or one of its `initial_*` constraints. Roles, user-role assignments, and constraints created through the
-web interface, the API, or the CLI use their own identifiers and are not touched by a deployment.
+**A hand-edit to any of those records, including a removed grant or an added attribute, can be replaced
+when a release changes the seed.** To customize permissions, create a separate role carrying its own
+constraints and assign users to it, rather than modifying a default role or one of its `initial_*`
+constraints. Roles, user-role assignments, and constraints created through the web interface, the API, or
+the CLI use their own identifiers and are not touched by a deployment. After an upgrade, re-check any edits
+made to the seeded `admin` and `basicReadOnly` roles and to the default constraints.
 :::
 
 :::note[MFA-aware roles]
@@ -108,7 +110,7 @@ Whether a session carries that claim depends on the deployment. The API Gateway 
 
 Because the role is treated as absent rather than rejected, this is not visible as a failure: an `allow` constraint in the role never grants access, and a `deny` constraint written there to restrict a grant the user holds through another role does not apply. Using MFA-required roles on such a deployment requires supplying the MFA verification logic in the hook, since identity providers differ in how they assert an MFA factor and VAMS ships no default implementation for a provider other than Amazon Cognito. See [MFA-Aware Roles](../architecture/security.md#mfa-aware-roles) for the full set of conditions, the hook's location, and its contract.
 
-Both seeded default roles are created with `mfaRequired: false`, and the Amazon Cognito user pool offers MFA as an optional second factor rather than requiring it, so the bootstrap administrator named by `app.adminUserId` reaches every administrative route with a password alone. Registering an MFA factor for that account, and moving the administrative permissions to a separate role that sets `mfaRequired` — the seeded roles are re-seeded on every deployment, as described above — are post-deployment steps. A deployment that authenticates with Amazon Cognito reports this posture as a warning while the stack is synthesized. Optional MFA is deliberate, so that each deployment chooses its own MFA policy; the CDK Nag rule that reports a user pool without required MFA (`AwsSolutions-COG2`) is suppressed on the user pool with that reason.
+Both seeded default roles are created with `mfaRequired: false`, and the Amazon Cognito user pool offers MFA as an optional second factor rather than requiring it, so the bootstrap administrator named by `app.adminUserId` reaches every administrative route with a password alone. Registering an MFA factor for that account, and moving the administrative permissions to a separate role that sets `mfaRequired` — the seeded roles are rewritten when a release changes them, as described above — are post-deployment steps. A deployment that authenticates with Amazon Cognito reports this posture as a warning while the stack is synthesized. Optional MFA is deliberate, so that each deployment chooses its own MFA policy; the CDK Nag rule that reports a user pool without required MFA (`AwsSolutions-COG2`) is suppressed on the user pool with that reason.
 :::
 
 ### Constraints
