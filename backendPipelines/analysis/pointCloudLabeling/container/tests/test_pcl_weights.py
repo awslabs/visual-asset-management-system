@@ -276,3 +276,54 @@ def test_detect_samples_the_same_points_on_every_tile(up, monkeypatch):
     numpy.random.seed(54321)
     detector.detect(None)
     assert picks[0] == picks[1]
+
+
+def test_detect_returns_only_boxes_at_or_above_the_run_confidence(up, monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy
+
+    from vams_pointcloud_labeling import backend as vams_backend
+
+    def scored_boxes(self, tile):
+        return [SimpleNamespace(center=numpy.zeros(3), size=numpy.ones(3), heading=0.0, confidence=score)
+                for score in (0.9, 0.5, 0.4999, 0.01)]
+
+    monkeypatch.setattr(vams_backend.MMDet3DDetectionBackend, "detect", scored_boxes)
+    detector = vams_backend.VamsDetectionBackend(device="cpu", min_confidence=0.5)
+    detector._model_key = "another_model"
+    assert [d.confidence for d in detector.detect(None)] == [0.9, 0.5]
+
+    unfiltered = vams_backend.VamsDetectionBackend(device="cpu")
+    unfiltered._model_key = "another_model"
+    assert [d.confidence for d in unfiltered.detect(None)] == [0.9, 0.5, 0.4999, 0.01]
+
+
+def test_the_run_confidence_reaches_the_detection_backend(job, up):
+    job.params["options"]["confidence"] = 0.3
+    assert job.run() == 0
+    assert up.backend._min_confidence == 0.3
+
+
+def _overlap_removal_then_filter(boxes, threshold):
+    """The upstream order: keep the best box of each close same-class group, then drop low confidence."""
+    kept = []
+    for box in sorted(boxes, key=lambda b: b[1], reverse=True):
+        label, _, center, size = box
+        if not any(label == k[0] and sum((a - b) ** 2 for a, b in zip(center, k[2])) ** 0.5 < max(k[3])
+                   for k in kept):
+            kept.append(box)
+    return [box for box in kept if box[1] >= threshold]
+
+
+def test_filtering_before_overlap_removal_gives_the_upstream_result():
+    import random
+
+    rng = random.Random(7)
+    boxes = [(rng.choice(["chair", "desk"]), rng.random(),
+              (rng.uniform(0, 12), rng.uniform(0, 12), rng.uniform(0, 2)),
+              (rng.uniform(0.3, 2), rng.uniform(0.3, 2), rng.uniform(0.3, 2))) for _ in range(400)]
+    for threshold in (0.1, 0.5, 0.9):
+        early = [box for box in boxes if box[1] >= threshold]
+        assert _overlap_removal_then_filter(early, threshold) == _overlap_removal_then_filter(boxes, threshold)
+        assert len(early) < len(boxes)

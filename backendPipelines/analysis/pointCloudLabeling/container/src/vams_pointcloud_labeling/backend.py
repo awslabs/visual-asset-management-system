@@ -59,6 +59,19 @@ def model_frame_origin(tile):
     return numpy.floor(numpy.asarray(xyz, dtype=numpy.float64).min(axis=0))
 
 
+def below_threshold_removed(detections, min_confidence):
+    """The detections whose confidence is at least ``min_confidence``; all of them when it is ``None``.
+
+    The upstream overlap removal compares every box with every box it has kept, and runs before the
+    upstream confidence filter. A scan of many tiles hands it one low-confidence box after another, which
+    takes hours. A box below the threshold can only suppress boxes with a lower confidence, which the
+    filter removes anyway, so removing them here gives the same result.
+    """
+    if min_confidence is None:
+        return detections
+    return [detection for detection in detections if detection.confidence >= min_confidence]
+
+
 def to_gravity_center(detection):
     """Move a bottom-centre box centre to the middle of the box: z plus half the height. Returns it."""
     center = detection.center.copy()
@@ -96,10 +109,11 @@ def compare_state_dicts(model_state, file_state):
 class VamsDetectionBackend(MMDet3DDetectionBackend):
     """The upstream MMDetection3D detection backend with a ``load_model`` that matches the weights file."""
 
-    def __init__(self, device="auto", weights=None, guard=None):
+    def __init__(self, device="auto", weights=None, guard=None, min_confidence=None):
         super().__init__(device=device)
         self._weights = weights
         self._guard = guard
+        self._min_confidence = min_confidence
         self._model_key = None
 
     @property
@@ -123,7 +137,7 @@ class VamsDetectionBackend(MMDet3DDetectionBackend):
         origin = model_frame_origin(tile)
         if origin is not None:
             tile = replace(tile, xyz=tile.xyz - origin)
-        detections = super().detect(tile)
+        detections = below_threshold_removed(super().detect(tile), self._min_confidence)
         if origin is not None:
             for detection in detections:
                 detection.center = detection.center + origin
@@ -189,10 +203,12 @@ class BackendLoadOptions:
     model_config: object
     device: str
     guard: object = None
+    min_confidence: object = None
 
 
 def _load_mmdetection3d(weights, options):
-    backend = VamsDetectionBackend(device=options.device, weights=weights, guard=options.guard)
+    backend = VamsDetectionBackend(device=options.device, weights=weights, guard=options.guard,
+                                   min_confidence=options.min_confidence)
     backend.load_model(options.model_config)
     return backend
 
@@ -235,7 +251,7 @@ class BackendHolder:
         self.backend = None
 
 
-def make_factory(weights, backend_name="mmdetection3d", holder=None, guard=None):
+def make_factory(weights, backend_name="mmdetection3d", holder=None, guard=None, min_confidence=None):
     """A replacement for ``pointcloud_detect.pipeline.create_detection_backend``.
 
     It builds and loads the VAMS backend for the weights of this run. It does not catch ImportError and
@@ -244,7 +260,8 @@ def make_factory(weights, backend_name="mmdetection3d", holder=None, guard=None)
     spec = BACKENDS[backend_name]
 
     def vams_create_backend(config, device="auto"):
-        backend = spec.load(weights, BackendLoadOptions(model_config=config, device=device, guard=guard))
+        backend = spec.load(weights, BackendLoadOptions(model_config=config, device=device, guard=guard,
+                                                        min_confidence=min_confidence))
         if holder is not None:
             holder.backend = backend
         return backend
