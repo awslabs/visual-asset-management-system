@@ -29,6 +29,7 @@ TOOLS = {
     "get_database": ("get_database",),
     "list_buckets": ("list_buckets",),
     "create_database": ("create_database",),
+    "update_database": ("update_database",),
     "delete_database": ("delete_database",),
     "get_database_metadata_v2": ("get_database_metadata",),
     # --- Assets ---
@@ -287,7 +288,6 @@ EXCLUDED = {
 
 # Agent-usable operations without a tool yet.
 NOT_YET_EXPOSED = {
-    "update_database": "change a database's description, default bucket or restrictions",
     "delete_database_metadata_v2": "delete database metadata keys",
     "update_database_metadata_v2": "set database metadata keys",
     "delete_file_metadata_v2": "delete a file's metadata or attribute keys",

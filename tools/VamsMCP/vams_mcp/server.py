@@ -15,7 +15,7 @@ import logging
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Annotated, Any, Callable, Dict, List, Optional, Tuple, Union
 
 
 def _force_logging_to_stderr() -> None:
@@ -58,6 +58,7 @@ from .client import (  # noqa: E402
 )
 from . import __version__ as MCP_VERSION  # noqa: E402
 from . import request_context  # noqa: E402
+from pydantic import Field  # noqa: E402
 from . import results  # noqa: E402
 from . import toolsets  # noqa: E402
 from .annotations import COMPUTE, DESTRUCTIVE, DESTRUCTIVE_COMPUTE, READ, STOP_OWN_SEARCH, WRITE  # noqa: E402
@@ -942,9 +943,7 @@ def list_databases(
     """Use to find databases (most asset tools need a databaseId). Rows: databaseId, description,
     assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones.
 
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
-    Never report a count, or conclude something does not exist, from a truncated
-    result."""
+    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_databases(show_deleted=include_deleted, params=params),
         max_items=max_items,
@@ -1148,8 +1147,7 @@ def list_asset_versions(
 ) -> results.VersionPage:
     """Use to see an asset's versions. Rows: Version (the asset_version_id), Comment, DateModified,
     createdBy, isCurrent, fileCount, versionAlias. include_archived adds archived versions.
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
-    Do not report a version count from a truncated result."""
+    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
             params = {**params, "showArchived": "true"}
@@ -1614,8 +1612,8 @@ def list_workflow_executions(
     `filterStartDate` is the applied window (90 days by default); widen it with filter_start_date
     (UTC "YYYY-MM-DDTHH:MM:SSZ"). Filters, SKIPPED rows and system runs: as on list_executions.
 
-    `warnings` means the page WITHHELD rows and the result is `truncated`: do not report a count or
-    conclude a run does not exist. Also BOUNDED: pass `NextToken` as `starting_token`."""
+    `warnings` means the page WITHHELD rows and the result is `truncated`. Also BOUNDED: pass
+    `NextToken` as `starting_token`."""
     extra = {
         key: value
         for key, value in (
@@ -2923,19 +2921,91 @@ def vams_audit_stop(query_id: str) -> Dict[str, Any]:
 # WRITE TOOLS (require VAMS_ENABLE_WRITES=true)
 # =========================================================================
 
+# Parameter descriptions (the input schema, not the tool description, so they take no room from the
+# description budget of Rule 11). The ids are read from get_asset / get_database, never a tool of their own.
+_ASSET_CAPABILITY_CODES = (
+    "CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or CAPABILITY_NOT_AVAILABLE_FOR_ASSET"
+)
+_ASSET_CAPABILITIES_HELP = (
+    "Asset capability ids. Omit: the database's defaults apply. []: none. An id must be available in "
+    "this deployment AND allowed by the database (allowedAssetCapabilities of get_database). A refusal "
+    f"is a 400 whose `code` is {_ASSET_CAPABILITY_CODES}; none names the available ids (see "
+    "assetCapabilities of get_asset on assets that have them)."
+)
+_ALLOWED_CAPABILITIES_HELP = (
+    "Capability ids assets in this database may turn on. Omit: unchanged. []: allow none. Each id must "
+    "be available in this deployment, else 400 `code` CAPABILITY_NOT_AVAILABLE_FOR_DATABASE or "
+    "CAPABILITY_NOT_AVAILABLE."
+)
+_DEFAULT_CAPABILITIES_HELP = (
+    "Capability ids turned on for each new asset. Omit: unchanged. []: none. Each must also be in the "
+    "allowed list, else 400 `code` CAPABILITY_DEFAULT_NOT_ALLOWED."
+)
+
 if CONFIG.enable_writes:
 
     @mcp.tool(title="Create database", annotations=WRITE)
     @tool_result
-    def create_database(database_id: str, description: str, default_bucket_id: str) -> Dict[str, Any]:
-        """Use to create a database: database_id, description, default_bucket_id (from list_buckets())."""
-        return CLIENT.api.create_database(
-            {
-                "databaseId": database_id,
-                "description": description,
-                "defaultBucketId": default_bucket_id,
-            }
-        )
+    def create_database(
+        database_id: str,
+        description: str,
+        default_bucket_id: str,
+        allowed_asset_capabilities: Annotated[
+            Optional[List[str]], Field(description=_ALLOWED_CAPABILITIES_HELP)
+        ] = None,
+        default_asset_capabilities: Annotated[
+            Optional[List[str]], Field(description=_DEFAULT_CAPABILITIES_HELP)
+        ] = None,
+    ) -> Dict[str, Any]:
+        """Use to create a database (default_bucket_id from list_buckets()). Optional capability id lists:
+        a default must also be allowed."""
+        payload: Dict[str, Any] = {
+            "databaseId": database_id,
+            "description": description,
+            "defaultBucketId": default_bucket_id,
+        }
+        if allowed_asset_capabilities is not None:
+            payload["allowedAssetCapabilities"] = allowed_asset_capabilities
+        if default_asset_capabilities is not None:
+            payload["defaultAssetCapabilities"] = default_asset_capabilities
+        return CLIENT.api.create_database(payload)
+
+    @mcp.tool(title="Update database", annotations=WRITE)
+    @tool_result
+    def update_database(
+        database_id: str,
+        description: Optional[str] = None,
+        default_bucket_id: Annotated[
+            Optional[str],
+            Field(
+                description="Moving to another bucket re-checks every allowed capability against it; "
+                "a capability it cannot serve is refused (400 `code` CAPABILITY_NOT_AVAILABLE_FOR_DATABASE)."
+            ),
+        ] = None,
+        restrict_metadata_outside_schemas: Optional[bool] = None,
+        restrict_file_uploads_to_extensions: Annotated[
+            Optional[str], Field(description="Comma-separated extensions; '' removes the restriction.")
+        ] = None,
+        allowed_asset_capabilities: Annotated[
+            Optional[List[str]], Field(description=_ALLOWED_CAPABILITIES_HELP)
+        ] = None,
+        default_asset_capabilities: Annotated[
+            Optional[List[str]], Field(description=_DEFAULT_CAPABILITIES_HELP)
+        ] = None,
+    ) -> Dict[str, Any]:
+        """Use to change a database (at least one field); omit a field to keep it, [] clears a list."""
+        changes = {
+            "description": description,
+            "defaultBucketId": default_bucket_id,
+            "restrictMetadataOutsideSchemas": restrict_metadata_outside_schemas,
+            "restrictFileUploadsToExtensions": restrict_file_uploads_to_extensions,
+            "allowedAssetCapabilities": allowed_asset_capabilities,
+            "defaultAssetCapabilities": default_asset_capabilities,
+        }
+        changes = {key: value for key, value in changes.items() if value is not None}
+        if not changes:
+            raise ValueError("Give at least one field to change")
+        return CLIENT.api.update_database({"databaseId": database_id, **changes})
 
     @mcp.tool(title="Create asset", annotations=WRITE)
     @tool_result
@@ -2945,9 +3015,13 @@ if CONFIG.enable_writes:
         description: str,
         is_distributable: bool = False,
         tags: Optional[List[str]] = None,
+        asset_capabilities: Annotated[
+            Optional[List[str]], Field(description=_ASSET_CAPABILITIES_HELP)
+        ] = None,
     ) -> Dict[str, Any]:
-        """Use to create an asset (no files); VAMS generates the `assetId`. description: at least 4
-        characters. is_distributable (default False) allows downloads."""
+        """Use to create an asset (no files; VAMS sets the `assetId`). description: 4+ characters.
+        is_distributable (default False) allows downloads. asset_capabilities: omit for the database's
+        defaults, [] for none."""
         payload: Dict[str, Any] = {
             "databaseId": database_id,
             "assetName": asset_name,
@@ -2955,13 +3029,26 @@ if CONFIG.enable_writes:
             "isDistributable": is_distributable,
             "tags": tags or [],
         }
+        if asset_capabilities is not None:
+            payload["assetCapabilities"] = asset_capabilities
         return CLIENT.api.create_asset(payload)
 
     @mcp.tool(title="Update asset", annotations=WRITE)
     @tool_result
-    def update_asset(database_id: str, asset_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
-        """Use to change an asset's assetName, description, isDistributable or tags (at least one). A field
-        sent as null is left unchanged; tags=[] clears the tag list."""
+    def update_asset(
+        database_id: str,
+        asset_id: str,
+        updates: Annotated[
+            Dict[str, Any],
+            Field(
+                description="Keys assetName, description, isDistributable, tags, assetCapabilities. "
+                f"assetCapabilities replaces the stored list ([] turns all off); 400 `code`: "
+                f"{_ASSET_CAPABILITY_CODES}."
+            ),
+        ],
+    ) -> Dict[str, Any]:
+        """Use to change an asset's assetName, description, isDistributable, tags or assetCapabilities (at
+        least one). null leaves a field unchanged; [] clears a list."""
         return CLIENT.api.update_asset(database_id, asset_id, updates)
 
     @mcp.tool(title="Set asset metadata", annotations=WRITE)

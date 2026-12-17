@@ -87,6 +87,9 @@ tools/VamsMCP/
                              # annotations per gate (core + add-on), outputSchema and structured
                              # content, NotAuthenticated and vams_status, the README autoApprove sample
     test_agent_scenarios.py  # evals/check_transcript.py
+    test_database_capability_tools.py
+                             # the asset and database capability controls: omitted vs [] lists, update_database,
+                             # the parameter schema text (refusal codes), typed result lists, README
     test_toolsets.py         # every named set within 100 tools and 30,000 description characters,
                              # every tool in a set, a selection registers exactly its tools
     test_metadata_and_file_role_tools.py
@@ -437,7 +440,9 @@ asymmetry other callers rely on):
     Rule 17; the full core surface other than the compliance tools, which only `all` over stdio lists,
     within 32,000), and the 25 compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together
     within 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, within 4,000
-    (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. Before
+    (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. Text that only guides a parameter value (the allowed values, a refusal's `code` names, what omitted
+    versus `[]` means) goes in the parameter's `Annotated[..., Field(description=...)]`, which the
+    description budget does not count (`create_asset`'s `asset_capabilities`). Before
     adding text, cut text. Many older
     contract tests pin phrases in docstrings; keep the phrase, shorten around it. A release that
     changes tools, descriptions or `SERVER_INSTRUCTIONS` runs the scenarios of
