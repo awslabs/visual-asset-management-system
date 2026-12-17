@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.7.1] (2026-12-31)
+
+### Major Change Summary:
+
+### ⚠ BREAKING CHANGES
+
+### Features
+
+### Bug Fixes
+
+### Chores
+
+-   **Security** Dependency update to resolve a security advisory: `vite` 8.3.7 (`web/` build tooling and development server; GHSA-p4f5-76q4-ffq7), with its `postcss` and `source-map-js` dependencies. Lockfile and exact pin only. (issue #2819)
+
+### Known Outstanding Issues
+
+### Troubleshooting
+
 ## [2.7.0] (2026-12-16)
 
 ### Major Changes
