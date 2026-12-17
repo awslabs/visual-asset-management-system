@@ -87,6 +87,9 @@ EXIT_CODE_REASONS = {
     19: "A file of the asset changed or was removed while the run was reading it "
         "(asset_changed_during_run); the container log's asset_changed_during_run entry names it. "
         "Nothing was uploaded to Miris; run the upload again once the asset's files are in place.",
+    20: "A file the upload holds did not pass the checks VAMS applies before it serves a file, such as "
+        "the file extension and content type blocklist (file_not_released); the container log's "
+        "file_not_released entry names it. Nothing was uploaded to Miris.",
 }
 
 EXECUTION_STATUS_REASONS = {

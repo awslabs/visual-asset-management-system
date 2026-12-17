@@ -138,3 +138,13 @@ if "customLogging.auditLogging" not in sys.modules:
     ):
         setattr(_audit_mock, _name, _noop)
     sys.modules["customLogging.auditLogging"] = _audit_mock
+
+
+@pytest.fixture(autouse=True)
+def _no_live_size_probe(monkeypatch):
+    """The size gate in physnaFileSync reads the object's size with a HeadObject call on the module-level S3
+    client. Tests that do not exercise the gate see no size (the gate does not apply) instead of a live call."""
+    module = sys.modules.get("backend.backend.handlers.addon.physna.physnaFileSync")
+    if module is not None and hasattr(module, "_get_s3_content_length"):
+        monkeypatch.setattr(module, "_get_s3_content_length", lambda bucket, key: None)
+    yield

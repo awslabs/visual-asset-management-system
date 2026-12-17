@@ -24,7 +24,7 @@ from moto import mock_aws
 
 from backend.tests.handlers.compliance import _cdkTables
 from backend.tests.handlers.compliance._harness import (
-    RULES_SCHEMA_BODY, USER, body_of, claims_for, enforcer, rest_event, schema_row,
+    RULES_SCHEMA_BODY, USER, body_of, claims_for, enforcer, rest_event, schema_row, sealed_token,
 )
 from handlers.compliance import complianceSchemaService as svc
 
@@ -85,8 +85,14 @@ def _marked(tables):
                   if svc.LATEST_VERSION_ATTRIBUTE in row)
 
 
-def _token(key):
+def _plain_token(key):
+    """A token in the earlier form, Base64 of the JSON key, which the listing refuses."""
     return base64.b64encode(json.dumps(key).encode()).decode()
+
+
+def _token(key):
+    """The token the unfiltered listing would issue the caller to resume at `key`."""
+    return sealed_token(key, rest_event("GET", "/compliance/schemas"))
 
 
 @pytest.mark.unit
@@ -143,16 +149,23 @@ class TestTheListingTokenAndPageSize:
 
     @pytest.mark.parametrize("token", [
         "not base64!",
-        _token(["latest", "s-a", 1]),
-        _token({"latestVersion": "latest", "schemaName": "s-a"}),
-        _token({"latestVersion": "other", "schemaName": "s-a", "internalVersion": 1}),
-        _token({"latestVersion": "latest", "schemaName": "s-a", "internalVersion": "1"}),
-        _token({"latestVersion": "latest", "schemaName": "s-a", "internalVersion": True}),
-        _token({"databaseId": "GLOBAL", "schemaName": "s-a", "internalVersion": 1}),
-    ], ids=["not-base64", "not-an-object", "missing-version", "another-partition",
-            "version-as-text", "version-as-bool", "another-indexs-key"])
-    def test_a_token_that_is_not_this_listings_is_refused(self, tables, token):
+        _plain_token({"latestVersion": "latest", "schemaName": "s-a", "internalVersion": 1}),
+    ], ids=["not-base64", "earlier-plain-form"])
+    def test_a_token_the_listing_did_not_issue_is_refused(self, tables, token):
         status, body = _list(startingToken=token)
+        assert (status, body["message"]) == (400, "Invalid pagination token")
+
+    @pytest.mark.parametrize("key", [
+        ["latest", "s-a", 1],
+        {"latestVersion": "latest", "schemaName": "s-a"},
+        {"latestVersion": "other", "schemaName": "s-a", "internalVersion": 1},
+        {"latestVersion": "latest", "schemaName": "s-a", "internalVersion": "1"},
+        {"latestVersion": "latest", "schemaName": "s-a", "internalVersion": True},
+        {"databaseId": "GLOBAL", "schemaName": "s-a", "internalVersion": 1},
+    ], ids=["not-an-object", "missing-version", "another-partition",
+            "version-as-text", "version-as-bool", "another-indexs-key"])
+    def test_a_token_that_is_not_this_listings_is_refused(self, tables, key):
+        status, body = _list(startingToken=_token(key))
         assert (status, body["message"]) == (400, "Invalid pagination token")
 
     def test_a_page_size_that_is_not_a_number_is_refused(self, tables):

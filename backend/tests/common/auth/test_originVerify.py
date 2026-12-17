@@ -259,3 +259,34 @@ class TestSecretsManagerRead:
             VersionStages=["AWSPENDING"],
         )
         assert ov._fetch_accepted_values(arn) == ("second", "first", "third")
+
+
+@pytest.mark.unit
+class TestReadDeadline:
+    def test_a_read_slower_than_the_deadline_accepts_nothing_within_the_deadline(self, ov, monkeypatch):
+        import threading
+        import time as real_time
+
+        release = threading.Event()
+        monkeypatch.setattr(ov, "READ_DEADLINE_SECONDS", 0.2)
+        monkeypatch.setattr(ov, "_fetch_accepted_values", lambda arn: release.wait(10) or ("good",))
+        started = real_time.monotonic()
+        try:
+            assert ov.is_valid_origin_verify_value("good") is False
+        finally:
+            release.set()
+        # One bounded read for the cache fill, one for the mismatch refresh; never the unbounded wait.
+        assert real_time.monotonic() - started < 2
+
+    def test_a_timed_out_read_keeps_the_values_already_cached(self, ov, monkeypatch):
+        import threading
+
+        release = threading.Event()
+        ov._cache["values"] = ("kept",)
+        ov._cache["fetched_at"] = ov.clock["now"] - ov.CACHE_TTL_SECONDS - 1
+        monkeypatch.setattr(ov, "READ_DEADLINE_SECONDS", 0.1)
+        monkeypatch.setattr(ov, "_fetch_accepted_values", lambda arn: release.wait(10) or ("other",))
+        try:
+            assert ov.is_valid_origin_verify_value("kept") is True
+        finally:
+            release.set()

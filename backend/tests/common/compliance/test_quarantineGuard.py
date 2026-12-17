@@ -74,7 +74,7 @@ class TestCheckQuarantineBlock:
         table = _state_table(None)
         with _enabled(table):
             guard.check_quarantine_block(_DB, _ASSET)
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET}, ConsistentRead=True)
 
     @pytest.mark.parametrize("state", ["compliant", "warning", "pending_pipeline", "unknown"])
     def test_non_quarantined_state_passes(self, state):
@@ -127,9 +127,54 @@ class TestCheckQuarantineBlock:
         with _enabled(table):
             with pytest.raises(VAMSGeneralErrorResponse):
                 guard.check_quarantine_block(_DB, _ASSET)
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET}, ConsistentRead=True)
         table.query.assert_not_called()
         table.scan.assert_not_called()
+
+    def test_the_read_is_strongly_consistent(self):
+        """Compliance writes the state row with consistent reads; a download just after a verdict must
+        not pass or be refused on a stale eventually consistent read (#2367)."""
+        table = _state_table(_row())
+        with _enabled(table):
+            with pytest.raises(VAMSGeneralErrorResponse):
+                guard.check_quarantine_block(_DB, _ASSET)
+        assert table.get_item.call_args.kwargs.get("ConsistentRead") is True
+
+
+@pytest.mark.unit
+class TestQuarantineBlocksAsset:
+    """The answer a workflow manifest's `inputAssets` carries: True exactly when check_quarantine_block
+    with no object key refuses the asset."""
+
+    def test_off_answers_false_and_reads_nothing(self):
+        table = _state_table(_row())
+        with patch.multiple(guard, quarantine_blocks_download=False,
+                            compliance_asset_state_table=table):
+            assert guard.quarantine_blocks_asset(_DB, _ASSET) is False
+        table.get_item.assert_not_called()
+
+    @pytest.mark.parametrize("item, blocked", [
+        (_row(), True),
+        (_row(exceptionGranted=True), False),
+        (_row("compliant"), False),
+        (None, False),
+    ], ids=["quarantined", "exception-granted", "other-state", "no-row"])
+    def test_on_answers_whether_the_check_refuses(self, item, blocked):
+        table = _state_table(item)
+        with _enabled(table):
+            assert guard.quarantine_blocks_asset(_DB, _ASSET) is blocked
+            refused = False
+            try:
+                guard.check_quarantine_block(_DB, _ASSET)
+            except guard.QuarantineBlockedResponse:
+                refused = True
+            assert refused is blocked
+
+    def test_a_row_that_cannot_be_read_raises(self):
+        table = MagicMock()
+        table.get_item.side_effect = RuntimeError("throttled")
+        with _enabled(table), pytest.raises(RuntimeError):
+            guard.quarantine_blocks_asset(_DB, _ASSET)
 
 
 @pytest.mark.unit

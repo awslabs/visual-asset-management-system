@@ -17,7 +17,6 @@ and re-serves page one forever with no error to notice.
 Guards FIX-066 (S2-BACKEND-142): the route grant stays the first gate, so the grant is asserted.
 """
 
-import base64
 import importlib.util
 import json
 import pathlib
@@ -25,6 +24,7 @@ import re
 from unittest.mock import MagicMock, patch
 
 import pytest
+from backend.tests.pagingTokenAssertions import assert_token_reveals_nothing
 
 from backend.backend.handlers.databases.databaseService import lambda_handler
 
@@ -235,10 +235,13 @@ class TestBucketsListingTier1Scoping:
         # A dropped startingToken re-serves page one with the same NextToken, so a paginating
         # client loops instead of advancing.
         _allowing_enforcer(mock_casbin)
-        mock_db.scan.return_value = _two_buckets()
         last_key = {"bucketId": {"S": BUCKET_ID}}
-        token = base64.b64encode(json.dumps(last_key).encode("utf-8")).decode("utf-8")
+        mock_db.scan.return_value = {**_two_buckets(), "LastEvaluatedKey": last_key}
+        first = lambda_handler(_rest_event(), MagicMock())
+        token = json.loads(first["body"])["NextToken"]
+        assert_token_reveals_nothing(token, BUCKET_ID)
 
+        mock_db.scan.return_value = _two_buckets()
         lambda_handler(_rest_event({"startingToken": token}), MagicMock())
 
         assert mock_db.scan.call_args.kwargs["ExclusiveStartKey"] == last_key
@@ -260,9 +263,11 @@ class TestBucketsListingTier1Scoping:
         assert "Error getting buckets" not in message
         mock_db.scan.assert_not_called()
 
-        # Control: the same request with a well-formed token succeeds, so the assertion above is
-        # about the token's content and not about tokens being rejected outright.
-        token = base64.b64encode(json.dumps({"bucketId": {"S": BUCKET_ID}}).encode()).decode()
+        # Control: the same request with a token the listing issued succeeds, so the assertion above
+        # is about the token's content and not about tokens being rejected outright.
+        mock_db.scan.return_value = {**_two_buckets(), "LastEvaluatedKey": {"bucketId": {"S": BUCKET_ID}}}
+        token = json.loads(lambda_handler(_rest_event(), MagicMock())["body"])["NextToken"]
+        mock_db.scan.return_value = _two_buckets()
         ok = lambda_handler(_rest_event({"startingToken": token}), MagicMock())
         assert ok["statusCode"] == 200
 

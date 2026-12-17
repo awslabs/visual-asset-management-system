@@ -14,7 +14,7 @@ credential. No tool reaches the desktop sign-in of a workstation.
 
 The tool descriptions are written for the agent and held to a budget (Mandatory Rules 11 and 12 of
 ``tools/VamsMCP/CLAUDE.md``); the full field reference of the add-on's records is its guide,
-``documentation/docusaurus-site/docs/developer/edh-workstations/``.
+``documentation/docusaurus-site/docs/developer/addon/edh-workstations/``.
 """
 
 import uuid
