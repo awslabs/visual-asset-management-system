@@ -60,11 +60,17 @@ for their database (administration and read-only respectively).
 In the web interface a user without execution-log access still sees the **Logs** tab on an execution,
 and the tab reports that the logs are not viewable.
 
-:::warning[Default roles are restored on every deployment]
-Each deployment rewrites `admin`, `basicReadOnly`, and their `initial_*` constraints. Edits to these
-records are undone, and deleted ones, including deletions made from the **Roles** and **Constraints**
-lists, are re-created. The editors show a notice when you open one of them. Put customizations on a
-separate role with its own constraints.
+:::warning[Default roles are rewritten when a release changes them]
+When a release changes the shipped seed, which a version upgrade can do, the deployment rewrites `admin`,
+`basicReadOnly`, and their `initial_*` constraints. Edits to these records, including removed grants and
+added attributes, can be replaced, and deleted ones, including deletions made from the **Roles** and
+**Constraints** lists, are re-created. The editors show a notice when you open one of them. Put
+customizations on a separate role with its own constraints, and after an upgrade re-check any edits made
+to the seeded roles and default constraints.
+:::
+
+:::note[Reading metadata also returns schema definitions]
+Reading an entity's metadata also returns the definitions of the metadata schemas that apply to it (field names and types, required flags, defaults, controlled lists, dependencies, and fields that have no value yet), regardless of whether the reader holds read permission on the `metadataSchema` objects. The schema list API remains permission-controlled. Grant the metadata-read permission with this in mind. See [Metadata and schemas](../concepts/metadata-and-schemas.md#reading-metadata-returns-the-applicable-schema-definitions).
 :::
 
 ### Creating a custom role
