@@ -70,6 +70,15 @@ function resolve(value: unknown, context: Record<string, unknown> = {}): () => C
     return () => Config.getConfig(newTestApp({ context }));
 }
 
+const DATASET_WARNING =
+    /^Configuration Warning: app\.authProvider\.presignedUrlTimeoutSeconds is .* s\. Presigned URLs are bearer credentials/;
+const datasetMessage = (n: string) =>
+    `Configuration Warning: app.authProvider.presignedUrlTimeoutSeconds is ${n} s. Presigned URLs are bearer credentials, ` +
+    "so a short lifetime is a valid choice, but below 300 s dataset-mode viewers re-mint their links more often than " +
+    "every 4 minutes (in bulk-download calls of at most 1,500 files each). At any lifetime, a viewer session, video " +
+    "seek or multipart upload that runs longer than the lifetime fails once its links expire and needs a reload or " +
+    "restart.";
+
 /**
  * Calls getConfig() with console.warn silenced. Returns the resolved timeout as the string the
  * Lambda environment receives, and the warnings that name the field.
@@ -86,9 +95,11 @@ function run(value: unknown, context: Record<string, unknown> = {}) {
     } finally {
         spy.mockRestore();
     }
+    const named = captured.filter((message) => message.includes("presignedUrlTimeoutSeconds"));
     return {
         timeout: String(timeout),
-        warnings: captured.filter((message) => message.includes("presignedUrlTimeoutSeconds")),
+        warnings: named.filter((message) => !DATASET_WARNING.test(message)),
+        datasetWarnings: named.filter((message) => DATASET_WARNING.test(message)),
     };
 }
 
@@ -235,4 +246,62 @@ describe("ConfigBuilder mirror of the presigned URL timeout warning", () => {
         cfg.app.api.apiGatewayRest.apiGatewayTimeoutTime = 5;
         expect(evaluateRules(cfg).map((rule) => rule.id)).toContain("api-timeout-range");
     });
+});
+
+describe("presigned-url-timeout-dataset-warn", () => {
+    test.each([
+        [299, "299"],
+        ["299", "299"],
+        [60, "60"],
+        [1, "1"],
+    ])("warns once for %p", (v, n) => {
+        expect(run(v).datasetWarnings).toEqual([datasetMessage(n)]);
+    });
+
+    test.each([[300], ["300"], [86400], [604800]])("is silent for %p", (v) => {
+        expect(run(v).datasetWarnings).toEqual([]);
+    });
+
+    test("warns for a CDK-context string", () => {
+        expect(run(KEY_ABSENT, { presignedUrlTimeoutSeconds: "120" }).datasetWarnings).toEqual([
+            datasetMessage("120"),
+        ]);
+    });
+
+    test("warns for the environment variable", () => {
+        process.env[ENV_KEY] = "90";
+        expect(run(KEY_ABSENT).datasetWarnings).toEqual([datasetMessage("90")]);
+    });
+
+    test("never changes the resolved value", () => {
+        expect(run(60).timeout).toBe("60");
+    });
+
+    test("does not depend on the range check", () => {
+        const result = run(-5);
+        expect(result.warnings).toHaveLength(1);
+        expect(result.warnings[0]).toMatch(OUT_OF_RANGE);
+        expect(result.datasetWarnings).toEqual([datasetMessage("-5")]);
+    });
+
+    const datasetRule = (value: unknown) => {
+        const cfg = makeDefaultConfig("commercial");
+        cfg.app.authProvider.presignedUrlTimeoutSeconds = value;
+        return evaluateRules(cfg).filter(
+            (rule) => rule.id === "presigned-url-timeout-dataset-warn"
+        );
+    };
+
+    test.each([[299], ["299"], [60]])("the ConfigBuilder rule fires once for %p", (v) => {
+        const rules = datasetRule(v);
+        expect(rules).toHaveLength(1);
+        expect(rules[0].severity).toBe("warning");
+    });
+
+    test.each([[300], ["300"], [86400], [undefined], [""]])(
+        "the ConfigBuilder rule is silent for %p",
+        (v) => {
+            expect(datasetRule(v)).toEqual([]);
+        }
+    );
 });

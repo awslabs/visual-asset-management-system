@@ -985,6 +985,9 @@ interface ViewerPluginProps {
     customParameters?: Record<string, any>; // The entry's customParameters from viewerConfig.json
     compareMode?: boolean; // Rendered in compare mode: read compareFiles instead of the single-file props
     compareFiles?: FileInfo[]; // Compare mode only: ordered entries, index 0 is the base ("left") side
+    datasetMode?: boolean; // Rendered in dataset mode: read datasetFiles; fileInfo is unset
+    datasetFiles?: FileInfo[]; // Dataset mode only: ordered, fully resolved entries (key keeps its leading /)
+    datasetContext?: DatasetContext; // Dataset mode only: timeRange, fileStartNs (by key), sourceId
 }
 ```
 

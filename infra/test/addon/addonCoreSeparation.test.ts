@@ -178,6 +178,16 @@ const CORE_FILES_WITHOUT_ADDON_LANE: string[] = [
     // The web side: the registry comes from /secure-config, so neither file names a capability.
     "web/src/common/assetCapabilities.ts",
     "web/src/components/asset/AssetCapabilitiesControl.tsx",
+    // Dataset viewer mode (CORE-22): the contract is generic, so these files name no add-on. The
+    // add-on viewers reach dataset mode only through the datasetMode config block and the props.
+    "web/src/visualizerPlugin/core/types.ts",
+    "web/src/visualizerPlugin/core/viewerSelection.ts",
+    "web/src/visualizerPlugin/core/PluginRegistry.ts",
+    "web/src/visualizerPlugin/core/useDatasetUrls.ts",
+    "web/src/visualizerPlugin/core/presignedUrlCache.ts",
+    "web/src/visualizerPlugin/components/DynamicViewer.tsx",
+    "web/src/visualizerPlugin/config/viewerConfig.json",
+    "web/src/services/FileOperationsService.ts",
 ];
 
 /**

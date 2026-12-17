@@ -532,3 +532,49 @@ describe("TIFF viewers side by side (#1599 with #1576)", () => {
         expect(image.featuresEnabledRestriction).toBeUndefined();
     });
 });
+
+describe("datasetMode blocks", () => {
+    const datasetModeIssues = (block: any): string[] => {
+        const issues: string[] = [];
+        if (typeof block?.enabled !== "boolean") issues.push("enabled must be a boolean");
+        if (!Number.isInteger(block?.maxFiles) || block.maxFiles < 1 || block.maxFiles > 1500) {
+            issues.push("maxFiles must be an integer from 1 to 1500");
+        }
+        return issues;
+    };
+
+    it("every datasetMode block is well-formed", () => {
+        const withBlock = viewers.filter((v) => v.datasetMode !== undefined);
+        expect(withBlock.map((v) => v.id)).toContain("video-viewer");
+        withBlock.forEach((v) => expect(datasetModeIssues(v.datasetMode)).toEqual([]));
+    });
+
+    it("datasetModeIssues reports each malformed block", () => {
+        [
+            { enabled: "true", maxFiles: 3 },
+            { maxFiles: 3 },
+            { enabled: true, maxFiles: 0 },
+            { enabled: true, maxFiles: 1501 },
+            { enabled: true, maxFiles: 2.5 },
+        ].forEach((block) => expect(datasetModeIssues(block).length).toBeGreaterThan(0));
+    });
+
+    it("video-viewer declares datasetMode {enabled: true, maxFiles: 1500}", () => {
+        expect(byId("video-viewer").datasetMode).toEqual({ enabled: true, maxFiles: 1500 });
+    });
+
+    it("online3d-viewer and online3d-viewer-rhino declare no datasetMode", () => {
+        ["online3d-viewer", "online3d-viewer-rhino"].forEach((id) => {
+            const found = viewers.find((v) => v.id === id);
+            if (found) expect(found.datasetMode).toBeUndefined();
+        });
+    });
+});
+
+describe("robotics-data-viewer dataset mode", () => {
+    it('carries datasetMode {enabled: true, maxFiles: 100} and keeps ["ALLOWUNSAFEEVAL"]', () => {
+        const robotics = byId("robotics-data-viewer");
+        expect(robotics.datasetMode).toEqual({ enabled: true, maxFiles: 100 });
+        expect(robotics.featuresEnabledRestriction).toEqual(["ALLOWUNSAFEEVAL"]);
+    });
+});

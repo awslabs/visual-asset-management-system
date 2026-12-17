@@ -40,8 +40,22 @@ export function setPresignedUrlClock(clock: (() => number) | null): void {
     now = clock ?? (() => Date.now());
 }
 
+const clearListeners = new Set<() => void>();
+
+/**
+ * Runs `listener` each time the cache is cleared (sign-out), so a holder of presigned URLs of its
+ * own drops them too. Returns the function that removes the listener.
+ */
+export function onPresignedUrlCacheCleared(listener: () => void): () => void {
+    clearListeners.add(listener);
+    return () => {
+        clearListeners.delete(listener);
+    };
+}
+
 export function clearPresignedUrlCache(): void {
     urlCache.clear();
+    Array.from(clearListeners).forEach((listener) => listener());
 }
 
 /** `20260102T030405Z` to epoch milliseconds, undefined when it is not that format. */

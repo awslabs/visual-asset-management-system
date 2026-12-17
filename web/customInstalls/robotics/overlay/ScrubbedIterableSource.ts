@@ -31,15 +31,17 @@ import { scrubAlert, scrubError } from "./vamsSourceSafety";
 export function withScrubbedErrors<T extends IIterableSource<unknown>>(
     source: T,
     urls: readonly string[],
-    names: readonly string[]
+    names: readonly string[],
+    onError?: (error: unknown) => void
 ): T {
     const scrub = (error: unknown): unknown => scrubError(error, urls, names);
     const scrubResult = (
         result: Readonly<IteratorResult<unknown>>
-    ): Readonly<IteratorResult<unknown>> =>
-        result.type === "alert"
-            ? { ...result, alert: scrubAlert(result.alert, urls, names) }
-            : result;
+    ): Readonly<IteratorResult<unknown>> => {
+        if (result.type !== "alert") return result;
+        onError?.(result.alert);
+        return { ...result, alert: scrubAlert(result.alert, urls, names) };
+    };
     const scrubResults = (
         results: Readonly<IteratorResult<unknown>>[] | undefined
     ): Readonly<IteratorResult<unknown>>[] | undefined =>
@@ -58,6 +60,7 @@ export function withScrubbedErrors<T extends IIterableSource<unknown>>(
                 alerts: initialization.alerts.map((alert) => scrubAlert(alert, urls, names)),
             };
         } catch (error) {
+            onError?.(error);
             throw scrub(error);
         }
     };
@@ -76,6 +79,7 @@ export function withScrubbedErrors<T extends IIterableSource<unknown>>(
                     yield scrubResult(step.value);
                 }
             } catch (error) {
+                onError?.(error);
                 throw scrub(error);
             } finally {
                 await inner.return?.();
@@ -89,6 +93,7 @@ export function withScrubbedErrors<T extends IIterableSource<unknown>>(
         try {
             return await source.getBackfillMessages(args);
         } catch (error) {
+            onError?.(error);
             throw scrub(error);
         }
     };
@@ -107,6 +112,7 @@ export function withScrubbedErrors<T extends IIterableSource<unknown>>(
                               const result = await cursor.next();
                               return result == undefined ? undefined : scrubResult(result);
                           } catch (error) {
+                              onError?.(error);
                               throw scrub(error);
                           }
                       },
@@ -114,6 +120,7 @@ export function withScrubbedErrors<T extends IIterableSource<unknown>>(
                           try {
                               return scrubResults(await cursor.nextBatch(durationMs));
                           } catch (error) {
+                              onError?.(error);
                               throw scrub(error);
                           }
                       },
@@ -121,6 +128,7 @@ export function withScrubbedErrors<T extends IIterableSource<unknown>>(
                           try {
                               return scrubResults(await cursor.readUntil(end));
                           } catch (error) {
+                              onError?.(error);
                               throw scrub(error);
                           }
                       },

@@ -1122,3 +1122,71 @@ describe("the ConfigBuilder mirrors the CAD STEP research refusal", () => {
         expect(fired(cfg)).toEqual([]);
     });
 });
+
+describe("unsafe-eval-restricted-partition-warn", () => {
+    afterEach(() => {
+        (fs.readFileSync as unknown as jest.Mock).mockReset();
+    });
+
+    const UNSAFE_EVAL_WARNING =
+        "Configuration Warning: app.webUi.allowUnsafeEvalFeatures is true in a restricted partition. It adds " +
+        "'unsafe-eval' to the web app's script-src for the viewers restricted to ALLOWUNSAFEEVAL; confirm that the " +
+        "partition's accreditation permits it.";
+    const evalWarnings = (base: unknown, region: string, allow: boolean): string[] => {
+        const run = loadConfig(base, region, (c) => {
+            c.app.webUi.allowUnsafeEvalFeatures = allow;
+        });
+        const spy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            run();
+            return spy.mock.calls
+                .map((a) => a.map(String).join(" "))
+                .filter((m) => m === UNSAFE_EVAL_WARNING);
+        } finally {
+            spy.mockRestore();
+        }
+    };
+
+    test.each([
+        ["us-gov-west-1", govcloudTemplate],
+        ["eusc-de-east-1", eusovereignTemplate],
+    ])("%s warns once with the flag true", (region, base) => {
+        expect(evalWarnings(base, region, true)).toHaveLength(1);
+    });
+
+    test.each([
+        ["us-gov-west-1", govcloudTemplate],
+        ["eusc-de-east-1", eusovereignTemplate],
+    ])("%s is silent with the flag false", (region, base) => {
+        expect(evalWarnings(base, region, false)).toEqual([]);
+    });
+
+    test("the commercial template is silent with the flag true", () => {
+        expect(evalWarnings(commercialTemplate, "us-east-1", true)).toEqual([]);
+    });
+
+    const ruleFor = (profile: "commercial" | "govcloud" | "eusovereign", allow: boolean) => {
+        const cfg = makeDefaultConfig(profile);
+        cfg.app.webUi.allowUnsafeEvalFeatures = allow;
+        return evaluateRules(cfg).filter((r) => r.id === "unsafe-eval-restricted-partition-warn");
+    };
+
+    test.each([["govcloud"], ["eusovereign"]] as const)(
+        "the ConfigBuilder rule fires once on %s with the flag true",
+        (profile) => {
+            const rules = ruleFor(profile, true);
+            expect(rules).toHaveLength(1);
+            expect(rules[0].severity).toBe("warning");
+            expect(rules[0].fieldPaths).toEqual([
+                "app.webUi.allowUnsafeEvalFeatures",
+                "app.govCloud.enabled",
+            ]);
+        }
+    );
+
+    test("the ConfigBuilder rule is silent with the flag false and on commercial", () => {
+        expect(ruleFor("govcloud", false)).toEqual([]);
+        expect(ruleFor("eusovereign", false)).toEqual([]);
+        expect(ruleFor("commercial", true)).toEqual([]);
+    });
+});

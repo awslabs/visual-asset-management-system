@@ -16,6 +16,8 @@
 import {
     DEFAULT_MAX_WHOLE_FILE_BYTES,
     REMOVED_URL,
+    createUrlExpiryNotifier,
+    isForbiddenReadError,
     downloadWholeFiles,
     extensionOf,
     fileNameFromUrl,
@@ -28,6 +30,8 @@ import {
     takeSignedUrls,
     type DownloadResponse,
 } from "../../../../customInstalls/robotics/overlay/vamsSourceSafety";
+import * as fs from "fs";
+import * as path from "path";
 import { formatBytes as hostFormatBytes, wholeFileOverLimitMessage } from "./roboticsDeepLink";
 
 const SIGNED =
@@ -278,5 +282,52 @@ describe("the host component refuses an over-limit selection in the viewer's wor
         expect(
             wholeFileOverLimitMessage([{ name: "a.db3", size: 2 * GiB }, { name: "b.db3" }], GiB)
         ).toBeNull();
+    });
+});
+
+describe("URL expiry detection", () => {
+    it("recognizes a forbidden read in both upstream texts and in an alert", () => {
+        expect(
+            isForbiddenReadError(
+                new Error("Fetching remote file failed. https://s3.example/a.mcap Status code: 403")
+            )
+        ).toBe(true);
+        expect(
+            isForbiddenReadError(new Error("GET https://s3.example/a.mcap failed with status 403"))
+        ).toBe(true);
+        expect(
+            isForbiddenReadError({ message: "Fetching remote file failed. Status code: 403" })
+        ).toBe(true);
+    });
+
+    it("rejects other statuses and look-alikes", () => {
+        expect(isForbiddenReadError(new Error("x Status code: 404"))).toBe(false);
+        expect(isForbiddenReadError(new Error("x Status code: 500"))).toBe(false);
+        expect(isForbiddenReadError("read 4030 bytes")).toBe(false);
+    });
+
+    it("a 403 range read posts one message per URL generation", () => {
+        const post = jest.fn();
+        const notify = createUrlExpiryNotifier(post);
+        notify(new Error("x Status code: 403"));
+        notify(new Error("y failed with status 403"));
+        notify(new Error("z Status code: 500"));
+        expect(post.mock.calls).toEqual([[{ type: "vams-robotics-url-expired" }]]);
+        createUrlExpiryNotifier(post)(new Error("x Status code: 403"));
+        expect(post).toHaveBeenCalledTimes(2);
+    });
+
+    it("every catch site reports the raw error first", () => {
+        const text = fs.readFileSync(
+            path.join(
+                __dirname,
+                "../../../../customInstalls/robotics/overlay/ScrubbedIterableSource.ts"
+            ),
+            "utf8"
+        );
+        const count = (needle: string) => text.split(needle).length - 1;
+        expect(count("onError?.(error);")).toBe(count("throw scrub(error)"));
+        expect(count("throw scrub(error)")).toBeGreaterThan(0);
+        expect(text).toContain("onError?.(result.alert)");
     });
 });
