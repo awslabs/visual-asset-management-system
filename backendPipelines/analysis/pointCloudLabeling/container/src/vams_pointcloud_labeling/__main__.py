@@ -121,7 +121,7 @@ def _execute(launch, work_dir, s3, reporter, environ, clock, started_at):
         guard = tiles.TileGuard(tiles.parse_limit_seconds(environ), launch.input_key, clock=clock,
                                 started_at=started_at)
     holder = BackendHolder()
-    factory = make_factory(weights, holder=holder, guard=guard)
+    factory = make_factory(weights, holder=holder, guard=guard, min_confidence=options.confidence)
     with installed_factory(pipeline_module, factory), ingest.CountingHooks(pipeline_module) as hooks:
         if guard is None:
             result = pipeline_module.run_pipeline(input_path, config)
