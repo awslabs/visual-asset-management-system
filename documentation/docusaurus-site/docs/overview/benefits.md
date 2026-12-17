@@ -1,6 +1,6 @@
 # Benefits
 
-Visual Asset Management System (VAMS) delivers a comprehensive set of benefits for organizations managing specialized visual assets in the AWS Cloud. This page summarizes the key advantages of adopting VAMS for your spatial computing and visual asset workflows.
+Visual Asset Management System (VAMS) delivers a comprehensive set of benefits for organizations managing traditional files to specialized visual assets — including media, 3D models, point clouds, CAD files, geospatial data, IoT, and simulation environments — in the AWS Cloud. This page summarizes the key advantages of adopting VAMS for your spatial computing and visual asset workflows.
 
 ---
 
@@ -115,7 +115,7 @@ VAMS is built from the ground up for deployment across AWS partitions and region
 -   AWS WAF integration for web application firewall protection (optional)
 
 :::warning[Compliance Responsibility]
-VAMS is provided as near-production-grade at its default configuration. Consult with your organizational security team prior to production use, and review the [Security Recommendations](../architecture/security.md#security-recommendations) for recommended hardening steps.
+Visual Asset Management System (VAMS) is an accelerator solution that is non-production-grade at its default. It is community-maintained and community-supported only, though security issues may receive regular fixes. Consult with your organization's security team prior to production use. Review the [Security Recommendations](../architecture/security.md#security-recommendations) for recommended hardening steps.
 :::
 
 ---

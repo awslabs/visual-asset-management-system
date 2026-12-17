@@ -25,7 +25,7 @@ import {
 } from "./synthCache";
 import { fsIsMocked } from "./templateSynth";
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const jestConfig = require("../../jest.config.js");
 
 const ident = (s: string) => s;

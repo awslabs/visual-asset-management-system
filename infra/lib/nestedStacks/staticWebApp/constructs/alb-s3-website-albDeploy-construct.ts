@@ -82,6 +82,37 @@ const ALB_SECURITY_HEADERS: Record<string, string> = {
     "routing.http.response.x_frame_options.header_value": "SAMEORIGIN",
 };
 
+/**
+ * The web ALB HTTPS listener's security policy per partition. Every entry accepts TLS 1.3 and TLS 1.2
+ * and refuses TLS 1.1 and TLS 1.0. An unknown policy name is rejected at deploy time, so a partition is
+ * listed only once its policy name is confirmed there; the China and ISO partitions are not listed and
+ * keep the default their partition applies.
+ *
+ * - `aws` and `aws-eusc`: `ELBSecurityPolicy-TLS13-1-2-2021-06`, the CDK `RECOMMENDED_TLS` value.
+ *   For the AWS European Sovereign Cloud, the partition's copy of the ALB security policy page lists the
+ *   policy (https://docs.aws.eu/elasticloadbalancing/latest/application/describe-ssl-policies.html), and
+ *   its Elastic Load Balancing differences page names no difference for security policies
+ *   (https://docs.aws.eu/esc/latest/userguide/elasticloadbalancing.html).
+ * - `aws-us-gov`: `ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09`, the FIPS policy the ALB security
+ *   policy page recommends: FIPS-approved AES-GCM ciphers only, with hybrid post-quantum key exchange
+ *   for TLS 1.3 clients that offer it and classical key exchange for the rest. It applies whether or
+ *   not `app.useFips` is set; that flag does not select this policy.
+ */
+const ALB_LISTENER_SSL_POLICY_BY_PARTITION: ReadonlyMap<string, elbv2.SslPolicy> = new Map([
+    ["aws", elbv2.SslPolicy.RECOMMENDED_TLS], // ELBSecurityPolicy-TLS13-1-2-2021-06
+    ["aws-us-gov", elbv2.SslPolicy.FIPS_TLS13_12_RES_PQ], // ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09
+    ["aws-eusc", elbv2.SslPolicy.RECOMMENDED_TLS], // ELBSecurityPolicy-TLS13-1-2-2021-06
+]);
+
+/**
+ * The SSL policy for the web ALB's HTTPS listener in `partition`, from
+ * `ALB_LISTENER_SSL_POLICY_BY_PARTITION`; `undefined` for an unlisted partition, which leaves the
+ * listener on the default its partition applies.
+ */
+export function albListenerSslPolicy(partition: string): elbv2.SslPolicy | undefined {
+    return ALB_LISTENER_SSL_POLICY_BY_PARTITION.get(partition);
+}
+
 /** Elastic Load Balancing limit on a load balancer name. */
 const ALB_NAME_MAX_LENGTH = 32;
 
@@ -174,16 +205,18 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             port: 443, // The port on which the ALB listens
             certificates: [acmDomainCertificate], // The certificate to use for the listener
             // Minimum TLS version + cipher suite for the web front. The ELB default policy still
-            // negotiates TLS 1.0 and TLS 1.1; ELBSecurityPolicy-TLS13-1-2-2021-06 (the CDK
-            // `RECOMMENDED_TLS` value) raises the floor to TLS 1.2 while still accepting TLS 1.3.
+            // negotiates TLS 1.0 and TLS 1.1; the policies `albListenerSslPolicy` returns raise the
+            // floor to TLS 1.2 while still accepting TLS 1.3 (in AWS GovCloud (US) with FIPS-approved
+            // ciphers, whatever `app.useFips` is set to).
             //
-            // A named policy is asserted only in the commercial partition, because ELB does not
-            // publish the same set of policy names everywhere and an unknown name is rejected at
-            // deploy time. The gate is the literal partition rather than the `app.govCloud`
-            // restricted-partition flag, which is operator-set and unvalidated against
-            // `env.partition` — it can be false while deploying into a restricted partition. Left
-            // unset elsewhere, which keeps the listener on whatever default its partition applies.
-            sslPolicy: Partition() === "aws" ? elbv2.SslPolicy.RECOMMENDED_TLS : undefined,
+            // A named policy is asserted in the commercial, AWS GovCloud (US) and AWS European
+            // Sovereign Cloud partitions (`albListenerSslPolicy`), because ELB does not publish the
+            // same set of policy names everywhere and an unknown name is rejected at deploy time.
+            // The gate is the literal partition string `Partition()` reads from the deployment
+            // Region, not a CloudFormation token and not the `app.govCloud` restricted-partition
+            // flag, which covers more than one partition. Left unset elsewhere, which keeps the
+            // listener on whatever default its partition applies.
+            sslPolicy: albListenerSslPolicy(Partition()),
         });
 
         //Setup target group to point to Special S3 VPC Endpoint Interface
@@ -344,28 +377,54 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
         // caller and is of no use to the application.
         listener.setAttribute("routing.http.response.server.enabled", "false");
 
-        //Setup listener rule to rewrite path to forward to API Gateway for backend API calls
-        const applicationListenerRuleBackendAPI = new elbv2.ApplicationListenerRule(
-            this,
-            "WebAppnListenerRuleBackendAPI",
-            {
-                listener: listener,
-                priority: 1,
-                action: elbv2.ListenerAction.redirect({
-                    host: `${props.apiUrl}`,
-                    port: "443",
-                    protocol: "HTTPS",
-                    path: `/${props.apiStageName}/#{path}`,
-                    // Must be a temporary (302) redirect: the target is the API Gateway hostname, which
-                    // is regenerated whenever the API is replaced. Browsers cache 301s indefinitely (no
-                    // Cache-Control is set here), so a permanent redirect leaves returning users pointing
-                    // at the previous deployment's hostname, which no longer resolves — the app then fails
-                    // at startup with "Failed to fetch" and only a manual cache clear recovers it.
-                    permanent: false,
-                }),
-                conditions: [elbv2.ListenerCondition.pathPatterns(["/api*"])],
-            }
-        );
+        // Rule priorities. ELB refuses a priority another rule of the listener holds (PriorityInUse),
+        // and CloudFormation creates a rule under a new construct id before it deletes the rule it
+        // replaces. So a priority changes only to a number no rule holds, in an update or its
+        // rollback, and a new rule takes a priority and a construct id no rule has had: never 1 to 6,
+        // never `WebAppnListenerRuleBackendAPI`.
+
+        // The web URL's /api/* paths map onto the REST API stage the way the CloudFront behaviors do
+        // (addBehaviorToCloudFrontDistribution): the routes registered under the stage's own /api/
+        // path keep the prefix, `<alb>/api/version` -> `<api>/api/api/version`, and every other path
+        // goes without it, `<alb>/api/{route}` -> `<api>/api/{route}`. Both rules come before every
+        // forward rule, so a path with a dot under /api/ is not served from S3.
+        // shortcut: a path-pattern condition takes at most three values ("Condition types for listener
+        // rules", Elastic Load Balancing User Guide for Application Load Balancers); split the rule if
+        // API_STAGE_PREFIXED_ROUTE_PATHS outgrows that.
+        new elbv2.ApplicationListenerRule(this, "WebAppListenerRuleApiStagePrefixedRoutes", {
+            listener: listener,
+            priority: 10,
+            action: elbv2.ListenerAction.redirect({
+                host: `${props.apiUrl}`,
+                port: "443",
+                protocol: "HTTPS",
+                path: `/${props.apiStageName}/#{path}`,
+                // Must be a temporary (302) redirect: the target is the API Gateway hostname, which
+                // is regenerated whenever the API is replaced. Browsers cache 301s indefinitely (no
+                // Cache-Control is set here), so a permanent redirect leaves returning users pointing
+                // at the previous deployment's hostname, which no longer resolves — the app then fails
+                // at startup with "Failed to fetch" and only a manual cache clear recovers it.
+                permanent: false,
+            }),
+            conditions: [
+                elbv2.ListenerCondition.pathPatterns([...Config.API_STAGE_PREFIXED_ROUTE_PATHS]),
+            ],
+        });
+
+        new elbv2.ApplicationListenerRule(this, "WebAppListenerRuleApiRoutes", {
+            listener: listener,
+            priority: 20,
+            action: elbv2.ListenerAction.redirect({
+                host: `${props.apiUrl}`,
+                port: "443",
+                protocol: "HTTPS",
+                // `#{path}` is the request path without its leading slash, so this keeps `/api/...`.
+                path: "/#{path}",
+                // Temporary (302) for the same reason as the stage-prefixed rule above.
+                permanent: false,
+            }),
+            conditions: [elbv2.ListenerCondition.pathPatterns(["/api/*"])],
+        });
 
         //Setup listener rule to rewrite path to forward to API Gateway for backend API calls
         const applicationListenerRuleBackendSecureConfig = new elbv2.ApplicationListenerRule(
@@ -379,7 +438,7 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
                     port: "443",
                     protocol: "HTTPS",
                     path: `/${props.apiStageName}/#{path}`,
-                    // Temporary (302) for the same reason as the /api* rule above.
+                    // Temporary (302) for the same reason as the /api rules above.
                     permanent: false,
                 }),
                 conditions: [elbv2.ListenerCondition.pathPatterns(["/secure-config*"])],
@@ -404,7 +463,7 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             "WebAppnListenerRuleBackendIndividualFile",
             {
                 listener: listener,
-                priority: 4,
+                priority: 30,
                 targetGroups: [targetGroup1],
                 conditions: [elbv2.ListenerCondition.pathPatterns(["*/*.*"])],
             }
@@ -416,7 +475,7 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             "WebAppnListenerRuleBaseRoute",
             {
                 listener: listener,
-                priority: 5,
+                priority: 40,
                 action: elbv2.ListenerAction.redirect({
                     path: "/#{path}index.html",
                     permanent: false,
@@ -431,7 +490,7 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             "WebAppnListenerRuleOtherRoute",
             {
                 listener: listener,
-                priority: 6,
+                priority: 50,
                 action: elbv2.ListenerAction.redirect({
                     path: "/index.html",
                     permanent: false,
@@ -439,6 +498,15 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
                 conditions: [elbv2.ListenerCondition.pathPatterns(["/*"])],
             }
         );
+
+        // DependsOn makes an update change these three priorities one at a time, widest rule first,
+        // so the three keep their relative order at every step of the update. In whatever order the
+        // steps of an update or its rollback run, none can collide: each number a rule moves to or
+        // back to is held by no other rule.
+        applicationListenerRuleBackendIndividualFile.node.addDependency(
+            applicationListenerRuleBaseRoute
+        );
+        applicationListenerRuleBaseRoute.node.addDependency(applicationListenerRuleOtherRoute);
 
         // Enable a ALB redirect from port 80 to 443
         alb.addRedirect();

@@ -3,10 +3,11 @@
 
 """The shared guardrail helper both Converse callers of this pipeline use (generateMetadata and the media image's
 segment function, which carries a byte-identical copy): the configuration is read from the environment with a
-both-or-neither rule, the untrusted prompt parts (text and images) travel in guardContent blocks only when a
-guardrail is configured, an intervention is a BLOCKED filter on either side of the trace (a stop reason without
-a trace counts as one; anonymized-only masking does not), the masked entity types are reported by type only, and
-an intervention's cause carries the reply and the filters of the trace but never the text a filter matched."""
+both-or-neither rule, the untrusted prompt text travels in guardContent blocks only when a guardrail is
+configured while images always stay plain image blocks, an intervention is a BLOCKED filter on either side of
+the trace (a stop reason without a trace counts as one; anonymized-only masking does not), the masked entity
+types are reported by type only, and an intervention's cause carries the reply and the filters of the trace but
+never the text a filter matched."""
 
 import json
 
@@ -68,23 +69,26 @@ class TestBlocks:
         assert gr.user_content_blocks("instruction", "", CONFIG) == [{"text": "instruction"}]
         assert gr.GUARD_CONTENT_QUALIFIERS == ["guard_content"]
 
-    def test_guard_image_block_wraps_a_converse_image_block(self):
-        """The guardContent image form is format plus source bytes (no qualifiers, unlike text), and the bytes
-        are the image's own."""
-        block = gr.guard_image_block(PNG)
-        assert block == {"guardContent": {"image": {"format": "png", "source": {"bytes": PNG["image"]["source"]["bytes"]}}}}
-        assert block["guardContent"]["image"]["source"] is not PNG["image"]["source"]
-
-    def test_without_a_guardrail_the_images_pass_through_and_with_one_every_image_is_guarded(self):
-        """Once any block of a message is tagged the guardrail evaluates the tagged blocks only, so with a guardrail
-        no image may stay an untagged image block."""
+    def test_images_stay_plain_image_blocks_with_or_without_a_guardrail(self):
+        """Amazon Bedrock refuses a guardContent image block in a Region whose guardrails do not evaluate images
+        (#2778), so an image is never tagged: with a guardrail configured the images are the Converse image blocks
+        as given, in order, and no guard_image_block helper remains."""
         second = {"image": {"format": "png", "source": {"bytes": b"\x02" * 8}}}
         assert gr.user_image_blocks([PNG, second], None) == [PNG, second]
         guarded = gr.user_image_blocks([PNG, second], CONFIG)
-        assert [list(block) for block in guarded] == [["guardContent"], ["guardContent"]]
-        assert [block["guardContent"]["image"]["source"]["bytes"] for block in guarded] == [
-            PNG["image"]["source"]["bytes"], second["image"]["source"]["bytes"]]
+        assert guarded == [PNG, second]
+        assert [list(block) for block in guarded] == [["image"], ["image"]]
         assert gr.user_image_blocks([], CONFIG) == [] and gr.user_image_blocks([], None) == []
+        assert not hasattr(gr, "guard_image_block")
+
+    def test_with_a_guardrail_the_text_is_guarded_and_the_images_are_not(self):
+        """The message a guarded caller composes: the untrusted text in a guardContent text block, the images
+        after it as plain image blocks, and no guardContent block that carries an image."""
+        content = gr.user_content_blocks("instruction", "untrusted", CONFIG) + gr.user_image_blocks([PNG], CONFIG)
+        assert content == [{"text": "instruction"},
+                           {"guardContent": {"text": {"text": "untrusted", "qualifiers": ["guard_content"]}}},
+                           PNG]
+        assert not any("image" in block.get("guardContent", {}) for block in content)
 
 
 @pytest.mark.unit

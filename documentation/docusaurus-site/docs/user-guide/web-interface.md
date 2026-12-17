@@ -22,11 +22,11 @@ The side navigation panel can be collapsed or expanded using the toggle control.
 
 The menu with your user name in the top bar lists the pages that belong to you, then **Sign out**:
 
-| Item                   | Description                                                                                                                                      |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **My Download Queue**  | Opens your download jobs across every asset, when the deployment enables Download as Zip. See [My Download Queue Page](#my-download-queue-page). |
-| **API Key Management** | Opens your own API keys (**My Keys**). See [API keys](api-keys.md).                                                                              |
-| **Sign out**           | Ends your session. It is always the last item and is available even when your pages cannot load.                                                 |
+| Item                   | Description                                                                                                                                                                                                                                     |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **My Download Queue**  | Opens your download jobs across every asset, when the deployment enables Download as Zip. See [My Download Queue Page](#my-download-queue-page).                                                                                                |
+| **API Key Management** | Opens your own API keys (**My Keys**). See [API keys](api-keys.md).                                                                                                                                                                             |
+| **Sign out**           | Ends your session on this device. It is always the last item and is available even when your pages cannot load. See [Sign-Out and Identity Provider Sessions](../troubleshooting/known-limitations.md#sign-out-and-identity-provider-sessions). |
 
 The page you are on is marked with a check mark in the menu, as the side navigation highlights the active page; it stays selectable. The menu lists only the pages your role allows. While the check for which pages you can open is loading, or if it did not complete, the menu shows **Sign out** only; the pages appear after you next move to another page. The menu is keyboard-operable: focus it, press **Enter** to open it, use the arrow keys to move, and press **Escape** to close it. On phone-width screens the menu is the user icon in the top bar; only on the narrowest screens (about 280 px) does it move into the **More** menu.
 
@@ -165,7 +165,7 @@ When you select a file in the file manager and choose to view it, VAMS opens a d
 
 ### Supported Viewer Types
 
-VAMS includes 29 built-in viewer plugins covering 3D models, point clouds, Gaussian splats, images (including TIFF and TGA, which browsers cannot show, plus WebP and BMP), video, audio, documents, text files such as NVIDIA MDL materials, and tabular data. The viewer is selected automatically when exactly one viewer supports the file extension, or when the top-priority viewer is configured to open automatically, as the Miris Spatial Streaming viewer is for USD files. Otherwise, when multiple viewers support the same extension, you choose one from a dropdown and can switch between them.
+VAMS includes 29 built-in viewer plugins covering 3D models, point clouds, Gaussian splats, images (including TIFF and TGA, which browsers cannot show, plus WebP and BMP), video, audio, documents, text files such as NVIDIA MDL materials, and tabular data. The viewer is selected automatically when exactly one viewer supports the file extension, or when the top-priority viewer is configured to open automatically. Otherwise, when multiple viewers support the same extension, you choose one from a dropdown and can switch between them.
 
 For the complete list of supported file viewers and extensions, see [File Viewers](../concepts/viewers.md).
 

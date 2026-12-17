@@ -216,4 +216,21 @@ RUN cd /opt/ml/code && python -c "from hfguard import hf_pins; assert hf_pins.in
 
 WORKDIR /opt/ml/code
 USER 10000:10000
+# The modules a Step1X-3D job runs import with the locked set alone. The lock leaves gradio and spaces out (only
+# upstream's demo app imports them), so this loads the pipeline's entry module without running it, the adapter, and
+# the geometry and texture pipelines the driver imports, and fails the build on a module that needs a package the lock
+# does not hold. The entry module creates its S3 client at import; with the instance metadata lookup off, that
+# reaches no network during the build. It runs as the runtime user, so a cache an
+# imported module writes under HOME (numba's, for rembg's pymatting) stays writable for the job.
+RUN cd /opt/ml/code && AWS_EC2_METADATA_DISABLED=true python -c "import importlib, importlib.util, sys; \
+assert importlib.util.find_spec('gradio') is None, 'gradio is installed, but the lock leaves it out'; \
+assert importlib.util.find_spec('spaces') is None, 'spaces is installed, but the lock leaves it out'; \
+spec = importlib.util.spec_from_file_location('job_entry', '__main__.py'); \
+spec.loader.exec_module(importlib.util.module_from_spec(spec)); \
+[importlib.import_module(m) for m in ('framing', 'models.step1x3d', 'rembg', 'xatlas')]; \
+sys.path.insert(0, '/opt/step1x3d'); \
+from step1x3d_geometry.models.pipelines.pipeline import Step1X3DGeometryPipeline; \
+from step1x3d_geometry.models.pipelines.pipeline_utils import reduce_face, remove_degenerate_face; \
+from step1x3d_texture.pipelines.step1x_3d_texture_synthesis_pipeline import Step1X3DTexturePipeline; \
+print('Step1X-3D job modules import')"
 ENTRYPOINT ["/opt/ml/code/entrypoint.sh"]

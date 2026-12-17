@@ -9,7 +9,6 @@ resumes in that partition only, and DynamoDB refuses an ExclusiveStartKey whose 
 differs from the query's. The query double here enforces that rule.
 """
 
-import base64
 import json
 
 import pytest
@@ -17,6 +16,7 @@ from botocore.exceptions import ClientError
 from unittest.mock import patch
 
 from backend.tests.handlers.assets.test_assetService_history import _load
+from backend.tests.pagingTokenAssertions import cursor_of, token_for
 
 DATABASE_ID = "db1"
 
@@ -107,7 +107,7 @@ class TestShowArchivedPaging:
         reads = {(call["ExpressionAttributeValues"][":dbId"]["S"], call["Limit"]) for call in query.calls}
         assert {(DATABASE_ID, 3), (f"{DATABASE_ID}#deleted", 2)} <= reads
         assert (f"{DATABASE_ID}#deleted", 3) not in reads
-        token = json.loads(base64.b64decode(first["NextToken"]))
+        token = cursor_of(first["NextToken"])
         assert token["databaseId"]["S"] == f"{DATABASE_ID}#deleted"
 
     @pytest.mark.parametrize("page_size", [1, 3, 5, 10])
@@ -127,8 +127,7 @@ class TestShowArchivedPaging:
 @pytest.mark.unit
 class TestStartingTokenPartition:
     def _token(self, db_id):
-        key = {"databaseId": {"S": db_id}, "assetId": {"S": "x"}}
-        return base64.b64encode(json.dumps(key).encode("utf-8")).decode("utf-8")
+        return token_for({"databaseId": {"S": db_id}, "assetId": {"S": "x"}})
 
     @pytest.mark.parametrize("db_id", ["other-db", "other-db#deleted", f"{DATABASE_ID}#deleted"])
     def test_a_token_from_a_partition_not_listed_is_refused(self, m, db_id):
@@ -141,7 +140,7 @@ class TestStartingTokenPartition:
         client.query.assert_not_called()
 
     def test_a_token_without_a_partition_key_is_refused(self, m):
-        token = base64.b64encode(json.dumps({"assetId": {"S": "x"}}).encode("utf-8")).decode("utf-8")
+        token = token_for({"assetId": {"S": "x"}})
         with patch.object(m, "dynamodb_client") as client:
             with pytest.raises(m.VAMSGeneralErrorResponse) as err:
                 m.get_assets(DATABASE_ID, {"pageSize": 2, "startingToken": token}, True)
