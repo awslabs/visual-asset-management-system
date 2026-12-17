@@ -104,6 +104,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **File versions actions readable on a laptop screen** — The file versions table's Download, View and Revert To are icon buttons in each row, where at about 1280 px their labels wrapped one letter per line; each is still disabled for the same reasons and still says why. (issue #2322)
 -   **Combined GLBs read only downloaded files** — `glbassetcombine` and `bomassemble` read a GLB only from inside their download folder; a path with a `..` segment, or an absolute path or symlink leading out of the folder, is treated as not found.
 -   **Unreadable 3D input skips its render with a warning** — The SYSTEM GenAI metadata pipeline's 3D render step records a file its reader cannot read, such as a text file named `.las` or `.ply`, as a skipped render with the warning `The input could not be read as a <extension> file (<error type>)` in the analysis manifest, and logs it with a shortened detail at WARNING, instead of failing with an unhandled error. (issue #2666)
+-   **Blocked video windows leave the guardrail log marker** — A video window the Amazon Bedrock guardrail blocks logs the `guardrail_intervention` warning with `code` and `step` (`segments/<segmentKey>.failed.json`) as top-level keys, as a blocked file does, so the metric filter `{ $.event = "guardrail_intervention" }` counts blocked windows too. (issue #2691)
 
 **Other changes:**
 
