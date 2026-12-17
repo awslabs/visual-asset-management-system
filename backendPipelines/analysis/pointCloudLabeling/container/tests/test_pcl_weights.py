@@ -217,6 +217,46 @@ def test_detect_moves_the_box_centre_from_the_bottom_to_the_middle(up, monkeypat
     assert [list(d.center) for d in detector.detect(None)] == [[1.0, 2.0, 0.0]]
 
 
+def test_detect_gives_the_model_small_coordinates_and_returns_boxes_in_the_file_frame(up, monkeypatch):
+    from dataclasses import dataclass
+    from types import SimpleNamespace
+
+    import numpy
+
+    from vams_pointcloud_labeling import backend as vams_backend
+
+    @dataclass
+    class Tile:
+        xyz: object
+        rgb: object = None
+
+    seen = []
+
+    def local_detect(self, tile):
+        seen.append(tile.xyz)
+        if len(tile.xyz) == 0:
+            return []
+        middle = (tile.xyz.min(axis=0) + tile.xyz.max(axis=0)) / 2.0
+        return [SimpleNamespace(center=middle, size=numpy.array([1.0, 1.0, 1.0]), heading=0.0)]
+
+    monkeypatch.setattr(vams_backend.MMDet3DDetectionBackend, "detect", local_detect)
+    detector = vams_backend.VamsDetectionBackend(device="cpu")
+    detector._model_key = "another_model"
+
+    # A UTM-scale tile: a 32-bit float resolves 0.03 m in x and 0.25 m in y at these values.
+    xyz = numpy.array([[500000.125, 4000000.375, 100.5], [500006.125, 4000004.375, 103.5]])
+    before = xyz.copy()
+    tile = Tile(xyz=xyz)
+    boxes = detector.detect(tile)
+
+    assert float(numpy.abs(seen[0]).max()) < 10.0
+    assert numpy.array_equal(seen[0].astype(numpy.float32).astype(numpy.float64), seen[0])
+    assert list(boxes[0].center) == [500003.125, 4000002.375, 102.0]
+    assert numpy.array_equal(xyz, before) and tile.xyz is xyz
+
+    assert detector.detect(Tile(xyz=numpy.zeros((0, 3)))) == [] and len(seen[-1]) == 0
+
+
 def test_detect_samples_the_same_points_on_every_tile(up, monkeypatch):
     import numpy
 
