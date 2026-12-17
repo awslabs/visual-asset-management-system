@@ -44,6 +44,7 @@ from common.syncTracking import (
     SYNC_ACTION_MODIFY,
     SYNC_OBJECT_TYPE_ASSET_FILE,
     SYNC_STATUS_FAILED,
+    SYNC_STATUS_SKIPPED,
     SYNC_STATUS_SUCCESS,
     write_outbound_sync_record,
 )
@@ -78,6 +79,14 @@ _EXCLUDED_PREFIXES = RESERVED_S3_PREFIX_FOLDERS
 _EXCLUDED_PATTERNS = EXCLUDED_FILE_PATH_PATTERNS
 
 _s3 = region_routing_s3_client()
+
+# Largest file synced to Physna. The upload stages the file in /tmp, reads it fully into memory and the HTTP
+# client builds a second copy as the multipart body, so peak memory is about twice the file against the
+# function's memory (LAMBDA_MEMORY_SIZE, 5308 MB by default): the documented ceiling is about 2.4 GB (see the
+# Physna integration guide, "Maximum file size"). A larger file already fails with an out-of-memory error.
+# shortcut: constant restates that ceiling for the default function memory, derive it from the configured
+# function memory if the memory setting becomes tunable per deployment.
+PHYSNA_MAX_SYNC_FILE_BYTES = int(2.4 * 1024**3)
 
 # Page size for the version probe in _vams_file_still_in_s3. S3 orders version
 # listings by key, so one page of this size covers every entry belonging to the
@@ -254,6 +263,19 @@ def _get_s3_version_id(bucket_name: str, s3_key: str) -> Optional[str]:
         return None
     version_id = head_result["response"].get("VersionId")
     return str(version_id) if version_id else None
+
+
+def _get_s3_content_length(bucket_name: str, s3_key: str) -> Optional[int]:
+    """Return the object's size in bytes, or None when it cannot be read (the size gate then does not apply)."""
+    try:
+        head_result = _head_object_with_encoding_fallback(bucket_name, s3_key)
+    except Exception as e:
+        logger.warning(f"Could not read the size of {bucket_name}/{s3_key}: {e}")
+        return None
+    if not head_result:
+        return None
+    length = head_result["response"].get("ContentLength")
+    return length if isinstance(length, int) else None
 
 
 def _s3_key_spellings(s3_key: str) -> list:
@@ -574,6 +596,22 @@ def _upload_file_to_physna_impl(
         )
         else None
     )
+
+    # Step 2c: size gate. A file over the memory-bound ceiling cannot be uploaded (it would stage to /tmp and
+    # then exhaust memory and be redelivered to the dead-letter queue), so it is skipped before the transfer
+    # and acknowledged. Nothing is deleted from Physna: an existing copy is left as it is.
+    content_length = _get_s3_content_length(bucket_name, s3_key)
+    if content_length is not None and content_length > PHYSNA_MAX_SYNC_FILE_BYTES:
+        message = (
+            f"File is {content_length} bytes, over the {PHYSNA_MAX_SYNC_FILE_BYTES} byte Physna sync limit"
+        )
+        logger.warning(f"Skipping Physna sync of {full_path}: {message}.")
+        _record_file_sync(
+            database_id, asset_id, relative_path, sync_action,
+            SYNC_STATUS_SKIPPED, s3_version_id=current_s3_version,
+            physna_asset_uuid=existing_uuid, error_message=message,
+        )
+        return True
 
     # Step 3: upload
     tmp_dir = tempfile.mkdtemp(prefix="physna-")

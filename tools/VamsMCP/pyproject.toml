@@ -25,9 +25,10 @@ dependencies = [
     # Remote mode verifies each request's OAuth token (RS256 signatures against the issuer's JWKS).
     # The same release the VAMS API authorizer layer pins.
     "PyJWT[crypto]==2.15.1",
-    # vamscli provides the battle-tested APIClient this server reuses.
-    # Install it into the same environment: `pip install -e ../VamsCLI`
-    "vamscli",
+    # The server also imports vamscli (its APIClient and ProfileManager). vamscli is installed into
+    # the same environment from the wheel built from ../VamsCLI, not from a package index, so it is
+    # not listed here. uv installs it through the `cli` dependency group below, and the server says
+    # how to install it when it is missing.
 ]
 
 [project.optional-dependencies]
@@ -36,14 +37,22 @@ dev = [
     "pytest-asyncio>=0.21.0",
 ]
 
-# uv is a development, CI and audit tool only: the published package keeps its ranged dependencies and
-# its setuptools build, and `pip install vams-mcp` never needs uv. uv.lock records one resolution of
-# those ranges. vamscli is resolved from the sibling checkout, as the CI job installs it
-# (`pip install -e ../VamsCLI`), so the lock covers the CLI's own dependencies too; that source is a uv
-# setting (tool.uv.sources) and is not part of the published metadata.
+# Not part of the built package's metadata. uv installs this group by default (tool.uv
+# default-groups), from the sibling checkout (tool.uv.sources). pip's `--group` does not read
+# tool.uv.sources, so this group is for uv only.
+[dependency-groups]
+cli = [
+    "vamscli",
+]
+
+# uv is a development, CI and audit tool only: the built package keeps its ranged dependencies and
+# its setuptools build, and installing its wheel with pip never needs uv. uv.lock records one
+# resolution of those ranges and of the `cli` group, with vamscli from the sibling checkout as an
+# editable install, so the lock covers the CLI's own dependencies too.
 [tool.uv]
 required-version = "==0.13.8"
 exclude-newer = "7 days"
+default-groups = ["cli"]
 
 [tool.uv.sources]
 vamscli = { path = "../VamsCLI", editable = true }
