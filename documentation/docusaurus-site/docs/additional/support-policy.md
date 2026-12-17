@@ -16,17 +16,17 @@ A line is one minor release family, such as 2.7 (versions 2.7.0, 2.7.1, and so o
 | Maintenance | Critical and High severity security fixes, library security updates, fixes for data loss or corruption, and fixes for a deployment or upgrade that no longer completes. |
 | End of life | Nothing. Upgrade to a supported line.                                                                                                                                   |
 
-The newest line is LTS from the day it is released. When a new line is released, the line before it moves to Maintenance and the line before that reaches end of life. Each stage lasts 4.5 months, and a line changes stage at the first release on or after the end of its window, never between releases.
+Stages change when a new line is released, not on a calendar date. A line is LTS from the day it is released, and it stays LTS until the second line after it is released. It is then in Maintenance until the third line after it is released, and then it reaches end of life. So at any time the newest two lines are LTS and the line before them is in Maintenance.
 
-When a new major version is released (for example 3.0), the last two lines of the previous major version are LTS for six months and then Maintenance for six months, and the line before them is Maintenance for six months. Each of these lines starts its stage at the release of the new major version, even if it had already moved to a later stage. The release notes of the major version state each line's end date.
+When a new major version is released (for example 3.0), its release notes state any longer support for the last lines of the previous major version.
 
 ### Supported versions
 
-| Line            | Stage       | Stage ends                         |
-| --------------- | ----------- | ---------------------------------- |
-| 2.7             | LTS         | `<date, set at the 2.7.0 release>` |
-| 2.6             | Maintenance | `<date, set at the 2.7.0 release>` |
-| 2.5 and earlier | End of life |                                    |
+| Line            | Stage       | Stage changes                                        |
+| --------------- | ----------- | ---------------------------------------------------- |
+| 2.7             | LTS         | Maintenance when 2.9 is released                     |
+| 2.6             | LTS         | Maintenance when 2.8 is released, end of life at 2.9 |
+| 2.5 and earlier | End of life |                                                      |
 
 ## How fixes reach each line
 
