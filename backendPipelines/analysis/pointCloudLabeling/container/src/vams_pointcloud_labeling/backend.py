@@ -13,7 +13,7 @@ returns a placeholder backend.
 import logging
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pointcloud_detect.backends import mmdet3d as upstream_mmdet3d
 from pointcloud_detect.backends.mmdet3d import MMDet3DDetectionBackend
@@ -42,6 +42,21 @@ def seed_sampling():
     import numpy  # pyright: ignore[reportMissingImports]
 
     numpy.random.seed(SAMPLING_SEED)
+
+
+def model_frame_origin(tile):
+    """The whole-metre corner below a tile's points, or ``None`` for a tile that has none.
+
+    The upstream backend casts a tile's coordinates to 32-bit floats for the model. At the size of a
+    UTM coordinate a 32-bit float resolves a few centimetres at best, which leaves the model nothing to
+    find. ``detect`` subtracts this corner in 64-bit floats before that cast and adds it back to each box.
+    """
+    xyz = getattr(tile, "xyz", None)
+    if xyz is None or len(xyz) == 0:
+        return None
+    import numpy  # pyright: ignore[reportMissingImports]
+
+    return numpy.floor(numpy.asarray(xyz, dtype=numpy.float64).min(axis=0))
 
 
 def to_gravity_center(detection):
@@ -103,9 +118,15 @@ class VamsDetectionBackend(MMDet3DDetectionBackend):
         self._load_operator_model(config, weights)
 
     def detect(self, tile):
-        """The upstream detections, each with its centre at the middle of the box."""
+        """The upstream detections in the tile's own coordinates, each centre at the middle of the box."""
         seed_sampling()
+        origin = model_frame_origin(tile)
+        if origin is not None:
+            tile = replace(tile, xyz=tile.xyz - origin)
         detections = super().detect(tile)
+        if origin is not None:
+            for detection in detections:
+                detection.center = detection.center + origin
         if self._guard is not None:
             self._guard.tile_done()
         if TENSOR_BOX_CENTER.get(self._model_key) == BOX_CENTER_BOTTOM:
