@@ -103,6 +103,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **OpenSearch service-linked role grant limited to its service** — With provisioned Amazon OpenSearch Service, the custom resource role that creates the OpenSearch service-linked role is allowed `iam:CreateServiceLinkedRole` only with `iam:AWSServiceName` set to the OpenSearch service principal; the policy updates in place and the role is created as before.
 -   **File versions actions readable on a laptop screen** — The file versions table's Download, View and Revert To are icon buttons in each row, where at about 1280 px their labels wrapped one letter per line; each is still disabled for the same reasons and still says why. (issue #2322)
 -   **Combined GLBs read only downloaded files** — `glbassetcombine` and `bomassemble` read a GLB only from inside their download folder; a path with a `..` segment, or an absolute path or symlink leading out of the folder, is treated as not found.
+-   **Unreadable 3D input skips its render with a warning** — The SYSTEM GenAI metadata pipeline's 3D render step records a file its reader cannot read, such as a text file named `.las` or `.ply`, as a skipped render with the warning `The input could not be read as a <extension> file (<error type>)` in the analysis manifest, and logs it with a shortened detail at WARNING, instead of failing with an unhandled error. (issue #2666)
 -   **Blocked video windows leave the guardrail log marker** — A video window the Amazon Bedrock guardrail blocks logs the `guardrail_intervention` warning with `code` and `step` (`segments/<segmentKey>.failed.json`) as top-level keys, as a blocked file does, so the metric filter `{ $.event = "guardrail_intervention" }` counts blocked windows too. (issue #2691)
 
 **Other changes:**
@@ -118,6 +119,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Dependency security update: vite** — `vite` 8.3.7 resolves a security advisory (GHSA-p4f5-76q4-ffq7) in the `web/` build tooling and development server. (issue #2819)
 -   **Dependency update: dompurify and ws** — `dompurify` 3.5.1 (`web/`, the Cesium 3D Tileset viewer install and the documentation site) and `ws` 8.23.1 (`web/` test tooling and the documentation site's dev server) are resolved in the lockfiles.
 -   **Install-source test** — The install-source test also catches an install by name written with prose or punctuation around it, a `#` inside a word, comments in a list or host configuration, template literals, `pip.main([...])`, an escaped or install-link host configuration, per-tool options, quoted installer paths, nested `requirements/` files, an inline conda `pip:` list, a `uv run --script` shebang, an `{include-group}` dependency group and fenced Markdown blocks. (issue #2566)
+-   **Bucket list fields in the MCP README** — The MCP server README's `list_buckets` entry names `bucketRegion`, `bucketAccountId` and `isAccelerated`, and the external S3 bucket guide says the CLI and the MCP tool show `isAccelerated` too. (issue #1654)
 
 **Known issues:**
 
