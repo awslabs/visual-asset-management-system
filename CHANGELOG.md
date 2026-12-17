@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Workflows** A refused launch or re-run because a conflicting execution holds a lock now carries `code: "EXECUTION_LOCK_CONFLICT"` beside the unchanged `message` in its `400` body. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 -   **Pipelines** A pipeline that writes files into the output asset itself lists them in `execution.outputs.json` under its results prefix; each one appears on the execution as an output file of type `directWrite` (or `directWriteCopy`), shown as "Written directly" or "Copied unchanged" in a new Type column of the execution's output files. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
     -   Note: an output file row whose size is unknown has no `fileSize`; it read `0` before. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **CLI** `vamscli execution details` prints each output file's type after its path, for example `(directWrite)`, and `vamscli execution rerun` reports a re-run refused by a concurrency restriction as `Conflicting Execution Running` instead of `Re-run Unavailable`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 
 ## [2.7.0] (2026-12-18)
 ## [2.8.0] (TBD)

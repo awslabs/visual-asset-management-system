@@ -356,6 +356,16 @@ class TestExecutionDetails:
             assert 'e1' in result.output
             assert 'p1' in result.output
 
+    def test_details_prints_each_output_files_type_after_its_path(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('execution') as mocks:
+            result = self._details(mocks, cli_runner, {
+                'workflowExecutionId': 'e1',
+                'outputs': {'files': [{'relativeFilePath': 'catalog/schema.json', 'fileType': 'directWrite'},
+                                      {'relativeFilePath': 'a.glb', 'fileType': 'file'}]}})
+            assert result.exit_code == 0
+            assert '  catalog/schema.json  (directWrite)\n' in result.output
+            assert '  a.glb  (file)' in result.output
+
     def test_details_not_found(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('execution') as mocks:
             mocks['api_client'].get_execution_details.side_effect = ExecutionNotFoundError("nope")
@@ -1354,6 +1364,15 @@ class TestExecutionRerun:
             mocks['api_client'].rerun_execution.side_effect = InvalidExecutionDataError("unavailable")
             result = cli_runner.invoke(cli, ['execution', 'rerun', 'e1'])
             assert result.exit_code != 0
+
+    def test_rerun_refused_by_a_lock_says_conflicting_execution(self, cli_runner, generic_command_mocks):
+        from vamscli.utils.exceptions import WorkflowAlreadyRunningError
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].rerun_execution.side_effect = WorkflowAlreadyRunningError("A run holds the lock")
+            result = cli_runner.invoke(cli, ['execution', 'rerun', 'e1'])
+            assert result.exit_code != 0
+            assert 'Conflicting Execution Running' in result.output
+            assert 'Re-run Unavailable' not in result.output
 
     def test_rerun_surfaces_response_warnings(self, cli_runner, generic_command_mocks):
         """A re-run goes through the execute path, so it returns that handler's warnings — e.g. a
