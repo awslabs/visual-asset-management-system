@@ -3,6 +3,7 @@
 
 import os
 import random
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 import boto3
@@ -12,6 +13,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError, HTTPClientError
 from botocore.exceptions import ConnectionError as BotocoreConnectionError
 from common.validators import validate
+from common.bucketOwnerMismatch import note_bucket_owner_mismatch
 from customLogging.logger import safeLogger
 from common.constants import UNALLOWED_MIME_LIST, UNALLOWED_FILE_EXTENSION_LIST
 from common.s3MetadataKeys import VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY, is_own_upload_object
@@ -105,11 +107,19 @@ def _copy_source_bucket(copy_source):
     return None
 
 
+_owner_probe = threading.local()
+
+# Whether a bucket's refusal was the owner check, remembered for a short window so a burst of
+# refused calls costs one probe, not one each.
+OWNER_MISMATCH_PROBE_TTL_SECONDS = 60
+_owner_probe_results = {}
+
+
 def _add_expected_bucket_owner(params, model, context=None, **_kwargs):
     """botocore ``before-parameter-build.s3`` hook: add ExpectedBucketOwner (and
     ExpectedSourceBucketOwner) from the registry for operations that accept them, unless the caller set
-    one or the request is being presigned."""
-    if (context or {}).get('is_presign_request'):
+    one, the request is being presigned, or the request is the owner-check probe."""
+    if (context or {}).get('is_presign_request') or getattr(_owner_probe, 'active', False):
         return
     members = getattr(getattr(model, 'input_shape', None), 'members', None) or {}
     if 'ExpectedBucketOwner' in members and 'ExpectedBucketOwner' not in params:
@@ -126,19 +136,59 @@ def _add_expected_bucket_owner(params, model, context=None, **_kwargs):
                 context.setdefault('vams_owner_check_bucket', _copy_source_bucket(params.get('CopySource')))
 
 
+def _owner_check_is_the_refusal(bucket: str) -> bool:
+    """Whether S3 refuses ``bucket`` because of the registered owner rather than a missing grant.
+
+    S3 answers an owner mismatch and a missing permission (an IAM, bucket policy or KMS grant) with
+    the same 403 AccessDenied. Two HeadBucket probes tell them apart: with the registered owner it is
+    refused, and without the owner it succeeds. If the probe with the owner succeeds, the owner is
+    right and the refusal came from something else; if the probe without the owner is refused too,
+    the role cannot reach the bucket at all. In both cases the refusal stays an ordinary AccessDenied."""
+    now = time.monotonic()
+    cached = _owner_probe_results.get(bucket)
+    if cached is not None and now - cached[1] < OWNER_MISMATCH_PROBE_TTL_SECONDS:
+        return cached[0]
+    mismatch = False
+    owner = expected_bucket_owner(bucket)
+    _owner_probe.active = True
+    try:
+        client = s3_client_for_region(bucket_region_for_name(bucket))
+        try:
+            client.head_bucket(Bucket=bucket, ExpectedBucketOwner=owner)
+        except ClientError:
+            client.head_bucket(Bucket=bucket)
+            mismatch = True
+    except Exception:
+        mismatch = False
+    finally:
+        _owner_probe.active = False
+    _owner_probe_results[bucket] = (mismatch, now)
+    return mismatch
+
+
 def _log_owner_check_denial(http_response=None, parsed=None, context=None, **_kwargs):
     """botocore ``after-call.s3`` hook: when S3 answers AccessDenied to a request that carried
-    an expected owner, say so, because the error text alone ("Access Denied") does not point at the
-    registered ``bucketAccountId``. The account id is not logged."""
+    an expected owner, find out whether the owner check is what it refused (see
+    ``_owner_check_is_the_refusal``). If so, log it with the cause and record it for the request, so the
+    handler's answer becomes the one owner-mismatch 403 (``common.bucketOwnerMismatch``); if not, say
+    that a grant may be missing. The account ids are not logged."""
     bucket = (context or {}).get('vams_owner_check_bucket')
     if not bucket:
         return
     code = str(((parsed or {}).get('Error') or {}).get('Code', ''))
     if code in ('AccessDenied', '403') or getattr(http_response, 'status_code', 0) == 403:
-        logger.warning(
-            f"S3 answered AccessDenied for bucket {bucket} on a request that carried the expected "
-            f"bucket owner. If the bucket's IAM, KMS and policy grants are correct, check that the "
-            f"registration's bucketAccountId is the account that owns the bucket.")
+        if _owner_check_is_the_refusal(bucket):
+            note_bucket_owner_mismatch()
+            logger.warning(
+                f"S3 refused bucket {bucket} on the expected bucket owner: the bucket is reachable "
+                f"without it, so the registration's bucketAccountId is not the account that owns "
+                f"the bucket. Correct the registration.")
+        else:
+            logger.warning(
+                f"S3 answered AccessDenied for bucket {bucket} on a request that carried the expected "
+                f"bucket owner, and the bucket is not reachable without it either. Check the IAM, KMS "
+                f"and bucket policy grants, and that the registration's bucketAccountId is the account "
+                f"that owns the bucket.")
 
 
 def _with_expected_owner(client):
@@ -441,11 +491,81 @@ def accelerated_presign_client_for_bucket(bucket_name: str, region: str = None):
     return s3_accelerated_client_for_region(region or bucket_region_for_name(bucket_name))
 
 
-def bucket_region(bucket_details) -> str:
-    """The Region of an asset bucket from its details or table row: the stored ``bucketRegion``, or
-    the deployment Region for a row written without one."""
+# Regions read from S3 for a row that stores none, by bucket name: (Region or None, monotonic time).
+# A read that reports no Region is remembered as None for BUCKET_REGION_FAILURE_TTL_SECONDS, so a bucket
+# the role cannot reach costs one HeadBucket per window, not one per call, and a throttled read is
+# tried again soon.
+BUCKET_REGION_FAILURE_TTL_SECONDS = 30
+_discovered_bucket_regions = {}
+_discovery_locks = {}
+_discovery_locks_guard = threading.Lock()
+
+
+def _discovery_lock(bucket_name: str):
+    with _discovery_locks_guard:
+        return _discovery_locks.setdefault(bucket_name, threading.Lock())
+
+
+def _cached_discovery(bucket_name: str):
+    """(True, Region or None) while the remembered answer for ``bucket_name`` is fresh, else (False, None)."""
+    cached = _discovered_bucket_regions.get(bucket_name)
+    if cached is None:
+        return False, None
+    ttl = BUCKET_REGION_CACHE_TTL_SECONDS if cached[0] else BUCKET_REGION_FAILURE_TTL_SECONDS
+    return (True, cached[0]) if time.monotonic() - cached[1] < ttl else (False, None)
+
+
+def discover_bucket_region(bucket_name: str):
+    """The Region S3 reports for ``bucket_name`` (the ``x-amz-bucket-region`` header of HeadBucket), or
+    None when it cannot be read. A row written without ``bucketRegion`` otherwise signs presigned URLs
+    for the deployment Region, which S3 rejects for a bucket in another one while the API calls of the
+    same bucket keep working through the SDK's redirect. The request carries no expected owner: it
+    asks only where the bucket is, and a refusal is not an owner mismatch. Callers that arrive while a
+    read of the same bucket is in flight wait for it and share its answer."""
+    fresh, region = _cached_discovery(bucket_name)
+    if fresh:
+        return region
+    with _discovery_lock(bucket_name):
+        fresh, region = _cached_discovery(bucket_name)
+        if fresh:
+            return region
+        _owner_probe.active = True
+        try:
+            try:
+                headers = s3_client_for_region().head_bucket(Bucket=bucket_name) \
+                    .get('ResponseMetadata', {}).get('HTTPHeaders', {})
+            except ClientError as e:
+                headers = (e.response.get('ResponseMetadata') or {}).get('HTTPHeaders') or {}
+            region = headers.get('x-amz-bucket-region') or None
+        except Exception as e:
+            region = None
+            logger.warning(f"Could not read the Region of bucket {bucket_name} from S3 ({type(e).__name__})")
+        finally:
+            _owner_probe.active = False
+        _discovered_bucket_regions[bucket_name] = (region, time.monotonic())
+    if region is None:
+        logger.warning(
+            f"The registration of bucket {bucket_name} has no bucketRegion and S3 did not report one; "
+            f"presigned URLs are signed for the deployment Region. Set bucketRegion on the registration.")
+    return region
+
+
+def known_bucket_region(bucket_details):
+    """The stored ``bucketRegion`` of a bucket's details or table row; for a row written without one,
+    the Region S3 reports for the bucket; None when neither is known. Only a known Region is worth
+    remembering for later name-only calls."""
     region = (bucket_details or {}).get('bucketRegion')
-    return region if region else deployment_region()
+    if region:
+        return region
+    bucket_name = (bucket_details or {}).get('bucketName')
+    return discover_bucket_region(bucket_name) if bucket_name else None
+
+
+def bucket_region(bucket_details) -> str:
+    """The Region of an asset bucket from its details or table row: the stored ``bucketRegion``; for a
+    row written without one, the Region S3 reports for the bucket, else the deployment Region (for this
+    call only)."""
+    return known_bucket_region(bucket_details) or deployment_region()
 
 
 def bucket_region_fields(bucket_row) -> dict:
@@ -454,12 +574,13 @@ def bucket_region_fields(bucket_row) -> dict:
     ``bucketAccountId`` when the row carries one, ``isAccelerated`` only when the row says true.
     Also records the bucket name's Region and acceleration flag so a later call that holds only the
     name routes and presigns the same way without reading the table again."""
-    fields = {'bucketRegion': bucket_region(bucket_row)}
+    known_region = known_bucket_region(bucket_row)
+    fields = {'bucketRegion': known_region or deployment_region()}
     account_id = (bucket_row or {}).get('bucketAccountId')
     if account_id:
         fields['bucketAccountId'] = account_id
     bucket_name = (bucket_row or {}).get('bucketName')
-    register_bucket_region(bucket_name, fields['bucketRegion'])
+    register_bucket_region(bucket_name, known_region)
     if bucket_row is not None and bucket_name and 'bucketName' in bucket_row:
         register_bucket_owner(bucket_name, account_id)
     if (bucket_row or {}).get('isAccelerated') is True:
@@ -472,22 +593,22 @@ def bucket_region_fields(bucket_row) -> dict:
 
 def s3_client_for_bucket(bucket_details):
     """The S3 client for the Region of the bucket described by ``bucket_details``."""
-    region = bucket_region(bucket_details)
+    known_region = known_bucket_region(bucket_details)
     bucket_name = (bucket_details or {}).get('bucketName')
     if bucket_name:
-        register_bucket_region(bucket_name, region)
+        register_bucket_region(bucket_name, known_region)
         register_bucket_owner(bucket_name, (bucket_details or {}).get('bucketAccountId'))
-    return s3_client_for_region(region)
+    return s3_client_for_region(known_region or deployment_region())
 
 
 def s3_resource_for_bucket(bucket_details):
     """The S3 resource for the Region of the bucket described by ``bucket_details``."""
-    region = bucket_region(bucket_details)
+    known_region = known_bucket_region(bucket_details)
     bucket_name = (bucket_details or {}).get('bucketName')
     if bucket_name:
-        register_bucket_region(bucket_name, region)
+        register_bucket_region(bucket_name, known_region)
         register_bucket_owner(bucket_name, (bucket_details or {}).get('bucketAccountId'))
-    return s3_resource_for_region(region)
+    return s3_resource_for_region(known_region or deployment_region())
 
 
 # Bucket name -> Region, for the call paths that hold only a bucket name. Filled from bucket
@@ -548,8 +669,11 @@ def _lookup_bucket_region(bucket_name: str) -> str:
         return deployment_region()
     items = response.get('Items') or []
     if items:
-        region = items[0].get('bucketRegion') or deployment_region()
-        _bucket_regions_by_name[bucket_name] = region
+        known_region = items[0].get('bucketRegion') or discover_bucket_region(bucket_name)
+        # shortcut: a Region S3 did not report is not remembered, so each name-only call for such a
+        # bucket reads its row again until discovery succeeds; the failure window bounds the HeadBuckets.
+        register_bucket_region(bucket_name, known_region)
+        region = known_region or deployment_region()
         register_bucket_owner(bucket_name, items[0].get('bucketAccountId'))
         register_bucket_accelerated(bucket_name, items[0].get('isAccelerated') is True)
         return region

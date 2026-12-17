@@ -28,6 +28,9 @@ export const identifiers: RegExp[] = [
     /\bmiris-(stream-viewer|upload|stream-file-schema)\b/,
     // Links into the add-on's pages.
     /\bmiris-spatial-streaming\//,
+    // The add-on's name in prose: how it works, network, security and troubleshooting belong on its
+    // own pages, so a core page names it only where an allowance below says it may.
+    /\bMiris\b/,
 ];
 
 export const allowed: AddonDocsAllowance[] = [
@@ -97,7 +100,44 @@ export const allowed: AddonDocsAllowance[] = [
     },
     {
         page: "additional/revisions.md",
-        sections: ["### 2.7.0"],
-        reason: "Rule-mandated: the release notes of the release that ships the add-on.",
+        sections: ["## Revision History", "### 2.7.0"],
+        reason: "Rule-mandated: the release notes, and the revision index row, of the release that ships the add-on.",
+    },
+    {
+        page: "additional/notices.md",
+        sections: ["### Key Third-Party Dependencies", "### Commercial Licensed Components"],
+        reason: "Rule-mandated: the third-party dependency and commercial component tables name the Miris web SDK and service.",
+    },
+    {
+        page: "overview/features.md",
+        reason: "Registry: the feature catalog enumerates every viewer and every add-on.",
+    },
+    {
+        page: "overview/solution-overview.md",
+        reason: "Registry: the solution overview enumerates every add-on and integration.",
+    },
+    {
+        page: "index.mdx",
+        reason: "Registry: the landing page's capability table enumerates every add-on.",
+    },
+    {
+        page: "concepts/viewers.md",
+        sections: ["## Master viewer table", "### USD extensions", "## WebAssembly requirements"],
+        reason: "Registry: the viewer tables list every viewer, the extensions each opens and the runtime each needs.",
+    },
+    {
+        page: "architecture/security.md",
+        sections: ["### Conditional CSP Sources"],
+        reason: "Registry: the conditional CSP sources table lists the sources every feature and add-on adds to the deployment's policy.",
+    },
+    {
+        page: "architecture/overview.md",
+        sections: ["## CDK Stack Organization"],
+        reason: "Registry: the stack diagram and its dependency notes mirror the nested stacks the code builds.",
+    },
+    {
+        page: "developer/backend.md",
+        sections: ["## Project Structure"],
+        reason: "Registry: the source tree mirrors the backend's folders.",
     },
 ];

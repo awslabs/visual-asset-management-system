@@ -7,8 +7,8 @@
 web client sends that stored key as `key`; for an asset whose id holds two dots in a row (`..model`,
 `a..b`, which an earlier release could create) the key validator refused it, so the asset page showed a
 raw validation error instead of the preview. The model drops the key unread for a preview, the handler
-signs and audits the stored preview, and a file download keeps every check: a full key with `..` is
-still refused, and the file's path in the asset is accepted.
+signs and audits the stored preview, and a file download keeps every check: a full key with a `..` segment is
+still refused when `..` is a whole segment, and the file's path in the asset is accepted.
 
 Each test loads its own copy of the download handler by path, against the module copies the root
 conftest gives that test (its resourceNames among them), with the handler's stand-in imports set through
@@ -117,18 +117,26 @@ class TestTheModelDropsAPreviewKey:
     def test_an_asset_preview_without_a_key_still_parses(self, model):
         assert model(downloadType="assetPreview").key is None
 
-    def test_a_file_key_with_two_dots_is_still_refused(self, model):
+    def test_a_file_key_with_two_dots_inside_a_name_is_accepted(self, model):
+        key = f"{DOTTED_ASSET}/scene.glb"
+        assert model(downloadType="assetFile", key=key).key == key
+
+    def test_a_file_key_with_a_dot_dot_segment_is_still_refused(self, model):
         with pytest.raises(ValidationError) as raised:
-            model(downloadType="assetFile", key=f"{DOTTED_ASSET}/scene.glb")
-        assert "key is invalid. Cannot contain '..'." in str(raised.value)
+            model(downloadType="assetFile", key="asset1/../scene.glb")
+        assert "key is invalid. Cannot contain a '..' path segment." in str(raised.value)
 
     def test_the_path_in_the_asset_of_a_file_is_accepted(self, model):
         assert model(downloadType="assetFile", key="/scene.glb").key == "/scene.glb"
 
-    def test_bulk_file_keys_with_two_dots_are_still_refused(self, model):
+    def test_bulk_file_keys_with_two_dots_inside_a_name_are_accepted(self, model):
+        keys = [f"{DOTTED_ASSET}/scene.glb"]
+        assert [k["key"] for k in model(downloadType="assetFile", keys=keys).keys] == keys
+
+    def test_bulk_file_keys_with_a_dot_dot_segment_are_still_refused(self, model):
         with pytest.raises(ValidationError) as raised:
-            model(downloadType="assetFile", keys=[f"{DOTTED_ASSET}/scene.glb"])
-        assert "keys is invalid. Cannot contain '..'." in str(raised.value)
+            model(downloadType="assetFile", keys=["asset1/../scene.glb"])
+        assert "keys is invalid. Cannot contain a '..' path segment." in str(raised.value)
 
     def test_version_parameters_are_still_refused_for_an_asset_preview(self, model):
         with pytest.raises(ValidationError):
@@ -157,16 +165,16 @@ class TestTheDownloadRoute:
         handler.log_file_download.assert_called_once()
         assert handler.log_file_download.call_args.args[3] == STORED_PREVIEW
 
-    def test_a_file_download_by_its_full_dotted_key_is_still_refused(self, handler):
+    def test_a_file_download_by_a_key_with_a_dot_dot_segment_is_still_refused(self, handler):
         response = handler.lambda_handler(
-            _event({"downloadType": "assetFile", "key": f"{DOTTED_ASSET}/scene.glb"}), MagicMock())
+            _event({"downloadType": "assetFile", "key": f"{DOTTED_ASSET}/../scene.glb"}), MagicMock())
         assert response["statusCode"] == 400, response
-        assert "Cannot contain '..'." in json.loads(response["body"])["message"]
+        assert "Cannot contain a '..' path segment." in json.loads(response["body"])["message"]
         handler.s3.generate_presigned_url.assert_not_called()
 
-    def test_a_bulk_download_by_full_dotted_keys_is_still_refused(self, handler):
+    def test_a_bulk_download_by_keys_with_a_dot_dot_segment_is_still_refused(self, handler):
         response = handler.lambda_handler(
-            _event({"downloadType": "assetFile", "keys": [f"{DOTTED_ASSET}/scene.glb"]}), MagicMock())
+            _event({"downloadType": "assetFile", "keys": [f"{DOTTED_ASSET}/../scene.glb"]}), MagicMock())
         assert response["statusCode"] == 400, response
         handler.s3.generate_presigned_url.assert_not_called()
 
