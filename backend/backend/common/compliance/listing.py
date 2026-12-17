@@ -34,13 +34,14 @@ Both state-row attributes serve the listings alone: every answer that returns as
 builds them with `state_record_answer`, which leaves them out (PRIVATE_STATE_ATTRIBUTES).
 """
 
-import base64
 import json
 import time
 from collections import deque
 from typing import Any, Callable, Dict, Hashable, Iterable, List, Optional, Tuple
 
 from boto3.dynamodb.conditions import Attr
+
+from common.pagingToken import InvalidPagingTokenError, issue_token, read_token
 
 # Upper bound of `maxItems` on every compliance listing.
 MAX_LISTING_PAGE_SIZE = 200
@@ -153,19 +154,29 @@ def page_size_of(raw: Any, default: int) -> Optional[int]:
 
 
 def encode_token(key: Dict[str, Any]) -> str:
-    return base64.b64encode(json.dumps(key, default=str).encode("utf-8")).decode("utf-8")
+    """The NextToken of a page that resumes at `key` (a listing position: an index key, or a dict
+    of them): opaque, tied to the caller and the request, and expiring (`common.pagingToken`).
+    Values JSON cannot hold (a DynamoDB number) are carried as strings. Raises
+    `PagingTokenUnavailableError` when no token can be issued."""
+    return issue_token(json.loads(json.dumps(key, default=str)))
 
 
-def decode_token(token: str, key_attributes: Iterable[str]) -> Optional[Dict[str, str]]:
-    """The key a token carries, or None when it is malformed — not Base64 JSON, not an object, or
-    without a string value for one of `key_attributes` (a key from another listing would otherwise
-    reach DynamoDB and fail the request as an internal error)."""
+def decode_token(token: str, key_attributes: Optional[Iterable[str]] = None) -> Optional[Dict[str, Any]]:
+    """The listing position a token carries, or None when it is not one: not a token this
+    deployment issued for this request (`common.pagingToken`: another caller, route or query, an
+    edited or expired token), not a non-empty object, or, with `key_attributes`, without a string
+    value for one of them (a key from another listing would otherwise reach DynamoDB and fail the
+    request as an internal error). With `key_attributes`, the key holds exactly those; without, the
+    object as issued. `PagingTokenUnavailableError` is raised, never answered as None."""
     try:
-        decoded = json.loads(base64.b64decode(token, validate=True).decode("utf-8"))
-    except (ValueError, TypeError):
+        decoded = read_token(token)
+    except InvalidPagingTokenError:
         return None
-    if not isinstance(decoded, dict):
+    if not isinstance(decoded, dict) or not decoded:
         return None
+    if key_attributes is None:
+        return decoded
+    key_attributes = tuple(key_attributes)
     if any(not isinstance(decoded.get(name), str) for name in key_attributes):
         return None
     return {name: decoded[name] for name in key_attributes}

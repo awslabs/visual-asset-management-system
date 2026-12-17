@@ -151,6 +151,27 @@ class TestVamsExecute:
         assert "inputParameters" not in payload
 
 
+    def test_file_written_by_an_earlier_step_is_refused_with_a_message(self):
+        """A file a previous step of the run wrote has a manifest entry with no auxPreviewPrefix
+        (it is not an asset file yet). The task fails with a message naming that, before the open
+        pipeline Lambda is invoked, instead of the unpack error in constructPipeline (#2700)."""
+        mod = self._load()
+        manifest = self._manifest()
+        manifest["inputFiles"] = [{"relativePath": "scan.ply", "bucket": "wfbkt",
+                                   "key": "pipelines/E1/outputs/files/scan.ply", "versionId": "v1"}]
+        s3 = MagicMock()
+        s3.get_object.return_value = {"Body": MagicMock(read=lambda: json.dumps(manifest).encode("utf-8"))}
+        invoke = MagicMock(return_value={"StatusCode": 200})
+        send_failure = MagicMock()
+        with patch.object(mod, "s3_client", s3), patch.object(mod.lambda_client, "invoke", invoke), \
+                patch.object(mod.sfn_client, "send_task_failure", send_failure):
+            resp = mod.lambda_handler({"body": json.dumps(self._body())}, MagicMock())
+        assert resp["statusCode"] == 500
+        invoke.assert_not_called()
+        cause = send_failure.call_args.kwargs["cause"]
+        assert cause == mod.NO_AUX_PREVIEW_LOCATION_MESSAGE
+        assert len(mod.NO_AUX_PREVIEW_LOCATION_MESSAGE) <= 256
+
     def test_failure_after_token_fails_the_task(self):
         """A failure once the task token is known must fail the waitForCallback task rather than
         leave it waiting for the full taskTimeout."""

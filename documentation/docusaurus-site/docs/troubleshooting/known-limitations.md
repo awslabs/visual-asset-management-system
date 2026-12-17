@@ -81,6 +81,10 @@ With ordinary keys, 1,500 parts and 1,000 files give a response of about 4.5 MB,
 Because one file is initialized in one request, the cap also bounds a single file's part count: at 1 GiB parts, which the web app uses for files over 15 GB, one file can be up to 1,500 GiB.
 :::
 
+### Object Metadata Size
+
+VAMS stores each file's asset ID, database ID, uploading user and, for a copy or move, its source asset and path in the file's Amazon S3 object metadata, which Amazon S3 limits to 2 KB as sent. A value with non-ASCII characters is sent as an RFC 2047 encoded word, about 1.33 times its UTF-8 length. An upload whose metadata would be over the limit is refused at initialize with `400` ("The file could not be stored: its asset ID, file path or user name is too long for the object metadata Amazon S3 allows") before any multipart upload exists; a copy or move over the limit is refused with `400` and nothing is written. Only very long non-ASCII asset IDs, user names or source paths reach the limit.
+
 ### Bulk Download Request Size Limits
 
 A bulk download request (`keys`) returns one presigned URL per file, and each URL carries the file's Amazon S3 key, percent-encoded, beside a signed query string. The 1,500-key cap bounds the number of URLs. The backend also measures the response it built and refuses one over **6 MiB less 64 KiB** (6,225,920 bytes) with `400` ("Download request too large; split the keys across several requests"), which keeps the response under the **AWS Lambda synchronous response limit (6 MB)**. A request of 1,500 files stays inside the budget with keys of letters and digits, even at the 1,024-byte Amazon S3 key limit. Keys with characters a URL percent-encodes reach it at fewer files, and keys of non-ASCII characters reach it soonest, because each such character costs up to twelve bytes in a URL. Send such a request as several smaller ones.
@@ -171,7 +175,7 @@ Safari does not support the cross-origin isolation requirements needed by WebAss
 -   Three.js Viewer CAD formats (.stp, .step, .iges, .brep)
 -   Cesium 3D Tileset Viewer (.json tilesets)
 
-Standard mesh formats and USD in the Three.js Viewer (.gltf, .glb, .obj, .fbx, .stl, .usd, .usda, .usdc, .usdz) work correctly in Safari because they do not require WASM.
+Standard mesh formats and USD in the Three.js Viewer (.gltf, .glb, .obj, .fbx, .stl, .usd, .usda, .usdc, .usdz) work correctly in Safari because they do not require cross-origin isolation. The Draco decoder for compressed .gltf and .glb files is WebAssembly, but it does not use `SharedArrayBuffer`.
 
 ### Three.js Viewer USD Composition Limits
 
@@ -196,6 +200,16 @@ To limit the exposure:
 -   Lower `app.authProvider.presignedUrlTimeoutSeconds`.
 -   Set `app.assetBuckets.presignedUrlNetworkRestrictions`, which applies to the VAMS-created asset bucket and the auxiliary bucket only.
 -   Set `enabled` to `false` on the `supersplat-viewer` entry in `web/src/visualizerPlugin/config/viewerConfig.json`. This removes the editor and also skips its build.
+
+### Sign-Out and Identity Provider Sessions
+
+**Sign out** ends the session on the current device only.
+
+-   **Amazon Cognito.** Sign-out revokes the refresh token of the current device and clears the session stored in the browser. Access and ID tokens that were already issued stay valid until they expire, and sessions on other devices are not affected.
+-   **External OAuth identity provider.** Sign-out clears the tokens stored in the browser. The refresh token is not revoked at the identity provider and the identity provider's own session is not ended, so the next sign-in can complete without a prompt. VAMS does not configure a revocation or end-session endpoint for the identity provider.
+-   **Token validity.** The API authorizer checks a token's signature and expiry. It does not track revocation, so a token stays accepted until it expires.
+
+To limit the exposure, shorten the access token lifetime in the identity provider, end the identity provider session in the identity provider itself, and use a private browser profile on shared devices. A global sign-out option and identity provider logout endpoints are tracked in [issue 2770](https://github.com/awslabs/visual-asset-management-system/issues/2770).
 
 ### File Extension Upload Restrictions
 
