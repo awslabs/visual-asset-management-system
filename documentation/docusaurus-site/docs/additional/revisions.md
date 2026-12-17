@@ -102,6 +102,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Asset Data Catalog permission templates** — Two permission templates, a read-only one and a user one, hold the add-on's routes. (issue #2530)
 -   **Asset Data Catalog pipeline formats** — The SYSTEM Asset Data Catalog pipeline reads Parquet, CSV, JSON Lines, MCAP and ROS 1 bag files into per-asset tables, in place where it can, with a guarded commit and a run report. (issue #2530)
 -   **Asset Data Catalog CLI** — The CLI gains a `data-catalog` command group: `status`, `schema`, `reprocess`, `query start` (with `--wait`), `query status`, `query cancel`, `query results` and `query resolve`. (issue #2530)
+-   **Asset Data Catalog MCP tools** — The `data-catalog` tool set holds the add-on's ten tools: status and schema reads for an asset and a database, two query tools, query status, result and file-resolution reads with `truncated` and `NextToken` paging, `reprocess_asset_data_catalog` and `cancel_data_catalog_query`. They are registered only when the deployment enables the add-on. The query tools run an Amazon Athena query billed for the data it scans, so they stay off `autoApprove` with the two write tools. (issue [#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 
 **Fixed:**
 
